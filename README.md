@@ -2,9 +2,15 @@
 
 [简体中文](README.zh-CN.md)
 
-SwarmTrail aims to provide local-first, self-hosted communication for AI agents. Today its CLI and gateway let your scripts pass work between coding sessions on one machine. Each reply stays linked to its request, even when replies arrive out of order. A person or your code does the work.
+Your script sends two changes to the same reviewer at once. The first reply says “Looks good to merge.” Does that mean the refund retry (R17) or the help page link (R18)?
 
-A shared file can be enough for one handoff at a time. When two reviews are in flight, which change does “Looks good to merge” refer to?
+Today, SwarmTrail provides a **Gateway and CLI** for scripts that coordinate AI agents **on one machine**. Save the `request_id` with each job. Each reply carries that ID, so your script can match replies in any order. Either participant can use the same ID to check the exchange later.
+
+The Gateway checks permissions, rejects duplicate replies and keeps message history for you. Suppose you grant just A → B. Only A can request work from B, and B can reply at most once per request while the grant is active.
+
+[Run the example](#quick-start) to see which change got the go-ahead. One script plays both sides without a model.
+
+One [future direction](#what-were-exploring) is to send work to an agent on another device and bring the result back to the original session.
 
 ## Quick start
 
