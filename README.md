@@ -82,3 +82,7 @@ We’re exploring how to help you do three things. These ideas carry no release 
 - Hand a task to an agent running in a different environment on another device and bring its reply back to the original session.
 - Resume delivery after a disconnect while reducing the risk of running the same task twice.
 - Decide separately who can send messages and who can wake an agent, then trace which permissions allowed each action.
+
+## License
+
+SwarmTrail is licensed under the [MIT License](LICENSE).

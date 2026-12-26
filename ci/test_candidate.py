@@ -73,7 +73,7 @@ class CandidateTest(unittest.TestCase):
                     cd.normalize(self.wheel, cd.ROOT)
 
     def test_header_source_and_metadata(self):
-        for field in ("comment", "extra", "symlink", "source", "metadata"):
+        for field in ("comment", "extra", "symlink", "source", "license", "metadata"):
             with self.subTest(field=field):
                 with ZipFile(original / cd.WHEEL) as src, ZipFile(self.wheel, "w") as dst:
                     for info in src.infolist():
@@ -89,6 +89,8 @@ class CandidateTest(unittest.TestCase):
                                 payload += b"Author: example\n"
                         if field == "source" and info.filename.endswith("/cli.py"):
                             payload += b'\nTOKEN = "synthetic"\n'
+                        if field == "license" and info.filename.endswith("/licenses/LICENSE"):
+                            payload = b"truncated"
                         dst.writestr(info, payload)
                 self.rejected()
                 if field == "metadata":

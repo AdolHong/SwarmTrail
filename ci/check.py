@@ -75,7 +75,8 @@ def prepare(work, version):
 
 def snapshot(tree):
     tree.mkdir()
-    shutil.copyfile(ROOT / "pyproject.toml", tree / "pyproject.toml")
+    for name in ("pyproject.toml", "LICENSE"):
+        shutil.copyfile(ROOT / name, tree / name)
     for folder in ("src", "protocol", "tests", "ci"):
         for source in (ROOT / folder).rglob("*"):
             if source.suffix not in {".py", ".json"}:

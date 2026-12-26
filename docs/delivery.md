@@ -14,10 +14,10 @@ python3 -I ci/candidate.py
 This command works with a single commit. It exports the committed inputs to
 private temporary storage, runs `python3 -I ci/check.py full` there, then
 builds **only a wheel** offline. Missing dependencies or any failed check stop
-delivery. The command checks all 13 package modules against the export, limits
-the remaining members to five packaging files, and rewrites the ZIP with
-fixed timestamps, permissions and no compression or extra fields. A reviewed
-SHA-256 in [the driver](../ci/candidate.py) covers every resulting byte,
+delivery. The command checks all 13 package modules and [LICENSE](../LICENSE)
+against the export and allows only five additional metadata files. It rewrites
+the ZIP with fixed timestamps, permissions and no compression or extra fields.
+A reviewed SHA-256 in [the driver](../ci/candidate.py) covers every resulting byte,
 including the entry point, version and RECORD. A changed source module,
 packaging tool or metadata may require reviewing a new digest and updating the
 version, file lists and tests together. Never accept a new hash automatically.

@@ -82,3 +82,7 @@ PYTHONPATH=src uv run --no-python-downloads --python "$(command -v python3)" \
 - 把任务交给另一台设备上使用不同运行环境的智能体，让答复回到原会话。
 - 断线后恢复投递，降低同一任务被重复执行的风险。
 - 分别决定谁能发消息、谁能唤醒智能体，并查看每次操作背后的授权链。
+
+## 许可证
+
+SwarmTrail 采用 [MIT 许可证](LICENSE)。

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.1.0.dev0"
 WHEEL = f"swarmtrail-{VERSION}-py3-none-any.whl"
 # Pin the complete normalized wheel, including all metadata and RECORD.
-APPROVED = "2eac819fa3988ae0b490506b446992eac12278f43516515545f326ea154f17ab"
+APPROVED = "d6ec548172a4af46fe22aafc9cbdd3dc7e8436890580ab2bd0f60c5fe8e83364"
 MODULES = {
     f"swarmtrail/{name}.py" for name in (
         "__init__", "__main__", "_profiles", "cli", "client", "delivery", "gateway",
@@ -29,7 +29,7 @@ MODULES = {
 }
 MEMBERS = MODULES | {
     f"swarmtrail-{VERSION}.dist-info/{name}"
-    for name in ("METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD")
+    for name in ("METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD", "licenses/LICENSE")
 }
 NOTES = b"""SwarmTrail wheel candidate
 
@@ -78,6 +78,8 @@ def normalize(raw, source):
             data = archive.read(member)
             if name in MODULES:
                 require(data == (source / "src" / name).read_bytes(), "source mismatch")
+            elif name.endswith("/licenses/LICENSE"):
+                require(data == (source / "LICENSE").read_bytes(), "license mismatch")
             # Store without compression so the approved digest is independent of zlib.
             entry = ZipInfo(name)
             entry.external_attr = 0o100644 << 16
@@ -123,7 +125,7 @@ def snapshot(work):
     require(not git("status", "--porcelain", "--untracked-files=all"), "dirty checkout")
     source = work / "source"
     source.mkdir()
-    data = git("archive", commit, "ci", "src", "tests", "protocol", "pyproject.toml")
+    data = git("archive", commit, "ci", "src", "tests", "protocol", "pyproject.toml", "LICENSE")
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
             path = Path(member.name)
