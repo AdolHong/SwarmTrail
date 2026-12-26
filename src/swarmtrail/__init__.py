@@ -1,0 +1,1 @@
+"""SwarmTrail local messaging."""

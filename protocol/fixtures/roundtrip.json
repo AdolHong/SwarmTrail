@@ -1,0 +1,648 @@
+{
+  "name": "roundtrip",
+  "steps": [
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/v0/grants",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "grant_id": "g_1",
+          "sender_id": "agt_a",
+          "recipient_id": "agt_b",
+          "active": true
+        },
+        "audit": {
+          "audit_id": "a_1",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_1",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:00Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "实验 X，基线对照"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_1",
+            "kind": "request",
+            "request_id": "r_1",
+            "conversation_id": "c_1",
+            "trace_id": "t_1",
+            "root_message_id": "m_1",
+            "parent_message_id": null,
+            "sender_id": "agt_a",
+            "recipient_id": "agt_b",
+            "text": "实验 X，基线对照",
+            "created_at": "2026-12-26T06:40:01Z",
+            "grant_id": "g_1",
+            "audit_id": "a_2",
+            "delivery": "accepted",
+            "execution": "unknown"
+          }
+        },
+        "audit": {
+          "audit_id": "a_2",
+          "actor_id": "agt_a",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:01Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "实验 Y，短跑对照"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_2",
+            "kind": "request",
+            "request_id": "r_2",
+            "conversation_id": "c_2",
+            "trace_id": "t_2",
+            "root_message_id": "m_2",
+            "parent_message_id": null,
+            "sender_id": "agt_a",
+            "recipient_id": "agt_b",
+            "text": "实验 Y，短跑对照",
+            "created_at": "2026-12-26T06:40:02Z",
+            "grant_id": "g_1",
+            "audit_id": "a_3",
+            "delivery": "accepted",
+            "execution": "unknown"
+          }
+        },
+        "audit": {
+          "audit_id": "a_3",
+          "actor_id": "agt_a",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_1",
+          "request_id": "r_2",
+          "message_id": "m_2",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:02Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "GET",
+      "path": "/v0/inbox",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_1",
+              "kind": "request",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "实验 X，基线对照",
+              "created_at": "2026-12-26T06:40:01Z",
+              "grant_id": "g_1",
+              "audit_id": "a_2",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_2",
+              "kind": "request",
+              "request_id": "r_2",
+              "conversation_id": "c_2",
+              "trace_id": "t_2",
+              "root_message_id": "m_2",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "实验 Y，短跑对照",
+              "created_at": "2026-12-26T06:40:02Z",
+              "grant_id": "g_1",
+              "audit_id": "a_3",
+              "delivery": "accepted",
+              "execution": "unknown"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_4",
+          "actor_id": "agt_b",
+          "action": "inbox",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-26T06:40:03Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/messages/m_1/ack",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "message_id": "m_1",
+          "delivery": "delivered"
+        },
+        "audit": {
+          "audit_id": "a_5",
+          "actor_id": "agt_b",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:04Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/messages/m_2/ack",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "message_id": "m_2",
+          "delivery": "delivered"
+        },
+        "audit": {
+          "audit_id": "a_6",
+          "actor_id": "agt_b",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_1",
+          "request_id": "r_2",
+          "message_id": "m_2",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:05Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "GET",
+      "path": "/v0/requests/r_1",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_1",
+              "kind": "request",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "实验 X，基线对照",
+              "created_at": "2026-12-26T06:40:01Z",
+              "grant_id": "g_1",
+              "audit_id": "a_2",
+              "delivery": "delivered",
+              "execution": "unknown"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_7",
+          "actor_id": "agt_a",
+          "action": "read_request",
+          "outcome": "allow",
+          "basis": "participant",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:06Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_2/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_2",
+        "execution": "failed",
+        "text": "实验 Y，数据版本不符"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_3",
+            "kind": "reply",
+            "request_id": "r_2",
+            "conversation_id": "c_2",
+            "trace_id": "t_2",
+            "root_message_id": "m_2",
+            "parent_message_id": "m_2",
+            "sender_id": "agt_b",
+            "recipient_id": "agt_a",
+            "text": "实验 Y，数据版本不符",
+            "created_at": "2026-12-26T06:40:07Z",
+            "grant_id": "g_1",
+            "audit_id": "a_8",
+            "delivery": "accepted",
+            "execution": "failed"
+          }
+        },
+        "audit": {
+          "audit_id": "a_8",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_1",
+          "request_id": "r_2",
+          "message_id": "m_3",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:07Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_1/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_2",
+        "execution": "succeeded",
+        "text": "不得新增消息"
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "conflict"
+          }
+        },
+        "audit": {
+          "audit_id": "a_9",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "deny",
+          "basis": "wrong_conversation",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:08Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_1/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_1",
+        "execution": "succeeded",
+        "text": "实验 X，已完成对照"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_4",
+            "kind": "reply",
+            "request_id": "r_1",
+            "conversation_id": "c_1",
+            "trace_id": "t_1",
+            "root_message_id": "m_1",
+            "parent_message_id": "m_1",
+            "sender_id": "agt_b",
+            "recipient_id": "agt_a",
+            "text": "实验 X，已完成对照",
+            "created_at": "2026-12-26T06:40:09Z",
+            "grant_id": "g_1",
+            "audit_id": "a_10",
+            "delivery": "accepted",
+            "execution": "succeeded"
+          }
+        },
+        "audit": {
+          "audit_id": "a_10",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_4",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:09Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_1/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_1",
+        "execution": "succeeded",
+        "text": "不得新增消息"
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "conflict"
+          }
+        },
+        "audit": {
+          "audit_id": "a_11",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "deny",
+          "basis": "already_replied",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:10Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "GET",
+      "path": "/v0/inbox",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_3",
+              "kind": "reply",
+              "request_id": "r_2",
+              "conversation_id": "c_2",
+              "trace_id": "t_2",
+              "root_message_id": "m_2",
+              "parent_message_id": "m_2",
+              "sender_id": "agt_b",
+              "recipient_id": "agt_a",
+              "text": "实验 Y，数据版本不符",
+              "created_at": "2026-12-26T06:40:07Z",
+              "grant_id": "g_1",
+              "audit_id": "a_8",
+              "delivery": "accepted",
+              "execution": "failed"
+            },
+            {
+              "message_id": "m_4",
+              "kind": "reply",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": "m_1",
+              "sender_id": "agt_b",
+              "recipient_id": "agt_a",
+              "text": "实验 X，已完成对照",
+              "created_at": "2026-12-26T06:40:09Z",
+              "grant_id": "g_1",
+              "audit_id": "a_10",
+              "delivery": "accepted",
+              "execution": "succeeded"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_12",
+          "actor_id": "agt_a",
+          "action": "inbox",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-26T06:40:11Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/messages/m_3/ack",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "message_id": "m_3",
+          "delivery": "delivered"
+        },
+        "audit": {
+          "audit_id": "a_13",
+          "actor_id": "agt_a",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_1",
+          "request_id": "r_2",
+          "message_id": "m_3",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:12Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/messages/m_4/ack",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "message_id": "m_4",
+          "delivery": "delivered"
+        },
+        "audit": {
+          "audit_id": "a_14",
+          "actor_id": "agt_a",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_4",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:13Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "GET",
+      "path": "/v0/requests/r_1",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_1",
+              "kind": "request",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "实验 X，基线对照",
+              "created_at": "2026-12-26T06:40:01Z",
+              "grant_id": "g_1",
+              "audit_id": "a_2",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_4",
+              "kind": "reply",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": "m_1",
+              "sender_id": "agt_b",
+              "recipient_id": "agt_a",
+              "text": "实验 X，已完成对照",
+              "created_at": "2026-12-26T06:40:09Z",
+              "grant_id": "g_1",
+              "audit_id": "a_10",
+              "delivery": "delivered",
+              "execution": "succeeded"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_15",
+          "actor_id": "agt_a",
+          "action": "read_request",
+          "outcome": "allow",
+          "basis": "participant",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:14Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "GET",
+      "path": "/v0/requests/r_2",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_2",
+              "kind": "request",
+              "request_id": "r_2",
+              "conversation_id": "c_2",
+              "trace_id": "t_2",
+              "root_message_id": "m_2",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "实验 Y，短跑对照",
+              "created_at": "2026-12-26T06:40:02Z",
+              "grant_id": "g_1",
+              "audit_id": "a_3",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_3",
+              "kind": "reply",
+              "request_id": "r_2",
+              "conversation_id": "c_2",
+              "trace_id": "t_2",
+              "root_message_id": "m_2",
+              "parent_message_id": "m_2",
+              "sender_id": "agt_b",
+              "recipient_id": "agt_a",
+              "text": "实验 Y，数据版本不符",
+              "created_at": "2026-12-26T06:40:07Z",
+              "grant_id": "g_1",
+              "audit_id": "a_8",
+              "delivery": "delivered",
+              "execution": "failed"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_16",
+          "actor_id": "agt_b",
+          "action": "read_request",
+          "outcome": "allow",
+          "basis": "participant",
+          "grant_id": "g_1",
+          "request_id": "r_2",
+          "message_id": "m_2",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:15Z"
+        }
+      }
+    }
+  ]
+}

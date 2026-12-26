@@ -1,0 +1,105 @@
+{
+  "protocol/check_schema.py": {
+    "SchemaTest.test_all_fixtures": {"subTest": 4},
+    "SchemaTest.test_invalid_shapes": {"subTest": 16, "assertFalse": 16},
+    "SchemaTest.test_hidden_resource_error_cannot_include_identifiers": {}
+  },
+  "protocol/test_contract.py": {
+    "ContractTest.test_transcripts": {"subTest": 38},
+    "ContractTest.test_reverse_completion_and_conflicts": {},
+    "ContractTest.test_spoof_and_reverse_denied": {},
+    "ContractTest.test_hidden_and_missing_requests_look_the_same": {},
+    "ContractTest.test_regrant_does_not_reopen_reply": {},
+    "ContractTest.test_inconsistent_observations_are_rejected": {"subTest": 10, "assertRaises": 10}
+  },
+  "acceptance/test_runner.py": {
+    "RunnerTest.test_disconnect_never_resends": {"subTest": 3, "assertEqual": 3},
+    "RunnerTest.test_argument_errors_hide_values": {"subTest": 4, "assertNotIn": 4, "assertEqual": 12},
+    "RunnerTest.test_distinct_submission_markers": {"assertEqual": 1, "assertRegex": 14},
+    "RunnerTest.test_reply_wrong_parent": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_owner_impersonation_uses_owner_header": {"assertTrue": 4, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_denial_wrong_actor": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_audit_token_leak": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_hidden_request_extra_field": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_restart_missing_reply": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2},
+    "RunnerTest.test_restart_lost_denial": {"assertTrue": 2, "assertEqual": 1, "assertIn": 2}
+  },
+  "acceptance/test_gateway.py": {
+    "GatewayCommandTest.test_restart_and_exclusive_lock": {},
+    "GatewayCommandTest.test_two_new_homes_are_independent": {},
+    "GatewayCommandTest.test_occupied_and_stale_paths_remain_untouched": {},
+    "GatewayCommandTest.test_cleanup_preserves_replacement": {},
+    "GatewayCommandTest.test_unsafe_configuration_and_arguments_are_redacted": {"subTest": 4, "assertNotIn": 4},
+    "GatewayExtensionTest.test_extensions_share_lifetime_and_errors_are_private": {},
+    "GatewayExtensionTest.test_failed_start_does_not_leave_socket_or_lock": {},
+    "GatewayExtensionTest.test_bootstrap_failure_closes_storage_before_unlock": {}
+  },
+  "acceptance/test_identity.py": {
+    "IdentityProcessTest.test_lifecycle_and_audit_across_restart": {"assertTrue": 3, "assertNotEqual": 1, "assertEqual": 68},
+    "IdentityProcessTest.test_concurrent_duplicate_address_has_one_winner": {"assertTrue": 1, "assertEqual": 7},
+    "IdentityProcessTest.test_invalid_requests_and_redaction": {"assertNotIn": 1, "assertTrue": 15, "assertEqual": 16},
+    "IdentityProcessTest.test_no_implicit_recovery": {"assertFalse": 11, "assertTrue": 1, "assertEqual": 16},
+    "IdentityProcessTest.test_audit_failure_rolls_back_and_hides_diagnostics": {"assertEqual": 3, "assertFalse": 2, "assertIsNone": 1}
+  },
+  "acceptance/test_managed.py": {
+    "ManagedRouteTest.test_sender_guard_and_audit": {"assertEqual": 19, "assertFalse": 1, "assertNotIn": 1, "assertTrue": 9, "assertIsNone": 27}
+  },
+  "acceptance/test_grants.py": {
+    "GrantProcessTest.test_cli_regrant_and_private_audit_survive_restart": {"assertNotEqual": 1, "assertEqual": 33, "assertTrue": 11},
+    "GrantProcessTest.test_http_denials_visibility_and_redaction": {"assertFalse": 6, "assertEqual": 20, "assertIsNone": 46},
+    "GrantProcessTest.test_concurrent_grant_per_direction": {"assertNotEqual": 1, "assertEqual": 8},
+    "GrantProcessTest.test_audit_failure_blocks_reads_and_changes": {"assertEqual": 13, "assertIsNone": 1}
+  },
+  "acceptance/test_policy.py": {
+    "PolicyTest.test_default_deny_reverse_completion_and_conflicts": {"assertEqual": 1},
+    "PolicyTest.test_no_impersonation_or_reverse_initiation": {"assertEqual": 2},
+    "PolicyTest.test_revoke_and_request_follow_commit_order": {"assertEqual": 5},
+    "PolicyTest.test_old_request_stays_closed_after_regrant_and_reopen": {"assertEqual": 11, "assertFalse": 8, "assertNotIn": 1},
+    "PolicyTest.test_visibility_disabled_parties_rotation_and_race": {"assertIsNone": 16, "assertEqual": 9}
+  },
+  "acceptance/test_delivery.py": {
+    "DeliveryHTTPTest.test_reverse_replies_conflicts_and_ack_audits": {"assertEqual": 3},
+    "DeliveryHTTPTest.test_owner_and_c_impersonation_and_reverse_request": {"assertEqual": 2},
+    "DeliveryHTTPTest.test_regrant_only_allows_new_request": {"assertEqual": 4},
+    "DeliveryHTTPTest.test_wrong_actor_missing_record_and_duplicate_race": {"assertEqual": 16, "assertIsNone": 48, "assertNotIn": 1},
+    "DeliveryHTTPTest.test_disabled_target_and_stale_credentials": {"assertEqual": 2},
+    "DeliveryCLITest.test_two_profiles_receipts_and_restart": {"assertEqual": 40, "cli.assertFalse": 18},
+    "DeliveryCLITest.test_write_and_audit_failures_rollback": {"assertEqual": 18, "cli.assertFalse": 9}
+  },
+  "acceptance/test_history.py": {
+    "HistoryHTTPTest.test_both_participants_trace_reply_and_owner_verifies_decisions": {"assertEqual": 48, "assertTrue": 2, "events.assertFalse": 8},
+    "HistoryHTTPTest.test_known_and_missing_ids_hide_existence_and_audit_every_denial": {"assertEqual": 58, "assertIsNone": 112, "events.assertFalse": 8},
+    "HistoryHTTPTest.test_each_route_reauthenticates_and_rejects_extra_input": {"assertEqual": 24, "assertIsNone": 84, "events.assertFalse": 8},
+    "HistoryHTTPTest.test_interleaved_requests_reverse_replies_and_concurrent_reads": {"assertEqual": 25, "check.assertEqual": 24},
+    "HistoryCLITest.test_restart_preserves_denial_and_original_grant_after_regrant": {"assertEqual": 35, "assertIsNone": 4, "assertNotEqual": 1, "cli.assertFalse": 22},
+    "HistoryCLITest.test_audit_failure_withholds_both_allowed_and_denied_results": {"assertEqual": 25, "check_errors.assertEqual": 12, "cli.assertFalse": 10}
+  },
+  "storage/test_storage.py": {
+    "StorageTest.test_protocol_records_survive_repeated_open": {"subTest": 4},
+    "StorageTest.test_credentials_and_unique_addresses": {},
+    "StorageTest.test_unique_direction_request_links_and_reply": {},
+    "StorageTest.test_ack_is_recipient_only_and_idempotent": {},
+    "StorageTest.test_commit_order_with_reversed_ids_and_clock": {},
+    "StorageTest.test_denial_discards_tentative_writes": {},
+    "StorageTest.test_hidden_refs_and_extra_audit_data_rejected": {},
+    "StorageTest.test_operation_failure_missing_or_duplicate_audit_rollback": {},
+    "StorageTest.test_deferred_constraint_failure_at_commit": {},
+    "StorageTest.test_one_writer_and_transaction_lifetime": {},
+    "StorageTest.test_reject_unsafe_and_unknown_files": {}
+  },
+  "cli/test_cli.py": {
+    "CommandTest.test_all_transcripts": {"subTest": 38},
+    "CommandTest.test_additional_reads_and_owner_management": {},
+    "CommandTest.test_owner_cannot_send_locally_and_direct_http_can_be_denied": {},
+    "CommandTest.test_error_codes_and_diagnostics": {},
+    "CommandTest.test_private_files_and_local_rejections": {},
+    "CommandTest.test_text_and_id_boundaries": {},
+    "CommandTest.test_invalid_created_ids_are_never_published_or_retried": {"subTest": 15, "reject_receipt.assertEqual": 45},
+    "CommandTest.test_invalid_references_reject_entire_response": {"reject_receipt.assertEqual": 42, "assertFalse": 1},
+    "CommandTest.test_audit_id_types_and_nullable_references": {"subTest": 6, "reject_receipt.assertEqual": 21},
+    "CommandTest.test_no_redirect_or_retry_on_broken_connection": {"assertEqual": 22},
+    "CommandTest.test_timeout_does_not_expose_exception_or_resubmit": {"assertEqual": 10},
+    "CommandTest.test_unsafe_response_and_failed_rotation_preserve_profile": {},
+    "CommandTest.test_help": {}
+  }
+}

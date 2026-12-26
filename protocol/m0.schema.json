@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SwarmTrail local messaging scenario",
+  "description": "A scenario is an ordered set of exchanges. actor and expect.audit are test channels, never request or response properties.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "steps"],
+  "properties": {
+    "name": {"$ref": "#/$defs/line", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+    "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}}
+  },
+  "$defs": {
+    "line": {"type": "string", "not": {"pattern": "[\\r\\n]"}},
+    "agentId": {"$ref": "#/$defs/line", "pattern": "^agt_[a-z0-9]{1,64}$"},
+    "requestId": {"$ref": "#/$defs/line", "pattern": "^r_[a-z0-9]{1,64}$"},
+    "conversationId": {"$ref": "#/$defs/line", "pattern": "^c_[a-z0-9]{1,64}$"},
+    "messageId": {"$ref": "#/$defs/line", "pattern": "^m_[a-z0-9]{1,64}$"},
+    "traceId": {"$ref": "#/$defs/line", "pattern": "^t_[a-z0-9]{1,64}$"},
+    "grantId": {"$ref": "#/$defs/line", "pattern": "^g_[a-z0-9]{1,64}$"},
+    "auditId": {"$ref": "#/$defs/line", "pattern": "^a_[a-z0-9]{1,64}$"},
+    "timestamp": {"$ref": "#/$defs/line", "format": "date-time", "pattern": "Z$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 16384},
+    "execution": {"enum": ["unknown", "succeeded", "failed"]},
+    "empty": {"type": "object", "maxProperties": 0},
+    "grantInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sender_id", "recipient_id"],
+      "properties": {
+        "sender_id": {"$ref": "#/$defs/agentId"},
+        "recipient_id": {"$ref": "#/$defs/agentId"}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grant_id", "sender_id", "recipient_id", "active"],
+      "properties": {
+        "grant_id": {"$ref": "#/$defs/grantId"},
+        "sender_id": {"$ref": "#/$defs/agentId"},
+        "recipient_id": {"$ref": "#/$defs/agentId"},
+        "active": {"type": "boolean"}
+      }
+    },
+    "requestInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sender_id", "recipient_id", "text"],
+      "properties": {
+        "sender_id": {"$ref": "#/$defs/agentId"},
+        "recipient_id": {"$ref": "#/$defs/agentId"},
+        "text": {"$ref": "#/$defs/text"}
+      }
+    },
+    "replyInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sender_id", "conversation_id", "text", "execution"],
+      "properties": {
+        "sender_id": {"$ref": "#/$defs/agentId"},
+        "conversation_id": {"$ref": "#/$defs/conversationId"},
+        "text": {"$ref": "#/$defs/text"},
+        "execution": {"$ref": "#/$defs/execution"}
+      }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message_id", "kind", "request_id", "conversation_id", "trace_id", "root_message_id",
+        "parent_message_id", "sender_id", "recipient_id", "text", "created_at", "grant_id",
+        "audit_id", "delivery", "execution"
+      ],
+      "properties": {
+        "message_id": {"$ref": "#/$defs/messageId"},
+        "kind": {"enum": ["request", "reply"]},
+        "request_id": {"$ref": "#/$defs/requestId"},
+        "conversation_id": {"$ref": "#/$defs/conversationId"},
+        "trace_id": {"$ref": "#/$defs/traceId"},
+        "root_message_id": {"$ref": "#/$defs/messageId"},
+        "parent_message_id": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/messageId"}]},
+        "sender_id": {"$ref": "#/$defs/agentId"},
+        "recipient_id": {"$ref": "#/$defs/agentId"},
+        "text": {"$ref": "#/$defs/text"},
+        "created_at": {"$ref": "#/$defs/timestamp"},
+        "grant_id": {"$ref": "#/$defs/grantId"},
+        "audit_id": {"$ref": "#/$defs/auditId"},
+        "delivery": {"enum": ["accepted", "delivered"]},
+        "execution": {"$ref": "#/$defs/execution"}
+      },
+      "if": {"properties": {"kind": {"const": "request"}}},
+      "then": {"properties": {"parent_message_id": {"type": "null"}, "execution": {"const": "unknown"}}},
+      "else": {"properties": {"parent_message_id": {"$ref": "#/$defs/messageId"}}}
+    },
+    "created": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": {"$ref": "#/$defs/message", "properties": {"delivery": {"const": "accepted"}}}
+      }
+    },
+    "messages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messages"],
+      "properties": {"messages": {"type": "array", "items": {"$ref": "#/$defs/message"}}}
+    },
+    "ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message_id", "delivery"],
+      "properties": {
+        "message_id": {"$ref": "#/$defs/messageId"},
+        "delivery": {"const": "delivered"}
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audit_id", "actor_id", "action", "outcome", "basis", "grant_id",
+        "request_id", "message_id", "target_id", "occurred_at"
+      ],
+      "properties": {
+        "audit_id": {"$ref": "#/$defs/auditId"},
+        "actor_id": {"anyOf": [{"const": "owner"}, {"$ref": "#/$defs/agentId"}]},
+        "action": {"enum": ["grant", "revoke", "request", "reply", "inbox", "ack", "read_request"]},
+        "outcome": {"enum": ["allow", "deny"]},
+        "basis": {
+          "enum": ["owner", "grant", "reply_to", "recipient", "participant", "sender_mismatch",
+                   "no_grant", "not_visible", "reply_closed", "wrong_conversation", "already_replied"]
+        },
+        "grant_id": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/grantId"}]},
+        "request_id": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/requestId"}]},
+        "message_id": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/messageId"}]},
+        "target_id": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/agentId"}]},
+        "occurred_at": {"$ref": "#/$defs/timestamp"}
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "body", "audit"],
+      "properties": {
+        "status": {"enum": [200, 201, 403, 404, 409]},
+        "body": {"type": "object"},
+        "audit": {"$ref": "#/$defs/audit"}
+      },
+      "oneOf": [
+        {"properties": {
+          "status": {"enum": [200, 201]},
+          "audit": {"properties": {
+            "outcome": {"const": "allow"},
+            "basis": {"enum": ["owner", "grant", "reply_to", "recipient", "participant"]}
+          }}
+        }},
+        {"properties": {
+          "status": {"const": 403},
+          "body": {"const": {"error": {"code": "forbidden"}}},
+          "audit": {"properties": {
+            "outcome": {"const": "deny"},
+            "basis": {"enum": ["sender_mismatch", "no_grant", "reply_closed"]}
+          }}
+        }},
+        {"properties": {
+          "status": {"const": 404},
+          "body": {"const": {"error": {"code": "not_found"}}},
+          "audit": {"properties": {
+            "outcome": {"const": "deny"}, "basis": {"const": "not_visible"},
+            "grant_id": {"type": "null"}, "request_id": {"type": "null"},
+            "message_id": {"type": "null"}, "target_id": {"type": "null"}
+          }}
+        }},
+        {"properties": {
+          "status": {"const": 409},
+          "body": {"const": {"error": {"code": "conflict"}}},
+          "audit": {"properties": {
+            "outcome": {"const": "deny"},
+            "basis": {"enum": ["wrong_conversation", "already_replied"]}
+          }}
+        }}
+      ]
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "method", "path", "expect"],
+      "properties": {
+        "actor": {"enum": ["owner", "A", "B", "C"]},
+        "method": {"enum": ["GET", "POST"]},
+        "path": {"$ref": "#/$defs/line"},
+        "body": {"type": "object"},
+        "expect": {"$ref": "#/$defs/expect"}
+      },
+      "if": {"properties": {"method": {"const": "POST"}}},
+      "then": {"required": ["body"]},
+      "else": {"not": {"required": ["body"]}},
+      "oneOf": [
+        {"properties": {
+          "method": {"const": "POST"}, "path": {"const": "/v0/grants"},
+          "body": {"$ref": "#/$defs/grantInput"},
+          "expect": {"properties": {
+            "audit": {"properties": {"action": {"const": "grant"}}},
+            "status": {"const": 201}, "body": {"$ref": "#/$defs/grant", "properties": {"active": {"const": true}}}
+          }}
+        }},
+        {"properties": {
+          "method": {"const": "POST"}, "path": {"pattern": "^/v0/grants/g_[a-z0-9]{1,64}/revoke$"},
+          "body": {"$ref": "#/$defs/empty"},
+          "expect": {"properties": {
+            "audit": {"properties": {"action": {"const": "revoke"}}},
+            "status": {"const": 200}, "body": {"$ref": "#/$defs/grant", "properties": {"active": {"const": false}}}
+          }}
+        }},
+        {"properties": {
+          "method": {"const": "POST"}, "path": {"const": "/v0/requests"},
+          "body": {"$ref": "#/$defs/requestInput"},
+          "expect": {
+            "properties": {"status": {"enum": [201, 403]}, "audit": {"properties": {"action": {"const": "request"}}}},
+            "if": {"properties": {"status": {"const": 201}}},
+            "then": {"properties": {"body": {"$ref": "#/$defs/created", "properties": {
+              "message": {"properties": {"kind": {"const": "request"}}}
+            }}}}
+          }
+        }},
+        {"properties": {
+          "method": {"const": "POST"}, "path": {"pattern": "^/v0/requests/r_[a-z0-9]{1,64}/reply$"},
+          "body": {"$ref": "#/$defs/replyInput"},
+          "expect": {
+            "properties": {"status": {"enum": [201, 403, 404, 409]}, "audit": {"properties": {"action": {"const": "reply"}}}},
+            "if": {"properties": {"status": {"const": 201}}},
+            "then": {"properties": {"body": {"$ref": "#/$defs/created", "properties": {
+              "message": {"properties": {"kind": {"const": "reply"}}}
+            }}}}
+          }
+        }},
+        {"properties": {
+          "method": {"const": "GET"}, "path": {"const": "/v0/inbox"},
+          "expect": {"properties": {
+            "status": {"const": 200}, "body": {"$ref": "#/$defs/messages"},
+            "audit": {"properties": {"action": {"const": "inbox"}}}
+          }}
+        }},
+        {"properties": {
+          "method": {"const": "POST"}, "path": {"pattern": "^/v0/messages/m_[a-z0-9]{1,64}/ack$"},
+          "body": {"$ref": "#/$defs/empty"},
+          "expect": {
+            "properties": {"status": {"enum": [200, 404]}, "audit": {"properties": {"action": {"const": "ack"}}}},
+            "if": {"properties": {"status": {"const": 200}}},
+            "then": {"properties": {"body": {"$ref": "#/$defs/ack"}}}
+          }
+        }},
+        {"properties": {
+          "method": {"const": "GET"}, "path": {"pattern": "^/v0/requests/r_[a-z0-9]{1,64}$"},
+          "expect": {
+            "properties": {"status": {"enum": [200, 404]}, "audit": {"properties": {"action": {"const": "read_request"}}}},
+            "if": {"properties": {"status": {"const": 200}}},
+            "then": {"properties": {"body": {"$ref": "#/$defs/messages", "properties": {
+              "messages": {"minItems": 1, "maxItems": 2}
+            }}}}
+          }
+        }}
+      ]
+    }
+  }
+}

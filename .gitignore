@@ -1,0 +1,42 @@
+# Local environments and generated files
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Private configuration and credentials
+.env
+.env.*
+!.env.example
+.swarmtrail/
+profiles/
+credentials/
+credentials.*
+secrets/
+secrets.*
+*.key
+*.pem
+*.p12
+*.token
+
+# Runtime state, transcripts and experiments
+/experiments/
+/local/
+/runtime/
+sessions/
+logs/
+*.log
+*.jsonl
+*.sock
+*.pid
+*.sqlite*
+*.db
+*.db-*

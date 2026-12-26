@@ -1,0 +1,44 @@
+name: CI
+
+"on": [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: Components, replay and real Gateway (Python 3.11)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Verify Linux wheels and run full offline checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/st-ci.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          export HOME="$scratch" TMPDIR="$scratch" UV_CACHE_DIR="$scratch/cache"
+          export PIP_CONFIG_FILE=/dev/null
+          python -I -m venv "$scratch/tools"
+          export PATH="$scratch/tools/bin:$PATH"
+          printf '%s\n' 'uv==0.7.8 --hash=sha256:81ac0bb371979f48d1293f9c1bee691680ea6a724f16880c8f76718f5ff50049' \
+            > "$scratch/tools.txt"
+          python -I -m pip --isolated install --no-cache-dir --disable-pip-version-check \
+            --index-url https://pypi.org/simple --only-binary=:all: --require-hashes \
+            -r "$scratch/tools.txt"
+
+          # Activate the Linux pins without restricting local installs on other platforms.
+          sed 's/  # cp311-linux-x86_64 / /' ci/requirements.txt > "$scratch/linux.txt"
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" UV_CACHE_DIR="$UV_CACHE_DIR" \
+            uv --no-config --no-python-downloads pip install --only-binary :all: \
+            --default-index https://pypi.org/simple --require-hashes --python 3.11 \
+            --target "$scratch/deps" -r "$scratch/linux.txt"
+
+          python3 -I ci/check.py full

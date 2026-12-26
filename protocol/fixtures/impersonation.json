@@ -1,0 +1,141 @@
+{
+  "name": "impersonation",
+  "steps": [
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/v0/grants",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "grant_id": "g_1",
+          "sender_id": "agt_a",
+          "recipient_id": "agt_b",
+          "active": true
+        },
+        "audit": {
+          "audit_id": "a_1",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_1",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:00Z"
+        }
+      }
+    },
+    {
+      "actor": "C",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "不得投递"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden"
+          }
+        },
+        "audit": {
+          "audit_id": "a_2",
+          "actor_id": "agt_c",
+          "action": "request",
+          "outcome": "deny",
+          "basis": "sender_mismatch",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:01Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_b",
+        "recipient_id": "agt_a",
+        "text": "不得投递"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden"
+          }
+        },
+        "audit": {
+          "audit_id": "a_3",
+          "actor_id": "agt_b",
+          "action": "request",
+          "outcome": "deny",
+          "basis": "no_grant",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:02Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "GET",
+      "path": "/v0/inbox",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": []
+        },
+        "audit": {
+          "audit_id": "a_4",
+          "actor_id": "agt_a",
+          "action": "inbox",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-26T06:40:03Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "GET",
+      "path": "/v0/inbox",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": []
+        },
+        "audit": {
+          "audit_id": "a_5",
+          "actor_id": "agt_b",
+          "action": "inbox",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-26T06:40:04Z"
+        }
+      }
+    }
+  ]
+}

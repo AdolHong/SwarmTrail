@@ -1,0 +1,379 @@
+{
+  "name": "revoke",
+  "steps": [
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/v0/grants",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "grant_id": "g_1",
+          "sender_id": "agt_a",
+          "recipient_id": "agt_b",
+          "active": true
+        },
+        "audit": {
+          "audit_id": "a_1",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_1",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:00Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "已入箱的原请求"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_1",
+            "kind": "request",
+            "request_id": "r_1",
+            "conversation_id": "c_1",
+            "trace_id": "t_1",
+            "root_message_id": "m_1",
+            "parent_message_id": null,
+            "sender_id": "agt_a",
+            "recipient_id": "agt_b",
+            "text": "已入箱的原请求",
+            "created_at": "2026-12-26T06:40:01Z",
+            "grant_id": "g_1",
+            "audit_id": "a_2",
+            "delivery": "accepted",
+            "execution": "unknown"
+          }
+        },
+        "audit": {
+          "audit_id": "a_2",
+          "actor_id": "agt_a",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:01Z"
+        }
+      }
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/v0/grants/g_1/revoke",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "grant_id": "g_1",
+          "sender_id": "agt_a",
+          "recipient_id": "agt_b",
+          "active": false
+        },
+        "audit": {
+          "audit_id": "a_3",
+          "actor_id": "owner",
+          "action": "revoke",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_1",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:02Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "不得投递"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden"
+          }
+        },
+        "audit": {
+          "audit_id": "a_4",
+          "actor_id": "agt_a",
+          "action": "request",
+          "outcome": "deny",
+          "basis": "no_grant",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:03Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "GET",
+      "path": "/v0/inbox",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_1",
+              "kind": "request",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "已入箱的原请求",
+              "created_at": "2026-12-26T06:40:01Z",
+              "grant_id": "g_1",
+              "audit_id": "a_2",
+              "delivery": "accepted",
+              "execution": "unknown"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_5",
+          "actor_id": "agt_b",
+          "action": "inbox",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-26T06:40:04Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/messages/m_1/ack",
+      "body": {},
+      "expect": {
+        "status": 200,
+        "body": {
+          "message_id": "m_1",
+          "delivery": "delivered"
+        },
+        "audit": {
+          "audit_id": "a_6",
+          "actor_id": "agt_b",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:05Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_1/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_1",
+        "execution": "succeeded",
+        "text": "不得新增消息"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden"
+          }
+        },
+        "audit": {
+          "audit_id": "a_7",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "deny",
+          "basis": "reply_closed",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:06Z"
+        }
+      }
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/v0/grants",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "grant_id": "g_2",
+          "sender_id": "agt_a",
+          "recipient_id": "agt_b",
+          "active": true
+        },
+        "audit": {
+          "audit_id": "a_8",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_2",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:07Z"
+        }
+      }
+    },
+    {
+      "actor": "B",
+      "method": "POST",
+      "path": "/v0/requests/r_1/reply",
+      "body": {
+        "sender_id": "agt_b",
+        "conversation_id": "c_1",
+        "execution": "succeeded",
+        "text": "不得新增消息"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden"
+          }
+        },
+        "audit": {
+          "audit_id": "a_9",
+          "actor_id": "agt_b",
+          "action": "reply",
+          "outcome": "deny",
+          "basis": "reply_closed",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_a",
+          "occurred_at": "2026-12-26T06:40:08Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "GET",
+      "path": "/v0/requests/r_1",
+      "expect": {
+        "status": 200,
+        "body": {
+          "messages": [
+            {
+              "message_id": "m_1",
+              "kind": "request",
+              "request_id": "r_1",
+              "conversation_id": "c_1",
+              "trace_id": "t_1",
+              "root_message_id": "m_1",
+              "parent_message_id": null,
+              "sender_id": "agt_a",
+              "recipient_id": "agt_b",
+              "text": "已入箱的原请求",
+              "created_at": "2026-12-26T06:40:01Z",
+              "grant_id": "g_1",
+              "audit_id": "a_2",
+              "delivery": "delivered",
+              "execution": "unknown"
+            }
+          ]
+        },
+        "audit": {
+          "audit_id": "a_10",
+          "actor_id": "agt_a",
+          "action": "read_request",
+          "outcome": "allow",
+          "basis": "participant",
+          "grant_id": "g_1",
+          "request_id": "r_1",
+          "message_id": "m_1",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:09Z"
+        }
+      }
+    },
+    {
+      "actor": "A",
+      "method": "POST",
+      "path": "/v0/requests",
+      "body": {
+        "sender_id": "agt_a",
+        "recipient_id": "agt_b",
+        "text": "新授权下的新请求"
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "message": {
+            "message_id": "m_2",
+            "kind": "request",
+            "request_id": "r_2",
+            "conversation_id": "c_2",
+            "trace_id": "t_2",
+            "root_message_id": "m_2",
+            "parent_message_id": null,
+            "sender_id": "agt_a",
+            "recipient_id": "agt_b",
+            "text": "新授权下的新请求",
+            "created_at": "2026-12-26T06:40:10Z",
+            "grant_id": "g_2",
+            "audit_id": "a_11",
+            "delivery": "accepted",
+            "execution": "unknown"
+          }
+        },
+        "audit": {
+          "audit_id": "a_11",
+          "actor_id": "agt_a",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_2",
+          "request_id": "r_2",
+          "message_id": "m_2",
+          "target_id": "agt_b",
+          "occurred_at": "2026-12-26T06:40:10Z"
+        }
+      }
+    }
+  ]
+}
