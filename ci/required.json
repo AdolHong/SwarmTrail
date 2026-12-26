@@ -59,6 +59,7 @@
   },
   "acceptance/test_delivery.py": {
     "DeliveryHTTPTest.test_reverse_replies_conflicts_and_ack_audits": {"assertEqual": 3},
+    "DeliveryHTTPTest.test_repeated_ack_keeps_request_open_for_reply": {"assertEqual": 12},
     "DeliveryHTTPTest.test_owner_and_c_impersonation_and_reverse_request": {"assertEqual": 2},
     "DeliveryHTTPTest.test_regrant_only_allows_new_request": {"assertEqual": 4},
     "DeliveryHTTPTest.test_wrong_actor_missing_record_and_duplicate_race": {"assertEqual": 16, "assertIsNone": 48, "assertNotIn": 1},
@@ -71,7 +72,7 @@
     "HistoryHTTPTest.test_known_and_missing_ids_hide_existence_and_audit_every_denial": {"assertEqual": 58, "assertIsNone": 112, "events.assertFalse": 8},
     "HistoryHTTPTest.test_each_route_reauthenticates_and_rejects_extra_input": {"assertEqual": 24, "assertIsNone": 84, "events.assertFalse": 8},
     "HistoryHTTPTest.test_interleaved_requests_reverse_replies_and_concurrent_reads": {"assertEqual": 25, "check.assertEqual": 24},
-    "HistoryCLITest.test_restart_preserves_denial_and_original_grant_after_regrant": {"assertEqual": 35, "assertIsNone": 4, "assertNotEqual": 1, "cli.assertFalse": 22},
+    "HistoryCLITest.test_restart_preserves_denial_and_original_grant_after_regrant": {"assertEqual": 36, "assertIsNone": 4, "assertNotEqual": 1, "cli.assertFalse": 22},
     "HistoryCLITest.test_audit_failure_withholds_both_allowed_and_denied_results": {"assertEqual": 25, "check_errors.assertEqual": 12, "cli.assertFalse": 10}
   },
   "storage/test_storage.py": {

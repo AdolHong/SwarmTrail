@@ -15,6 +15,7 @@ import aiohttp
 
 from run import Case, Client, owner_token
 from swarmtrail._profiles import load_profile
+from swarmtrail.storage import open_storage
 from test_gateway import running
 
 
@@ -232,6 +233,30 @@ class HistoryCLITest(unittest.TestCase):
             self.assertEqual(self.cli("C", "get", "request", self.root["request_id"], code=5), HIDDEN)
             self.assertEqual(self.cli("owner", "get", "message", self.reply["message_id"], code=5),
                              HIDDEN)
+
+        # Both profiles see identical bodies. Check who actually read each record
+        # and which grant was recorded, including reads after the new grant.
+        with open_storage(self.home) as store:
+            events = store.inspect(lambda reader: reader.events())
+        fields = ("actor_id", "action", "outcome", "basis", "grant_id", "request_id",
+                  "message_id", "target_id")
+        reads = [tuple(e[key] for key in fields) for e in reversed(events)
+                 if e["action"].startswith("read_")]
+
+        def allowed(actor, resource):
+            message = self.reply if resource == "message" else self.root
+            return (actor, "read_" + resource, "allow", "participant",
+                    self.root["grant_id"], self.root["request_id"],
+                    message["message_id"], message["recipient_id"])
+
+        hidden = ("deny", "not_visible", None, None, None, None)
+        self.assertEqual(reads, [
+            (self.c, "read_trace", *hidden),
+            allowed(self.a, "message"),
+            *(allowed(actor, resource) for actor in (self.a, self.b) for resource in RESOURCES),
+            (self.c, "read_request", *hidden),
+            ("owner", "read_message", *hidden),
+        ])
 
     def test_audit_failure_withholds_both_allowed_and_denied_results(self):
         async def check_errors():

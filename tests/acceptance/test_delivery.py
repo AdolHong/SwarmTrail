@@ -50,6 +50,35 @@ class DeliveryHTTPTest(unittest.IsolatedAsyncioTestCase):
         for who in "ABC":
             self.assertEqual(await clients[who].call("GET", "/v0/inbox", 200), {"messages": []})
 
+    async def test_repeated_ack_keeps_request_open_for_reply(self):
+        case = Case("roundtrip")
+        await case.register(self.owner)
+        alice, bob = (Client(self.http, case.tokens[who]) for who in "AB")
+        pair = dict(sender_id=case.ids.resolve("agt_a"), recipient_id=case.ids.resolve("agt_b"))
+        await self.owner.call("POST", "/v0/grants", 201, pair)
+        root = (await alice.call("POST", "/v0/requests", 201, dict(pair, text="root")))["message"]
+        path = f"/v0/requests/{root['request_id']}"
+        ack = f"/v0/messages/{root['message_id']}/ack"
+        delivered = dict(root, delivery="delivered", execution="unknown")
+
+        # Observe each receipt through the live Gateway before B actually replies.
+        for _ in range(2):
+            self.assertEqual(await bob.call("POST", ack, 200, {}),
+                             {"message_id": root["message_id"], "delivery": "delivered"})
+            self.assertEqual(await alice.call("GET", path, 200), {"messages": [delivered]})
+            self.assertEqual(await alice.call("GET", "/v0/inbox", 200), {"messages": []})
+            self.assertEqual(await bob.call("GET", "/v0/inbox", 200), {"messages": []})
+
+        result = await bob.call("POST", path + "/reply", 201, dict(
+            sender_id=pair["recipient_id"], conversation_id=root["conversation_id"],
+            execution="succeeded", text="actual reply",
+        ))
+        reply = result["message"]
+        self.assertEqual(reply["parent_message_id"], root["message_id"])
+        self.assertEqual(reply["execution"], "succeeded")
+        self.assertEqual(await alice.call("GET", "/v0/inbox", 200), {"messages": [reply]})
+        self.assertEqual(await alice.call("GET", path, 200), {"messages": [delivered, reply]})
+
     async def test_owner_and_c_impersonation_and_reverse_request(self):
         case, clients = await self.exercise("impersonation")
         denied = [e for e in reversed(case.snapshot) if e["outcome"] == "deny"]

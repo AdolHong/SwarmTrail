@@ -22,7 +22,7 @@ REQUIRED = {
     "acceptance/test_managed.py": 1,
     "acceptance/test_grants.py": 4,
     "acceptance/test_policy.py": 5,
-    "acceptance/test_delivery.py": 7,
+    "acceptance/test_delivery.py": 8,
     "acceptance/test_history.py": 6,
     "storage/test_storage.py": 11,
     "cli/test_cli.py": 13,
