@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import ledger as sql, oauth, server
+from . import ledger as sql, oauth, server, peers
 
 
 def main():
@@ -19,6 +19,8 @@ def main():
     commands.add_parser("events")
     commands.add_parser("set-redirect")
     commands.add_parser("pause")
+    for action in ("join-desk", "leave-desk"):
+        commands.add_parser(action).add_argument("name", choices=peers.DEVICES)
     commands.add_parser("disable-device")
     commands.add_parser("enable-device").add_argument("--hours", type=int, default=1)
     for action in ("grant", "approve", "revoke"):
@@ -54,6 +56,14 @@ def main():
         elif args.command == "enable-device":
             sql.require(not sys.stdin.isatty())
             sql.enroll(db, sys.stdin.buffer.read(33), args.hours)
+        elif args.command == "join-desk":
+            # Never echo the device credential onto an interactive terminal.
+            sql.require(not sys.stdout.isatty())
+            token = peers.enroll(db, args.name)
+            print(json.dumps(dict(issuer=(home / "issuer").read_text().strip(), name=args.name,
+                                  token=token, expires=peers.window(db)["expires"])))
+        elif args.command == "leave-desk":
+            peers.leave(db, args.name)
         elif args.command == "pause":
             sql.disable(db)
             for actor in ("browser", "console"):

@@ -84,6 +84,8 @@ def revoke(db, actor):
 
 
 def expire(db):
+    from .peers import forget_expired
+    forget_expired(db)
     db.execute("DELETE FROM host WHERE expires<=?", (now(),))
     db.execute("DELETE FROM credentials WHERE expires<=? OR epoch NOT IN (SELECT epoch FROM grants)", (now(),))
     db.execute("DELETE FROM pairings WHERE expires<=?", (now(),))

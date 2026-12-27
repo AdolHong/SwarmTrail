@@ -12,6 +12,7 @@ from aiohttp import web
 from ..access.network import Listener
 from ..client import decode_object
 from . import ledger as sql, oauth
+from . import desk
 from .ledger import require, transaction
 
 VERSION = "0.2.1.dev1"
@@ -78,9 +79,9 @@ def edge(home, issuer):
             reason = request.get(oauth.REASON, "denied") if response.status >= 400 else "ok"
             with transaction(home) as db:
                 sql.audit(db, f"{step} {response.status} {reason}")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Referrer-Policy", "origin" if request.path == "/desk" else "no-referrer")
         response.headers.update({"Cache-Control": "no-store",
-                                 "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                                 "Content-Security-Policy": response.headers.get("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
                                  "X-Content-Type-Options": "nosniff"})
         if isinstance(response, web.HTTPException):
             raise response
@@ -89,6 +90,7 @@ def edge(home, issuer):
     counts = Counter()
     app = web.Application(middlewares=[guard], client_max_size=16384)
     oauth.register(app, home, issuer)
+    desk.register(app, home, issuer)
 
     def challenge(status=401):
         error = "insufficient_scope" if status == 403 else "invalid_token"
