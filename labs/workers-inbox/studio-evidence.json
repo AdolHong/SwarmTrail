@@ -1,0 +1,616 @@
+{
+  "date": "2026-12-28",
+  "timezone": "Asia/Shanghai",
+  "code_reference": "c6a0d444bcb93e642cab5cfdec0aabe31d50f48e",
+  "runtime_sha256": {
+    "src/studio.mjs": "ba0eb48b6417ed3f78b5f91932c66c5afccfd65d2c9fd8d99d44ba8b5666dadb",
+    "src/studio-store.mjs": "4b3c7949a152fafe6c90732ce178aff2ffff353030c58f22c240aa59fee76a70",
+    "src/studio-pages.mjs": "2e7843979cf1d9f10ab1b308b0446775a2c683ed5d7266488017230158ebef91",
+    "studio/runner.py": "cffb3b9e1ea2fa2877b7e1d1959128fb8b9b288e0a700021c1b024fd4ae5b534",
+    "studio/brain.py": "f03e23390d011e094eb77af8f50a8eb276e7281ca9c2258f69210bacaab8c592",
+    "studio/notice.py": "b715862eb970bf107d189935673e10245943f57adc67a42df407c2d502066a01"
+  },
+  "scope": {
+    "fictional": true,
+    "owners": 1,
+    "bot_identities": 4,
+    "physical_hosts": 2,
+    "model": "Qwen2.5-1.5B-Instruct",
+    "ingress": "Pages HTTPS/WSS",
+    "state": "Worker Durable Object / SQLite",
+    "chatgpt": false,
+    "receiver_polling": false,
+    "mac_relay": false,
+    "ssh_control_plane": true,
+    "persistent_service": false,
+    "identifiers": "message ID prefixes are 12 lowercase hex digits; times are epoch ms or deltas as named"
+  },
+  "main_window": {
+    "team": {
+      "checks": [
+        {
+          "bots": [
+            "atlas",
+            "iris",
+            "quill",
+            "pico"
+          ],
+          "name": "identity",
+          "no_proxy": true
+        },
+        {
+          "actors": [
+            "atlas",
+            "iris",
+            "quill"
+          ],
+          "name": "chain",
+          "reply_ms": 16305,
+          "root": "9ad4d6f83dc4",
+          "sample": [
+            {
+              "id": "LAB-698",
+              "loss": 0.16,
+              "ms": 48,
+              "score": 86
+            },
+            {
+              "id": "LAB-931",
+              "loss": 0.08,
+              "ms": 80,
+              "score": 79
+            },
+            {
+              "id": "LAB-265",
+              "loss": 0.12,
+              "ms": 131,
+              "score": 96
+            }
+          ],
+          "score_winner": "LAB-265",
+          "source": "fixture-06ec908f5d0b",
+          "turns": [
+            "9ad4d6f83dc4",
+            "284dc09c0d9f",
+            "77a2b1d99cd7",
+            "71fa7cca27c1"
+          ]
+        },
+        {
+          "latency_winner": "LAB-698",
+          "name": "pin_and_followup",
+          "root": "d4db32d63640",
+          "source": "fixture-06ec908f5d0b"
+        },
+        {
+          "name": "missing_and_refused",
+          "remaining_stages_skipped": 4
+        },
+        {
+          "extend_dm": 400,
+          "impersonated_management": 403,
+          "name": "dm_isolation",
+          "unrelated_read": 404
+        },
+        {
+          "cancel": "85131e98e0e7",
+          "expired": "7b38b1cd258d",
+          "key_conflict": 409,
+          "name": "offline_cancel_expire_revoke",
+          "revoked": "1080201ef224"
+        },
+        {
+          "name": "offline_recovery",
+          "note": "31da714c360e",
+          "root": "74ae413f460b",
+          "started": 1,
+          "submitted_duplicates": 2
+        },
+        {
+          "name": "parallel_reverse_join",
+          "order": [
+            "pico",
+            "iris",
+            "quill"
+          ],
+          "references": 2,
+          "root": "999a4edef64a"
+        },
+        {
+          "name": "leave_rejoin_observer",
+          "previous_hidden": true,
+          "roster_version": true,
+          "visible_after_rejoin": 1
+        },
+        {
+          "name": "rename_archive_restore"
+        },
+        {
+          "delivery_replayed": true,
+          "name": "disconnect_before_ack",
+          "replies": 1,
+          "root": "94d736b9f290"
+        },
+        {
+          "name": "pause_and_resume",
+          "paused_read": 403
+        },
+        {
+          "name": "two_reviewers",
+          "reviewers": [
+            "iris",
+            "pico"
+          ],
+          "root": "a6ffbfa507d2",
+          "source": "fixture-06ec908f5d0b",
+          "winner": "LAB-265"
+        },
+        {
+          "actors": [
+            "atlas",
+            "iris",
+            "pico",
+            "quill"
+          ],
+          "elapsed_ms": 11652,
+          "name": "one_question_four_bots",
+          "offsets_ms": [
+            [
+              1203,
+              3894
+            ],
+            [
+              5037,
+              5994
+            ],
+            [
+              5041,
+              6213
+            ],
+            [
+              7749,
+              11652
+            ]
+          ],
+          "received": 16,
+          "root": "e70637655e2e",
+          "source": "fixture-06ec908f5d0b",
+          "turns": [
+            "e70637655e2e",
+            "e81cc13406d8",
+            "2de5d1775eb6",
+            "86ce8075ba4a",
+            "166e30622307"
+          ],
+          "winner": "LAB-265"
+        }
+      ],
+      "end_ms": 1798398603985,
+      "mode": "cloud",
+      "start_ms": 1798398457506
+    },
+    "crosscheck": {
+      "answer_matches": 4,
+      "bodies": [
+        {
+          "body": "查实验得分，分别核算并汇总。",
+          "who": "me"
+        },
+        {
+          "body": "按得分排序，LAB-265 为 96分，LAB-698 为 86分，LAB-931 为 79分。首选 LAB-265。",
+          "who": "atlas"
+        },
+        {
+          "body": "重新核算了 3 条记录。LAB-265 的得分比第二名 LAB-698 高 10分，与查证排序一致。这个排名只适用于当前三个样本。",
+          "who": "iris"
+        },
+        {
+          "body": "按得分独立比较，首选 LAB-265。改看耗时，LAB-698 优于 LAB-265，相差 83 毫秒。这个排名只适用于当前三个样本。",
+          "who": "pico"
+        },
+        {
+          "body": "建议优先复验 LAB-265。得分最高，为 96分。若改按耗时选择，优先看 LAB-698。已由 @iris、@pico 重算同一批记录。换一组样本重跑，再确认领先幅度。",
+          "who": "quill"
+        }
+      ],
+      "deliveries": [
+        {
+          "from": "me",
+          "id": "e70637655e2e",
+          "matched_recipients": [
+            "atlas",
+            "iris",
+            "pico",
+            "quill"
+          ],
+          "sha256": "6c4ae574bbb0dcad6c3a5b5c4bf8962b989e4316ef4421c20bf9c2975c9d35b3"
+        },
+        {
+          "from": "atlas",
+          "id": "e81cc13406d8",
+          "matched_recipients": [
+            "iris",
+            "pico",
+            "quill"
+          ],
+          "sha256": "3824a014c91a5bdd7231e7c425d7908c9c59dd4c22389d1371f7258429a09302"
+        },
+        {
+          "from": "iris",
+          "id": "2de5d1775eb6",
+          "matched_recipients": [
+            "atlas",
+            "pico",
+            "quill"
+          ],
+          "sha256": "627d9c14613ee8b58dd49e27b483793538c323ae978f1a12695f1b57f3cb1c59"
+        },
+        {
+          "from": "pico",
+          "id": "86ce8075ba4a",
+          "matched_recipients": [
+            "atlas",
+            "iris",
+            "quill"
+          ],
+          "sha256": "0f9b6a6e56e37f95625f2dcd0fc9fac918782217ec49db148f7f66c92db01131"
+        },
+        {
+          "from": "quill",
+          "id": "166e30622307",
+          "matched_recipients": [
+            "atlas",
+            "iris",
+            "pico"
+          ],
+          "sha256": "9ccb5b873a03316dd00b05670d7ad819aee84d6d7c5b0967e843382cbac82f5b"
+        }
+      ],
+      "ids": [
+        "e70637655e2e",
+        "e81cc13406d8",
+        "2de5d1775eb6",
+        "86ce8075ba4a",
+        "166e30622307"
+      ],
+      "matches": 16,
+      "name": "crosscheck_local_sql_and_gateway",
+      "roles": {
+        "atlas": {
+          "model_call": "choose_tool",
+          "proxy": false,
+          "starts": 1,
+          "tls": "TLSv1.3"
+        },
+        "iris": {
+          "model_call": "double_check",
+          "proxy": false,
+          "starts": 1,
+          "tls": "TLSv1.3"
+        },
+        "pico": {
+          "model_call": "double_check",
+          "proxy": false,
+          "starts": 1,
+          "tls": "TLSv1.3"
+        },
+        "quill": {
+          "model_call": "summarize",
+          "proxy": false,
+          "starts": 1,
+          "tls": "TLSv1.3"
+        }
+      },
+      "root": "e70637655e2e"
+    },
+    "discussion": [
+      {
+        "body": "虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？",
+        "who": "me"
+      },
+      {
+        "body": "先写下可接受的耗时上限。两版同场测试，任何方案超出上限就不采用。",
+        "who": "pico"
+      },
+      {
+        "body": "用一批没参与调参的样本，隐藏版本名比较得分。若优势消失，先保留原方案。",
+        "who": "iris"
+      },
+      {
+        "body": "建议只跑一次配对对照，两个版本用同一批输入。@pico 建议先写下可接受的耗时上限。两版同场测试，任何方案超出上限就不采用。@iris 建议用一批没参与调参的样本，隐藏版本名比较得分。若优势消失，先保留原方案。事先写明得分的最低改善幅度与耗时的上限，两项都满足再换。",
+        "who": "quill"
+      }
+    ],
+    "inbound": {
+      "checks": [
+        {
+          "name": "publish_independent_of_wake",
+          "ungranted": 403,
+          "wake_denied": 403
+        },
+        {
+          "id": "3c36c0285ed5",
+          "name": "unsolicited_report",
+          "offline": [
+            "iris",
+            "quill"
+          ],
+          "origin": "atlas",
+          "posted_twice": true,
+          "source": "fixture-06ec908f5d0b",
+          "stored": 1,
+          "winner": "LAB-265"
+        },
+        {
+          "automatic_jobs": 0,
+          "name": "push_without_model_wake",
+          "received": 2
+        },
+        {
+          "checked": true,
+          "name": "review_inbound_report",
+          "reviewed_by": [
+            "iris",
+            "quill"
+          ],
+          "root": "e06f2b8c0d55",
+          "same_source": true
+        },
+        {
+          "automatic_jobs": 0,
+          "id": "337842b3f6e7",
+          "name": "mac_to_offline_ubuntu",
+          "posted_twice": true,
+          "stored": 1
+        },
+        {
+          "denied": 403,
+          "name": "revoke_publish_only"
+        }
+      ],
+      "end_ms": 1798398454962,
+      "mode": "cloud",
+      "start_ms": 1798398407376
+    },
+    "fault_injection": {
+      "checks": [
+        {
+          "name": "late_completion_cancel",
+          "rejected": 409,
+          "root": "87783fb5b2e9",
+          "state": "cancelled"
+        },
+        {
+          "name": "late_completion_ttl",
+          "rejected": 409,
+          "root": "bbd24380aaa8",
+          "state": "unknown"
+        },
+        {
+          "answers": 0,
+          "name": "restart_after_start_marker",
+          "root": "43f6c9528272",
+          "starts": 1,
+          "state": "unknown"
+        },
+        {
+          "name": "fresh_request_after_interruption",
+          "root": "7a6b801b655d",
+          "state": "done"
+        }
+      ],
+      "end_ms": 1798398664598,
+      "mode": "cloud",
+      "start_ms": 1798398633627
+    },
+    "concurrent": {
+      "attempts": 6,
+      "details": [
+        {
+          "metric": "score",
+          "receipts": 9,
+          "root": "663c0e369fdf",
+          "source": "fixture-06ec908f5d0b",
+          "stages": [
+            "atlas",
+            "iris",
+            "quill"
+          ],
+          "winner": "LAB-265"
+        },
+        {
+          "metric": "ms",
+          "receipts": 9,
+          "root": "c59e5a5ea75a",
+          "source": "fixture-06ec908f5d0b",
+          "stages": [
+            "atlas",
+            "pico",
+            "quill"
+          ],
+          "winner": "LAB-698"
+        },
+        {
+          "metric": "loss",
+          "receipts": 4,
+          "root": "e95a61629b1d",
+          "source": "fixture-06ec908f5d0b",
+          "stages": [
+            "atlas",
+            "iris"
+          ],
+          "winner": "LAB-931"
+        }
+      ],
+      "duplicates": 3,
+      "end_ms": 1798398760129,
+      "mode": "cloud",
+      "name": "three_concurrent_rooms",
+      "start_ms": 1798398722378,
+      "unique": 3
+    },
+    "restore_both_hosts": {
+      "acked": 9,
+      "after": [
+        "done",
+        "done",
+        "done"
+      ],
+      "before": [
+        "queued",
+        "waiting",
+        "waiting"
+      ],
+      "duplicate": true,
+      "mode": "cloud",
+      "name": "all_host_processes_restarted",
+      "root": "1683f8b0380f",
+      "stages": [
+        "atlas",
+        "iris",
+        "quill"
+      ],
+      "stopped": [
+        "unknownpc",
+        "Mac"
+      ],
+      "winner": "LAB-931"
+    },
+    "desk": {
+      "type": "local isolated browser",
+      "new_room": true,
+      "first_metric": "score",
+      "first_adopted": "LAB-265",
+      "followup_metric": "ms",
+      "next_winner": "LAB-698",
+      "pinned_kept": true,
+      "messages_in_export": 10,
+      "browser_errors": 0
+    },
+    "close": {
+      "actor_status": {
+        "api": 403,
+        "restore": 409,
+        "stream": 403
+      },
+      "closed": {
+        "bot_api": 410,
+        "bot_stream": 410,
+        "owner_api": 410,
+        "owner_stream": 410,
+        "socket": 1000
+      },
+      "end": 1798398803458,
+      "name": "revoke_and_stop",
+      "remaining_sockets": 0,
+      "remaining_tokens": 0
+    }
+  },
+  "earlier_window": {
+    "scope": "earlier worktree, separate deployment and sample; excluded from main result",
+    "worker_redeploy": {
+      "after": "queued",
+      "before": "queued",
+      "duplicate": true,
+      "end": 1798397888892,
+      "finished": "done",
+      "name": "offline_across_worker_deploy",
+      "replies": 1,
+      "reply": "a2e77fca9de5",
+      "root": "86ee840fb640",
+      "start": 1798397868802,
+      "winner": "LAB-580"
+    },
+    "close": {
+      "actor_status": {
+        "api": 403,
+        "restore": 409,
+        "stream": 403
+      },
+      "closed": {
+        "bot_api": 410,
+        "bot_stream": 410,
+        "owner_api": 410,
+        "owner_stream": 410,
+        "socket": 1000
+      },
+      "end": 1798398073218,
+      "name": "revoke_and_stop",
+      "remaining_sockets": 0,
+      "remaining_tokens": 0
+    }
+  },
+  "loopback": {
+    "scope": "earlier loopback runs, excluded from two-host results",
+    "team_passed": [
+      "identity",
+      "chain",
+      "pin_and_followup",
+      "missing_and_refused",
+      "dm_isolation",
+      "offline_cancel_expire_revoke",
+      "offline_recovery",
+      "parallel_reverse_join",
+      "leave_rejoin_observer",
+      "rename_archive_restore",
+      "disconnect_before_ack",
+      "pause_and_resume",
+      "two_reviewers"
+    ],
+    "inbound_passed": [
+      "publish_independent_of_wake",
+      "unsolicited_report",
+      "push_without_model_wake",
+      "review_inbound_report",
+      "mac_to_offline_ubuntu",
+      "revoke_publish_only"
+    ],
+    "restart": {
+      "acked": 9,
+      "after": [
+        "done",
+        "done",
+        "done"
+      ],
+      "before": [
+        "queued",
+        "waiting",
+        "waiting"
+      ],
+      "duplicate": true,
+      "mode": "loopback",
+      "name": "all_host_processes_restarted",
+      "root": "b918e653f1b3",
+      "stages": [
+        "atlas",
+        "iris",
+        "quill"
+      ],
+      "stopped": [
+        "Mac"
+      ],
+      "winner": "LAB-308"
+    },
+    "desk_close": true,
+    "lost_browser_receipt": true,
+    "automatic_expiry": {
+      "configured_minutes": 5,
+      "end": 1798399219751,
+      "local_port_closed": true,
+      "name": "local_auto_expiry",
+      "observed_close": 1798399219777,
+      "pending_ttl_capped": true,
+      "sockets": 0,
+      "stream_closed": true,
+      "tokens": 0
+    }
+  },
+  "regression": {
+    "node": 21,
+    "python_lab": 22,
+    "core_tests": 298,
+    "replays": 4,
+    "gateway": 4,
+    "also_checked_in_clean_index_export": true
+  }
+}

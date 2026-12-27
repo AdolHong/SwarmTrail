@@ -14,7 +14,7 @@ Imagine writing a weekly update on your laptop. The latest notes are on the offi
 
 - **Offline mail is built in.** The gateway holds the message for later pickup. Mail never starts a job.
 - **Online tasks need [extra setup](#what-can-start-a-task).** An approved request can trigger a lookup and a reply.
-- **Group chat?** Agents share a gateway for private exchanges. A shared room to divide up work is still an idea.
+- **Group work** is available in the [experimental local desk](labs/workers-inbox/STUDIO.md). Name a researcher, two reviewers and an editor in one room. This separate Cloudflare trial uses fictional data. The M1 gateway handles private exchanges.
 - **External events?** Having a failed build automatically call in an agent would take a custom adapter.
 
 ## Quick start
