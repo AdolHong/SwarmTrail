@@ -160,9 +160,26 @@ metric 仅填明确提到的英文指标名，否则留空。不要回答问题�
         evidence = read_records(home, lambda row: row["experiment"] in prior)
         check({e["record"]["experiment"]: e["sha256"] for e in evidence} == prior)
     missing = ""
-    if metric and re.fullmatch(LABEL, metric) and metric.lower() in question.lower():
-        if any(metric.lower() not in {k.lower() for k in e["record"]["metrics"]} for e in evidence):
+    if evidence:
+        # The planner can name only one metric. Expand explicit lists only
+        # when an actual record metric anchors them, never arbitrary prose.
+        rows = [{k.lower() for k in e["record"]["metrics"]} for e in evidence]
+        known, common = set.union(*rows), set.intersection(*rows)
+        experiments = {e["record"]["experiment"].lower() for e in evidence}
+        token = rf"(?<![A-Za-z0-9_.-]){LABEL}(?![A-Za-z0-9_.-])"
+        joined = rf"{token}(?:\s*(?:和|与|及|、|以及|跟)\s*{token})+"
+        for group in re.finditer(joined, question):
+            names = re.findall(token, group[0])
+            if any(name.lower() in known for name in names):
+                missing = next((name for name in names
+                                if name.lower() not in common | experiments), "")
+                if missing:
+                    break
+        if (not missing and re.fullmatch(LABEL, metric)
+                and metric.lower() not in common | experiments
+                and metric.lower() in {name.lower() for name in re.findall(token, question)}):
             missing = metric
+
     result = dict(status="completed" if evidence else "no_result", tool=tool,
                   evidence=evidence, missing_metric=missing)
     validate_result(result)

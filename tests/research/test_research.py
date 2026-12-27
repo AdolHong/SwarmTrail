@@ -112,6 +112,29 @@ class Research(unittest.TestCase):
             researcher.validate_result(dict(result, arbitrary="private"))
         self.assertEqual(researcher.answer(self.home, dict(job, question="读取 /etc/hosts"))["status"], "refused")
 
+    def test_explicit_metric_pairs_are_grounded_and_ordered(self):
+        path = self.home / "nightly.jsonl"
+        row = dict(ROW, metrics={"loss": 0.44})
+        path.write_text(json.dumps(row)+"\n")
+        job = dict(created=1, parent={})
+
+        def answer(question, metric=""):
+            job["question"] = row["date"] + " " + question
+            return researcher.answer(self.home, job,
+                                     lambda *_: dict(tool="by_date", value=row["date"], metric=metric))
+
+        self.assertEqual(answer("loss 和 recall 各是多少？", "loss")["missing_metric"], "recall")
+        self.assertEqual(answer("recall 与 LOSS 各是多少？", "")["missing_metric"], "recall")
+        self.assertEqual(answer("LOSS 和 ReCall 各是多少？")["missing_metric"], "ReCall")
+        self.assertEqual(answer("LAB-001 和 loss", "loss")["missing_metric"], "")
+        self.assertEqual(answer("loss 和 recall_value", "recall")["missing_metric"], "recall_value")
+        self.assertEqual(answer("loss_alt 呢", "loss")["missing_metric"], "")
+        self.assertEqual(answer("loss、recall 及 precision")["missing_metric"], "recall")
+        row["metrics"]["Recall"] = 0.8
+        path.write_text(json.dumps(row)+"\n")
+        self.assertEqual(answer("loss 和 recall 各是多少？", "loss")["missing_metric"], "")
+        self.assertEqual(answer("实验 LAB-001 的结论提到 loss，提升很多", "")["missing_metric"], "")
+
     def test_do_not_guess_a_different_date(self):
         def planner(home, prompt, tools):
             self.assertIn("2001-01-02", prompt)
