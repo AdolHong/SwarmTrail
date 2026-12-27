@@ -97,6 +97,9 @@ def _send(db, epoch, name, args):
         db.execute("INSERT INTO desk_notes VALUES(?,?,?,?,?,?,?)",
                    (epoch, key, name, other, text, parent, sql.now()))
         sql.audit(db, "note_stored", key)
+        if other == WEB:
+            from . import mcp_events
+            mcp_events.record(db, epoch, mcp_events.INCOMING, {"sender": name, "message_id": key})
     return {"id": key, "status": "stored", "recipient": other, "parent": parent}
 
 

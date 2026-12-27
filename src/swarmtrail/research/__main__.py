@@ -28,6 +28,7 @@ def main():
         cmd.add_argument("actor")
         if action == "grant":
             cmd.add_argument("--submit", action="store_true")
+            cmd.add_argument("--notify", action="store_true", help="permit browser to request desk.notify")
             cmd.add_argument("--hours", type=int, default=1)
         if action == "approve":
             cmd.add_argument("challenge", nargs="?")
@@ -38,12 +39,13 @@ def main():
     serve.add_argument("--port", type=int, default=8743)
     serve.add_argument("--device-port", type=int, default=8744)
     serve.add_argument("--behind-proxy", action="store_true")
+    serve.add_argument("--event-host", help="enable MCP Events for one explicitly trusted callback hostname")
     args = p.parse_args()
     home = args.home
     if args.command == "serve":
         logging.disable(logging.CRITICAL)
         issuer = args.issuer_file.read_text().strip() if args.issuer_file else args.issuer
-        asyncio.run(server.serve(home, issuer, args.port, args.device_port, args.behind_proxy))
+        asyncio.run(server.serve(home, issuer, args.port, args.device_port, args.behind_proxy, args.event_host))
         return
     if args.command == "init":
         home.mkdir(mode=0o700, exist_ok=True)
@@ -73,7 +75,7 @@ def main():
         elif args.command == "disable-device":
             sql.disable(db)
         elif args.command == "grant":
-            sql.grant(db, args.actor, args.submit, args.hours)
+            sql.grant(db, args.actor, args.submit, args.hours, notify=args.notify)
         elif args.command == "approve":
             challenge = args.challenge or sys.stdin.readline(16).strip()
             sql.approve(db, args.actor, challenge)

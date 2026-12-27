@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from .ledger import READ, SCOPES, digest, expire, issue, now, require, revoke, transaction
+from .ledger import READ, NOTIFY, SCOPES, digest, expire, issue, now, require, revoke, transaction
 
 REASON = web.RequestKey("reason", str)
 CONSOLE = "swarmtrail-console"
@@ -30,14 +30,15 @@ def unique(fields):
     return dict(fields)
 
 
-def register(app, home, issuer):
+def register(app, home, issuer, *, events_enabled=False):
+    supported = SCOPES + ([NOTIFY] if events_enabled else [])
     resource = issuer + "/mcp"
     # Restart invalidates open browser sessions and unredeemed codes.
     pending, codes = {}, {}
 
     async def protected(request):
         return web.json_response(dict(resource=resource, authorization_servers=[issuer],
-                                      scopes_supported=SCOPES, bearer_methods_supported=["header"]))
+                                      scopes_supported=supported, bearer_methods_supported=["header"]))
 
     async def metadata(request):
         return web.json_response(dict(
@@ -45,7 +46,7 @@ def register(app, home, issuer):
             response_types_supported=["code"],
             token_endpoint_auth_methods_supported=["none"], code_challenge_methods_supported=["S256"],
             grant_types_supported=["authorization_code"], authorization_response_iss_parameter_supported=True,
-            scopes_supported=SCOPES))
+            scopes_supported=supported))
 
     def prune():
         for entries in (pending, codes):
@@ -67,7 +68,8 @@ def register(app, home, issuer):
                 and 0 < len(p["state"]) <= 1024)
         request[REASON] = "scope"
         scope = " ".join(sorted(set(p.get("scope", " ".join(SCOPES)).split())))
-        require(READ in scope.split() and set(scope.split()) <= set(SCOPES))
+        require(READ in scope.split() and set(scope.split()) <= set(supported))
+        require(NOTIFY not in scope.split() or actor == "browser")
         prune()
         session, challenge = secrets.token_urlsafe(32), secrets.token_hex(6)
         with transaction(home) as db:
@@ -90,9 +92,10 @@ def register(app, home, issuer):
         challenge, scope = entry["challenge"], entry["scope"]
         label = "ChatGPT" if entry["client_id"] == CLIENT else "本地终端"
         message = "尚未核准，请在本机核准下方编号后再次点击。" if status != 200 else ""
+        extra = "允许订阅本人设备的来信提醒，仅包含设备名和留言号。" if NOTIFY in scope.split() else ""
         page = f"""<!doctype html><meta charset=utf-8><title>SwarmTrail</title>
         <h1>连接 {label} 与 AutoResearch</h1>
-        <p>仅限已批准的实验记录。向 {label} 分享查询结果与出处。权限 {scope}</p>
+        <p>仅限已批准的实验记录。向 {label} 分享查询结果与出处。权限 {scope}</p><p>{extra}</p>
         <p>仅本人发起连接时，在可信管理终端核准本页编号 <strong>{challenge}</strong>（五分钟内有效）。</p>
         <p>{message}</p><form method=post action="/authorize">
         <input type=hidden name=pair value="{challenge}"><button>已核准，允许连接</button></form>"""

@@ -11,6 +11,7 @@ import time
 
 from ..client import check_private
 
+NOTIFY = "desk.notify"
 READ = "research.read"
 SUBMIT = "research.submit"
 SCOPES = [READ, SUBMIT]
@@ -68,11 +69,13 @@ def audit(db, action, ref=""):
     db.execute("INSERT INTO events VALUES (?,?,?)", (now(), action, digest(ref)[:16] if ref else ""))
 
 
-def grant(db, actor, submit, hours):
+def grant(db, actor, submit, hours, notify=False):
+    require(not notify or actor == "browser")
     require(re.fullmatch(r"[a-z][a-z0-9_-]{1,31}", actor) and 1 <= hours <= 168)
     require(not db.execute("SELECT 1 FROM grants WHERE actor=?", (actor,)).fetchone())
+    scopes = (SCOPES if submit else [READ]) + ([NOTIFY] if notify else [])
     db.execute("INSERT INTO grants VALUES(?,?,?,?)",
-               (actor, secrets.token_hex(16), " ".join(SCOPES) if submit else READ, now()+hours*3600))
+               (actor, secrets.token_hex(16), " ".join(scopes), now()+hours*3600))
     audit(db, "granted", actor)
 
 
@@ -84,6 +87,8 @@ def revoke(db, actor):
 
 
 def expire(db):
+    from . import mcp_events
+    mcp_events.expire(db)
     from .peers import forget_expired
     forget_expired(db)
     db.execute("DELETE FROM host WHERE expires<=?", (now(),))
@@ -183,6 +188,9 @@ def finish(db, run, result):
     if row["status"] == "searching":
         db.execute("UPDATE jobs SET status=?,answer=?,question='' WHERE run=?", (status, answer, run))
         audit(db, status, row["id"])
+        if status == "completed":
+            from . import mcp_events
+            mcp_events.record(db, row["epoch"], mcp_events.DONE, {"submission_id": row["id"]})
     else:
         require(row["status"] == status and row["answer"] == answer)
 

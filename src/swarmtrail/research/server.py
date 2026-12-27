@@ -12,7 +12,7 @@ from aiohttp import web
 from ..access.network import Listener
 from ..client import decode_object
 from . import ledger as sql, oauth
-from . import desk
+from . import desk, mcp_events
 from .ledger import require, transaction
 
 VERSION = "0.2.1.dev1"
@@ -39,7 +39,7 @@ def tool(submit):
                                  openWorldHint=False), securitySchemes=schemes, _meta=dict(securitySchemes=schemes))
 
 
-def edge(home, issuer):
+def edge(home, issuer, *, subscriptions=None):
     steps = {"/.well-known/oauth-protected-resource": "resource",
              "/.well-known/oauth-protected-resource/mcp": "resource",
              "/.well-known/oauth-authorization-server": "metadata", "/register": "registration",
@@ -89,7 +89,7 @@ def edge(home, issuer):
 
     counts = Counter()
     app = web.Application(middlewares=[guard], client_max_size=16384)
-    oauth.register(app, home, issuer)
+    oauth.register(app, home, issuer, events_enabled=subscriptions is not None)
     desk.register(app, home, issuer)
 
     def challenge(status=401):
@@ -112,6 +112,23 @@ def edge(home, issuer):
         def reply(**payload):
             return web.json_response(dict(jsonrpc="2.0", id=rid, **payload))
 
+        if subscriptions is not None and method in ("events/list", "events/subscribe", "events/unsubscribe"):
+            scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+            with transaction(home) as db:
+                auth = sql.authenticate(db, token, issuer+"/mcp") if scheme.lower() == "bearer" else None
+                if not auth:
+                    return challenge()
+                actor = db.execute("SELECT actor FROM grants WHERE epoch=?", (auth["epoch"],)).fetchone()
+                if not actor or actor[0] != "browser":
+                    return challenge(403)
+            try:
+                result = await subscriptions.rpc(auth["hash"], method, params)
+                return reply(result=result)
+            except mcp_events.VerificationError as exc:
+                return reply(error=dict(code=-32015, message="CallbackEndpointError", data={"reason": str(exc)}))
+            except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+                return reply(error=dict(code=-32602, message="Invalid event parameters or permission"))
+
         with transaction(home) as db:
             auth = None
             if "Authorization" in request.headers:
@@ -122,8 +139,11 @@ def edge(home, issuer):
                     return challenge()
             if method == "initialize":
                 requested = params.get("protocolVersion")
+                capabilities = {"tools": {}}
+                if subscriptions is not None:
+                    capabilities["events"] = {}
                 return reply(result=dict(protocolVersion=requested if requested in PROTOCOLS else PROTOCOLS[0],
-                                         capabilities={"tools": {}}, serverInfo=dict(name="SwarmTrail", version=VERSION)))
+                                         capabilities=capabilities, serverInfo=dict(name="SwarmTrail", version=VERSION)))
             if method == "ping":
                 return reply(result={})
             if not auth:
@@ -190,7 +210,7 @@ def private(home, policy, peer):
     return app
 
 
-async def serve(home, issuer, port, device_port, proxy):
+async def serve(home, issuer, port, device_port, proxy, event_host=None):
     origin = urlsplit(issuer)
     require(origin.scheme == "https" and issuer == "https://"+origin.netloc and origin.hostname
             and not origin.username and not origin.password)
@@ -208,16 +228,23 @@ async def serve(home, issuer, port, device_port, proxy):
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    subscriptions = pump = None
+    if event_host:
+        from .hook_transport import WebhookTransport
+        subscriptions = mcp_events.Events(home, issuer+"/mcp", WebhookTransport(event_host))
     runners = []
     try:
         for app, number, tls in [(private(home, policy, peer), device_port, context),
-                                 (edge(home, issuer), port, public)]:
+                                 (edge(home, issuer, subscriptions=subscriptions), port, public)]:
             runner = web.AppRunner(app, access_log=None, auto_decompress=False, keepalive_timeout=10)
             await runner.setup()
             runners.append(runner)
             await web.TCPSite(runner, policy.host, number, ssl_context=tls).start()
         with transaction(home) as db:
             sql.audit(db, "up")
+        if subscriptions is not None:
+            pump = asyncio.create_task(subscriptions.serve())
+            pump.add_done_callback(lambda _: stop.set())
         while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), 60)
@@ -226,6 +253,9 @@ async def serve(home, issuer, port, device_port, proxy):
                     sql.expire(db)
                     sql.audit(db, "heartbeat")
     finally:
+        if pump is not None:
+            pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
         for runner in runners:
             await runner.cleanup()
         with transaction(home) as db:
