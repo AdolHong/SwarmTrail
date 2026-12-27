@@ -16,6 +16,7 @@ import sqlite3
 from ..client import decode_object
 from . import ledger as sql
 from .ledger import require
+from .hook_transport import HostNotApproved
 
 DONE = "research.completed"
 INCOMING = "message.created"
@@ -183,7 +184,9 @@ class Events:
         require(isinstance(delivery, dict) and delivery["mode"] == "webhook")
         require(delivery.keys() == ({"mode","url","secret"} if add else {"mode","url"}))
         url = delivery["url"]
-        self.transport.validate(url)
+        # Unsubscribing has no outbound effect. A changed pin must never
+        # prevent a principal from removing its own subscription.
+        require(isinstance(url, str) and 0 < len(url) <= 2048)
         with sql.transaction(self.home) as db:
             expire(db)
             auth = principal(db, credential, self.audience)
@@ -204,7 +207,14 @@ class Events:
         ttl = params.get("ttlMs")
         require(ttl is None or type(ttl) is int and ttl >= 1000)
         seconds = 3600 if ttl is None else min(3600, ttl//1000)
-        await self.verify(identity, epoch, url, secret)
+        try:
+            self.transport.validate(url)
+            await self.verify(identity, epoch, url, secret)
+            self.transport.validate(url)
+        except HostNotApproved:
+            with sql.transaction(self.home) as db:
+                sql.audit(db, "callback_host_denied")
+            raise VerificationError("challenge_failed") from None
         with sql.transaction(self.home) as db:
             expire(db)
             auth = principal(db, credential, self.audience)

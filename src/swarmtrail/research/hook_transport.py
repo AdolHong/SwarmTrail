@@ -2,6 +2,9 @@
 
 import asyncio
 import ipaddress
+import os
+from pathlib import Path
+import stat
 import re
 import socket
 
@@ -54,9 +57,30 @@ class _PublicResolver(ThreadedResolver):
                 for record in records]
 
 
+class HostNotApproved(ValueError):
+    """A well-formed HTTPS destination outside the operator's explicit pin."""
+
+
+def _read_host(path):
+    # Open on every check, including retries. No renaming race or stale allowlist.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            if (st.st_mode != stat.S_IFREG | 0o600 or st.st_uid != os.geteuid() or st.st_nlink != 1):
+                raise HostNotApproved("private callback pin required")
+            value = stream.read(256).decode("ascii").removesuffix("\n")
+    except (OSError, UnicodeError):
+        raise HostNotApproved("callback pin unavailable") from None
+    if not _valid_host(value):
+        raise HostNotApproved("invalid callback pin")
+    return value
+
+
 class WebhookTransport:
-    def __init__(self, host: str):
-        if not isinstance(host, str) or not host.isascii() or host != host.lower() or not _valid_host(host):
+    def __init__(self, host: str | Path):
+        if not isinstance(host, Path) and (not isinstance(host, str) or not host.isascii()
+                                          or host != host.lower() or not _valid_host(host)):
             raise ValueError("invalid trusted host")
         self.host = host
 
@@ -69,8 +93,11 @@ class WebhookTransport:
         if not match or re.search(r"%(?![a-fA-F0-9]{2})|%(?:0a|0d|00|5c)", url, re.I):
             raise ValueError("invalid webhook URL")
         authority, path = match.groups()
-        if authority != self.host or not path or "@" in authority or ":" in authority:
+        if not path or not _valid_host(authority):
             raise ValueError("invalid webhook URL")
+        expected = _read_host(self.host) if isinstance(self.host, Path) else self.host
+        if authority != expected:
+            raise HostNotApproved("unapproved callback host")
 
     async def __call__(self, url: str, body: bytes, headers: dict) -> tuple[int, bytes]:
         self.validate(url)

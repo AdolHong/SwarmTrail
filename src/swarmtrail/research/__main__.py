@@ -40,13 +40,16 @@ def main():
     serve.add_argument("--port", type=int, default=8743)
     serve.add_argument("--device-port", type=int, default=8744)
     serve.add_argument("--behind-proxy", action="store_true")
-    serve.add_argument("--event-host", help="enable MCP Events for one explicitly trusted callback hostname")
+    callbacks = serve.add_mutually_exclusive_group()
+    callbacks.add_argument("--event-host", help="enable MCP Events for one explicitly trusted callback hostname")
+    callbacks.add_argument("--event-host-file", type=Path, help="read one exact hostname from an owner-only file")
     args = p.parse_args()
     home = args.home
     if args.command == "serve":
         logging.disable(logging.CRITICAL)
         issuer = args.issuer_file.read_text().strip() if args.issuer_file else args.issuer
-        asyncio.run(server.serve(home, issuer, args.port, args.device_port, args.behind_proxy, args.event_host))
+        asyncio.run(server.serve(home, issuer, args.port, args.device_port, args.behind_proxy,
+                                 args.event_host_file or args.event_host))
         return
     if args.command == "init":
         home.mkdir(mode=0o700, exist_ok=True)

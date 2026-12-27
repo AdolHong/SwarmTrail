@@ -197,6 +197,51 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(first[1]["webhook-signature"],second[1]["webhook-signature"])
         self.assertEqual(self.count("deliveries"),0)
 
+    async def test_unapproved_host_fails_before_network_and_pin_can_change(self):
+        pin = self.home / "approved-host"
+        self.receiver.validate = WebhookTransport(pin).validate
+        params = parameters()
+        for value in (None, "blocked.invalid", "*.invalid", "callback.invalid\nother.invalid"):
+            if value is not None:
+                pin.write_text(value)
+                pin.chmod(0o600)
+            err = (await self.rpc("events/subscribe", params))["error"]
+            self.assertEqual(err["code"], -32015)
+            self.assertEqual(err["data"], {"reason":"challenge_failed"})
+            self.assertNotIn("callback.invalid", str(err))
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(self.receiver.calls, [])
+        pin.write_text("callback.invalid\n")
+        await self.subscribe()
+        self.assertEqual(len(self.receiver.calls), 1)
+        pin.unlink()
+        self.assertIn("error", await self.rpc("events/subscribe", params))
+        self.assertEqual(len(self.receiver.calls), 1)
+        self.assertEqual(await self.rpc("events/unsubscribe", parameters(key=None)),
+                         {"id":1,"jsonrpc":"2.0","result":{}})
+        self.assertEqual(self.count(), 0)
+        with sql.transaction(self.home) as db:
+            log = str([tuple(r) for r in db.execute("SELECT * FROM events")])
+            self.assertIn("callback_host_denied", log)
+            self.assertNotIn("callback.invalid", log)
+            self.assertNotIn("whsec_", log)
+
+    async def test_host_pin_change_before_delivery_stops_callback(self):
+        path = self.home / "approved-host"
+        path.write_text("callback.invalid")
+        path.chmod(0o600)
+        self.receiver.validate = WebhookTransport(path).validate
+        await self.subscribe()
+        self.finish(self.launch())
+        other = self.home / "replacement"
+        other.write_text("new.invalid")
+        other.chmod(0o600)
+        other.replace(path)
+        await self.routes.deliver_one()
+        self.assertEqual(self.count("deliveries"), 0)
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(len(self.receiver.calls), 1)
+
     async def test_note_recipient_filter_and_idempotent_unsubscribe(self):
         args=dict(name=events.INCOMING,args={"sender":SENDER})
         await self.subscribe(**args)
@@ -455,6 +500,26 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_host_file_checks_permissions_and_contents(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "approved-host"
+            client = WebhookTransport(path)
+            path.write_text("callback.invalid\n")
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                client.validate(URL)
+            path.chmod(0o600)
+            client.validate(URL)
+            target = Path(root) / "target"
+            path.rename(target)
+            path.symlink_to(target)
+            with self.assertRaises(ValueError):
+                client.validate(URL)
+            path.unlink()
+            path.hardlink_to(target)
+            with self.assertRaises(ValueError):
+                client.validate(URL)
+
     def test_callback_validation(self):
         client = WebhookTransport("callback.invalid")
         client.validate(URL+"?test=yes")
