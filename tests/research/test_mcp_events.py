@@ -128,6 +128,20 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         with sql.transaction(self.home) as db:
             return db.execute("SELECT count(*) FROM "+table).fetchone()[0]
 
+    async def test_empty_anonymous_discovery_returns_protected_resource(self):
+        for client in (self.client, await self.new_client(None)):
+            headers = {"Host": "gateway.invalid"}
+            response = await client.post("/mcp", headers=headers)
+            self.assertEqual(response.status, 401)
+            self.assertIn('resource_metadata="'+ORIGIN+'/.well-known/oauth-protected-resource/mcp"',
+                          response.headers["WWW-Authenticate"])
+            for path in ("/mcp?unexpected=1", "/mcp"):
+                response = await client.post(path, headers=headers, data=b"invalid")
+                self.assertEqual(response.status, 400)
+            headers["Authorization"] = "Bearer "+self.token
+            self.assertEqual((await client.post("/mcp", headers=headers)).status, 400)
+        self.assertEqual(self.receiver.calls, [])
+
     async def test_feature_off_by_default_and_oauth_scope(self):
         old = await self.new_client(None)
         self.assertNotIn("events",(await self.rpc("initialize",client=old))["result"]["capabilities"])
@@ -155,6 +169,10 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error["code"],-32015)
             self.assertEqual(error["data"]["reason"], reason)
             self.assertEqual(self.count(),0)
+        with sql.transaction(self.home) as db:
+            actions = [row[0] for row in db.execute(
+                "SELECT event FROM events WHERE event LIKE 'callback_%' ORDER BY rowid")]
+        self.assertEqual(actions, ["callback_unverified", "callback_timeout"])
         a,b = self.receiver.calls
         self.assertNotEqual(a[0]["challenge"],b[0]["challenge"])
         self.assertNotEqual(a[1]["webhook-id"],b[1]["webhook-id"])
@@ -300,6 +318,38 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         with sql.transaction(self.home) as db:
             sql.revoke(db, "browser")
         await self.rpc("tools/call", call, token=token, status=401)
+
+    async def test_one_shot_listener_can_stop_before_reading_its_message(self):
+        with sql.transaction(self.home) as db:
+            token = sql.issue(db, self.epoch, "research.read desk.notify desk.read", AUD)["access_token"]
+        create = parameters(events.INCOMING, {"sender": SENDER})
+        cancel = parameters(events.INCOMING, {"sender": SENDER}, key=None)
+        # The client may undo a verified subscription when no task slot is available.
+        first = (await self.rpc("events/subscribe", create, token))["result"]["id"]
+        for _ in range(2):
+            self.assertEqual((await self.rpc("events/unsubscribe", cancel, token))["result"], {})
+        self.note(key="before-listening")
+        self.assertEqual(self.count("deliveries"), 0)
+        self.assertEqual((await self.rpc("events/subscribe", create, token))["result"]["id"], first)
+        self.note(key="after-listening")
+        self.assertTrue(await self.routes.deliver_one())
+        payload = self.receiver.calls[-1][0]["data"]
+        self.assertEqual(payload, {"sender": SENDER, "message_id": "after-listening"})
+        await self.rpc("events/unsubscribe", cancel, token)
+        self.note(key="after-stopping")
+        self.assertFalse(await self.routes.deliver_one())
+        read = dict(name="read_message", arguments=dict(message_id=payload["message_id"]))
+        result = (await self.rpc("tools/call", read, token))["result"]
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"], dict(payload, body="private note", status="found"))
+        self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+        with sql.transaction(self.home) as db:
+            changes = [tuple(row) for row in db.execute(
+                "SELECT event,ref FROM events WHERE event LIKE 'event_%' ORDER BY rowid")]
+            self.assertEqual(changes, [(name, sql.digest(first)[:16])
+                                       for name in ("event_subscribed", "event_unsubscribed")]*2)
+            sql.revoke(db, "browser")
+        await self.rpc("tools/call", read, token, status=401)
 
     async def test_note_read_grant_requires_notification_permission(self):
         with sql.transaction(self.home) as db:

@@ -109,9 +109,16 @@ def edge(home, issuer, *, subscriptions=None):
         return web.Response(status=status, headers={"WWW-Authenticate": header})
 
     async def rpc(request):
-        require(request.content_type == "application/json" and not request.query)
+        require(not request.query)
         require(request.headers.get("MCP-Protocol-Version", PROTOCOLS[0]) in PROTOCOLS)
-        msg = decode_object(await request.read())
+        raw = await request.read()
+        # ChatGPT probes the protected resource with an empty, anonymous POST
+        # before it has discovered the issuer. No RPC has been sent yet.
+        if not raw and "Authorization" not in request.headers:
+            request[oauth.REASON] = "discovery"
+            return challenge()
+        require(request.content_type == "application/json")
+        msg = decode_object(raw)
         method, params, rid = msg["method"], msg.get("params", {}), msg.get("id")
         if method in ("initialize", "tools/list", "tools/call", "events/list", "events/subscribe", "events/unsubscribe"):
             request[oauth.REASON] = method

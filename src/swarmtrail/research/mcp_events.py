@@ -68,7 +68,7 @@ def installed(db):
 
 def drop(db, identity):
     db.execute("DELETE FROM deliveries WHERE subscription=?", (identity,))
-    db.execute("DELETE FROM subscriptions WHERE id=?", (identity,))
+    return db.execute("DELETE FROM subscriptions WHERE id=?", (identity,)).rowcount
 
 
 def expire(db):
@@ -194,7 +194,8 @@ class Events:
             require(isinstance(args, dict) and name in {item["name"] for item in catalog(auth["scope"].split())})
             identity = "sub_"+sql.digest(encode([epoch, self.audience, url, name, args]).decode())
             if not add:
-                drop(db, identity)
+                if drop(db, identity):
+                    sql.audit(db, "event_unsubscribed", identity)
                 self.verified.clear()
                 return {}
             check_filter(db, auth, name, args)
@@ -215,6 +216,11 @@ class Events:
             with sql.transaction(self.home) as db:
                 sql.audit(db, "callback_host_denied")
             raise VerificationError("challenge_failed") from None
+        except VerificationError as exc:
+            reason = "callback_timeout" if str(exc) == "timeout" else "callback_unverified"
+            with sql.transaction(self.home) as db:
+                sql.audit(db, reason)
+            raise
         with sql.transaction(self.home) as db:
             expire(db)
             auth = principal(db, credential, self.audience)
