@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swarmtrail"
-version = "0.2.0.dev2"
+version = "0.2.1.dev1"
 description = "SwarmTrail local and private-network gateway and command line"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,6 +15,7 @@ dependencies = ["aiohttp>=3.14.5,<4"]
 swarmtrail = "swarmtrail.__main__:main"
 swarmtrail-m1 = "swarmtrail.m1:main"
 swarmtrail-mail = "swarmtrail.access.mail:main"
+swarmtrail-research = "swarmtrail.research.__main__:main"
 
 [tool.setuptools.package-data]
 "swarmtrail.pi_runtime" = ["lookup.mjs"]
