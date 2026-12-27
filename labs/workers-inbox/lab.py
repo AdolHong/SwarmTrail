@@ -96,7 +96,7 @@ def control(cfg, op, pair=None):
             raise SystemExit("Invalid pairing reference")
         payload["pair"] = pair
     req = urllib.request.Request(cfg["origin"] + "/control", data=json.dumps(payload).encode(),
-        headers={"Authorization":"Bearer " + cfg["operator"], "Content-Type":"application/json"})
+        headers={"User-Agent":"SwarmTrail-Workers-Lab/0.1","Authorization":"Bearer " + cfg["operator"], "Content-Type":"application/json"})
     with urllib.request.build_opener(NoRedirect).open(req, timeout=15) as resp:
         return json.load(resp)
 
