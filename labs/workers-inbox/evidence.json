@@ -1,0 +1,186 @@
+{
+  "date": "2026-12-28 Asia/Shanghai",
+  "implementation": "d911bff679936abc17c5b5605ad47060db58fa97",
+  "fixture": "synthetic only",
+  "model_on_each_host": "Qwen2.5-1.5B-Instruct (local GGUF)",
+  "transport": "Pages WSS /agents -> Workers Durable Object (SQLite)",
+  "all_rounds_including_debug": {
+    "questions": 6,
+    "answers": 6,
+    "confirmed": 12,
+    "duplicate_submissions": 8,
+    "matched_sender_receiver_ids_and_bodies": 12,
+    "matched_parent_ids": 6,
+    "pending_across_worker_redeploy": "071b5c028b22"
+  },
+  "final_rounds": [
+    {
+      "mode": "staggered",
+      "connections": [
+        {
+          "role": "mac",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 0
+        },
+        {
+          "role": "mac",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 1
+        },
+        {
+          "role": "unknownpc",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 1
+        },
+        {
+          "role": "unknownpc",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 1
+        }
+      ],
+      "question": "在两项虚构实验中，哪一项得分更高？请列出这两项的编号、得分与出处。",
+      "records_on_unknownpc": [
+        {
+          "id": "LAB-390",
+          "score": 90
+        },
+        {
+          "id": "LAB-788",
+          "score": 60
+        }
+      ],
+      "tool": "highest_score",
+      "reply": {
+        "source": "fiction:ac99f2b945d77f34",
+        "recommend": "LAB-390",
+        "winner": "LAB-390",
+        "other": "LAB-788",
+        "score": 90,
+        "other_score": 60
+      },
+      "mac_decision": "建议复验 LAB-390，得分 90，高于 LAB-788 的 60。",
+      "mac_stored_receipt_ms": 1798390149830,
+      "mac_received_reply_ms": 1798390164602,
+      "mac_decision_ms": 1798390165447,
+      "messages": [
+        {
+          "id": "158f6fdc29f0",
+          "from": "mac",
+          "messageKind": "question",
+          "parent": null,
+          "acked": true,
+          "offers": 2,
+          "recipient_online_on_first_send": false,
+          "duplicate_submissions": 1,
+          "body_sha256": "e23ceeef3f3a267c62ed4f6d12a5935721866b81fe9db182af10809248ce93a2"
+        },
+        {
+          "id": "52e6e147d0ac",
+          "from": "unknownpc",
+          "messageKind": "answer",
+          "parent": "158f6fdc29f0",
+          "acked": true,
+          "offers": 1,
+          "recipient_online_on_first_send": false,
+          "duplicate_submissions": 1,
+          "body_sha256": "3b4d8baeafee22bd02073cfdfb1037db503e0f283538929efbb71f4cfb75f87f"
+        }
+      ],
+      "ubuntu_inbox_inserts": [
+        true,
+        false
+      ]
+    },
+    {
+      "mode": "live",
+      "connections": [
+        {
+          "role": "mac",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 0
+        },
+        {
+          "role": "unknownpc",
+          "status": 101,
+          "tls": "TLSv1.3",
+          "proxy": false,
+          "unread": 0
+        }
+      ],
+      "question": "在两项虚构实验中，哪一项得分更高？请列出这两项的编号、得分与出处。",
+      "records_on_unknownpc": [
+        {
+          "id": "LAB-118",
+          "score": 68
+        },
+        {
+          "id": "LAB-110",
+          "score": 91
+        }
+      ],
+      "tool": "highest_score",
+      "reply": {
+        "source": "fiction:1580f3618270be2f",
+        "recommend": "LAB-110",
+        "winner": "LAB-110",
+        "other": "LAB-118",
+        "score": 91,
+        "other_score": 68
+      },
+      "mac_decision": "建议复验 LAB-110，得分 91，高于 LAB-118 的 68。",
+      "mac_stored_receipt_ms": 1798390187669,
+      "mac_received_reply_ms": 1798390191799,
+      "mac_decision_ms": 1798390192750,
+      "messages": [
+        {
+          "id": "d92110a55d69",
+          "from": "mac",
+          "messageKind": "question",
+          "parent": null,
+          "acked": true,
+          "offers": 1,
+          "recipient_online_on_first_send": true,
+          "duplicate_submissions": 0,
+          "body_sha256": "e23ceeef3f3a267c62ed4f6d12a5935721866b81fe9db182af10809248ce93a2"
+        },
+        {
+          "id": "12b6a14db79a",
+          "from": "unknownpc",
+          "messageKind": "answer",
+          "parent": "d92110a55d69",
+          "acked": true,
+          "offers": 1,
+          "recipient_online_on_first_send": true,
+          "duplicate_submissions": 0,
+          "body_sha256": "1980169c79a94b57472cce32a5dee9aeb87da3b4cd105a7c71d2a43adb581620"
+        }
+      ],
+      "ubuntu_inbox_inserts": [
+        true
+      ]
+    }
+  ],
+  "teardown": {
+    "state": "revoked",
+    "gateway_messages_remaining": 0,
+    "ws_close_code": {
+      "mac": 1000,
+      "unknownpc": 1000
+    },
+    "reconnect_status": {
+      "mac": 410,
+      "unknownpc": 410
+    }
+  },
+  "chatgpt": "deferred"
+}
