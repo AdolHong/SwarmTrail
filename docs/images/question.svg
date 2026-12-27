@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="438" viewBox="0 0 500 438" role="img" aria-labelledby="title desc" xml:lang="en">
+  <title id="title">Four messages via the gateway</title>
+  <desc id="desc">Codex asks about the retest. The assistant delegates to Pi and relays Blue and its source K-8 back to Codex.</desc>
+  <style>
+    svg { --paper:#f5f8fc; --panel:#fff; --ink:#172d46; --sub:#405973; --line:#adc1d5; --send:#2058ac; --reply:#006c5d; --tint:#e0f5ee; }
+    @media (prefers-color-scheme:dark) {
+      svg { --paper:#101923; --panel:#1b2a3b; --ink:#eff5ff; --sub:#c0d1e5; --line:#58738e; --send:#91c1ff; --reply:#71e6c8; --tint:#153c39; }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor:middle; fill:var(--ink); }
+    .paper { fill:var(--paper); }
+    .panel { fill:var(--panel); stroke:var(--line); stroke-width:1.5; }
+    .focus { fill:var(--tint); stroke:var(--reply); stroke-width:2; }
+    .sub { fill:var(--sub); }
+    .send { fill:var(--send); }
+    .reply { fill:var(--reply); }
+    path, line { fill:none; stroke-linecap:round; stroke-linejoin:round; }
+  </style>
+  <rect class="paper" width="500" height="438" rx="18"/>
+  <text x="250" y="34" class="ink" font-size="21" font-weight="600">Each message goes through the gateway</text>
+  <rect x="15" y="53" width="134" height="45" rx="12" class="panel"/>
+  <text x="82" y="83" class="ink" font-size="22" font-weight="600">Codex</text>
+  <path d="M82 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
+  <rect x="183" y="53" width="134" height="45" rx="12" class="panel"/>
+  <text x="250" y="83" class="ink" font-size="22" font-weight="600">Assistant</text>
+  <path d="M250 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
+  <rect x="351" y="53" width="134" height="45" rx="12" class="panel"/>
+  <text x="418" y="83" class="ink" font-size="22" font-weight="600">Pi</text>
+  <path d="M418 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
+  <text x="166" y="142" class="send" font-size="20" font-weight="600">1  Ask</text>
+  <path d="M82 155 L245 155" stroke="var(--send)" stroke-width="3.5"/>
+  <path d="M235 147 L245 155 L235 163" stroke="var(--send)" stroke-width="3.5"/>
+  <text x="334" y="203" class="send" font-size="20" font-weight="600">2  Check</text>
+  <path d="M250 216 L413 216" stroke="var(--send)" stroke-width="3.5"/>
+  <path d="M403 208 L413 216 L403 224" stroke="var(--send)" stroke-width="3.5"/>
+  <text x="334" y="264" class="reply" font-size="20" font-weight="600">3  Blue · K-8</text>
+  <path d="M418 277 L255 277" stroke="var(--reply)" stroke-width="3.5" stroke-dasharray="9 8"/>
+  <path d="M265 285 L255 277 L265 269" stroke="var(--reply)" stroke-width="3.5"/>
+  <text x="166" y="325" class="reply" font-size="20" font-weight="600">4  Relay</text>
+  <path d="M250 338 L87 338" stroke="var(--reply)" stroke-width="3.5" stroke-dasharray="9 8"/>
+  <path d="M97 346 L87 338 L97 330" stroke="var(--reply)" stroke-width="3.5"/>
+  <rect x="16" y="371" width="468" height="51" rx="12" class="focus"/>
+  <text x="250" y="404" class="reply" font-size="21" font-weight="650">Original thread  ·  Blue was faster  ·  K-8</text>
+</svg>

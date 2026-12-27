@@ -1,28 +1,32 @@
 # SwarmTrail
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · M1 private network preview · `0.2.0.dev2`
 
-**M1 private-network preview · 0.2.0.dev2** — [Store-and-forward mail](docs/mailbox.md) · [Two-machine results and limits](docs/m1-results.md) · [Architecture](docs/m1-architecture.md). [Independent review](docs/m1-review.md) · [Stale copy versus a live query](docs/m1-comparison.md). The two-machine trial ran Codex and Pi with offline model fixtures. The example below covers the original single-host gateway.
+SwarmTrail lets your coding agent ask an agent on another machine to check the latest record and return the answer and its source to the same conversation.
 
-Your script sends two changes to the same reviewer at once. The first reply says “Looks good to merge.” Does that mean the refund retry (R17) or the help page link (R18)?
+> **You in Codex on Ubuntu** — “My notes say Amber. Which design won the retest, and why?”<br>
+> **Pi on the Mac** — A tool checks the one test record Pi has permission to read.<br>
+> **Back in your Codex thread** — “Blue. It finished the retest faster. See test record K-8.”
 
-The local **Gateway and CLI** let scripts coordinate agents on one machine. Save the `request_id` with each job. Each reply carries that ID, so your script can match replies in any order. Either participant can use the same ID to check the exchange later.
-
-The Gateway checks permissions, rejects duplicate replies and keeps message history for you. Suppose you grant just A → B. Only A can request work from B, and B can reply at most once per request while the grant is active.
-
-[Run the example](#quick-start) to see which change got the go-ahead. One script plays both sides without a model.
-
-See the [private trial](docs/m1-results.md) for a cross-device reply to the original session. Extending this to more hosts remains a [future direction](#what-were-exploring).
+This fictional exchange illustrates a [two-machine trial](docs/m1-review.md). It used real Codex and Pi processes, scripted questions and approvals, and fixed offline model responses. [Cross-machine Q&A](#how-the-answer-got-back) requires custom integration. You can try the local demo or [private network mail](#send-mail-between-two-machines) without Codex or Pi.
 
 ## Quick start
 
-From the root of a trusted source checkout, use **Python 3.11+ and uv** in zsh or Bash. The first run may download Python dependencies. No model, API key or running service is required.
+On **one Mac or Linux machine**, use Bash or zsh with Git, Python 3.11+ as `python3`, and uv. From an existing `m1/verified` checkout, run just the last command at the repository root.
 
 ```sh
-uv run --no-python-downloads --python "$(command -v python3)" examples/review.py
+git clone --single-branch \
+  --branch m1/verified \
+  https://github.com/AdolHong/SwarmTrail.git
+cd SwarmTrail
+uv run --no-python-downloads \
+  --python "$(command -v python3)" \
+  examples/review.py
 ```
 
-The [example](examples/review.py) starts a local gateway and uses separate CLI identities. A asks B to review a refund retry (R17), then a help page link (R18). The script supplies fixed verdicts. Its first three lines summarize receipt and reply order.
+On first use, uv may download `aiohttp==3.14.5` and its dependencies. The [script](examples/review.py) starts a temporary local gateway on a Unix socket, plays sender and reviewer with fixed replies, then cleans up. No model, credentials or second machine required.
+
+Look for these first three lines and a final `PASS  Local CLI and gateway`.
 
 ```text
 ACK   Both received. No replies yet.
@@ -30,61 +34,73 @@ MATCH R18 | Looks good to merge. | R17 pending
 MATCH R17 | Add a test for duplicate refunds.
 ```
 
-**Only the help page link got the go-ahead.** R17 was still waiting when R18 came back. The refund retry needs a test for duplicate refunds. An acknowledgment (ACK) confirms receipt. It neither proves completion nor gives a worker exclusive control of the task. The example also checks permissions and history before printing `PASS  Local CLI and gateway`.
+Only the help link (R18) passed. The refund change (R17) still needs a test. The sender matches each reply by `request_id`, even when the second answer arrives first. **ACK means receipt only.**
 
-## Check two lines of your own
+**No PASS?** Check `python3 --version`, dependency downloads and the working directory. For `socket path too long`, append `--temp-parent "$HOME"` if your home directory has a short, writable path.
 
-With `--headings`, B checks whether each line starts with two hash signs and a space followed by nonblank text. The second line is checked first.
+## Send mail between two machines
 
-```sh
-printf '%s\n' 'Overview' '## Usage' | \
-  uv run --no-python-downloads --python "$(command -v python3)" examples/review.py --headings
-```
+This example sends a message from Ubuntu to a Mac. The recipient can be offline when you send. **Mail never starts an agent**, even if you grant permission later.
 
-```text
-MATCH R18 | Level-two heading | R17 pending
-MATCH R17 | Expected a level-two heading
-```
-
-Swap the inputs to see the verdicts switch while R18 still comes back first. You can replace `printf` with a program that writes two nonempty UTF-8 lines of up to 160 printable characters each and exits. Replace `review()` with a trusted check. Keep incoming text separate from executable commands.
-
-R17 and R18 are labels. The sender saves the gateway’s `request_id` with each job. B reads its inbox and replies using the original request and conversation IDs. A looks up each reply by `request_id`, checks the sender and parent message, then saves the result before acknowledging it.
-
-## What the gateway controls
-
-- With only A → B permission, B can reply once per request while that grant remains active. B needs separate permission to start a request to A.
-- Both participants can read their history. A third identity gets the same `not_found` for an existing request and a missing one. The owner manages identities and grants and can inspect audit records.
-- The gateway uses a Unix socket and stores messages in plaintext in SQLite under one trusted OS account. Programs with direct access to the database or credentials can bypass API permissions.
-
-One script drives this example. It uses no model or live coding sessions. Your integration must poll inboxes, preserve the mapping to the source session and decide whether to act. Messaging permission grants no access to host tools and does not wake a session.
-
-## Setup and cleanup
-
-The walkthrough was tested on macOS with Python 3.14.6 and uv 0.7.8.
-
-- The commands use the installed `python3`. If it is too old, replace that name inside `command -v` with a newer installed interpreter. uv reads the scripts’ pinned aiohttp 3.14.5 dependency. For offline use, add `--offline` after `uv run` with the dependencies already cached.
-- If files are missing, check for [`examples/review.py`](examples/review.py) and [`src/swarmtrail/history.py`](src/swarmtrail/history.py) at the source root. If the socket path is too long, append `--temp-parent "$HOME"` to the example command if your home directory has a short, writable path. On macOS the full socket path must be under 104 bytes.
-- Use dummy data. The example shuts down its own gateway and removes its private temporary directory on normal exit or a handled failure. The mappings disappear with it. For a real handoff, store them durably and check history before retrying an interrupted write.
-
-## Separate gateway checks
-
-The [acceptance runner](tests/acceptance/README.md) starts real local processes and reports scenario results. Run it from the same source root.
+**On both machines**, use the same branch and Python 3.11+ with TLS 1.3 support. From each checkout root, install the CLI in a fresh virtual environment. Activate it in each terminal you use.
 
 ```sh
-PYTHONPATH=src uv run --no-python-downloads --python "$(command -v python3)" \
-  tests/acceptance/run.py gateway -- python -B -m swarmtrail
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
 ```
 
-Expect four `PASS gateway` lines covering a round trip with process restart, impersonation, unauthorized reads and revocation. See the [CLI reference](docs/cli.md), [Gateway setup](docs/gateway.md), [protocol](protocol/README.md), [full test environment](docs/ci.md) and [wheel verification](docs/delivery.md).
+**On the Mac,** have the administrator follow [first-time setup](docs/mailbox.md#首次接入) (Chinese) to register two test identities, grant A → B, enroll their certificates and start one private gateway with `--mailbox`. Allow only the two source addresses. Each device keeps its own private key. Use synthetic data. The gateway stores messages in plaintext in SQLite.
 
-## What we're exploring
+**1. Send from Ubuntu (A).** Set `A_DIR` to A’s provisioned device directory and `RECIPIENT` to B’s registered address. Save the `client_request_id` printed to standard error. On success, stdout shows `state` as `accepted` and a `message.message_id`.
 
-We’re exploring how to help you do three things. These ideas carry no release commitment.
+```sh
+printf %s 'Please check test record K-8.' | \
+  swarmtrail-mail --device "$A_DIR" \
+  send "$RECIPIENT" --ttl 300
+```
 
-- Hand a task to an agent running in a different environment on another device and bring its reply back to the original session.
-- Resume delivery after a disconnect while reducing the risk of running the same task twice.
-- Decide separately who can send messages and who can wake an agent, then trace which permissions allowed each action.
+**2. Fetch on the Mac (B).** Set `B_DIR` to B’s device directory. Fetch within five minutes of submission. Find the text in `messages`, save it and deduplicate by `message_id`. Set `MESSAGE_ID` to that item’s ID before acknowledging it.
 
-## License
+```sh
+swarmtrail-mail --device "$B_DIR" inbox
+```
 
-SwarmTrail is licensed under the [MIT License](LICENSE).
+```sh
+swarmtrail-mail --device "$B_DIR" \
+  ack "$MESSAGE_ID"
+```
+
+**3. Check on Ubuntu (A).** Set `CLIENT_REQUEST_ID` to the original submission ID. If the response was lost, look for that ID in the filenames under `$A_DIR/outbox/`. Running `send` again creates a new submission.
+
+```sh
+swarmtrail-mail --device "$A_DIR" \
+  status "$CLIENT_REQUEST_ID"
+```
+
+- **`acked`** confirms B acknowledged the message. This completes the mail example.
+- **`accepted`** means the gateway still holds it. Check B’s identity, the A → B grant and the first-fetch deadline. B must run `inbox`.
+- **`released`** means the gateway allowed retrieval. B can fetch again and check saved IDs before acknowledging.
+- **`expired` or `cancelled`** means B can no longer fetch this message. If status is unknown, keep the ID and check with the administrator before sending anything else.
+
+## How the answer got back
+
+The trial used a **separate gateway configuration** for tasks. The [gateway](src/swarmtrail/access/server.py) cannot run mailbox mode and host callbacks together. [`swarmtrail-m1 once`](src/swarmtrail/m1.py) requires a trusted launcher that supplies a live connection and an exclusive terminal. This branch includes only part of the scripts and adapters needed to reproduce the trial.
+
+### Connections
+
+![Ubuntu’s Codex clients and assistant connect across the private LAN to a gateway on the Mac. Pi connects to the same gateway on the Mac. Clients fetch replies over authenticated connections.](docs/images/network.svg)
+
+For task traffic, only the gateway listens. Each client’s transport process opens a TCP connection with mutual TLS 1.3 and retrieves responses over it. The trial restricted the listener to a private IPv4 address, a fixed port and two allowed sources. SSH handled setup separately. The gateway can read messages, so trust its operator. There is no end-to-end encryption.
+
+### One question, four messages
+
+![Codex asks the assistant, which delegates to Pi. Pi returns Blue and record K-8 to the assistant, which relays the answer to the original Codex thread. Each message goes through the gateway.](docs/images/question.svg)
+
+The [assistant](src/swarmtrail/assistant.py) links the original request to a second request containing only the question and its allowed scope. Delegation, waking Pi and reading the record need separate permissions. Pi’s tool checks one snapshot on the Mac. The assistant relays the conclusion and record reference. The sender reads back the original Codex thread before confirming delivery.
+
+**No answer in a configured task session?** Keep the local task ID. A receipt alone cannot confirm execution. Ask the operator to check delegation and wake permissions before retrying.
+
+In the [comparison](docs/m1-comparison.md), a stale copy and a fresh lookup gave different answers. When two scripted questions from different identities overlapped, the replies came back in reverse order, each to the right thread. Revoking permission blocked a new delegation. The trial did not test stopping running work, recovering tasks after disconnects, long-running user chats or production reliability.
+
+[Two-machine results](docs/m1-results.md) · [Local CLI](docs/cli.md) · [MIT license](LICENSE)
