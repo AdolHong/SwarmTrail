@@ -2,15 +2,17 @@
 
 [简体中文](README.zh-CN.md)
 
+**M1 private-network preview · 0.2.0.dev2** — [Store-and-forward mail](docs/mailbox.md) · [Two-machine results and limits](docs/m1-results.md) · [Architecture](docs/m1-architecture.md). [Independent review](docs/m1-review.md) · [Stale copy versus a live query](docs/m1-comparison.md). The two-machine trial ran Codex and Pi with offline model fixtures. The example below covers the original single-host gateway.
+
 Your script sends two changes to the same reviewer at once. The first reply says “Looks good to merge.” Does that mean the refund retry (R17) or the help page link (R18)?
 
-Today, SwarmTrail provides a **Gateway and CLI** for scripts that coordinate AI agents **on one machine**. Save the `request_id` with each job. Each reply carries that ID, so your script can match replies in any order. Either participant can use the same ID to check the exchange later.
+The local **Gateway and CLI** let scripts coordinate agents on one machine. Save the `request_id` with each job. Each reply carries that ID, so your script can match replies in any order. Either participant can use the same ID to check the exchange later.
 
 The Gateway checks permissions, rejects duplicate replies and keeps message history for you. Suppose you grant just A → B. Only A can request work from B, and B can reply at most once per request while the grant is active.
 
 [Run the example](#quick-start) to see which change got the go-ahead. One script plays both sides without a model.
 
-One [future direction](#what-were-exploring) is to send work to an agent on another device and bring the result back to the original session.
+See the [private trial](docs/m1-results.md) for a cross-device reply to the original session. Extending this to more hosts remains a [future direction](#what-were-exploring).
 
 ## Quick start
 

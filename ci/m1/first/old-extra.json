@@ -1,0 +1,55 @@
+{
+  "suites": {
+    "tests/pi_bridge/test_foreground.py": {
+      "Foreground.test_address_pin_cannot_cross_roles": {"assertEqual": 2, "assertRaises": 1},
+      "Foreground.test_c_restricted_before_any_prompt": {"assertRaises": 6},
+      "Foreground.test_exclusive_probe_even_on_error": {"assertRaises": 1, "assertEqual": 4, "assertTrue": 1},
+      "Foreground.test_no_poll_without_selection": {"assertEqual": 1},
+      "Foreground.test_trace_needs_explicit_selection_on_this_stream": {"assertRaises": 5}
+    },
+    "tests/address/test_address.py": {
+      "AddressTests.test_cannot_confirm_through_a_change": {"assertRaises": 1, "assertEqual": 2, "assertFalse": 1},
+      "AddressTests.test_first_check_only_displays_approved_address_and_requires_true": {"assertRaises": 2, "assertEqual": 8},
+      "AddressTests.test_incomplete_or_wrong_approval_never_prompts": {"assertRaises": 13, "assertEqual": 26, "assertFalse": 1},
+      "AddressTests.test_matching_new_approval_and_resolve_cannot_overwrite_original": {"assertRaises": 6, "assertEqual": 13},
+      "AddressTests.test_submit_checks_final_resolve_and_rejects_replacement": {"assertRaises": 6, "assertEqual": 12},
+      "AddressTests.test_submit_unknown_is_not_retried_or_reported_as_denied": {"assertRaises": 1, "assertEqual": 1},
+      "AddressTests.test_unknown_inverse_missing_and_revoked_are_indistinguishable": {"assertRaises": 6, "assertEqual": 15, "assertNotIn": 1},
+      "AddressTests.test_unusable_storage_never_prompts_for_replacement": {"assertRaises": 3, "assertEqual": 7}
+    },
+    "tests/test_codex_history.py": {
+      "Contract.test_ambiguous_write_cannot_retry": {"assertTrue": 2, "assertRaises": 3, "assertEqual": 1},
+      "Contract.test_exclusive_open_and_cleanup": {"assertRaises": 2},
+      "Contract.test_no_cached_content_or_alias_rebinding": {"assertTrue": 3, "assertRaises": 3},
+      "Contract.test_order_reopen_and_read_only": {"assertTrue": 23, "assertRaises": 14, "assertEqual": 5, "assertFalse": 4},
+      "Contract.test_reject_bad_private_directory": {"assertRaises": 1, "assertEqual": 1},
+      "Contract.test_reject_changed_native_records": {"assertTrue": 3, "assertRaises": 7},
+      "Contract.test_stale_wrong_or_inactive_target": {"assertTrue": 4, "assertRaises": 10, "assertEqual": 5, "assertFalse": 1, "assertIsNone": 2},
+      "Protocol.test_no_approval_or_tool_rpc": {"assertRaises": 1, "assertEqual": 1},
+      "Protocol.test_provider_constraints": {"assertRaises": 5, "assertFalse": 3, "assertEqual": 3},
+      "Protocol.test_rpc_rejects_unrelated_completion": {"assertRaises": 1, "assertTrue": 1}
+    },
+    "tests/origin/test_m1_entry.py": {
+      "ForegroundContracts.test_guard_covers_real_resolve_and_submit_and_view_is_read_only": {"assertEqual": 6, "assertFalse": 1, "assertIn": 1, "assertTrue": 1, "assertRaises": 2},
+      "ForegroundContracts.test_missing_confirmation_precedes_any_host_turn": {"assertRaises": 1, "assertEqual": 2},
+      "UserEntry.test_help_no_deployment": {"assertEqual": 2, "assertIn": 1},
+      "UserEntry.test_no_retry_or_collect_on_poll_refusal": {"assertEqual": 1, "assertNotIn": 1, "assertFalse": 1},
+      "UserEntry.test_same_generation_never_delivers": {"assertEqual": 1, "assertFalse": 2},
+      "UserEntry.test_selection_is_mandatory": {"assertEqual": 1, "assertFalse": 2},
+      "UserEntry.test_trace_denies_wrong_role_before_read": {"assertRaises": 1}
+    },
+    "tests/origin/test_review_poll.py": {
+      "Poll.test_budget_exhaustion": {"assertEqual": 4, "assertTrue": 1},
+      "Poll.test_definitive_denial_stops": {"assertEqual": 2},
+      "Poll.test_no_idle_calls": {"assertEqual": 9},
+      "Poll.test_real_timer_interrupts_one_blocking_read": {"assertEqual": 4, "assertTrue": 1},
+      "Poll.test_unknown_can_become_ready": {"assertEqual": 2}
+    }
+  },
+  "installed": {
+    "darwin": {
+      "sha256": "f33eb49549550e06ac05c1159a210579d1416d84dbe4d416ef20627910fa1f20",
+      "stages": ["normal", "loss", "handover", "static-result", "static-history", "static-trace"]
+    }
+  }
+}

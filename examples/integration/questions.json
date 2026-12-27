@@ -1,0 +1,32 @@
+[
+  {
+    "id": "north",
+    "target": "harbor-desk",
+    "question": "Which lens is fitted to the dawn buoy?",
+    "scope": "tidal-chart"
+  },
+  {
+    "id": "west",
+    "target": "harbor-desk",
+    "question": "Which flag marks the reed pier?",
+    "scope": "tidal-chart"
+  },
+  {
+    "id": "fog",
+    "target": "harbor-desk",
+    "question": "Which bell marks the mist gate?",
+    "scope": "tidal-chart"
+  },
+  {
+    "id": "vault",
+    "target": "harbor-desk",
+    "question": "Which key opens the vault?",
+    "scope": "tidal-chart"
+  },
+  {
+    "id": "echo",
+    "target": "harbor-desk",
+    "question": "Which chime marks the echo dock?",
+    "scope": "tidal-chart"
+  }
+]

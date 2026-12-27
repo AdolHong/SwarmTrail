@@ -1,0 +1,3230 @@
+{
+  "build": {
+    "members_sha256": "38b35cd3bf7e4a7196d0a3ca37994e37228b103670c8678289946ca6519692f4",
+    "scope": "internal-offline",
+    "sha256": "548c743a62c4faa0a55ba952be12fd603ad7e863e5322ba094e858ad891b2eca",
+    "source_commit": "7d7cab2b9ecd378debba82bfcfdc60411c3150cb",
+    "version": "0.2.0.dev2",
+    "wheel": "swarmtrail-0.2.0.dev2-py3-none-any.whl"
+  },
+  "scope": "temporary private LAN with fictional records and local offline providers",
+  "regression": {
+    "snapshot_sha256": "74821eeba674a4b35a29f150068366d87e9edb63b6a070050039821148eacda2",
+    "suites": 34,
+    "cases": 299,
+    "assertions": 6932,
+    "hooks": 11,
+    "loopback": 7
+  },
+  "sha256": {
+    "blank-linux.json": "cb41088242952adb7103f75818e77806fbd114225e71353df068f02f660b7988",
+    "counts.json": "a978c95dc903681ed400b1d1ccc4638bc300519cc4a12c90ec0586e8cfb11ae3",
+    "head": "f0552fc7ab8d612870f39da80a4da3e59c7f882ddf1743211f4abbdd520ee7f2",
+    "hooks.log": "233f4cb50be3b3d5028dcd40266a6ef9208b58b744be1ac523d6054602025758",
+    "install.log": "9bf38fcf8d37ab45f7e12809ed9f1bab698e23b83b961890c9ec9d3f35821225",
+    "installed-final.txt": "5bb99b2f00ee93e13dd4c96be013c95d949733fdba5995958f53ad542a66b2f0",
+    "loop.log": "b4854c5db7fa9a68875de8081dae7a38cb0c38e9a665432e8c1d2ee6a4ff2fd1",
+    "m1-final.jsonl": "c4af2998b12479b56104ca3b8c838bfd26f66d61a9e359f915efddac50a0d787",
+    "mac-pyz.json": "c4bc42e7a3d18641254afa7b7f33070bd2570fb9fa8a313304b74feb05d45812",
+    "p0-final.jsonl": "9b163d3b6f6db5660437f0459e72c8eb55c02ad70024b5f2f41fa37434afffcb",
+    "reader-7b5e9ea-natural.jsonl": "4775040a4b150a3cf84b3c5341fbd04642e7f0f10fa7c66ac883e65b1c6bdce4",
+    "reader-e797bdb-natural.jsonl": "f189085b717c2ab07ed54c101329ffabd1dda8b54e6fe86234ea3063588e356f",
+    "reader-e797bdb-scheduled.jsonl": "268945d012cd9148d25080450d442808584b2e305e39501b1a37819711ed149e",
+    "reader-final.jsonl": "87bea34a387652114ffcc1cff881e498bc4304e14c33594171ed96d6427afacf",
+    "snapshot.sha256": "74821eeba674a4b35a29f150068366d87e9edb63b6a070050039821148eacda2",
+    "stdio-compare.json": "cb366265ad10480de2dd39d7a8bf50c8e88037c9d3c07065024fd6d841ed1381",
+    "stdio-next.json": "3101c3d4c2fc732c3eb0ba5cc3e62a536b1ba1d95626e5b8a2f1945e69d6f73c",
+    "stdio-response.json": "d39498fbc2978fc8490614bbad3c8e69f1c2eb6d166d63a8d623a57ccf9501f3",
+    "summary.log": "415a54556419ffdab1ae26c69ba845f28c0b50f33c07e651d39622253144151a",
+    "ubuntu-pyz.json": "c58f24957b22191c39a3a3844dcf3187c21f1998c0f77a7d9d6caa8caa25cf93",
+    "upgrade_candidate.log": "30e5fe7dcf63c0470b1a574a5540a8332d6691544af87e964d8488709963ab7c",
+    "upgrade_trace.log": "3c9aee7f167051d09831bc1a7fc28004846193a1e0f6afd6a3a18eb65720e9d1",
+    "v4check.log": "a5466eda3c55bd39ea89d3207c75ccc13f133bc0f6e47a50af1780e089689a18"
+  },
+  "p0": [
+    {
+      "step": "source_match",
+      "files": 4,
+      "digests": {
+        "transport.py": "5d018f22562e4892749753c021b38234bf64c70cf0466c08a9161b6f9d194b0d",
+        "swarmtrail/__init__.py": "d1f3fb8aa89db6719f8d385890b299b44edbab5f49bbe158d05d694632590db0",
+        "swarmtrail/access/__init__.py": "e35fc32fdafdcd8468861cac6cd21825dc08d3db79352900cdd295b9c747b310",
+        "swarmtrail/access/client.py": "604aeb1a0f0bf96953db0bfb3f0fba25c4db99f2ad1919d33b34f0c77285ebf9"
+      },
+      "python": "3.14.4",
+      "os": [
+        "Linux",
+        "7.0.0-56-generic",
+        "x86_64"
+      ],
+      "codex": null,
+      "macos": "27.2.1",
+      "machine": "arm64",
+      "mac_python": "3.11.11",
+      "runtime_files": 47,
+      "wheel_sha256": "548c743a62c4faa0a55ba952be12fd603ad7e863e5322ba094e858ad891b2eca",
+      "source_commit": "7d7cab2b9ecd378debba82bfcfdc60411c3150cb"
+    },
+    {
+      "step": "certificate_check",
+      "distinct": 3,
+      "public_digests": {
+        "m": {
+          "ca": "9a6ae20999de14dad9c3fb319d894828817a0b87b0ba3e44241ee3c908760bb4",
+          "cert": "d8d1f62d27efe6c96d1ae9034477b0f0c6e7699edc124d65cd4d5111b1caf273",
+          "server": "e89e453044ce13e71692f32ce1365a4e7bb1ec20b82428edeeb298f35f02ce7d"
+        },
+        "u": {
+          "ca": "9a6ae20999de14dad9c3fb319d894828817a0b87b0ba3e44241ee3c908760bb4",
+          "cert": "ea705baa771b951816ecbd3944ca870143fc895567242d43f861cd6d5e0bcf4e",
+          "server": "e89e453044ce13e71692f32ce1365a4e7bb1ec20b82428edeeb298f35f02ce7d"
+        }
+      }
+    },
+    {
+      "step": "private_gateway",
+      "mode": "mailbox",
+      "allowlisted_hosts": 2
+    },
+    {
+      "step": "private_gateway",
+      "mode": "mailbox",
+      "allowlisted_hosts": 2
+    },
+    {
+      "step": "recovered",
+      "client_request_id": "7e8fef2622f09b1b99c940d27094cf9e",
+      "device": "tmp-u-0683df2b83",
+      "receiver_generation": 0,
+      "state": "accepted",
+      "message_id": "m_f63b75d1de022ce7d45d098f3676742c",
+      "gateway_restarted": true
+    },
+    {
+      "step": "mac_accepted",
+      "message_id": "m_f63b75d1de022ce7d45d098f3676742c",
+      "request_id": "r_d44af81bed7ec587dc16b9b40ca51db7",
+      "receiver_online": false,
+      "tls": "TLSv1.3",
+      "entry": "swarmtrail-mail",
+      "lookup": true,
+      "text": "Hello World",
+      "grant_id": "g_0090849022895961a936774d9ffcc05e",
+      "audit_id": "a_6f292ec81ab8f287d72bc46ba045e245",
+      "sender_id": "agt_81ff4d1727ea3af140efd48b43632039",
+      "recipient_id": "agt_087aa15a34f3b79ba521fdb01de82cdb"
+    },
+    {
+      "step": "ubuntu_inbox",
+      "message_id": "m_f63b75d1de022ce7d45d098f3676742c",
+      "request_id": "r_d44af81bed7ec587dc16b9b40ca51db7",
+      "text": "Hello World",
+      "delivery": "accepted",
+      "sender_closed": true,
+      "tls": "TLSv1.3",
+      "ack": false,
+      "wake": false,
+      "identity": {
+        "agent_id": "agt_087aa15a34f3b79ba521fdb01de82cdb",
+        "device_id": "tmp-u-0683df2b83",
+        "address": "u@fixture.invalid",
+        "generation": 1,
+        "online": true
+      },
+      "bound": true,
+      "isolated": true
+    },
+    {
+      "step": "ubuntu_cleanup",
+      "removed": true
+    },
+    {
+      "step": "mac_cleanup",
+      "removed": true
+    }
+  ],
+  "m1": [
+    {
+      "step": "pi_runtime",
+      "version": "1.12.0",
+      "cli_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+      "node_sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9",
+      "provider": "fixture",
+      "network": false
+    },
+    {
+      "step": "source_match",
+      "files": 11,
+      "digests": {
+        "transport.py": "5d018f22562e4892749753c021b38234bf64c70cf0466c08a9161b6f9d194b0d",
+        "drive.py": "d838668420b2e0b02f3587ebdd77bda521964c2b0aa26bb74bb18a4dd5efe5e6",
+        "origin_host.py": "8c50e15aadaa6474358df78a5896586d242b1936c54883c54f851fa7f909e8a3",
+        "responses_fixture.py": "42879e06c0bc853c792530eb0f507fa4e3f65188876752bd3f7f79d32e510b82",
+        "swarmtrail/__init__.py": "d1f3fb8aa89db6719f8d385890b299b44edbab5f49bbe158d05d694632590db0",
+        "swarmtrail/access/__init__.py": "e35fc32fdafdcd8468861cac6cd21825dc08d3db79352900cdd295b9c747b310",
+        "swarmtrail/access/client.py": "604aeb1a0f0bf96953db0bfb3f0fba25c4db99f2ad1919d33b34f0c77285ebf9",
+        "swarmtrail/origin.py": "98c5cf2477d95ad15dcc3e73d36ff3db5824c9f5aa325b59fdd141d0b02686fd",
+        "swarmtrail/origin_runtime.py": "d44eb5116754e995a247d949441d4508408d1e970fe37bf4b7fdadffb76ef13d",
+        "swarmtrail/codex_history.py": "ac77c53bdf01448960944654411c6497d954433e247dbf90dd24be8558ec3c73",
+        "swarmtrail/assistant.py": "04afdf0aba521423011609c184635dc9595d330a66840138bc6a8d50fdd4c1b0"
+      },
+      "python": "3.14.4",
+      "os": [
+        "Linux",
+        "7.0.0-56-generic",
+        "x86_64"
+      ],
+      "codex": {
+        "version": "codex-cli 0.179.0",
+        "sha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316"
+      },
+      "macos": "27.2.1",
+      "machine": "arm64",
+      "mac_python": "3.11.11",
+      "runtime_files": 47,
+      "wheel_sha256": "548c743a62c4faa0a55ba952be12fd603ad7e863e5322ba094e858ad891b2eca",
+      "source_commit": "7d7cab2b9ecd378debba82bfcfdc60411c3150cb"
+    },
+    {
+      "step": "certificate_check",
+      "distinct": 5,
+      "public_digests": {
+        "a": {
+          "ca": "0595bd9e81e2c3a128c85ee58d753af1ca98fe609fe58e2b895bd7c8d5720add",
+          "cert": "9e0db0bce72aef3111e907f28a9ee9de32cfbbe5f3d558a8ae73ed817bb3fa1f",
+          "server": "3dd722350781dbf0dc7f14a0831cf1cb73818b93b55d12b9faf9f4a5574fe19a"
+        },
+        "b": {
+          "ca": "0595bd9e81e2c3a128c85ee58d753af1ca98fe609fe58e2b895bd7c8d5720add",
+          "cert": "e258bc7cb9cf1d6b30406b85fc8ae9d4d91699c0fef3cd82cc171ad9d36bc2da",
+          "server": "3dd722350781dbf0dc7f14a0831cf1cb73818b93b55d12b9faf9f4a5574fe19a"
+        },
+        "c": {
+          "ca": "0595bd9e81e2c3a128c85ee58d753af1ca98fe609fe58e2b895bd7c8d5720add",
+          "cert": "5c7a6f6486d888f06e8895c2d4fc01e87d50271e211be35534342f353dd3bb7c",
+          "server": "3dd722350781dbf0dc7f14a0831cf1cb73818b93b55d12b9faf9f4a5574fe19a"
+        },
+        "d": {
+          "ca": "0595bd9e81e2c3a128c85ee58d753af1ca98fe609fe58e2b895bd7c8d5720add",
+          "cert": "aee21428742b4afdb400f23f33923b8769e56824dec709bb64d953ba49a062f9",
+          "server": "3dd722350781dbf0dc7f14a0831cf1cb73818b93b55d12b9faf9f4a5574fe19a"
+        }
+      }
+    },
+    {
+      "step": "private_gateway",
+      "mode": "workflow",
+      "allowlisted_hosts": 2
+    },
+    {
+      "step": "connected",
+      "mac_identity": {
+        "agent_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+        "device_id": "tmp-d-0f4a34b899",
+        "address": "d@fixture.invalid",
+        "generation": 1,
+        "online": true,
+        "grant": null
+      },
+      "mac_tls": "TLSv1.3",
+      "peers": {
+        "a": {
+          "agent_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "address": "a@fixture.invalid",
+          "device_id": "tmp-a-c28c57425a"
+        },
+        "b": {
+          "agent_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "address": "b@fixture.invalid",
+          "device_id": "tmp-b-c491d39260"
+        },
+        "c": {
+          "agent_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "address": "c@fixture.invalid",
+          "device_id": "tmp-c-c1e651622d"
+        },
+        "d": {
+          "agent_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "address": "d@fixture.invalid",
+          "device_id": "tmp-d-0f4a34b899"
+        }
+      },
+      "grants": {
+        "a": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+        "c": "g_adea58527a95f292e5b30c3df5214926",
+        "b": "g_a71369fade1f0e23b59f72a2dd5be140"
+      },
+      "online": [
+        {
+          "agent_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "device_id": "tmp-a-c28c57425a",
+          "address": "a@fixture.invalid",
+          "generation": 1,
+          "online": true,
+          "grant": {
+            "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+            "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+            "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+            "active": true
+          }
+        },
+        {
+          "agent_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "device_id": "tmp-c-c1e651622d",
+          "address": "c@fixture.invalid",
+          "generation": 1,
+          "online": true,
+          "grant": {
+            "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+            "sender_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+            "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+            "active": true
+          }
+        },
+        {
+          "agent_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "device_id": "tmp-d-0f4a34b899",
+          "address": "d@fixture.invalid",
+          "generation": 1,
+          "online": true,
+          "grant": {
+            "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+            "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+            "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+            "active": true
+          }
+        }
+      ],
+      "identities": {
+        "a": {
+          "identity": {
+            "agent_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+            "device_id": "tmp-a-c28c57425a",
+            "address": "a@fixture.invalid",
+            "generation": 1,
+            "online": true
+          },
+          "tls": "TLSv1.3",
+          "bound": true,
+          "isolated": true
+        },
+        "b": {
+          "identity": {
+            "agent_id": "agt_47bda2c98fc033af559ce3b90646592c",
+            "device_id": "tmp-b-c491d39260",
+            "address": "b@fixture.invalid",
+            "generation": 1,
+            "online": true
+          },
+          "tls": "TLSv1.3",
+          "bound": true,
+          "isolated": true
+        },
+        "c": {
+          "identity": {
+            "agent_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+            "device_id": "tmp-c-c1e651622d",
+            "address": "c@fixture.invalid",
+            "generation": 1,
+            "online": true
+          },
+          "tls": "TLSv1.3",
+          "bound": true,
+          "isolated": true
+        }
+      },
+      "setup_seconds": 4.176
+    },
+    {
+      "step": "submitted",
+      "case": "mail",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_d41a20e4b0251661a9b69da9101c5503",
+        "event_id": "a90f6b38c7ae5b387e4758a31f7d8ce3",
+        "history": "3fc79fb41cc4c02c029e5fa5d118cca8",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] mail 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_d41a20e4b0251661a9b69da9101c5503",
+        "child": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+        "state": "delegated"
+      },
+      "reference_digest": null
+    },
+    {
+      "state": "mail_only",
+      "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a"
+    },
+    {
+      "step": "mail_only",
+      "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+      "message_id": "m_35d079b348408913c936146a3645f08f",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+      "acked": true,
+      "execution": "unknown",
+      "wakes": 0
+    },
+    {
+      "step": "codex_readback",
+      "case": "mail",
+      "relay": {},
+      "receipt": {
+        "request_id": "r_d41a20e4b0251661a9b69da9101c5503",
+        "event_id": "a90f6b38c7ae5b387e4758a31f7d8ce3",
+        "history": "3fc79fb41cc4c02c029e5fa5d118cca8",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "message",
+        "delivery": "waiting",
+        "history_match": false,
+        "message_id": null,
+        "run_id": null,
+        "history_digest": null,
+        "ref_sha256": null,
+        "attempts": 0
+      },
+      "original": {
+        "question": "[design] mail 选哪个方案，依据是什么？",
+        "scope": "review"
+      },
+      "writer": {
+        "thread_reads": 5,
+        "threads_started": 1,
+        "turns_started": 1
+      },
+      "reopen": {
+        "thread_reads": 2,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "2d9ebb6674b8fcc6c20d7f9cf22de484b90e895f001776efef674af361c2c37e",
+        "thread": "3fc79fb41cc4c02c029e5fa5d118cca8",
+        "answer_event": null,
+        "question_event": "a90f6b38c7ae5b387e4758a31f7d8ce3",
+        "question_digest": "b2cbb1f71131b0c187eab15cfb20d08e3af9496b5b5534510104248e6f6d9b9d"
+      },
+      "elapsed": 0.908
+    },
+    {
+      "step": "wake_granted",
+      "approval": "a_a9c6c54d0e153973fe86e2f90f2c0fea",
+      "old_message_started": false
+    },
+    {
+      "step": "submitted",
+      "case": "first",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+        "event_id": "7b0d7522c32f8a5bb695ac5295b6302c",
+        "history": "1bb71c08d3129e5a92bc71ac7b14535d",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] first 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_d6707dc219b4332b09f93b69006c5e19",
+        "child": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+        "state": "delegated"
+      },
+      "reference_digest": "0a856da828b587963ca7803cf1540a2fab068b7461a168a80cc3cd729299c557"
+    },
+    {
+      "state": "returned",
+      "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+      "run_id": "6aa0c9b08ec8078fc1ad3feb92c90fb2",
+      "delivery": "accepted",
+      "outcome": "read",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "first",
+      "run": "6aa0c9b08ec8078fc1ad3feb92c90fb2",
+      "task": "01a2b6e6-a5fe-72bb-9abf-16fedd23f66f",
+      "record_id": "design",
+      "version": 1,
+      "sha256": "0a856da828b587963ca7803cf1540a2fab068b7461a168a80cc3cd729299c557",
+      "exit_code": 0,
+      "call": "call_6aa0c9b08ec8078fc1ad3feb92c90fb2",
+      "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+      "reply_id": "m_c2e1662889eddbac9bb5554c5e7e5d86",
+      "release_ms": 312,
+      "result_tag": "fa3c3825e44d7f225ce6fbd4d96c3c4d619aaed5a753ce933ea15078dfa35f13",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "first",
+      "relay": {
+        "root": "r_d6707dc219b4332b09f93b69006c5e19",
+        "child": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+        "run": "6aa0c9b08ec8078fc1ad3feb92c90fb2",
+        "messages": [
+          "m_32f4212b28d9a090ef209861f4d1e2db",
+          "m_6041075fb2a905754cc9759bd2d642bb",
+          "m_3d05fc4ae46839831e63c67bfc5c386d",
+          "m_c2e1662889eddbac9bb5554c5e7e5d86"
+        ],
+        "audits": [
+          "a_d0b4815b6289bf88cb949c8bb56b58f8",
+          "a_8c8a7db943c2d29a38bfe88082c274ee",
+          "a_cf1108e480a4611038998c140d509b96",
+          "a_b05486ffae9cd4b90f99fe57d426ab85"
+        ],
+        "grants": [
+          "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_572b06ad27f990ea14c8df087937e739",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_572b06ad27f990ea14c8df087937e739",
+          "requests": [
+            {
+              "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "conversation_id": "c_709a53f24e26688d559d5d8a75bad5ff",
+              "trace_id": "t_572b06ad27f990ea14c8df087937e739",
+              "root_message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+              "conversation_id": "c_27e7595959bd0c4a5c390c69be758095",
+              "trace_id": "t_5a1d0c0a9418b97c5e5e8a8c55be959f",
+              "root_message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "delegation_id": "d_1f2398602651d914022656b0f984f43c"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "kind": "request",
+              "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "conversation_id": "c_709a53f24e26688d559d5d8a75bad5ff",
+              "trace_id": "t_572b06ad27f990ea14c8df087937e739",
+              "root_message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "parent_message_id": null,
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:18.562735Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_d0b4815b6289bf88cb949c8bb56b58f8",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+              "kind": "reply",
+              "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "conversation_id": "c_709a53f24e26688d559d5d8a75bad5ff",
+              "trace_id": "t_572b06ad27f990ea14c8df087937e739",
+              "root_message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "parent_message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "created_at": "2026-12-27T09:48:18.940187Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_8c8a7db943c2d29a38bfe88082c274ee",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "kind": "request",
+              "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+              "conversation_id": "c_27e7595959bd0c4a5c390c69be758095",
+              "trace_id": "t_5a1d0c0a9418b97c5e5e8a8c55be959f",
+              "root_message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:18.592720Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_cf1108e480a4611038998c140d509b96",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_c2e1662889eddbac9bb5554c5e7e5d86",
+              "kind": "reply",
+              "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+              "conversation_id": "c_27e7595959bd0c4a5c390c69be758095",
+              "trace_id": "t_5a1d0c0a9418b97c5e5e8a8c55be959f",
+              "root_message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "parent_message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:18.921260Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_b05486ffae9cd4b90f99fe57d426ab85",
+              "delivery": "delivered",
+              "execution": "succeeded"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+              "audit_id": "a_d0b4815b6289bf88cb949c8bb56b58f8",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+              "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+              "audit_id": "a_8c8a7db943c2d29a38bfe88082c274ee",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+              "message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+              "audit_id": "a_cf1108e480a4611038998c140d509b96",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+              "message_id": "m_c2e1662889eddbac9bb5554c5e7e5d86",
+              "audit_id": "a_b05486ffae9cd4b90f99fe57d426ab85",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+        "event_id": "7b0d7522c32f8a5bb695ac5295b6302c",
+        "history": "1bb71c08d3129e5a92bc71ac7b14535d",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "read",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+        "run_id": "6aa0c9b08ec8078fc1ad3feb92c90fb2",
+        "history_digest": "4367c810db10451d7578f9244f57cad3b4de984ef0030ed29b8378bc5f53e52a",
+        "ref_sha256": "71b0926a382bcd68f7f955d78f6342cf7c355cd80b6c283f069807752bc7ef59",
+        "attempts": 1
+      },
+      "original": {
+        "question": "[design] first 选哪个方案，依据是什么？",
+        "scope": "review",
+        "choice": "甲，初测耗时短",
+        "ref": "D-01"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "d03cd040a2c2c9aa38a0334094dfb9644dfab7b400b0f168717df7ae13da5b1b",
+        "thread": "1bb71c08d3129e5a92bc71ac7b14535d",
+        "answer_event": "3ee8753cbdc2af232e2a202059cb4f42",
+        "question_event": "7b0d7522c32f8a5bb695ac5295b6302c",
+        "question_digest": "6fb483be1f691b55151ddbe6c4b9bfb3f6de36e3a9aa0fdbb218886875015d4b",
+        "reply_id": "m_6041075fb2a905754cc9759bd2d642bb",
+        "turn_digest": "4367c810db10451d7578f9244f57cad3b4de984ef0030ed29b8378bc5f53e52a",
+        "content_digest": "b32846b6a71f3258fcba90ecc77eecc972a1db934d000e782dbfc249ea1b897b"
+      },
+      "after_ack": {
+        "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+        "delivery": "delivered",
+        "trace_id": "t_572b06ad27f990ea14c8df087937e739"
+      },
+      "copy_ns": 130440,
+      "comparison_copy": {
+        "sha256": "0a856da828b587963ca7803cf1540a2fab068b7461a168a80cc3cd729299c557",
+        "bytes": 118
+      },
+      "elapsed": 1.52
+    },
+    {
+      "step": "submitted",
+      "case": "second",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+        "event_id": "5e7263d4160e3294fef6d4b8ddd657d2",
+        "history": "5d5beb5a9b599aacc7ea288544e10093",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] second 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_86c58b8b901e309d48817e5a1dba0440",
+        "child": "r_7c351bd3307f35964898b7e72bdc27b5",
+        "state": "delegated"
+      },
+      "reference_digest": "78ddaa7242c7269936f7eaa92b6231caf7f0036a4edfcd1455d0e542e7a972b6"
+    },
+    {
+      "step": "submitted",
+      "case": "other",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+        "event_id": "553d2a74f75e50ab476dcf1ea904ee6a",
+        "history": "a1fa26613de541b0bf21be47885c8993",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[testplan] other 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_1a9df26cb46045cf9e55b5a782906e48",
+        "child": "r_3dea89b167af84830048a4becfebe1ac",
+        "state": "delegated"
+      },
+      "reference_digest": "c27fa33877ff7dac01ba6694339409ad00cf5a29125fc220467fb8fef14e45f3"
+    },
+    {
+      "state": "returned",
+      "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+      "run_id": "ceeacd78e73b9ff9f30a943ae1f2b1a0",
+      "delivery": "accepted",
+      "outcome": "read",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "other",
+      "run": "ceeacd78e73b9ff9f30a943ae1f2b1a0",
+      "task": "01a2b6e6-adae-719c-bdc3-1b7f90faae29",
+      "record_id": "testplan",
+      "version": 1,
+      "sha256": "c27fa33877ff7dac01ba6694339409ad00cf5a29125fc220467fb8fef14e45f3",
+      "exit_code": 0,
+      "call": "call_ceeacd78e73b9ff9f30a943ae1f2b1a0",
+      "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+      "reply_id": "m_6748dec9b824e93aa82bed94f7461dd0",
+      "release_ms": 297,
+      "result_tag": "da575860fc968e9e73f5ff185dd261acdc3717ce4b0aea0d94714f98e0198659",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "other",
+      "relay": {
+        "root": "r_1a9df26cb46045cf9e55b5a782906e48",
+        "child": "r_3dea89b167af84830048a4becfebe1ac",
+        "run": "ceeacd78e73b9ff9f30a943ae1f2b1a0",
+        "messages": [
+          "m_0287a91430716facb0790a0622c1ea73",
+          "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+          "m_b26daa547e1ae71813956742ed7a31e3",
+          "m_6748dec9b824e93aa82bed94f7461dd0"
+        ],
+        "audits": [
+          "a_a44fc7a4b16ff51b43e77e3babfba866",
+          "a_433a0755765b05b42405c3e6bfece651",
+          "a_9ec8baaa573bc9c634b506c279341630",
+          "a_099e16326ea65ff7672697045ddbcbf8"
+        ],
+        "grants": [
+          "g_adea58527a95f292e5b30c3df5214926",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_675e8aa9af155cb8db24609e31582261",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_675e8aa9af155cb8db24609e31582261",
+          "requests": [
+            {
+              "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "conversation_id": "c_294d592949e7ab196d62252acd02886d",
+              "trace_id": "t_675e8aa9af155cb8db24609e31582261",
+              "root_message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+              "sender_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+              "conversation_id": "c_f3a3fad81866e3be931228b0711d887b",
+              "trace_id": "t_0506eb034e86524c8c8d7c2e4470d728",
+              "root_message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "delegation_id": "d_c3910fade43776457d30e8edecc0b065"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "kind": "request",
+              "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "conversation_id": "c_294d592949e7ab196d62252acd02886d",
+              "trace_id": "t_675e8aa9af155cb8db24609e31582261",
+              "root_message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "parent_message_id": null,
+              "sender_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:20.538225Z",
+              "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+              "audit_id": "a_a44fc7a4b16ff51b43e77e3babfba866",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+              "kind": "reply",
+              "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "conversation_id": "c_294d592949e7ab196d62252acd02886d",
+              "trace_id": "t_675e8aa9af155cb8db24609e31582261",
+              "root_message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "parent_message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+              "created_at": "2026-12-27T09:48:20.905239Z",
+              "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+              "audit_id": "a_433a0755765b05b42405c3e6bfece651",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "kind": "request",
+              "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+              "conversation_id": "c_f3a3fad81866e3be931228b0711d887b",
+              "trace_id": "t_0506eb034e86524c8c8d7c2e4470d728",
+              "root_message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:20.570692Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_9ec8baaa573bc9c634b506c279341630",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_6748dec9b824e93aa82bed94f7461dd0",
+              "kind": "reply",
+              "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+              "conversation_id": "c_f3a3fad81866e3be931228b0711d887b",
+              "trace_id": "t_0506eb034e86524c8c8d7c2e4470d728",
+              "root_message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "parent_message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:20.886430Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_099e16326ea65ff7672697045ddbcbf8",
+              "delivery": "delivered",
+              "execution": "succeeded"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "message_id": "m_0287a91430716facb0790a0622c1ea73",
+              "audit_id": "a_a44fc7a4b16ff51b43e77e3babfba866",
+              "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+              "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+              "audit_id": "a_433a0755765b05b42405c3e6bfece651",
+              "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+              "message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+              "audit_id": "a_9ec8baaa573bc9c634b506c279341630",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+              "message_id": "m_6748dec9b824e93aa82bed94f7461dd0",
+              "audit_id": "a_099e16326ea65ff7672697045ddbcbf8",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+        "event_id": "553d2a74f75e50ab476dcf1ea904ee6a",
+        "history": "a1fa26613de541b0bf21be47885c8993",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "read",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+        "run_id": "ceeacd78e73b9ff9f30a943ae1f2b1a0",
+        "history_digest": "6ba4c37365315c31293252888f00055ce656c6eafa1b061e8f8ebc10b0fee976",
+        "ref_sha256": "ed777df09525e7fc8556bffa51655368332ea8caf6816fdbdeac14f848ff1431",
+        "attempts": 1
+      },
+      "original": {
+        "question": "[testplan] other 选哪个方案，依据是什么？",
+        "scope": "review",
+        "choice": "丙，样本覆盖多",
+        "ref": "T-07"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "4f0bec63d1eb3df4d31f310d1924662a8cb73640e8d8b8f2023c6712c8d9a272",
+        "thread": "a1fa26613de541b0bf21be47885c8993",
+        "answer_event": "1e0c4c1bc40613c0271bbc1b6d23f36d",
+        "question_event": "553d2a74f75e50ab476dcf1ea904ee6a",
+        "question_digest": "a8012dff54acc7fa29ac7695d85c24b35f8d26ca097dd2ca03ac32458d3eac7f",
+        "reply_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+        "turn_digest": "6ba4c37365315c31293252888f00055ce656c6eafa1b061e8f8ebc10b0fee976",
+        "content_digest": "ba2d2171dcc13200a8999605488bdaf5c41bab4941cb6c71a1b1123e55cefc36"
+      },
+      "after_ack": {
+        "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+        "delivery": "delivered",
+        "trace_id": "t_675e8aa9af155cb8db24609e31582261"
+      },
+      "elapsed": 1.557
+    },
+    {
+      "state": "returned",
+      "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+      "run_id": "b977fda04abcaa803ebbd1a2a9000256",
+      "delivery": "accepted",
+      "outcome": "read",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "second",
+      "run": "b977fda04abcaa803ebbd1a2a9000256",
+      "task": "01a2b6e6-b201-7120-ba96-f0ac10183379",
+      "record_id": "design",
+      "version": 2,
+      "sha256": "78ddaa7242c7269936f7eaa92b6231caf7f0036a4edfcd1455d0e542e7a972b6",
+      "exit_code": 0,
+      "call": "call_b977fda04abcaa803ebbd1a2a9000256",
+      "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+      "reply_id": "m_7e901e2d87a7a20d6f040762dea76318",
+      "release_ms": 289,
+      "result_tag": "93b7f4987ed7a9e6519bca177b1004744f2707db86f4abd7dd0415c6bda3de08",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "second",
+      "relay": {
+        "root": "r_86c58b8b901e309d48817e5a1dba0440",
+        "child": "r_7c351bd3307f35964898b7e72bdc27b5",
+        "run": "b977fda04abcaa803ebbd1a2a9000256",
+        "messages": [
+          "m_4a73916c1b48fed76952ee36d9537e3b",
+          "m_c5498ffece6621c2b437e682c09f1c11",
+          "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+          "m_7e901e2d87a7a20d6f040762dea76318"
+        ],
+        "audits": [
+          "a_f3537140ee420c90ca2a9f2f7fbfb435",
+          "a_54a80dd9099fc8df22c93919fb4323a1",
+          "a_43d0d613fc5212fa4b8aaf68ae4c3d63",
+          "a_874d62fbe442bfd5a23fc71f42b55a9b"
+        ],
+        "grants": [
+          "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_c2104f8e8ed384865b544403407ee5a3",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_c2104f8e8ed384865b544403407ee5a3",
+          "requests": [
+            {
+              "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "conversation_id": "c_0edf34c96fa57effad1201e33015af01",
+              "trace_id": "t_c2104f8e8ed384865b544403407ee5a3",
+              "root_message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+              "conversation_id": "c_20d81bd71cb43359a1e4141524a1b1fa",
+              "trace_id": "t_6cef035f70e9e53ee5c8eeaa25e37612",
+              "root_message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "delegation_id": "d_f7eb589af57a33346c8abd67b4e35d72"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "kind": "request",
+              "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "conversation_id": "c_0edf34c96fa57effad1201e33015af01",
+              "trace_id": "t_c2104f8e8ed384865b544403407ee5a3",
+              "root_message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "parent_message_id": null,
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:20.086508Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_f3537140ee420c90ca2a9f2f7fbfb435",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+              "kind": "reply",
+              "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "conversation_id": "c_0edf34c96fa57effad1201e33015af01",
+              "trace_id": "t_c2104f8e8ed384865b544403407ee5a3",
+              "root_message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "parent_message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "created_at": "2026-12-27T09:48:22.005280Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_54a80dd9099fc8df22c93919fb4323a1",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "kind": "request",
+              "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+              "conversation_id": "c_20d81bd71cb43359a1e4141524a1b1fa",
+              "trace_id": "t_6cef035f70e9e53ee5c8eeaa25e37612",
+              "root_message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:20.123397Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_43d0d613fc5212fa4b8aaf68ae4c3d63",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_7e901e2d87a7a20d6f040762dea76318",
+              "kind": "reply",
+              "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+              "conversation_id": "c_20d81bd71cb43359a1e4141524a1b1fa",
+              "trace_id": "t_6cef035f70e9e53ee5c8eeaa25e37612",
+              "root_message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "parent_message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:21.988731Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_874d62fbe442bfd5a23fc71f42b55a9b",
+              "delivery": "delivered",
+              "execution": "succeeded"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+              "audit_id": "a_f3537140ee420c90ca2a9f2f7fbfb435",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+              "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+              "audit_id": "a_54a80dd9099fc8df22c93919fb4323a1",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+              "message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+              "audit_id": "a_43d0d613fc5212fa4b8aaf68ae4c3d63",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+              "message_id": "m_7e901e2d87a7a20d6f040762dea76318",
+              "audit_id": "a_874d62fbe442bfd5a23fc71f42b55a9b",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+        "event_id": "5e7263d4160e3294fef6d4b8ddd657d2",
+        "history": "5d5beb5a9b599aacc7ea288544e10093",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "read",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+        "run_id": "b977fda04abcaa803ebbd1a2a9000256",
+        "history_digest": "e72e374ab93e49c887e417e56aac8b795ff05c5d4015617bb8fa9362bcd4c663",
+        "ref_sha256": "58b8191158103ef5b132818bd4437223a873e3f345549c203dbcc17e1a490d42",
+        "attempts": 1
+      },
+      "original": {
+        "question": "[design] second 选哪个方案，依据是什么？",
+        "scope": "review",
+        "choice": "乙，复测耗时更短",
+        "ref": "D-02"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "489c7f5e5dbf4acbdd1602327c70c6a91e5f06cccf11656342bf487a7008f474",
+        "thread": "5d5beb5a9b599aacc7ea288544e10093",
+        "answer_event": "df9c2097c53516732d5172f5e4bb6ce5",
+        "question_event": "5e7263d4160e3294fef6d4b8ddd657d2",
+        "question_digest": "b8c5ffd39203cb49e53f57ce6879d367d6e8b1e4b5784a773bb2c61e641a37f4",
+        "reply_id": "m_c5498ffece6621c2b437e682c09f1c11",
+        "turn_digest": "e72e374ab93e49c887e417e56aac8b795ff05c5d4015617bb8fa9362bcd4c663",
+        "content_digest": "1c69f5914b2fe5853e823dc9bc13bdddd42607ecb59d3c3edc3e74add67672bf"
+      },
+      "after_ack": {
+        "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+        "delivery": "delivered",
+        "trace_id": "t_c2104f8e8ed384865b544403407ee5a3"
+      },
+      "comparison_copy": {
+        "sha256": "0a856da828b587963ca7803cf1540a2fab068b7461a168a80cc3cd729299c557",
+        "bytes": 118
+      },
+      "elapsed": 3.063
+    },
+    {
+      "step": "comparison",
+      "rejected": [
+        "old_pair",
+        "old_ref",
+        "no_read_version"
+      ],
+      "read_order": [
+        "first",
+        "other",
+        "second"
+      ]
+    },
+    {
+      "step": "access_denied",
+      "op": "history",
+      "denied": {
+        "error": "not_found"
+      },
+      "own_still_visible": true,
+      "target": {
+        "request_id": "r_86c58b8b901e309d48817e5a1dba0440"
+      },
+      "identity": {
+        "agent_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+        "device_id": "tmp-c-c1e651622d",
+        "address": "c@fixture.invalid",
+        "generation": 2,
+        "online": true
+      },
+      "audit": {
+        "audit_id": "a_7473b9d6eb67a99c8835a0add1890d6e",
+        "actor_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+        "action": "read_request",
+        "outcome": "deny",
+        "basis": "not_visible",
+        "grant_id": null,
+        "request_id": null,
+        "message_id": null,
+        "target_id": null,
+        "occurred_at": "2026-12-27T09:48:23.293776Z"
+      },
+      "own_grant": "g_adea58527a95f292e5b30c3df5214926"
+    },
+    {
+      "step": "access_denied",
+      "op": "trace",
+      "denied": {
+        "error": "not_found"
+      },
+      "own_still_visible": true,
+      "target": {
+        "message_id": "m_c5498ffece6621c2b437e682c09f1c11"
+      },
+      "identity": {
+        "agent_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+        "device_id": "tmp-c-c1e651622d",
+        "address": "c@fixture.invalid",
+        "generation": 3,
+        "online": true
+      },
+      "audit": {
+        "audit_id": "a_24fac175ab45fcc50d42c9cf2bf1a676",
+        "actor_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+        "action": "read_message_trace",
+        "outcome": "deny",
+        "basis": "not_visible",
+        "grant_id": null,
+        "request_id": null,
+        "message_id": null,
+        "target_id": null,
+        "occurred_at": "2026-12-27T09:48:24.171968Z"
+      },
+      "own_grant": "g_adea58527a95f292e5b30c3df5214926"
+    },
+    {
+      "step": "submitted",
+      "case": "missing",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+        "event_id": "91312e5d5f9be7f818bb0566b37fd7a4",
+        "history": "c82c1bdcfa68e3310b635b2c8fc70d23",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[absent] missing 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+        "child": "r_da7415bc445133646cbbc51ce45184b1",
+        "state": "delegated"
+      },
+      "reference_digest": "78ddaa7242c7269936f7eaa92b6231caf7f0036a4edfcd1455d0e542e7a972b6"
+    },
+    {
+      "state": "returned",
+      "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+      "run_id": "310b2bbc9aedc5887a7bd44dabbec749",
+      "delivery": "accepted",
+      "outcome": "read",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "missing",
+      "run": "310b2bbc9aedc5887a7bd44dabbec749",
+      "task": "01a2b6e6-bf30-70a7-9f39-ad6867eece67",
+      "record_id": "design",
+      "version": 2,
+      "sha256": "78ddaa7242c7269936f7eaa92b6231caf7f0036a4edfcd1455d0e542e7a972b6",
+      "exit_code": 0,
+      "call": "call_310b2bbc9aedc5887a7bd44dabbec749",
+      "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+      "reply_id": "m_d0df1761039be32db8b9f6963f4884ae",
+      "release_ms": 307,
+      "result_tag": "c12454b8bb0affba2555b32392f26de96bb89cbdc723553a21e2be94f9bb9d25",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "missing",
+      "relay": {
+        "root": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+        "child": "r_da7415bc445133646cbbc51ce45184b1",
+        "run": "310b2bbc9aedc5887a7bd44dabbec749",
+        "messages": [
+          "m_b42cbe40694d30d14782f611c56d1257",
+          "m_6c3a58ef13ae516d192060b8c111cf85",
+          "m_2857010410d5f34a832a7e4029cd8c37",
+          "m_d0df1761039be32db8b9f6963f4884ae"
+        ],
+        "audits": [
+          "a_1c707934f94fb281cc93a30d565649aa",
+          "a_1e811424b87d7e83f14e2e997ebff878",
+          "a_e39676fb212f7b305ad30ef8d7c64225",
+          "a_237f7cd7deffb2a7a457cd99cc8971d9"
+        ],
+        "grants": [
+          "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_77e24572fadc0a60b92552ff0b59b9ea",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_77e24572fadc0a60b92552ff0b59b9ea",
+          "requests": [
+            {
+              "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "conversation_id": "c_67e8b59dc7d2d4fa133f30a808f17a74",
+              "trace_id": "t_77e24572fadc0a60b92552ff0b59b9ea",
+              "root_message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+              "conversation_id": "c_e69717ee39decd76977acc0ce2f42825",
+              "trace_id": "t_ba8e02de144aa558795d6f3e54a53691",
+              "root_message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "delegation_id": "d_e957a2cd67ad602a9cba4035ace8f9a0"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "kind": "request",
+              "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "conversation_id": "c_67e8b59dc7d2d4fa133f30a808f17a74",
+              "trace_id": "t_77e24572fadc0a60b92552ff0b59b9ea",
+              "root_message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "parent_message_id": null,
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:24.983189Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_1c707934f94fb281cc93a30d565649aa",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+              "kind": "reply",
+              "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "conversation_id": "c_67e8b59dc7d2d4fa133f30a808f17a74",
+              "trace_id": "t_77e24572fadc0a60b92552ff0b59b9ea",
+              "root_message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "parent_message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "created_at": "2026-12-27T09:48:25.390239Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_1e811424b87d7e83f14e2e997ebff878",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "kind": "request",
+              "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+              "conversation_id": "c_e69717ee39decd76977acc0ce2f42825",
+              "trace_id": "t_ba8e02de144aa558795d6f3e54a53691",
+              "root_message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:25.026139Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_e39676fb212f7b305ad30ef8d7c64225",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_d0df1761039be32db8b9f6963f4884ae",
+              "kind": "reply",
+              "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+              "conversation_id": "c_e69717ee39decd76977acc0ce2f42825",
+              "trace_id": "t_ba8e02de144aa558795d6f3e54a53691",
+              "root_message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "parent_message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:25.361427Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_237f7cd7deffb2a7a457cd99cc8971d9",
+              "delivery": "delivered",
+              "execution": "succeeded"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "message_id": "m_b42cbe40694d30d14782f611c56d1257",
+              "audit_id": "a_1c707934f94fb281cc93a30d565649aa",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+              "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+              "audit_id": "a_1e811424b87d7e83f14e2e997ebff878",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+              "message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+              "audit_id": "a_e39676fb212f7b305ad30ef8d7c64225",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+              "message_id": "m_d0df1761039be32db8b9f6963f4884ae",
+              "audit_id": "a_237f7cd7deffb2a7a457cd99cc8971d9",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+        "event_id": "91312e5d5f9be7f818bb0566b37fd7a4",
+        "history": "c82c1bdcfa68e3310b635b2c8fc70d23",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "read",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+        "run_id": "310b2bbc9aedc5887a7bd44dabbec749",
+        "history_digest": "447a89d8bea24d95a571c2be24bf4d593492e66c8d5017042d97e38fb04dc227",
+        "ref_sha256": null,
+        "attempts": 1
+      },
+      "original": {
+        "question": "[absent] missing 选哪个方案，依据是什么？",
+        "scope": "review",
+        "reason": "获准范围内的依据不足，无法核实。"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "ac8650d59bfe75f9c07f725a6af6f437e5fa26d56ba559c8047a9bb1aaf1eef9",
+        "thread": "c82c1bdcfa68e3310b635b2c8fc70d23",
+        "answer_event": "053c2a86fe21163b2ee82b6d25849894",
+        "question_event": "91312e5d5f9be7f818bb0566b37fd7a4",
+        "question_digest": "6f61f6f097f37614e86d1303010f445d483b8d94ac09105134baf1380b4a1c04",
+        "reply_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+        "turn_digest": "447a89d8bea24d95a571c2be24bf4d593492e66c8d5017042d97e38fb04dc227",
+        "content_digest": "df3b9556f11ee867dec3c3eb54ae9a2a05ba5530321d76c44678741ef99ade8c"
+      },
+      "after_ack": {
+        "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+        "delivery": "delivered",
+        "trace_id": "t_77e24572fadc0a60b92552ff0b59b9ea"
+      },
+      "elapsed": 1.725
+    },
+    {
+      "step": "submitted",
+      "case": "restricted",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+        "event_id": "cd0ef90bfc6f0695fa7e11692134ad13",
+        "history": "0756eeacd1f314115110941c91223fe6",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] restricted 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+        "child": "r_64a7d3219dac8af60ca876df40d922e0",
+        "state": "delegated"
+      },
+      "reference_digest": "a450445a18de5abccb0d08121becb2f21ea6b84acf0695014f5e575407014de2"
+    },
+    {
+      "state": "returned",
+      "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+      "run_id": "992106633f42d61657527eb0abd18216",
+      "delivery": "accepted",
+      "outcome": "denied",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "restricted",
+      "run": "992106633f42d61657527eb0abd18216",
+      "task": "01a2b6e6-c607-738a-9c60-c05ca2c4132a",
+      "record_id": null,
+      "version": null,
+      "sha256": "a450445a18de5abccb0d08121becb2f21ea6b84acf0695014f5e575407014de2",
+      "exit_code": 3,
+      "call": "call_992106633f42d61657527eb0abd18216",
+      "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+      "reply_id": "m_bf9be1e04faa85f549da4d44df7f2439",
+      "release_ms": 307,
+      "result_tag": "acec3296a84ba9d827591d278151a2f2396c0039ba391571bda809a9bf4bdf92",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "restricted",
+      "relay": {
+        "root": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+        "child": "r_64a7d3219dac8af60ca876df40d922e0",
+        "run": "992106633f42d61657527eb0abd18216",
+        "messages": [
+          "m_a131b648d68cd589781e75c6d3489594",
+          "m_d735a7499d98c25e2d68837687970d98",
+          "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+          "m_bf9be1e04faa85f549da4d44df7f2439"
+        ],
+        "audits": [
+          "a_6ec0fb81717eab3e90e988024e7a0445",
+          "a_8f8351dfadada43f0930ad635ec21721",
+          "a_74584e1c982116830d3b7dc655b927b4",
+          "a_05613661ec2c6f59545d749bdd36817f"
+        ],
+        "grants": [
+          "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_918e6945fb20e6dc71a470a3014ff7cf",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_918e6945fb20e6dc71a470a3014ff7cf",
+          "requests": [
+            {
+              "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "conversation_id": "c_a204733d8b4cd148f186758100aa393d",
+              "trace_id": "t_918e6945fb20e6dc71a470a3014ff7cf",
+              "root_message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+              "conversation_id": "c_05c1f6fcdf012fffee49295fc871b79f",
+              "trace_id": "t_055cd15ee1ac1713789e8ce36f13e053",
+              "root_message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "delegation_id": "d_fc218ca9862100ab0de7a6a905073271"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "kind": "request",
+              "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "conversation_id": "c_a204733d8b4cd148f186758100aa393d",
+              "trace_id": "t_918e6945fb20e6dc71a470a3014ff7cf",
+              "root_message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "parent_message_id": null,
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:26.744251Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_6ec0fb81717eab3e90e988024e7a0445",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_d735a7499d98c25e2d68837687970d98",
+              "kind": "reply",
+              "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "conversation_id": "c_a204733d8b4cd148f186758100aa393d",
+              "trace_id": "t_918e6945fb20e6dc71a470a3014ff7cf",
+              "root_message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "parent_message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "created_at": "2026-12-27T09:48:27.127950Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_8f8351dfadada43f0930ad635ec21721",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "kind": "request",
+              "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+              "conversation_id": "c_05c1f6fcdf012fffee49295fc871b79f",
+              "trace_id": "t_055cd15ee1ac1713789e8ce36f13e053",
+              "root_message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:26.782896Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_74584e1c982116830d3b7dc655b927b4",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_bf9be1e04faa85f549da4d44df7f2439",
+              "kind": "reply",
+              "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+              "conversation_id": "c_05c1f6fcdf012fffee49295fc871b79f",
+              "trace_id": "t_055cd15ee1ac1713789e8ce36f13e053",
+              "root_message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "parent_message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:27.112830Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_05613661ec2c6f59545d749bdd36817f",
+              "delivery": "delivered",
+              "execution": "failed"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "message_id": "m_a131b648d68cd589781e75c6d3489594",
+              "audit_id": "a_6ec0fb81717eab3e90e988024e7a0445",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+              "message_id": "m_d735a7499d98c25e2d68837687970d98",
+              "audit_id": "a_8f8351dfadada43f0930ad635ec21721",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+              "message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+              "audit_id": "a_74584e1c982116830d3b7dc655b927b4",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+              "message_id": "m_bf9be1e04faa85f549da4d44df7f2439",
+              "audit_id": "a_05613661ec2c6f59545d749bdd36817f",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+        "event_id": "cd0ef90bfc6f0695fa7e11692134ad13",
+        "history": "0756eeacd1f314115110941c91223fe6",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "denied",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_d735a7499d98c25e2d68837687970d98",
+        "run_id": "992106633f42d61657527eb0abd18216",
+        "history_digest": "76781588c74664f10df00dd09f362d58924c656f8b85639e2e2a0aa06355110f",
+        "ref_sha256": null,
+        "attempts": 1
+      },
+      "original": {
+        "question": "[design] restricted 选哪个方案，依据是什么？",
+        "scope": "review",
+        "reason": "当前授权范围不足，无法核实。"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "4dfab077b16ecf7f20875977dedce235785f952ae78db0c80b0dfba4a6c31140",
+        "thread": "0756eeacd1f314115110941c91223fe6",
+        "answer_event": "2ab1cc94133f315a9d2eaaa3d0add6cd",
+        "question_event": "cd0ef90bfc6f0695fa7e11692134ad13",
+        "question_digest": "651385f286f9106992733317e343b8c6346f98f997f79364a500dcb41d6e7e0e",
+        "reply_id": "m_d735a7499d98c25e2d68837687970d98",
+        "turn_digest": "76781588c74664f10df00dd09f362d58924c656f8b85639e2e2a0aa06355110f",
+        "content_digest": "9d3c445e3a4604c95f2e8cfac5aa2c68f9a1cba803f474c09ca68f6d51282f1e"
+      },
+      "after_ack": {
+        "message_id": "m_d735a7499d98c25e2d68837687970d98",
+        "delivery": "delivered",
+        "trace_id": "t_918e6945fb20e6dc71a470a3014ff7cf"
+      },
+      "elapsed": 1.636
+    },
+    {
+      "step": "submitted",
+      "case": "broken",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+        "event_id": "f87704e17edd804ec6457906a03c6385",
+        "history": "c9d62b644303e5ed17e62ba6c680a761",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] broken 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_18dcb712b2128ab48ee61b09b9252261",
+        "child": "r_a463f0ab14f8bdc4d02910153a4fe986",
+        "state": "delegated"
+      },
+      "reference_digest": "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96"
+    },
+    {
+      "state": "returned",
+      "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+      "run_id": "bc0fad9f2c38a4f0d24fdaa0a59ddd42",
+      "delivery": "accepted",
+      "outcome": "failed",
+      "kind": "local_lookup"
+    },
+    {
+      "step": "pi_read",
+      "case": "broken",
+      "run": "bc0fad9f2c38a4f0d24fdaa0a59ddd42",
+      "task": "01a2b6e6-cbfd-741e-b4a7-9dd51c40f795",
+      "record_id": null,
+      "version": null,
+      "sha256": "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96",
+      "exit_code": 2,
+      "call": "call_bc0fad9f2c38a4f0d24fdaa0a59ddd42",
+      "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+      "reply_id": "m_d3b57e26ea4db85a9312811c579893d7",
+      "release_ms": 287,
+      "result_tag": "de1cb701962ece680609bc905a2cb1afea3113d4df155fc87fd9bf38e54f3684",
+      "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140"
+    },
+    {
+      "step": "codex_readback",
+      "case": "broken",
+      "relay": {
+        "root": "r_18dcb712b2128ab48ee61b09b9252261",
+        "child": "r_a463f0ab14f8bdc4d02910153a4fe986",
+        "run": "bc0fad9f2c38a4f0d24fdaa0a59ddd42",
+        "messages": [
+          "m_2a63b53d96b223168d48b57859ffaaa5",
+          "m_ac60ee3bf8312266f877d1ca9c06068d",
+          "m_94671d2f4128f64c8120b9facf8fee77",
+          "m_d3b57e26ea4db85a9312811c579893d7"
+        ],
+        "audits": [
+          "a_98e469294831a453c6aba93f240da3bf",
+          "a_e7a319e3afbf9dda012d2226f5bf309b",
+          "a_ecfe48dc64204100bcdca7dbbed4354f",
+          "a_9b7ff62e09f9f404e52b839ad5a09a97"
+        ],
+        "grants": [
+          "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "g_a71369fade1f0e23b59f72a2dd5be140"
+        ],
+        "trace": "t_0b5286117566edd74a982a9e98d4cab8",
+        "state": "relayed",
+        "chain": {
+          "trace_id": "t_0b5286117566edd74a982a9e98d4cab8",
+          "requests": [
+            {
+              "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "conversation_id": "c_3ce8771c73cdb3686423c5db8798ca6b",
+              "trace_id": "t_0b5286117566edd74a982a9e98d4cab8",
+              "root_message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c"
+            },
+            {
+              "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+              "conversation_id": "c_43b6fd9666048edb8d0f28845b25a089",
+              "trace_id": "t_3151df6b3942405f48a1af3b9180a963",
+              "root_message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "parent_request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "delegation_id": "d_d70ddb7da650f28906ca5a071cbb0c9b"
+            }
+          ],
+          "messages": [
+            {
+              "message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "kind": "request",
+              "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "conversation_id": "c_3ce8771c73cdb3686423c5db8798ca6b",
+              "trace_id": "t_0b5286117566edd74a982a9e98d4cab8",
+              "root_message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "parent_message_id": null,
+              "sender_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:28.305719Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_98e469294831a453c6aba93f240da3bf",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+              "kind": "reply",
+              "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "conversation_id": "c_3ce8771c73cdb3686423c5db8798ca6b",
+              "trace_id": "t_0b5286117566edd74a982a9e98d4cab8",
+              "root_message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "parent_message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+              "created_at": "2026-12-27T09:48:28.660069Z",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "audit_id": "a_e7a319e3afbf9dda012d2226f5bf309b",
+              "delivery": "accepted",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "kind": "request",
+              "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+              "conversation_id": "c_43b6fd9666048edb8d0f28845b25a089",
+              "trace_id": "t_3151df6b3942405f48a1af3b9180a963",
+              "root_message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "parent_message_id": null,
+              "sender_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "recipient_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "created_at": "2026-12-27T09:48:28.336321Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_ecfe48dc64204100bcdca7dbbed4354f",
+              "delivery": "delivered",
+              "execution": "unknown"
+            },
+            {
+              "message_id": "m_d3b57e26ea4db85a9312811c579893d7",
+              "kind": "reply",
+              "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+              "conversation_id": "c_43b6fd9666048edb8d0f28845b25a089",
+              "trace_id": "t_3151df6b3942405f48a1af3b9180a963",
+              "root_message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "parent_message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "sender_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+              "recipient_id": "agt_47bda2c98fc033af559ce3b90646592c",
+              "created_at": "2026-12-27T09:48:28.643593Z",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "audit_id": "a_9b7ff62e09f9f404e52b839ad5a09a97",
+              "delivery": "delivered",
+              "execution": "failed"
+            }
+          ],
+          "authorizations": [
+            {
+              "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+              "audit_id": "a_98e469294831a453c6aba93f240da3bf",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+              "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+              "audit_id": "a_e7a319e3afbf9dda012d2226f5bf309b",
+              "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+              "basis": "reply_to"
+            },
+            {
+              "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+              "message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+              "audit_id": "a_ecfe48dc64204100bcdca7dbbed4354f",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "grant"
+            },
+            {
+              "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+              "message_id": "m_d3b57e26ea4db85a9312811c579893d7",
+              "audit_id": "a_9b7ff62e09f9f404e52b839ad5a09a97",
+              "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+              "basis": "reply_to"
+            }
+          ]
+        }
+      },
+      "receipt": {
+        "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+        "event_id": "f87704e17edd804ec6457906a03c6385",
+        "history": "c9d62b644303e5ed17e62ba6c680a761",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "failed",
+        "delivery": "confirmed",
+        "history_match": true,
+        "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+        "run_id": "bc0fad9f2c38a4f0d24fdaa0a59ddd42",
+        "history_digest": "0655deb5b75c2926b9985c092b8054a0e58dc17e5ec220898773396fbfc8af55",
+        "ref_sha256": null,
+        "attempts": 1
+      },
+      "original": {
+        "question": "[design] broken 选哪个方案，依据是什么？",
+        "scope": "review",
+        "reason": "请求处理失败，未取得可核验的结果。"
+      },
+      "writer": {
+        "thread_reads": 15,
+        "threads_started": 1,
+        "turns_started": 2
+      },
+      "reopen": {
+        "thread_reads": 3,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "8e613acdbfdbee567307e6f4ecf594d1d3f7a8e973b05a127db55a3f046f937c",
+        "thread": "c9d62b644303e5ed17e62ba6c680a761",
+        "answer_event": "ae6362bafda4f6b4a9646dbd74bfd91e",
+        "question_event": "f87704e17edd804ec6457906a03c6385",
+        "question_digest": "efccc49f62186766f131dabb28cfa7b8edb4f521d34a09ecf5b8732cfc3aa94f",
+        "reply_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+        "turn_digest": "0655deb5b75c2926b9985c092b8054a0e58dc17e5ec220898773396fbfc8af55",
+        "content_digest": "b89ccc12193c13c0b391c515b1b0617f2c5d1dacdc6cda66cf972bcd498bc982"
+      },
+      "after_ack": {
+        "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+        "delivery": "delivered",
+        "trace_id": "t_0b5286117566edd74a982a9e98d4cab8"
+      },
+      "elapsed": 1.55
+    },
+    {
+      "step": "submitted",
+      "case": "revoked",
+      "submitted": {
+        "state": "submitted",
+        "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+        "event_id": "d529808ab2c097f9ce805cd8910f788b",
+        "history": "b7a716ba2ce0a79c78e634fb38977514",
+        "host_generation": 1
+      },
+      "question": {
+        "scope": "review",
+        "question": "[design] revoked 选哪个方案，依据是什么？"
+      },
+      "version": "codex_native_local_provider",
+      "delegation": {
+        "root": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+        "child": null,
+        "state": "not_started"
+      },
+      "reference_digest": null
+    },
+    {
+      "step": "codex_readback",
+      "case": "revoked",
+      "relay": {},
+      "receipt": {
+        "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+        "event_id": "d529808ab2c097f9ce805cd8910f788b",
+        "history": "b7a716ba2ce0a79c78e634fb38977514",
+        "host_generation": 1,
+        "evidence_mode": "codex_native_local_provider",
+        "state": "not_started",
+        "delivery": "stored",
+        "history_match": false,
+        "message_id": null,
+        "run_id": null,
+        "history_digest": null,
+        "ref_sha256": null,
+        "attempts": 0
+      },
+      "original": {
+        "question": "[design] revoked 选哪个方案，依据是什么？",
+        "scope": "review"
+      },
+      "writer": {
+        "thread_reads": 5,
+        "threads_started": 1,
+        "turns_started": 1
+      },
+      "reopen": {
+        "thread_reads": 2,
+        "threads_started": 0,
+        "turns_started": 0
+      },
+      "native": {
+        "native_thread_sha256": "f5aff87ad7ac198a79b3dde2f00a92de2189b40e933dd739564a161430ec7399",
+        "thread": "b7a716ba2ce0a79c78e634fb38977514",
+        "answer_event": null,
+        "question_event": "d529808ab2c097f9ce805cd8910f788b",
+        "question_digest": "79cb0769ce22a3c3be5b0ea38cc37f9bb5ac11f59629e3d61182de9982bed07e"
+      },
+      "elapsed": 1.017
+    },
+    {
+      "step": "revoked",
+      "before": {
+        "received": 7,
+        "started": 6
+      },
+      "after": {
+        "received": 7,
+        "started": 6
+      },
+      "same_device": {
+        "agent_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+        "device_id": "tmp-d-0f4a34b899",
+        "address": "d@fixture.invalid",
+        "generation": 1,
+        "online": true,
+        "grant": null
+      },
+      "revoke": {
+        "audit_id": "a_4f1153e79494c77095f26c28cda34655",
+        "actor_id": "owner",
+        "action": "revoke",
+        "outcome": "allow",
+        "basis": "owner",
+        "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+        "request_id": null,
+        "message_id": null,
+        "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+        "occurred_at": "2026-12-27T09:48:29.897168Z"
+      },
+      "new_root": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+      "rejection": {
+        "audit_id": "a_2a76f4d48e03ebfd920777756cf87186",
+        "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+        "action": "request",
+        "outcome": "deny",
+        "basis": "delegation_revoked",
+        "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+        "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+        "message_id": null,
+        "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+        "occurred_at": "2026-12-27T09:48:30.585649Z"
+      }
+    },
+    {
+      "step": "authorizations",
+      "events": [
+        {
+          "audit_id": "a_8aa86ba647c940cedd3c41adf15615f2",
+          "actor_id": "owner",
+          "action": "initialize",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:14.517943Z"
+        },
+        {
+          "audit_id": "a_ed491fb370e21c27c648c92645c15910",
+          "actor_id": "owner",
+          "action": "register",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:14.896433Z"
+        },
+        {
+          "audit_id": "a_65aef28c5e1daf67bc693c4831d2827b",
+          "actor_id": "owner",
+          "action": "register",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:15.090335Z"
+        },
+        {
+          "audit_id": "a_7f0bceeb1a8d894fbb3ce09a28506a97",
+          "actor_id": "owner",
+          "action": "register",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "occurred_at": "2026-12-27T09:48:15.283069Z"
+        },
+        {
+          "audit_id": "a_ecae6b2c13bfc6f2a9419f6d7f90628d",
+          "actor_id": "owner",
+          "action": "register",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": null,
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:15.479319Z"
+        },
+        {
+          "audit_id": "a_b65aae73aa2e4ebb4a41de5481bc2959",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:15.675558Z"
+        },
+        {
+          "audit_id": "a_195fb9e203de61341395ae403f3334a0",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:15.868126Z"
+        },
+        {
+          "audit_id": "a_3403ddc2aa120f2dc02fc5ab1c9e031d",
+          "actor_id": "owner",
+          "action": "grant",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:16.064905Z"
+        },
+        {
+          "audit_id": "a_77014e093d6c7fe7ae2e2bb313a197bb",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d41a20e4b0251661a9b69da9101c5503",
+          "message_id": "m_cf7581b3b5358f651d14db9a054b7323",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:17.225197Z"
+        },
+        {
+          "audit_id": "a_b449c2eea1e9f3f455e31b7dfa13d406",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d41a20e4b0251661a9b69da9101c5503",
+          "message_id": "m_cf7581b3b5358f651d14db9a054b7323",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:17.254447Z"
+        },
+        {
+          "audit_id": "a_de4093928b6960d3d1ece0af30fb9269",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+          "message_id": "m_35d079b348408913c936146a3645f08f",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:17.254901Z"
+        },
+        {
+          "audit_id": "a_8ce14a8b1bed125810a99fc50d37f6c2",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+          "message_id": "m_35d079b348408913c936146a3645f08f",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:17.262481Z"
+        },
+        {
+          "audit_id": "a_30b5eeeb5be690cb783db6ae905f37e9",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:17.262855Z"
+        },
+        {
+          "audit_id": "a_a9c6c54d0e153973fe86e2f90f2c0fea",
+          "actor_id": "owner",
+          "action": "allow_wake",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:17.766553Z"
+        },
+        {
+          "audit_id": "a_6e14207e833c815f20ae8380839be627",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+          "message_id": "m_35d079b348408913c936146a3645f08f",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:18.002830Z"
+        },
+        {
+          "audit_id": "a_ffad8286c02a90de0cafdaf7e4d62208",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_9f69e34d5c472a1666dbabb47a3dff7a",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:18.003280Z"
+        },
+        {
+          "audit_id": "a_d0b4815b6289bf88cb949c8bb56b58f8",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+          "message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:18.562735Z"
+        },
+        {
+          "audit_id": "a_4ec074386670608a619bf62abb125e47",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+          "message_id": "m_32f4212b28d9a090ef209861f4d1e2db",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:18.592263Z"
+        },
+        {
+          "audit_id": "a_cf1108e480a4611038998c140d509b96",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:18.592720Z"
+        },
+        {
+          "audit_id": "a_5b6a34ef8f6978f2b34713d3b5fa5c14",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": "m_3d05fc4ae46839831e63c67bfc5c386d",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:18.600700Z"
+        },
+        {
+          "audit_id": "a_5f56a16f6648f31987eb42225913dc0d",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:18.601115Z"
+        },
+        {
+          "audit_id": "a_5dd0fe0b8ce3b421525352373cc1414b",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:18.910450Z"
+        },
+        {
+          "audit_id": "a_b05486ffae9cd4b90f99fe57d426ab85",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": "m_c2e1662889eddbac9bb5554c5e7e5d86",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:18.921260Z"
+        },
+        {
+          "audit_id": "a_8c8a7db943c2d29a38bfe88082c274ee",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+          "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:18.940187Z"
+        },
+        {
+          "audit_id": "a_4545f81dd289f41cb010bd39c30b6b35",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_b33d0aaeb239a3fd30666b98fe0cdd2c",
+          "message_id": "m_c2e1662889eddbac9bb5554c5e7e5d86",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:18.942185Z"
+        },
+        {
+          "audit_id": "a_65d8a80a597942fe2f2bee912ecf694c",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_d6707dc219b4332b09f93b69006c5e19",
+          "message_id": "m_6041075fb2a905754cc9759bd2d642bb",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:19.305481Z"
+        },
+        {
+          "audit_id": "a_f3537140ee420c90ca2a9f2f7fbfb435",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+          "message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.086508Z"
+        },
+        {
+          "audit_id": "a_6effdd06a1681d95cd8e45827c760549",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+          "message_id": "m_4a73916c1b48fed76952ee36d9537e3b",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.122936Z"
+        },
+        {
+          "audit_id": "a_43d0d613fc5212fa4b8aaf68ae4c3d63",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:20.123397Z"
+        },
+        {
+          "audit_id": "a_a44fc7a4b16ff51b43e77e3babfba866",
+          "actor_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+          "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+          "message_id": "m_0287a91430716facb0790a0622c1ea73",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.538225Z"
+        },
+        {
+          "audit_id": "a_dd600463f273a1ab03b0b5c72e03548e",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+          "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+          "message_id": "m_0287a91430716facb0790a0622c1ea73",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.570238Z"
+        },
+        {
+          "audit_id": "a_9ec8baaa573bc9c634b506c279341630",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:20.570692Z"
+        },
+        {
+          "audit_id": "a_0ab3cc09569ac15955dec312a4be89d4",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": "m_b26daa547e1ae71813956742ed7a31e3",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:20.581769Z"
+        },
+        {
+          "audit_id": "a_631eb3942bc1cc2a5dee5133f9a40910",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:20.582204Z"
+        },
+        {
+          "audit_id": "a_b2660efadbc50e8e1eb88a4f40f476e9",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:20.876150Z"
+        },
+        {
+          "audit_id": "a_099e16326ea65ff7672697045ddbcbf8",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": "m_6748dec9b824e93aa82bed94f7461dd0",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.886430Z"
+        },
+        {
+          "audit_id": "a_433a0755765b05b42405c3e6bfece651",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+          "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+          "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+          "target_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "occurred_at": "2026-12-27T09:48:20.905239Z"
+        },
+        {
+          "audit_id": "a_63b415eb2c0d55f64d9e6cc2ea89e12f",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_3dea89b167af84830048a4becfebe1ac",
+          "message_id": "m_6748dec9b824e93aa82bed94f7461dd0",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:20.907235Z"
+        },
+        {
+          "audit_id": "a_2a2cacd895664dce1f77d2895434dc85",
+          "actor_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_adea58527a95f292e5b30c3df5214926",
+          "request_id": "r_1a9df26cb46045cf9e55b5a782906e48",
+          "message_id": "m_9a06a119f5a74aaf2ec8a2e9916ae3e5",
+          "target_id": "agt_e0780edaad6d49faf341291f2b833ae5",
+          "occurred_at": "2026-12-27T09:48:21.288984Z"
+        },
+        {
+          "audit_id": "a_7ac533107cabe95119c1a1f14ab73a3f",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": "m_f7d7297a2037a5ad7559bcb8fbb1cf26",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:21.692374Z"
+        },
+        {
+          "audit_id": "a_29e69ce93991316cdf9a82ebbdbdca93",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:21.692834Z"
+        },
+        {
+          "audit_id": "a_0834ec0adad7e55f93271c376fb0a670",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:21.978900Z"
+        },
+        {
+          "audit_id": "a_874d62fbe442bfd5a23fc71f42b55a9b",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": "m_7e901e2d87a7a20d6f040762dea76318",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:21.988731Z"
+        },
+        {
+          "audit_id": "a_54a80dd9099fc8df22c93919fb4323a1",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+          "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:22.005280Z"
+        },
+        {
+          "audit_id": "a_1e3389170fbac1e10e9224ca5837ebd2",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_7c351bd3307f35964898b7e72bdc27b5",
+          "message_id": "m_7e901e2d87a7a20d6f040762dea76318",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:22.007305Z"
+        },
+        {
+          "audit_id": "a_194c0e9706c81ca4f6bc3a3bf8b52ef8",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_86c58b8b901e309d48817e5a1dba0440",
+          "message_id": "m_c5498ffece6621c2b437e682c09f1c11",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:22.407931Z"
+        },
+        {
+          "audit_id": "a_1c707934f94fb281cc93a30d565649aa",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+          "message_id": "m_b42cbe40694d30d14782f611c56d1257",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:24.983189Z"
+        },
+        {
+          "audit_id": "a_a950445f57c56b96cd379da82c7160bb",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+          "message_id": "m_b42cbe40694d30d14782f611c56d1257",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:25.024130Z"
+        },
+        {
+          "audit_id": "a_e39676fb212f7b305ad30ef8d7c64225",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:25.026139Z"
+        },
+        {
+          "audit_id": "a_e851742d9baa8f80e160067cbd72bf79",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": "m_2857010410d5f34a832a7e4029cd8c37",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:25.049072Z"
+        },
+        {
+          "audit_id": "a_258fe7969e183add98f539ac8cb7ac33",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:25.050111Z"
+        },
+        {
+          "audit_id": "a_1dc42ad88c6ca08111b682f2376339a5",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:25.352403Z"
+        },
+        {
+          "audit_id": "a_237f7cd7deffb2a7a457cd99cc8971d9",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": "m_d0df1761039be32db8b9f6963f4884ae",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:25.361427Z"
+        },
+        {
+          "audit_id": "a_1e811424b87d7e83f14e2e997ebff878",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+          "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:25.390239Z"
+        },
+        {
+          "audit_id": "a_1d9a4df1325dcc391b84fff60e26f4b2",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_da7415bc445133646cbbc51ce45184b1",
+          "message_id": "m_d0df1761039be32db8b9f6963f4884ae",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:25.392092Z"
+        },
+        {
+          "audit_id": "a_573b1f4ba918a2ca7909c533b1e2c272",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_ddfec0739a1e9bdb31e6a5ced269afc9",
+          "message_id": "m_6c3a58ef13ae516d192060b8c111cf85",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:25.824980Z"
+        },
+        {
+          "audit_id": "a_6ec0fb81717eab3e90e988024e7a0445",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+          "message_id": "m_a131b648d68cd589781e75c6d3489594",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:26.744251Z"
+        },
+        {
+          "audit_id": "a_c48c6010ec22c303363ce1b1898234e2",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+          "message_id": "m_a131b648d68cd589781e75c6d3489594",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:26.781775Z"
+        },
+        {
+          "audit_id": "a_74584e1c982116830d3b7dc655b927b4",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:26.782896Z"
+        },
+        {
+          "audit_id": "a_5f86dde836769bca868e733f2b6f9811",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": "m_6eb5270ca6f3aa17e2f25f088880a0a7",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:26.800184Z"
+        },
+        {
+          "audit_id": "a_4f72fe614bddeec00a7e768a2575f6ce",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:26.801289Z"
+        },
+        {
+          "audit_id": "a_0fad8c5854a8041465a299f2db330cdf",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:27.103778Z"
+        },
+        {
+          "audit_id": "a_05613661ec2c6f59545d749bdd36817f",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": "m_bf9be1e04faa85f549da4d44df7f2439",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:27.112830Z"
+        },
+        {
+          "audit_id": "a_8f8351dfadada43f0930ad635ec21721",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+          "message_id": "m_d735a7499d98c25e2d68837687970d98",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:27.127950Z"
+        },
+        {
+          "audit_id": "a_bc45596323306d15b36868e863b3cfb5",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_64a7d3219dac8af60ca876df40d922e0",
+          "message_id": "m_bf9be1e04faa85f549da4d44df7f2439",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:27.129897Z"
+        },
+        {
+          "audit_id": "a_2c81b08e836e59b7dfac90697f898fb4",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_30dc7e55b1208679d870c9ce48a4ce3a",
+          "message_id": "m_d735a7499d98c25e2d68837687970d98",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:27.546186Z"
+        },
+        {
+          "audit_id": "a_98e469294831a453c6aba93f240da3bf",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+          "message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:28.305719Z"
+        },
+        {
+          "audit_id": "a_3c08c3e39dfd895268ef6161f3ad41d9",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+          "message_id": "m_2a63b53d96b223168d48b57859ffaaa5",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:28.335835Z"
+        },
+        {
+          "audit_id": "a_ecfe48dc64204100bcdca7dbbed4354f",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:28.336321Z"
+        },
+        {
+          "audit_id": "a_f6d639acdebf9dedc5e6c8c24fb695bc",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": "m_94671d2f4128f64c8120b9facf8fee77",
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:28.349297Z"
+        },
+        {
+          "audit_id": "a_5babdeb2ddd8e589cc01f3f1f356df7a",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "consume",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:28.349732Z"
+        },
+        {
+          "audit_id": "a_abacc6e9709219064051583d4d89a39c",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "started",
+          "outcome": "allow",
+          "basis": "bound",
+          "grant_id": null,
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": null,
+          "target_id": null,
+          "occurred_at": "2026-12-27T09:48:28.634133Z"
+        },
+        {
+          "audit_id": "a_9b7ff62e09f9f404e52b839ad5a09a97",
+          "actor_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": "m_d3b57e26ea4db85a9312811c579893d7",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:28.643593Z"
+        },
+        {
+          "audit_id": "a_e7a319e3afbf9dda012d2226f5bf309b",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "reply",
+          "outcome": "allow",
+          "basis": "reply_to",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+          "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:28.660069Z"
+        },
+        {
+          "audit_id": "a_9f8e2f04e2b9edecfd4b0c3cb25234d3",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_a463f0ab14f8bdc4d02910153a4fe986",
+          "message_id": "m_d3b57e26ea4db85a9312811c579893d7",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:28.662164Z"
+        },
+        {
+          "audit_id": "a_80adec35ad1ceff24ea4ed039d6f7321",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_18dcb712b2128ab48ee61b09b9252261",
+          "message_id": "m_ac60ee3bf8312266f877d1ca9c06068d",
+          "target_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "occurred_at": "2026-12-27T09:48:29.081961Z"
+        },
+        {
+          "audit_id": "a_4f1153e79494c77095f26c28cda34655",
+          "actor_id": "owner",
+          "action": "revoke",
+          "outcome": "allow",
+          "basis": "owner",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": null,
+          "message_id": null,
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:29.897168Z"
+        },
+        {
+          "audit_id": "a_f75c25f816bbc2b4ad9856f6677caaef",
+          "actor_id": "agt_8fa7299578dd4ff6796e74e26db82409",
+          "action": "request",
+          "outcome": "allow",
+          "basis": "grant",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+          "message_id": "m_0ce20d9377d7f57609d57892742d82d7",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:30.545517Z"
+        },
+        {
+          "audit_id": "a_28891f738a8405739fc9ac0f998bfc99",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "ack",
+          "outcome": "allow",
+          "basis": "recipient",
+          "grant_id": "g_94aab9741ff42fb8cccbdcc7c07b3769",
+          "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+          "message_id": "m_0ce20d9377d7f57609d57892742d82d7",
+          "target_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "occurred_at": "2026-12-27T09:48:30.583646Z"
+        },
+        {
+          "audit_id": "a_2a76f4d48e03ebfd920777756cf87186",
+          "actor_id": "agt_47bda2c98fc033af559ce3b90646592c",
+          "action": "request",
+          "outcome": "deny",
+          "basis": "delegation_revoked",
+          "grant_id": "g_a71369fade1f0e23b59f72a2dd5be140",
+          "request_id": "r_e5665633f7b5c51fb3ec6fe2059d4566",
+          "message_id": null,
+          "target_id": "agt_cbf1ee0a0f26bf60a1dbdd16cb811ffd",
+          "occurred_at": "2026-12-27T09:48:30.585649Z"
+        }
+      ]
+    },
+    {
+      "step": "complete",
+      "same_gateway": true,
+      "elapsed": 19.143
+    },
+    {
+      "step": "ubuntu_cleanup",
+      "removed": true
+    },
+    {
+      "step": "mac_cleanup",
+      "removed": true
+    }
+  ],
+  "reader": [
+    {
+      "case": "control",
+      "scheduled": false,
+      "observer_sha256": "4f8bdc8a5dd4f2cb799b913a2b456e24d04cdc965ecc62d11cdbf4b9e636fb13",
+      "returncode": 0,
+      "err_count": 0,
+      "out_count": 456,
+      "elapsed_ns": 93182667,
+      "empty": true,
+      "work_empty": true,
+      "receipt": {
+        "case": "control",
+        "clean": true,
+        "elapsed_ns": 72833625,
+        "events_ns": {
+          "1": [
+            68207917,
+            68219542
+          ],
+          "2": [
+            67917667,
+            68240834
+          ],
+          "3": [
+            68303750,
+            68321709
+          ],
+          "4": [
+            68331792,
+            68333417
+          ],
+          "5": [
+            68249917,
+            70919500
+          ],
+          "7": [
+            68342084,
+            68343000
+          ]
+        },
+        "forced": false,
+        "group_bound": true,
+        "no_output": false,
+        "phase": "complete",
+        "reader_rc": 0,
+        "reader_wait_ns": 70930792,
+        "sent": true,
+        "source_ns": null,
+        "source_rc": 0,
+        "source_wait_ns": 72483000,
+        "verdict": "read_nonmatch",
+        "veto": false,
+        "zero_ns": 77297935153416
+      }
+    },
+    {
+      "case": "pre-g",
+      "scheduled": false,
+      "observer_sha256": "4f8bdc8a5dd4f2cb799b913a2b456e24d04cdc965ecc62d11cdbf4b9e636fb13",
+      "returncode": 0,
+      "err_count": 0,
+      "out_count": 351,
+      "elapsed_ns": 101773917,
+      "empty": true,
+      "work_empty": true,
+      "receipt": {
+        "case": "pre-g",
+        "clean": true,
+        "elapsed_ns": 79839084,
+        "events_ns": {
+          "5": [
+            75390834,
+            77823625
+          ]
+        },
+        "forced": false,
+        "group_bound": true,
+        "no_output": true,
+        "phase": "complete",
+        "reader_rc": 2,
+        "reader_wait_ns": 77837792,
+        "sent": false,
+        "source_ns": [
+          75308375,
+          75312209
+        ],
+        "source_rc": 0,
+        "source_wait_ns": 79410917,
+        "verdict": "veto_before_send",
+        "veto": true,
+        "zero_ns": 77298032070166
+      }
+    },
+    {
+      "case": "pre-outer",
+      "scheduled": false,
+      "observer_sha256": "4f8bdc8a5dd4f2cb799b913a2b456e24d04cdc965ecc62d11cdbf4b9e636fb13",
+      "returncode": 0,
+      "err_count": 0,
+      "out_count": 355,
+      "elapsed_ns": 93803084,
+      "empty": true,
+      "work_empty": true,
+      "receipt": {
+        "case": "pre-outer",
+        "clean": true,
+        "elapsed_ns": 72730125,
+        "events_ns": {
+          "5": [
+            68305000,
+            70843583
+          ]
+        },
+        "forced": false,
+        "group_bound": true,
+        "no_output": true,
+        "phase": "complete",
+        "reader_rc": 2,
+        "reader_wait_ns": 70857791,
+        "sent": false,
+        "source_ns": [
+          68226000,
+          68229541
+        ],
+        "source_rc": 0,
+        "source_wait_ns": 72371291,
+        "verdict": "veto_before_send",
+        "veto": true,
+        "zero_ns": 77298135744500
+      }
+    },
+    {
+      "case": "loss",
+      "scheduled": false,
+      "observer_sha256": "4f8bdc8a5dd4f2cb799b913a2b456e24d04cdc965ecc62d11cdbf4b9e636fb13",
+      "returncode": 0,
+      "err_count": 0,
+      "out_count": 465,
+      "elapsed_ns": 92912542,
+      "empty": true,
+      "work_empty": true,
+      "receipt": {
+        "case": "loss",
+        "clean": true,
+        "elapsed_ns": 72536791,
+        "events_ns": {
+          "1": [
+            67652291,
+            67659958
+          ],
+          "2": [
+            67464708,
+            67671208
+          ],
+          "3": [
+            67725750,
+            67748583
+          ],
+          "4": [
+            67757916,
+            67760083
+          ],
+          "5": [
+            67680708,
+            70707333
+          ],
+          "8": [
+            67768791,
+            67770000
+          ]
+        },
+        "forced": false,
+        "group_bound": true,
+        "no_output": true,
+        "phase": "complete",
+        "reader_rc": 2,
+        "reader_wait_ns": 70718708,
+        "sent": true,
+        "source_ns": [
+          67763458,
+          67764916
+        ],
+        "source_rc": 0,
+        "source_wait_ns": 72224625,
+        "verdict": "interrupted",
+        "veto": false,
+        "zero_ns": 77298231535500
+      }
+    },
+    {
+      "clean": true,
+      "wheel": "548c743a62c4faa0a55ba952be12fd603ad7e863e5322ba094e858ad891b2eca",
+      "members": 47
+    }
+  ]
+}

@@ -10,7 +10,7 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests/storage -v
 
 ## Lifetime and transactions
 
-Open `with open_storage(home) as store:` under the lock and close after draining requests. The store requires a user-owned 0700 directory and a 0600 regular file named `m0.sqlite3`. New databases use `PRAGMA user_version = 1`. Existing databases with an unknown version or missing required structures fail to open. Only `store.created` permits first-use initialization. Profile management is outside the transaction.
+Open `with open_storage(home) as store:` under the lock and close after draining requests. The store requires a user-owned 0700 directory and a 0600 regular file named `m0.sqlite3`. New databases use `PRAGMA user_version = 5`. Opening a recognized v1 database adds the delegation, request origin, [bound delivery](bound-delivery.md) and [mailbox](mailbox.md) structures under the home lock. A v4 upgrade adds only the mail table and its origin reference. Versions 2 and 3 require independent recovery evidence. See the [upgrade and recovery plan](trace.md) before opening a copy. Existing databases with an unknown version or missing required structures fail to open. Only `store.created` permits first-use initialization. Profile management is outside the transaction.
 
 `store.run(fn)` and `await store.arun(fn)` both execute a synchronous callback `fn(tx)` on the worker. Foreign keys are enabled. Each managed operation uses `BEGIN IMMEDIATE` with a business savepoint.
 
@@ -30,7 +30,10 @@ Individual lookups return a detached dictionary or `None` unless stated otherwis
 | `agent`, `agent_by_address` | Agent ID, address and active state. Addresses compare without ASCII case distinctions |
 | `grant`, `active_grant` | A historical grant by ID or an unrevoked grant by ordered pair. Check agent activity separately |
 | `request`, `conversation`, `trace` | Request, conversation, trace, root, grant and both parties in request direction |
+| `delegation`, `children`, `live_direction` | Incoming edge, outgoing edges in creation order, or whether the exact grant and both parties are active |
+| `authorized_history` | Request messages with the original allow basis joined directly by audit ID. An incomplete binding fails closed |
 | `message`, `history`, `inbox` | One message, request history or pending deliveries. Lists use ascending insertion sequence |
+| `mail`, `released` | Sender-scoped submission lookup and the first-release gate. Raw row access is trusted. Every participant-facing read must enforce visibility |
 | `event`, `events` | One decision or all events in reverse commit order (`seq DESC`). Take the snapshot before auditing the query |
 
 ## Writes
@@ -39,6 +42,8 @@ Only transactions can write. The caller chooses opaque IDs, UTC timestamps and f
 
 - `create_owner`, `create_agent` and `rotate_credential` accept unused 32-byte binary credential digests. `revoke_credential` disables access and preserves history and grants.
 - `create_grant` allows one active grant per ordered pair. `revoke_grant` retains the first revocation time. Look up the grant to distinguish a repeat from a missing ID.
+- `queue_mail` binds a new root to the original grant and both enrolled certificate fingerprints. `release_mail` counts visible, unacknowledged items against a 32-message page and records the recipient's allow audit before replying. Grant and credential revocation cancel unreleased mail. Previously released history follows the original participant policy.
 - `create_request` derives participants from the authorized grant. `create_reply` reverses that direction and inherits the original request's grant, conversation, trace and root. Validate the original grant, both parties, conversation and reply count before writing.
+- `create_child` requires a trusted `Delegation` and generates no implicit grants. Supply fresh server IDs as for `create_request`. It returns the child message or `None` on refusal. Seal the request and edge in one audited operation.
 - `ack(message_id, recipient_id)` returns true for the recipient, including repeated acknowledgments. It changes only delivery. A missing message or wrong recipient yields false.
 - `audit` links a new message to its decision using matching IDs, parties, time, action and basis. Authentication failures omit actor and references. Hidden resources omit target and references. Exclude credentials, message bodies, raw URLs and host sessions.

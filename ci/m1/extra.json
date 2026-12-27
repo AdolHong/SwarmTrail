@@ -1,0 +1,238 @@
+{
+  "installed": {
+    "darwin": {
+      "enabled": false,
+      "sha256": "365786ee1cacd820a5faab255fb713ac2974f78f13ffdf748ebb5ebad7012981",
+      "stages": [
+        "normal",
+        "loss",
+        "handover",
+        "static-result",
+        "static-history",
+        "static-trace",
+        "wake",
+        "first-check"
+      ]
+    }
+  },
+  "suites": {
+    "tests/address/test_address.py": {
+      "AddressTests.test_cannot_confirm_through_a_change": {
+        "assertEqual": 2,
+        "assertFalse": 1,
+        "assertRaises": 1
+      },
+      "AddressTests.test_first_check_only_displays_approved_address_and_requires_true": {
+        "assertEqual": 8,
+        "assertRaises": 2
+      },
+      "AddressTests.test_incomplete_or_wrong_approval_never_prompts": {
+        "assertEqual": 26,
+        "assertFalse": 1,
+        "assertRaises": 13
+      },
+      "AddressTests.test_matching_new_approval_and_resolve_cannot_overwrite_original": {
+        "assertEqual": 13,
+        "assertRaises": 6
+      },
+      "AddressTests.test_submit_checks_final_resolve_and_rejects_replacement": {
+        "assertEqual": 12,
+        "assertRaises": 6
+      },
+      "AddressTests.test_submit_unknown_is_not_retried_or_reported_as_denied": {
+        "assertEqual": 1,
+        "assertRaises": 1
+      },
+      "AddressTests.test_unknown_inverse_missing_and_revoked_are_indistinguishable": {
+        "assertEqual": 15,
+        "assertNotIn": 1,
+        "assertRaises": 6
+      },
+      "AddressTests.test_unusable_storage_never_prompts_for_replacement": {
+        "assertEqual": 7,
+        "assertRaises": 3
+      }
+    },
+    "tests/origin/test_m1_entry.py": {
+      "ForegroundContracts.test_guard_covers_real_resolve_and_submit_and_view_is_read_only": {
+        "assertEqual": 6,
+        "assertFalse": 1,
+        "assertIn": 1,
+        "assertRaises": 2,
+        "assertTrue": 1
+      },
+      "ForegroundContracts.test_missing_confirmation_precedes_any_host_turn": {
+        "assertEqual": 2,
+        "assertRaises": 1
+      },
+      "UserEntry.test_help_no_deployment": {
+        "assertEqual": 2,
+        "assertIn": 1
+      },
+      "UserEntry.test_no_retry_or_collect_on_poll_refusal": {
+        "assertEqual": 1,
+        "assertFalse": 1,
+        "assertNotIn": 1
+      },
+      "UserEntry.test_same_generation_never_delivers": {
+        "assertEqual": 1,
+        "assertFalse": 2
+      },
+      "UserEntry.test_selection_is_mandatory": {
+        "assertEqual": 1,
+        "assertFalse": 2
+      },
+      "UserEntry.test_trace_denies_wrong_role_before_read": {
+        "assertRaises": 1
+      }
+    },
+    "tests/origin/test_review_poll.py": {
+      "Poll.test_budget_exhaustion": {
+        "assertEqual": 4,
+        "assertTrue": 1
+      },
+      "Poll.test_definitive_denial_stops": {
+        "assertEqual": 2
+      },
+      "Poll.test_no_idle_calls": {
+        "assertEqual": 9
+      },
+      "Poll.test_real_timer_interrupts_one_blocking_read": {
+        "assertEqual": 4,
+        "assertTrue": 1
+      },
+      "Poll.test_unknown_can_become_ready": {
+        "assertEqual": 2
+      }
+    },
+    "tests/pi_bridge/test_first_stage.py": {
+      "First.test_fixed_permissions_and_original_deadline": {
+        "assertEqual": 2,
+        "assertFalse": 1
+      },
+      "First.test_no_bridge_from_an_unbound_service": {
+        "assertRaises": 2
+      },
+      "First.test_no_change_of_scope_or_extra_origins": {
+        "assertRaises": 7
+      },
+      "First.test_personal_only_in_manual_ask": {
+        "assertRaises": 3
+      },
+      "First.test_preexisting_object_cannot_take_static_approval": {
+        "assertRaises": 1
+      },
+      "Readback.test_mix_or_wrong_original": {
+        "assertFalse": 1,
+        "assertRaises": 2
+      },
+      "Readback.test_no_unconfirmed_recovered_foreign_or_stale_display": {
+        "assertFalse": 1,
+        "assertRaises": 11
+      },
+      "Readback.test_read_and_no_side_effect": {
+        "assertTrue": 1
+      },
+      "Stop.test_missing_process": {
+        "assertRaises": 1
+      },
+      "Stop.test_missing_receipt_stops": {
+        "assertRaises": 1
+      },
+      "Stop.test_not_extendable": {
+        "assertEqual": 1,
+        "assertRaises": 1
+      }
+    },
+    "tests/pi_bridge/test_foreground.py": {
+      "Foreground.test_address_pin_cannot_cross_roles": {
+        "assertEqual": 2,
+        "assertRaises": 1
+      },
+      "Foreground.test_c_restricted_before_any_prompt": {
+        "assertRaises": 6
+      },
+      "Foreground.test_exclusive_probe_even_on_error": {
+        "assertEqual": 4,
+        "assertRaises": 1,
+        "assertTrue": 1
+      },
+      "Foreground.test_no_poll_without_selection": {
+        "assertEqual": 1
+      },
+      "Foreground.test_trace_needs_explicit_selection_on_this_stream": {
+        "assertRaises": 5
+      }
+    },
+    "tests/pi_bridge/test_serial.py": {
+      "Serial.test_busy_or_unsafe_profile_stops_before_open": {
+        "assertEqual": 2
+      },
+      "Serial.test_explicit_local_input_no_database_creation": {
+        "assertEqual": 2,
+        "assertFalse": 1,
+        "assertIn": 1
+      },
+      "Serial.test_partial_and_preapproval_states_stay_closed": {
+        "assertIsNone": 2,
+        "assertRaises": 2
+      },
+      "Serial.test_require_opt_in_and_no_extra_rights": {
+        "assertRaises": 7
+      },
+      "Serial.test_wrong_owner_stops_before_callback": {
+        "assertEqual": 1,
+        "assertIsNone": 1,
+        "assertRaises": 1
+      }
+    },
+    "tests/test_codex_history.py": {
+      "Contract.test_ambiguous_write_cannot_retry": {
+        "assertEqual": 1,
+        "assertRaises": 3,
+        "assertTrue": 2
+      },
+      "Contract.test_exclusive_open_and_cleanup": {
+        "assertRaises": 2
+      },
+      "Contract.test_no_cached_content_or_alias_rebinding": {
+        "assertRaises": 3,
+        "assertTrue": 3
+      },
+      "Contract.test_order_reopen_and_read_only": {
+        "assertEqual": 5,
+        "assertFalse": 4,
+        "assertRaises": 14,
+        "assertTrue": 23
+      },
+      "Contract.test_reject_bad_private_directory": {
+        "assertEqual": 1,
+        "assertRaises": 1
+      },
+      "Contract.test_reject_changed_native_records": {
+        "assertRaises": 7,
+        "assertTrue": 3
+      },
+      "Contract.test_stale_wrong_or_inactive_target": {
+        "assertEqual": 5,
+        "assertFalse": 1,
+        "assertIsNone": 2,
+        "assertRaises": 10,
+        "assertTrue": 4
+      },
+      "Protocol.test_no_approval_or_tool_rpc": {
+        "assertEqual": 1,
+        "assertRaises": 1
+      },
+      "Protocol.test_provider_constraints": {
+        "assertEqual": 3,
+        "assertFalse": 3,
+        "assertRaises": 5
+      },
+      "Protocol.test_rpc_rejects_unrelated_completion": {
+        "assertRaises": 1,
+        "assertTrue": 1
+      }
+    }
+  }
+}

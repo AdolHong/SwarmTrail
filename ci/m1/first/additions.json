@@ -1,0 +1,63 @@
+{
+  "tests/pi_bridge/test_first_stage.py": {
+    "First.test_fixed_permissions_and_original_deadline": {
+      "assertEqual": 2,
+      "assertFalse": 1
+    },
+    "First.test_no_bridge_from_an_unbound_service": {
+      "assertRaises": 2
+    },
+    "First.test_no_change_of_scope_or_extra_origins": {
+      "assertRaises": 7
+    },
+    "First.test_personal_only_in_manual_ask": {
+      "assertRaises": 3
+    },
+    "First.test_preexisting_object_cannot_take_static_approval": {
+      "assertRaises": 1
+    },
+    "Readback.test_mix_or_wrong_original": {
+      "assertFalse": 1,
+      "assertRaises": 2
+    },
+    "Readback.test_no_unconfirmed_recovered_foreign_or_stale_display": {
+      "assertFalse": 1,
+      "assertRaises": 11
+    },
+    "Readback.test_read_and_no_side_effect": {
+      "assertTrue": 1
+    },
+    "Stop.test_missing_process": {
+      "assertRaises": 1
+    },
+    "Stop.test_missing_receipt_stops": {
+      "assertRaises": 1
+    },
+    "Stop.test_not_extendable": {
+      "assertEqual": 1,
+      "assertRaises": 1
+    }
+  },
+  "tests/pi_bridge/test_serial.py": {
+    "Serial.test_busy_or_unsafe_profile_stops_before_open": {
+      "assertEqual": 2
+    },
+    "Serial.test_explicit_local_input_no_database_creation": {
+      "assertEqual": 2,
+      "assertFalse": 1,
+      "assertIn": 1
+    },
+    "Serial.test_partial_and_preapproval_states_stay_closed": {
+      "assertIsNone": 2,
+      "assertRaises": 2
+    },
+    "Serial.test_require_opt_in_and_no_extra_rights": {
+      "assertRaises": 7
+    },
+    "Serial.test_wrong_owner_stops_before_callback": {
+      "assertEqual": 1,
+      "assertIsNone": 1,
+      "assertRaises": 1
+    }
+  }
+}

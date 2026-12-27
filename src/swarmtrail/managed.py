@@ -17,7 +17,7 @@ Role = Literal["owner", "agent", "sender", "owner_record", "agent_record"]
 _PREFIXES = {
     "agent_id": "agt", "sender_id": "agt", "recipient_id": "agt", "grant_id": "g",
     "request_id": "r", "conversation_id": "c", "trace_id": "t", "message_id": "m",
-    "audit_id": "a",
+    "audit_id": "a", "intent_id": "i",
 }
 
 

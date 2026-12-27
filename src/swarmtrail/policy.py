@@ -39,7 +39,7 @@ def authorize_reply(ctx: Context) -> SendPermit | Decision:
     """After managed role=sender, check visibility before disclosing conflicts."""
     request_id = ctx.params["request_id"]
     request = ctx.tx.request(request_id)
-    if not is_recipient(ctx.actor_id, request):
+    if not is_recipient(ctx.actor_id, request) or not ctx.tx.released(request_id):
         return deny(404, "not_visible")
 
     # A new grant for the same pair must never reopen this request.

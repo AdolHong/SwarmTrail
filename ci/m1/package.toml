@@ -1,0 +1,27 @@
+# Private offline build input. Changes require separate review.
+name = "swarmtrail"
+version = "0.2.0.dev2"
+requires_python = ">=3.11"
+dependencies = ["aiohttp>=3.14.5,<4"]
+# Leave closed until the merged runtime and installed checks have been reviewed.
+finalized = false
+files = [
+  "__init__.py", "__main__.py", "_profiles.py", "cli.py", "client.py",
+  "delivery.py", "gateway.py", "grants.py", "history.py", "identity.py",
+  "managed.py", "policy.py", "storage.py",
+  "access/__init__.py", "access/__main__.py", "access/bound.py", "access/mailbox.py",
+  "access/client.py", "access/network.py", "access/registry.py", "access/server.py", "access/mail.py",
+  "permissions.py", "origin.py", "origin_runtime.py", "workflow.py",
+  "assistant.py", "receiver_agent.py", "_receiver_search.py", "_loopback_search.py",
+  "pi_receiver.py", "pi_runtime/lookup.mjs", "review.py", "m1.py",
+  "address.py", "codex_history.py", "record_view.py",
+  "pi_runtime/__init__.py", "pi_runtime/isolation.py", "pi_runtime/runner.py",
+  "restricted/__init__.py", "restricted/gateway.py", "restricted/handover.py",
+  "restricted/policy.py", "restricted/stream.py",
+  "restricted/series.py", "restricted/_series_gateway.py",
+]
+
+[scripts]
+swarmtrail = "swarmtrail.__main__:main"
+swarmtrail-m1 = "swarmtrail.m1:main"
+swarmtrail-mail = "swarmtrail.access.mail:main"

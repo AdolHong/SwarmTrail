@@ -73,7 +73,7 @@ class Client:
 @contextmanager
 def foreground(options, home, tape):
     # Feed only the replay process a transcript, through a private anonymous file.
-    with tempfile.TemporaryFile(mode="w+", dir="/tmp") as stream:
+    with tempfile.TemporaryFile(mode="w+", dir=os.environ.get("TMPDIR", "/tmp")) as stream:
         if options.mode == "replay":
             stream.write(tape)
             stream.seek(0)
@@ -201,7 +201,7 @@ class Case:
     async def run(self, options):
         self.steps = load_steps(self.name)
         roundtrip = self.name == "roundtrip"
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="st-") as directory:
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/tmp"), prefix="st-") as directory:
             home = Path(directory)
             home.chmod(0o700)
             if options.mode == "replay":

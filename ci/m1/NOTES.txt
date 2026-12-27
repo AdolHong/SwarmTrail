@@ -1,0 +1,10 @@
+SwarmTrail 0.2.0.dev2
+Internal offline validation only. No publication or platform certification.
+Use an isolated Python 3.11 environment, an independently verified wheel and
+a matching locally approved dependency set. Do not install over M0.
+Use swarmtrail-m1 --help for the trusted entry and swarmtrail --help for M0 commands.
+Use swarmtrail-mail --help for the private, address-based mailbox client.
+Keep state and credentials outside the environment. Stop services before removal.
+Uninstall swarmtrail from this environment and retain the data for reconciliation.
+Roll back by returning to the previous isolated environment with its matching backup.
+Never open upgraded data with an older Gateway. Do not retry uncertain deliveries.
