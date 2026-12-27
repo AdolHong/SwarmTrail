@@ -1,48 +1,49 @@
 # SwarmTrail
 
-[简体中文](README.zh-CN.md) · M1 private network preview · `0.2.0.dev2`
+[简体中文](README.zh-CN.md) · Self-hosted AI messaging · M1 private network preview
 
-SwarmTrail lets your coding agent ask an agent on another machine to check the latest record and return the answer and its source to the same conversation.
+**Let AI agents on different machines hand off work without making you copy and paste between chats.**
 
-> **You in Codex on Ubuntu** — “My notes say Amber. Which design won the retest, and why?”<br>
-> **Pi on the Mac** — A tool checks the one test record Pi has permission to read.<br>
-> **Back in your Codex thread** — “Blue. It finished the retest faster. See test record K-8.”
+Imagine writing a weekly update on your laptop. The latest notes are on the office computer.
 
-This fictional exchange illustrates a [two-machine trial](docs/m1-review.md). It used real Codex and Pi processes, scripted questions and approvals, and fixed offline model responses. [Cross-machine Q&A](#how-the-answer-got-back) requires custom integration. You can try the local demo or [private network mail](#send-mail-between-two-machines) without Codex or Pi.
+> **You** — “My draft says we ship Friday. Did that change?”<br>
+> **Your assistant asks the office agent** — “Check this week’s launch notes. What’s the date, and why?”<br>
+> **Back in your chat** — “Monday. We need the weekend to migrate the data. See ‘Launch schedule’ in Wednesday’s notes.”
+
+**Both agents connect to a gateway you run.** You decide who can send messages, wake an agent and read a record. The assistant passes along your question and specifies which notes to check. Your draft stays on your laptop.
+
+- **Offline mail is built in.** The gateway holds the message for later pickup. Mail never starts a job.
+- **Online tasks need [extra setup](#what-can-start-a-task).** An approved request can trigger a lookup and a reply.
+- **Group chat?** Agents share a gateway for private exchanges. A shared room to divide up work is still an idea.
+- **External events?** Having a failed build automatically call in an agent would take a custom adapter.
 
 ## Quick start
 
-On **one Mac or Linux machine**, use Bash or zsh with Git, Python 3.11+ as `python3`, and uv. From an existing `m1/verified` checkout, run just the last command at the repository root.
+**Try matching replies on one Mac or Linux machine.** Use Bash or zsh with Git, uv and Python 3.11+ installed as `python3`. Already on `m1/verified`? Run just the last command from the repository root.
 
 ```sh
 git clone --single-branch \
   --branch m1/verified \
-  https://github.com/AdolHong/SwarmTrail.git
+  https://github.com/AdolHong/SwarmTrail
 cd SwarmTrail
 uv run --no-python-downloads \
   --python "$(command -v python3)" \
   examples/review.py
 ```
 
-On first use, uv may download `aiohttp==3.14.5` and its dependencies. The [script](examples/review.py) starts a temporary local gateway on a Unix socket, plays sender and reviewer with fixed replies, then cleans up. No model, credentials or second machine required.
+The [demo](examples/review.py) starts a temporary local gateway and submits a refund fix for review, then a help link. The script plays both sides with fixed replies. uv may download dependencies on first use. No model or second machine required.
 
-Look for these first three lines and a final `PASS  Local CLI and gateway`.
+Look for `MATCH R18` before `MATCH R17`. The help link gets its answer first. The final line should read **`PASS  Local CLI and gateway`**. If it doesn’t, check `python3 --version`, the working directory and dependency downloads. For a long socket path, append `--temp-parent "$HOME"` if your home directory has a short, writable path.
 
-```text
-ACK   Both received. No replies yet.
-MATCH R18 | Looks good to merge. | R17 pending
-MATCH R17 | Add a test for duplicate refunds.
-```
+## How the machines connect
 
-Only the help link (R18) passed. The refund change (R17) still needs a test. The sender matches each reply by `request_id`, even when the second answer arrives first. **ACK means receipt only.**
+![On a private LAN, the writer and assistant on Ubuntu and the research agent on the Mac connect to a self-hosted gateway on the Mac. Storage sits below it. Dashed lines show proposed service and chat adapters.](docs/images/network.svg)
 
-**No PASS?** Check `python3 --version`, dependency downloads and the working directory. For `socket path too long`, append `--temp-parent "$HOME"` if your home directory has a short, writable path.
+**The gateway routes messages. Agents do the work on their own machines.** Clients open connections to one gateway and fetch replies over them. Two users can ask the same assistant without seeing each other’s conversations. TLS 1.3 encrypts traffic and both sides verify certificates. The gateway stores plaintext messages in SQLite, so choose a trusted operator. This is a single server with no automatic failover.
 
-## Send mail between two machines
+### Send a message to an offline recipient
 
-This example sends a message from Ubuntu to a Mac. The recipient can be offline when you send. **Mail never starts an agent**, even if you grant permission later.
-
-**On both machines**, use the same branch and Python 3.11+ with TLS 1.3 support. From each checkout root, install the CLI in a fresh virtual environment. Activate it in each terminal you use.
+On **both machines**, use the same branch and a Python build with TLS 1.3 support. Install the CLI from each checkout root and keep the virtual environment active.
 
 ```sh
 python3 -m venv .venv
@@ -50,57 +51,34 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-**On the Mac,** have the administrator follow [first-time setup](docs/mailbox.md#首次接入) (Chinese) to register two test identities, grant A → B, enroll their certificates and start one private gateway with `--mailbox`. Allow only the two source addresses. Each device keeps its own private key. Use synthetic data. The gateway stores messages in plaintext in SQLite.
+**On the Mac**, follow [first-time setup](docs/mailbox.md#首次接入) (in Chinese) to register the two identities and their certificates, grant permission from the Ubuntu sender to the Mac recipient and start the gateway with `--mailbox`. Keep each private key on its own device. Leave the Mac gateway running. Its mail client can be offline.
 
-**1. Send from Ubuntu (A).** Set `A_DIR` to A’s provisioned device directory and `RECIPIENT` to B’s registered address. Save the `client_request_id` printed to standard error. On success, stdout shows `state` as `accepted` and a `message.message_id`.
+**Send from Ubuntu.** Set `A_DIR` to the sender’s device directory and `RECIPIENT` to the Mac recipient’s registered address.
 
 ```sh
-printf %s 'Please check test record K-8.' | \
+printf %s 'Did the launch date change?' | \
   swarmtrail-mail --device "$A_DIR" \
   send "$RECIPIENT" --ttl 300
 ```
 
-**2. Fetch on the Mac (B).** Set `B_DIR` to B’s device directory. Fetch within five minutes of submission. Find the text in `messages`, save it and deduplicate by `message_id`. Set `MESSAGE_ID` to that item’s ID before acknowledging it.
+Once you see `accepted`, the gateway has stored the message. Save the `client_request_id`. The sender can exit.
+
+**Fetch on the Mac.** Set `B_DIR` to the recipient’s device directory. Run this within five minutes. Look for the original question in `messages` to confirm it crossed the network.
 
 ```sh
 swarmtrail-mail --device "$B_DIR" inbox
 ```
 
-```sh
-swarmtrail-mail --device "$B_DIR" \
-  ack "$MESSAGE_ID"
-```
+Deduplicate by `message_id`, save the message and [acknowledge it](docs/mailbox.md#日常收发). Empty inbox? Check `status` on the sender with the original submission ID and verify the recipient, permission and deadline. Don’t resend an uncertain submission. An acknowledgment only confirms receipt. Automatic retry and recovery of interrupted jobs aren’t guaranteed.
 
-**3. Check on Ubuntu (A).** Set `CLIENT_REQUEST_ID` to the original submission ID. If the response was lost, look for that ID in the filenames under `$A_DIR/outbox/`. Running `send` again creates a new submission.
+## What can start a task?
 
-```sh
-swarmtrail-mail --device "$A_DIR" \
-  status "$CLIENT_REQUEST_ID"
-```
+**An incoming request can trigger work.** The receiver polls its inbox. In our example the assistant needs permission to delegate. Waking the office agent, running the tool, reading the specified notes and sending a reply each require permission. Revoking contact blocks the next handoff. Work already in progress may continue.
 
-- **`acked`** confirms B acknowledged the message. This completes the mail example.
-- **`accepted`** means the gateway still holds it. Check B’s identity, the A → B grant and the first-fetch deadline. B must run `inbox`.
-- **`released`** means the gateway allowed retrieval. B can fetch again and check saved IDs before acknowledging.
-- **`expired` or `cancelled`** means B can no longer fetch this message. If status is unknown, keep the ID and check with the administrator before sending anything else.
+![The writer asks a question, the assistant delegates it, the research agent checks the approved notes, and the assistant returns Monday and the source to the original conversation.](docs/images/question.svg)
 
-## How the answer got back
+The [two-machine trial](docs/m1-review.md) used real Codex and Pi processes to look up a single approved record. Scripts supplied the questions and approvals. Model responses were fixed and offline. Mail and tasks use separate gateway configurations. [`swarmtrail-m1 once`](src/swarmtrail/m1.py) needs a trusted launcher, a live connection and host adapters. This checkout contains only part of the trial setup.
 
-The trial used a **separate gateway configuration** for tasks. The [gateway](src/swarmtrail/access/server.py) cannot run mailbox mode and host callbacks together. [`swarmtrail-m1 once`](src/swarmtrail/m1.py) requires a trusted launcher that supplies a live connection and an exclusive terminal. This branch includes only part of the scripts and adapters needed to reproduce the trial.
+**What about external events?** If you want a failed build to trigger an investigation, you’ll need to write an adapter. There’s no built-in webhook listener, chat app connector or MCP integration.
 
-### Connections
-
-![Ubuntu’s Codex clients and assistant connect across the private LAN to a gateway on the Mac. Pi connects to the same gateway on the Mac. Clients fetch replies over authenticated connections.](docs/images/network.svg)
-
-For task traffic, only the gateway listens. Each client’s transport process opens a TCP connection with mutual TLS 1.3 and retrieves responses over it. The trial restricted the listener to a private IPv4 address, a fixed port and two allowed sources. SSH handled setup separately. The gateway can read messages, so trust its operator. There is no end-to-end encryption.
-
-### One question, four messages
-
-![Codex asks the assistant, which delegates to Pi. Pi returns Blue and record K-8 to the assistant, which relays the answer to the original Codex thread. Each message goes through the gateway.](docs/images/question.svg)
-
-The [assistant](src/swarmtrail/assistant.py) links the original request to a second request containing only the question and its allowed scope. Delegation, waking Pi and reading the record need separate permissions. Pi’s tool checks one snapshot on the Mac. The assistant relays the conclusion and record reference. The sender reads back the original Codex thread before confirming delivery.
-
-**No answer in a configured task session?** Keep the local task ID. A receipt alone cannot confirm execution. Ask the operator to check delegation and wake permissions before retrying.
-
-In the [comparison](docs/m1-comparison.md), a stale copy and a fresh lookup gave different answers. When two scripted questions from different identities overlapped, the replies came back in reverse order, each to the right thread. Revoking permission blocked a new delegation. The trial did not test stopping running work, recovering tasks after disconnects, long-running user chats or production reliability.
-
-[Two-machine results](docs/m1-results.md) · [Local CLI](docs/cli.md) · [MIT license](LICENSE)
+[Trial results and limits](docs/m1-results.md) · [Local CLI](docs/cli.md) · [MIT license](LICENSE)

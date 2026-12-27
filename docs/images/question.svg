@@ -1,43 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="500" height="438" viewBox="0 0 500 438" role="img" aria-labelledby="title desc" xml:lang="en">
-  <title id="title">Four messages via the gateway</title>
-  <desc id="desc">Codex asks about the retest. The assistant delegates to Pi and relays Blue and its source K-8 back to Codex.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="320" viewBox="0 0 540 320" role="img" aria-labelledby="title desc" xml:lang="en">
+  <title id="title">A round trip through the gateway</title>
+  <desc id="desc">The assistant asks the research agent about a launch date and relays the answer to the writer.</desc>
   <style>
-    svg { --paper:#f5f8fc; --panel:#fff; --ink:#172d46; --sub:#405973; --line:#adc1d5; --send:#2058ac; --reply:#006c5d; --tint:#e0f5ee; }
+    svg { --paper:#f4f7fa; --ink:#142e44; --sub:#38546b; --line:#b2c5d3; --card:#fff; --blue:#145bb3; --sea:#006455; --hub:#103c48; --idea:#784888; --future:#fcf6ff; }
     @media (prefers-color-scheme:dark) {
-      svg { --paper:#101923; --panel:#1b2a3b; --ink:#eff5ff; --sub:#c0d1e5; --line:#58738e; --send:#91c1ff; --reply:#71e6c8; --tint:#153c39; }
+      svg { --paper:#101a24; --ink:#f0f7ff; --sub:#c3d3e1; --line:#60778d; --card:#1d2c3c; --blue:#88c6ff; --sea:#78e4cb; --hub:#144a53; --idea:#e5aeff; --future:#2a2035; }
     }
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor:middle; fill:var(--ink); }
-    .paper { fill:var(--paper); }
-    .panel { fill:var(--panel); stroke:var(--line); stroke-width:1.5; }
-    .focus { fill:var(--tint); stroke:var(--reply); stroke-width:2; }
-    .sub { fill:var(--sub); }
-    .send { fill:var(--send); }
-    .reply { fill:var(--reply); }
-    path, line { fill:none; stroke-linecap:round; stroke-linejoin:round; }
+    text {font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; text-anchor:middle}
+    path {fill:none;stroke-linejoin:round;stroke-linecap:round}
   </style>
-  <rect class="paper" width="500" height="438" rx="18"/>
-  <text x="250" y="34" class="ink" font-size="21" font-weight="600">Each message goes through the gateway</text>
-  <rect x="15" y="53" width="134" height="45" rx="12" class="panel"/>
-  <text x="82" y="83" class="ink" font-size="22" font-weight="600">Codex</text>
-  <path d="M82 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
-  <rect x="183" y="53" width="134" height="45" rx="12" class="panel"/>
-  <text x="250" y="83" class="ink" font-size="22" font-weight="600">Assistant</text>
-  <path d="M250 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
-  <rect x="351" y="53" width="134" height="45" rx="12" class="panel"/>
-  <text x="418" y="83" class="ink" font-size="22" font-weight="600">Pi</text>
-  <path d="M418 98 V371" stroke="var(--line)" stroke-width="1.7" stroke-dasharray="4 6"/>
-  <text x="166" y="142" class="send" font-size="20" font-weight="600">1  Ask</text>
-  <path d="M82 155 L245 155" stroke="var(--send)" stroke-width="3.5"/>
-  <path d="M235 147 L245 155 L235 163" stroke="var(--send)" stroke-width="3.5"/>
-  <text x="334" y="203" class="send" font-size="20" font-weight="600">2  Check</text>
-  <path d="M250 216 L413 216" stroke="var(--send)" stroke-width="3.5"/>
-  <path d="M403 208 L413 216 L403 224" stroke="var(--send)" stroke-width="3.5"/>
-  <text x="334" y="264" class="reply" font-size="20" font-weight="600">3  Blue · K-8</text>
-  <path d="M418 277 L255 277" stroke="var(--reply)" stroke-width="3.5" stroke-dasharray="9 8"/>
-  <path d="M265 285 L255 277 L265 269" stroke="var(--reply)" stroke-width="3.5"/>
-  <text x="166" y="325" class="reply" font-size="20" font-weight="600">4  Relay</text>
-  <path d="M250 338 L87 338" stroke="var(--reply)" stroke-width="3.5" stroke-dasharray="9 8"/>
-  <path d="M97 346 L87 338 L97 330" stroke="var(--reply)" stroke-width="3.5"/>
-  <rect x="16" y="371" width="468" height="51" rx="12" class="focus"/>
-  <text x="250" y="404" class="reply" font-size="21" font-weight="650">Original thread  ·  Blue was faster  ·  K-8</text>
+  <rect width="540" height="320" rx="18" fill="var(--paper)"/>
+  <text x="270" y="35" fill="var(--ink)" font-size="22" font-weight="600">All four messages go through the gateway</text>
+  <rect x="16" y="53" width="144" height="47" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="2"/>
+  <text x="88" y="84" fill="var(--ink)" font-size="22" font-weight="600">Writer</text>
+  <path d="M88 102 V303" stroke="var(--line)" stroke-width="2" stroke-dasharray="8 8"/>
+  <rect x="198" y="53" width="144" height="47" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="2"/>
+  <text x="270" y="84" fill="var(--ink)" font-size="22" font-weight="600">Assistant</text>
+  <path d="M270 102 V303" stroke="var(--line)" stroke-width="2" stroke-dasharray="8 8"/>
+  <rect x="380" y="53" width="144" height="47" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="2"/>
+  <text x="452" y="84" fill="var(--ink)" font-size="22" font-weight="600">Research</text>
+  <path d="M452 102 V303" stroke="var(--line)" stroke-width="2" stroke-dasharray="8 8"/>
+  <text x="179" y="134" fill="var(--blue)" font-size="20" font-weight="600">Still Friday?</text>
+  <path d="M88 145 H265 M255 138 L265 145 L255 152" stroke="var(--blue)" stroke-width="3"/>
+  <text x="361" y="185" fill="var(--blue)" font-size="20" font-weight="600">Check notes</text>
+  <path d="M270 196 H447 M437 189 L447 196 L437 203" stroke="var(--blue)" stroke-width="3"/>
+  <text x="361" y="236" fill="var(--sea)" font-size="20" font-weight="600">Monday · Notes</text>
+  <path d="M452 247 H275 M285 240 L275 247 L285 254" stroke="var(--sea)" stroke-width="3"/>
+  <text x="179" y="287" fill="var(--sea)" font-size="20" font-weight="600">Relay answer</text>
+  <path d="M270 298 H93 M103 291 L93 298 L103 305" stroke="var(--sea)" stroke-width="3"/>
 </svg>
