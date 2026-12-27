@@ -243,7 +243,7 @@ def cli():
     args = p.parse_args()
     need(sys.version_info[:2] == (3, 11), "Python 3.11 runtime required")
     need(not args.platform or args.platform == sys.platform, "wrong platform")
-    commit = clean()
+    commit = clean(preview=args.preview)
     need(args.commit == commit, "source pin")
     build.approved(args.folder, commit, args.review_sha256, preview=args.preview)
     with tempfile.TemporaryDirectory(prefix="m1-", dir=os.environ.get("TMPDIR", "/tmp")) as folder:

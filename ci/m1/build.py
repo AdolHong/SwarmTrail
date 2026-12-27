@@ -120,7 +120,7 @@ def cli():
     p.add_argument("--commit")
     p.add_argument("--preview", action="store_true", help="unreleased, local development build only")
     args = p.parse_args()
-    commit = clean()
+    commit = clean(preview=args.preview)
     folder = args.folder.absolute()
     need(not folder.resolve().is_relative_to(ROOT), "output must be outside checkout")
     if args.mode == "verify":

@@ -1,4 +1,16 @@
-# First-stage internal pre-review
+# M1 private-network preview
+
+The public preview is `0.2.0.dev2`. Use a clean Git clone of the
+`m1/verified` branch with its history and Python 3.11. See the
+[build and verification instructions](../../docs/mailbox.md) for the
+independently checked wheel digest and installation checks. The preview
+commands require the public source snapshot `c28a330` in their history.
+The release and historical review gates retain their original requirements.
+
+## Historical first-stage internal pre-review
+
+The rest of this file describes a previous private checkout and its own
+review inputs. Those commit IDs and local archives are outside this branch.
 
 Only ce18014327a5bd6693cd8a6415e577cb1aec0c53 with one CI-only child is eligible.
 The package metadata remains 0.2.0.dev1 for compatibility with the isolated harness.

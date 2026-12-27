@@ -90,9 +90,19 @@ python -IB -m swarmtrail.access --home "$G" serve --mailbox --enable-private \
 
 ## 从源码复建内部预览
 
-使用干净的本地 Git 工作树、Python 3.11 和工作树外尚不存在的输出目录 `OUT`。下列示例的 `PIN` 为实测 wheel 的摘要。输出目录同时包含源提交号，文档提交可能使清单里的提交号不同。制品字节有变化时应查明来源。
+使用 Python 3.11 和干净的 Git 工作树。公开分支的预览构建会检查祖先提交 `c28a330`，需要保留该分支历史。下列示例的 `PIN` 为实测 wheel 的摘要。`OUT` 位于仓库外，构建前应不存在。输出清单同时记录当前提交号，文档或打包脚本更新可能使清单里的提交号不同。制品字节有变化时应查明来源。
+
+从空目录获取公开分支，已在该分支的工作树中可跳过这一步。
 
 ```sh
+git clone --single-branch --branch m1/verified https://github.com/AdolHong/SwarmTrail.git
+cd SwarmTrail
+```
+
+以下命令只用本机 Python、Git 和仓库文件。安装与恢复检查另需匹配平台的离线依赖。
+
+```sh
+OUT=$(mktemp -d)/preview
 REV=$(git rev-parse HEAD)
 PIN=548c743a62c4faa0a55ba952be12fd603ad7e863e5322ba094e858ad891b2eca
 python -ISB ci/m1/build.py build --preview "$OUT"

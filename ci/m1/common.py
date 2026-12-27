@@ -10,6 +10,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASE = "439138fa3826f61e76c88a98f8a42b8ee06e313f"
+# The public source snapshot has the reviewed runtime and a separate history.
+PUBLIC_PREVIEW = "c28a3307afd6d0d26b51369e97d00d76a0982859"
 M0 = "f44aecd9fe87784fc1063a859edbbe99b7c820a0"
 
 
@@ -71,9 +73,9 @@ def git(*args, cwd=ROOT):
     return run("local git input", "git", *args, cwd=cwd, env=environment(cwd)).decode().strip()
 
 
-def clean():
+def clean(*, preview=False):
     need(not git("status", "--porcelain", "--untracked-files=all"), "dirty source")
-    git("merge-base", "--is-ancestor", BASE, "HEAD")
+    git("merge-base", "--is-ancestor", PUBLIC_PREVIEW if preview else BASE, "HEAD")
     return git("rev-parse", "HEAD")
 
 
