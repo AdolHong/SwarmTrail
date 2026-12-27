@@ -75,7 +75,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.receiver = Receiver()
         with sql.transaction(self.home) as db:
             db.executescript(sql.SCHEMA)
-            sql.grant(db, "browser", True, 1, notify=True)
+            sql.grant(db, "browser", True, 1, notify=True, read_notes=True)
             sql.grant(db, "console", True, 1)
             self.epoch = peers.window(db)["epoch"]
             self.token = sql.issue(db, self.epoch, "research.read desk.notify", AUD)["access_token"]
@@ -216,6 +216,56 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.routes.deliver_one())
         self.assertEqual(self.count(),0)
         self.assertEqual(self.count("deliveries"),0)
+
+    async def test_message_event_then_scoped_single_lookup(self):
+        with sql.transaction(self.home) as db:
+            scope = "research.read desk.notify desk.read"
+            token = sql.issue(db, self.epoch, scope, AUD)["access_token"]
+        for limited in (self.token, self.read_only, self.console):
+            items = (await self.rpc("tools/list", token=limited))["result"]["tools"]
+            self.assertNotIn("read_message", [item["name"] for item in items])
+        listing = (await self.rpc("tools/list", token=token))["result"]["tools"]
+        self.assertEqual([item["name"] for item in listing], ["research_status", "read_message"])
+        self.assertTrue(listing[-1]["annotations"]["readOnlyHint"])
+        self.assertIn(sql.NOTE_READ, listing[-1]["securitySchemes"][0]["scopes"])
+        request = parameters(events.INCOMING, {"sender": SENDER})
+        self.assertIn("result", await self.rpc("events/subscribe", request, token=token))
+        self.note()
+        self.assertTrue(await self.routes.deliver_one())
+        data = self.receiver.calls[-1][0]["data"]
+        self.assertEqual(set(data), {"sender", "message_id"})
+        call = {"name":"read_message", "arguments":{"message_id":data["message_id"]}}
+        for limited in (self.token, self.read_only, self.console):
+            await self.rpc("tools/call", call, token=limited, status=403)
+        await self.rpc("tools/call", call, token=token, status=403, client=await self.new_client(None))
+        result = (await self.rpc("tools/call", call, token=token))["result"]["structuredContent"]
+        self.assertEqual(result, dict(data, body="private note", status="found"))
+        self.note(target="mac", key="q"*32)
+        self.note(sender="web", target=SENDER, key="o"*32)
+        for args in ({}, {"message_id":"q"*32}, {"message_id":"o"*32}, {"message_id":"z"*32},
+                     dict(data), {"message_id":"x"*32, "admin":True}):
+            denied = await self.rpc("tools/call", dict(call, arguments=args), token=token)
+            self.assertEqual(denied["result"]["structuredContent"], {"status":"refused"})
+        with sql.transaction(self.home) as db:
+            peers.leave(db, SENDER)
+            audit = str([tuple(row) for row in db.execute("SELECT * FROM events")])
+            self.assertNotIn("private note", audit)
+            self.assertNotIn(data["message_id"], audit)
+        self.assertTrue((await self.rpc("tools/call", call, token=token))["result"]["isError"])
+        with sql.transaction(self.home) as db:
+            sql.revoke(db, "browser")
+        await self.rpc("tools/call", call, token=token, status=401)
+
+    async def test_note_read_grant_requires_notification_permission(self):
+        with sql.transaction(self.home) as db:
+            sql.revoke(db, "browser")
+            with self.assertRaises(ValueError):
+                sql.grant(db, "browser", True, 1, read_notes=True)
+            with self.assertRaises(ValueError):
+                sql.grant(db, "another", True, 1, notify=True, read_notes=True)
+            sql.grant(db, "browser", True, 1, notify=True)
+            with self.assertRaises(ValueError):
+                sql.issue(db, peers.window(db)["epoch"], "research.read desk.notify desk.read", AUD)
 
     async def test_expiry_and_actor_revocation(self):
         await self.subscribe(ttlMs=1500)

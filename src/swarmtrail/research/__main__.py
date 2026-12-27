@@ -28,6 +28,7 @@ def main():
         cmd.add_argument("actor")
         if action == "grant":
             cmd.add_argument("--submit", action="store_true")
+            cmd.add_argument("--read-notes", action="store_true", help="also allow desk.read by ID with --notify")
             cmd.add_argument("--notify", action="store_true", help="permit browser to request desk.notify")
             cmd.add_argument("--hours", type=int, default=1)
         if action == "approve":
@@ -75,7 +76,7 @@ def main():
         elif args.command == "disable-device":
             sql.disable(db)
         elif args.command == "grant":
-            sql.grant(db, args.actor, args.submit, args.hours, notify=args.notify)
+            sql.grant(db, args.actor, args.submit, args.hours, notify=args.notify, read_notes=args.read_notes)
         elif args.command == "approve":
             challenge = args.challenge or sys.stdin.readline(16).strip()
             sql.approve(db, args.actor, challenge)

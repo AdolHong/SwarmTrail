@@ -232,6 +232,28 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             response = await self.exchange("/authorize", params=dict(self.params, **{field: value}))
             self.assertEqual(response.status, 400)
 
+    async def test_serialized_callback_is_exact_and_not_logged(self):
+        for value in ("a+ /%2B?#&=ä测试", "%2f%25+?new=1&iss=other", "x"*1024):
+            self.params["state"] = value
+            grant = await self.code()
+            self.assertEqual((await self.exchange("/token", data=grant)).status, 200)
+            with sql.transaction(self.home) as db:
+                events = str([tuple(row) for row in db.execute("SELECT * FROM events")])
+                for secret in (self.callback, value, grant["code"], grant["code_verifier"]):
+                    self.assertNotIn(secret, events)
+
+    def test_fail_closed_if_framework_changes_location(self):
+        from unittest.mock import patch
+        from urllib.parse import urlencode
+        fields = dict(code="synthetic", state="one+two", iss=ISSUER)
+        base = self.callback+"?"+urlencode(fields)
+        for changed in (base+"#extra", base+"&state=x", base.replace("one", "two"),
+                        base.replace("iss=", "other="), base.replace("oauth/", "oauth/x")):
+            with patch.object(oauth.web, "HTTPSeeOther") as redirect:
+                redirect.return_value.headers = {"Location": changed}
+                with self.assertRaises(ValueError):
+                    oauth._callback(self.callback, ISSUER, fields["state"], fields["code"])
+
     async def test_metadata_pkce_and_redirect(self):
         response = await self.exchange("/.well-known/oauth-protected-resource/mcp")
         self.assertEqual((await response.json())["resource"], RESOURCE)

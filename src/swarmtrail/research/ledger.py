@@ -12,6 +12,7 @@ import time
 from ..client import check_private
 
 NOTIFY = "desk.notify"
+NOTE_READ = "desk.read"
 READ = "research.read"
 SUBMIT = "research.submit"
 SCOPES = [READ, SUBMIT]
@@ -69,11 +70,14 @@ def audit(db, action, ref=""):
     db.execute("INSERT INTO events VALUES (?,?,?)", (now(), action, digest(ref)[:16] if ref else ""))
 
 
-def grant(db, actor, submit, hours, notify=False):
+def grant(db, actor, submit, hours, notify=False, read_notes=False):
+    require(not read_notes or notify)
     require(not notify or actor == "browser")
     require(re.fullmatch(r"[a-z][a-z0-9_-]{1,31}", actor) and 1 <= hours <= 168)
     require(not db.execute("SELECT 1 FROM grants WHERE actor=?", (actor,)).fetchone())
     scopes = (SCOPES if submit else [READ]) + ([NOTIFY] if notify else [])
+    if read_notes:
+        scopes.append(NOTE_READ)
     db.execute("INSERT INTO grants VALUES(?,?,?,?)",
                (actor, secrets.token_hex(16), " ".join(scopes), now()+hours*3600))
     audit(db, "granted", actor)

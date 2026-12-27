@@ -79,6 +79,21 @@ def _notes(db, epoch, name, before=None):
     return [dict(row) for row in rows]
 
 
+def read_message(db, auth, args):
+    """A single inbound note. No enumeration, sent items or device-to-device history."""
+    require(set(args) == {"message_id"} and re.fullmatch(sql.ID, args["message_id"]))
+    require({sql.NOTIFY, sql.NOTE_READ} <= set(auth["scope"].split()))
+    grant = window(db)
+    require(grant["epoch"] == auth["epoch"] and set(auth["scope"].split()) <= set(grant["scope"].split()))
+    _tables(db)
+    row = db.execute("""SELECT id AS message_id, sender, body FROM desk_notes
+                        WHERE epoch=? AND recipient=? AND id=?""",
+                     (auth["epoch"], WEB, args["message_id"])).fetchone()
+    require(row and row["sender"] in DEVICES and row["sender"] in _members(db, auth["epoch"]))
+    sql.audit(db, "note_read", args["message_id"])
+    return dict(status="found", **row)
+
+
 def _send(db, epoch, name, args):
     require({"id", "recipient", "body"} <= args.keys() <= {"id", "recipient", "body", "parent"})
     key, other, text, parent = (args.get(k) for k in ("id", "recipient", "body", "parent"))

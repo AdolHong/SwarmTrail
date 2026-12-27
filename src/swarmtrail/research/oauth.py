@@ -3,11 +3,11 @@ import base64
 from hashlib import sha256
 import re
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 from aiohttp import web
 
-from .ledger import READ, NOTIFY, SCOPES, digest, expire, issue, now, require, revoke, transaction
+from .ledger import READ, NOTIFY, NOTE_READ, SCOPES, digest, expire, issue, now, require, revoke, transaction
 
 REASON = web.RequestKey("reason", str)
 CONSOLE = "swarmtrail-console"
@@ -30,8 +30,21 @@ def unique(fields):
     return dict(fields)
 
 
+def _callback(redirect_uri, issuer, state, code):
+    # Check the final serialized Location, after framework URL normalization.
+    # Only a successful round trip can produce a 303 and a redeemable code.
+    fields = dict(code=code, state=state, iss=issuer)
+    response = web.HTTPSeeOther(redirect_uri+"?"+urlencode(fields))
+    location = response.headers["Location"]
+    base, _, query = location.partition("?")
+    require(base == redirect_uri and "#" not in query)
+    require(parse_qs(query, keep_blank_values=True, strict_parsing=True, errors="strict",
+                     max_num_fields=3) == {k: [v] for k, v in fields.items()})
+    return response
+
+
 def register(app, home, issuer, *, events_enabled=False):
-    supported = SCOPES + ([NOTIFY] if events_enabled else [])
+    supported = SCOPES + ([NOTIFY, NOTE_READ] if events_enabled else [])
     resource = issuer + "/mcp"
     # Restart invalidates open browser sessions and unredeemed codes.
     pending, codes = {}, {}
@@ -70,6 +83,7 @@ def register(app, home, issuer, *, events_enabled=False):
         scope = " ".join(sorted(set(p.get("scope", " ".join(SCOPES)).split())))
         require(READ in scope.split() and set(scope.split()) <= set(supported))
         require(NOTIFY not in scope.split() or actor == "browser")
+        require(NOTE_READ not in scope.split() or NOTIFY in scope.split())
         prune()
         session, challenge = secrets.token_urlsafe(32), secrets.token_hex(6)
         with transaction(home) as db:
@@ -93,6 +107,8 @@ def register(app, home, issuer, *, events_enabled=False):
         label = "ChatGPT" if entry["client_id"] == CLIENT else "本地终端"
         message = "尚未核准，请在本机核准下方编号后再次点击。" if status != 200 else ""
         extra = "允许订阅本人设备的来信提醒，仅包含设备名和留言号。" if NOTIFY in scope.split() else ""
+        if NOTE_READ in scope.split():
+            extra = "允许订阅设备来信提醒，并按留言号读取发给本人、仍获准的设备来信正文。"
         page = f"""<!doctype html><meta charset=utf-8><title>SwarmTrail</title>
         <h1>连接 {label} 与 AutoResearch</h1>
         <p>仅限已批准的实验记录。向 {label} 分享查询结果与出处。权限 {scope}</p><p>{extra}</p>
@@ -126,8 +142,9 @@ def register(app, home, issuer, *, events_enabled=False):
             db.execute("DELETE FROM pairings WHERE challenge=?", (p["challenge"],))
         del pending[session]
         code = secrets.token_urlsafe(32)
+        request[REASON] = "callback"
+        response = _callback(p["redirect_uri"], issuer, p["state"], code)
         codes[code] = dict(p, epoch=row["epoch"], expires=now()+60)
-        response = web.HTTPSeeOther(p["redirect_uri"]+"?"+urlencode(dict(code=code, state=p["state"], iss=issuer)))
         response.del_cookie(COOKIE+challenge, secure=True)
         raise response
 
