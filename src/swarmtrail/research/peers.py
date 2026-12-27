@@ -22,7 +22,11 @@ PATH = "/desk/peer"
 def window(db):
     grant = db.execute("SELECT * FROM grants WHERE actor='browser' AND expires>?",
                        (sql.now(),)).fetchone()
-    require(grant and set(sql.SCOPES) <= set(grant["scope"].split()))
+    # Device enrollment also serves a notification-only inbox. The web
+    # composer checks its own submit grant before entering this module.
+    require(grant)
+    scopes = set(grant["scope"].split())
+    require(sql.READ in scopes and (sql.SUBMIT in scopes or sql.NOTIFY in scopes))
     return grant
 
 

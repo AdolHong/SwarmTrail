@@ -267,6 +267,44 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 sql.issue(db, peers.window(db)["epoch"], "research.read desk.notify desk.read", AUD)
 
+    async def test_incoming_only_does_not_need_research_submission(self):
+        with sql.transaction(self.home) as db:
+            sql.revoke(db, "browser")
+            sql.grant(db, "browser", False, 1, notify=True, read_notes=True)
+            row = peers.window(db)
+            self.epoch = row["epoch"]
+            self.assertNotIn(sql.SUBMIT, row["scope"].split())
+            sender_token = peers.enroll(db, SENDER)
+            token = sql.issue(db, self.epoch, row["scope"], AUD)["access_token"]
+            with self.assertRaises(ValueError):
+                sql.issue(db, self.epoch, "research.read research.submit", AUD)
+        listing = (await self.rpc("tools/list", token=token))["result"]["tools"]
+        self.assertEqual([t["name"] for t in listing], ["research_status", "read_message"])
+        await self.rpc("tools/call", {"name":"ask_research", "arguments":{}}, token=token, status=403)
+        sub = parameters(events.INCOMING, {"sender": SENDER})
+        self.assertIn("result", await self.rpc("events/subscribe", sub, token=token))
+        body = dict(op="send", recipient="web", id="a"*32, body="sample message")
+        headers = {"Host":"gateway.invalid", "Authorization":"Bearer "+sender_token}
+        for _ in range(2):
+            r = await self.client.post(peers.PATH, headers=headers, json=body)
+            self.assertEqual(r.status, 200)
+        self.assertEqual(self.count("deliveries"), 1)
+        self.assertTrue(await self.routes.deliver_one())
+        event = self.receiver.calls[-1][0]
+        self.assertEqual(event["data"], {"message_id":body["id"], "sender":SENDER})
+        action = dict(name="read_message", arguments={"message_id":body["id"]})
+        result = await self.rpc("tools/call", action, token=token)
+        self.assertEqual(result["result"]["structuredContent"]["body"], body["body"])
+        with sql.transaction(self.home) as db:
+            sql.revoke(db, "browser")
+            sql.grant(db, "browser", False, 1, notify=True, read_notes=True)
+            peers.enroll(db, SENDER)
+            row = peers.window(db)
+            fresh = sql.issue(db, row["epoch"], row["scope"], AUD)["access_token"]
+        await self.rpc("tools/call", action, token=token, status=401)
+        removed = await self.rpc("tools/call", action, token=fresh)
+        self.assertEqual(removed["result"]["structuredContent"], {"status":"refused"})
+
     async def test_expiry_and_actor_revocation(self):
         await self.subscribe(ttlMs=1500)
         self.finish(self.launch())
