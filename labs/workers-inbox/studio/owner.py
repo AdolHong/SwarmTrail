@@ -1,0 +1,141 @@
+"""Owner-facing API. A durable outbox preserves the exact operation across uncertain responses."""
+import json
+import re
+import sqlite3
+import time
+
+from agents.agent import encoded
+from studio.link import (DEFAULT,Error,Link,gen,message,need,now,room_spec,view)
+
+LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
+STATES={"waiting":"等上一步","queued":"已入队","running":"处理中","done":"已回复","failed":"失败",
+        "skipped":"已跳过","expired":"已过期","cancelled":"已取消","unknown":"结果未知"}
+WRITES={"new","edit","member","actor","post","cancel","pin"}
+
+
+def prefix(rows,needle):
+    matches=[x for x in rows if x["id"].startswith(needle)]
+    need(len(matches)==1,"ambiguous_id" if matches else "not_found")
+    return matches[0]
+
+
+def roles(spec):
+    out=[]
+    for token in spec.split(","):
+        name,_,cap=token.strip().lstrip("@").partition("=")
+        need(name in DEFAULT,"bad_actor")
+        out.append((name,cap or DEFAULT[name]))
+    return out
+
+
+def enabled(room):
+    return [k for k,p in room["members"].items() if p["wake"] and p["role"]!="listen"]
+
+
+class Owner:
+    def __init__(self,cfg):
+        self.cfg=cfg
+        self.link=Link(cfg,"me")
+        self.db=self.link.home/"outbox.sqlite3"
+        with sqlite3.connect(self.db) as s:
+            s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+
+    def write(self,m):
+        key=m.get("key")
+        need(m.get("op") in WRITES and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"bad_operation")
+        raw=encoded(m)
+        need(len(raw.encode())<=16384,"too_large")
+        with sqlite3.connect(self.db) as s:
+            s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,now()))
+            old=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
+            need(old[0]==raw,"key_conflict")
+            if old[1]:
+                return dict(json.loads(old[1]),duplicate=True)
+        # Network failure leaves the original request intact, including the room revision.
+        try:
+            result=self.link.api(m)
+        except Error as e:
+            if (400<=e.status<500 and e.status not in (408,429)) or str(e) in ("busy","window_full","room_limit"):
+                with sqlite3.connect(self.db) as s:
+                    s.execute("DELETE FROM outbox WHERE id=? AND answer IS NULL",(key,))
+            raise
+        with sqlite3.connect(self.db) as s:
+            s.execute("UPDATE outbox SET answer=? WHERE id=?",(encoded(result),key))
+        return result
+
+    def pending(self):
+        with sqlite3.connect(self.db) as s:
+            return [{"key":key,"op":json.loads(body)["op"],"room":json.loads(body).get("room"),"at":at}
+                    for key,body,at in s.execute("SELECT id,body,at FROM outbox WHERE answer IS NULL ORDER BY at")]
+
+    def retry(self,key):
+        with sqlite3.connect(self.db) as s:
+            body=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
+        need(body is not None,"not_found")
+        return self.write(json.loads(body[0]))
+
+    def snapshot(self,room=None,before=None):
+        return self.link.api(view(room,before))
+
+    def room(self,needle=None):
+        state=self.snapshot()
+        if needle:
+            matches=[r for r in state["rooms"] if r["title"]==needle]
+            return matches[0] if len(matches)==1 else prefix(state["rooms"],needle)
+        active=[r for r in state["rooms"] if not r["archived"]]
+        need(len(active)==1,"choose_room")
+        return active[0]
+
+    def find_message(self,room,needle):
+        need(isinstance(needle,str) and re.fullmatch("[a-f0-9]{4,32}",needle),"bad_id")
+        before=None
+        matches=[]
+        while True:
+            data=self.snapshot(room,before)
+            matches.extend(m for m in data["messages"] if m["id"].startswith(needle))
+            before=data.get("next")
+            if not before or len(matches)>1 or len(needle)==32 and matches:
+                return prefix(matches,needle)
+
+    def wait(self,room,root,timeout=90):
+        deadline=time.monotonic()+timeout
+        with self.link.stream() as ws:
+            while True:
+                data=self.snapshot(room)
+                if not any(j["root"]==root for j in data["pending"]):
+                    jobs=[j for j in data["jobs"] if j["root"]==root]
+                    messages=[m for m in data["messages"] if m["root"]==root]
+                    while not jobs and data["next"]:
+                        data=self.snapshot(room,data["next"])
+                        jobs=[j for j in data["jobs"] if j["root"]==root]
+                        messages=[m for m in data["messages"] if m["root"]==root]+messages
+                    need(jobs,"not_found")
+                    return dict(id=root,room=room,jobs=jobs,messages=messages)
+                left=deadline-time.monotonic()
+                if left<=0:
+                    raise Error("wait_timeout")
+                try:
+                    ws.recv(timeout=left)
+                except TimeoutError:
+                    raise Error("wait_timeout") from None
+
+    def ask(self,room,body,plan,parallel=False,parent=None,ttl=600,key=None):
+        m=message(room,body,plan,parallel,parent,ttl,key)
+        if parallel in ("panel","audit"):
+            m["mode"]=parallel
+        return self.write(m)
+
+    def create(self,title,bots,dm=False):
+        return self.write(room_spec(title,bots,dm))
+
+    def member(self,r,bot,role,wake,publish=False):
+        return self.write(dict(op="member",key=gen(),room=r["id"],rev=r["rev"],
+                               bot=bot,role=role,wake=wake,publish=publish))
+
+    def edit(self,r,**kwargs):
+        return self.write(dict(op="edit",key=gen(),room=r["id"],rev=r["rev"],
+                          title=kwargs.get("title",r["title"]),archived=kwargs.get("archived",r["archived"])))
+
+    def actor(self,profile,status,name=None):
+        return self.write(dict(op="actor",key=gen(),bot=profile["id"],previous=profile["status"],
+                               status=status,name=name or profile["name"]))

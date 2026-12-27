@@ -1,0 +1,433 @@
+/** One owner, many principals. Only this module changes room, work or delivery state.
+ * All calls run synchronously inside one SQLite transaction in the Durable Object.
+ */
+import {check,exact,hex,isID,isObject} from './shared.mjs'
+
+const ACTIVE = "('waiting','queued','running')"
+const actorName = /^[a-z][a-z0-9_-]{1,24}$/
+const roles = new Set(['research','review','editor','advice','listen'])
+const keys = Object.keys
+const nowId = () => hex(16)
+const label = (s, n = 48) => typeof s === 'string' && s.trim() === s && s.length > 0 &&
+  s.length <= n && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
+const content = (s, n) => typeof s === 'string' && !!s.trim() && s.length <= n &&
+  !/[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
+const pack = JSON.stringify
+const parse = JSON.parse
+const roomRow = r => ({...r, archived: !!r.archived, members: parse(r.members)})
+const msgRow = m => ({...m, data: m.data ? parse(m.data) : null})
+const writable = new Set(['new','edit','member','actor','post','cancel','pin'])
+const columns = 'id,room,who,role,kind,body,data,parent,root,created'
+const tables = `
+CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, device TEXT, caps TEXT, status TEXT);
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY, title TEXT, kind TEXT, rev INTEGER, members TEXT, archived INTEGER,
+  touched INTEGER, pinned TEXT);
+CREATE TABLE IF NOT EXISTS messages (
+  seq INTEGER PRIMARY KEY, id TEXT UNIQUE, room TEXT, who TEXT, role TEXT, kind TEXT,
+  body TEXT, data TEXT, parent TEXT, root TEXT, created INTEGER);
+CREATE INDEX IF NOT EXISTS conversation ON messages(room,seq);
+CREATE TABLE IF NOT EXISTS delivery (
+  msg TEXT, bot TEXT, acked INTEGER, PRIMARY KEY(msg,bot));
+CREATE INDEX IF NOT EXISTS unread ON delivery(bot,acked);
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY, root TEXT, room TEXT, position INTEGER, bot TEXT, role TEXT,
+  depends TEXT, state TEXT, until INTEGER, attempt TEXT, started INTEGER, lease INTEGER,
+  finished INTEGER, reply TEXT, resultHash TEXT, reason TEXT, UNIQUE(root,bot));
+CREATE INDEX IF NOT EXISTS assigned ON jobs(bot,state);
+CREATE TABLE IF NOT EXISTS journal (
+  id TEXT PRIMARY KEY, digest TEXT, op TEXT, room TEXT, reply TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
+`
+
+export class Studio {
+  constructor(sql, space, end, people) {
+    this.sql = sql
+    this.end = end
+    this.sql.exec(tables)
+    const flag = this.one("SELECT value FROM flags WHERE id='space'")
+    if (flag) {
+      check(flag.value === space, 403)
+      return
+    }
+    check(Array.isArray(people) && people.length >= 2 && people.length <= 12, 503)
+    for (const p of people) {
+      check(actorName.test(p.id) && !Object.hasOwn(Object.prototype,p.id) && p.id !== 'me' &&
+        label(p.name,24) && label(p.device,32) && Array.isArray(p.caps) &&
+        p.caps.includes('listen') && p.caps.every(role => roles.has(role)), 503)
+      sql.exec("INSERT INTO people VALUES(?,?,?,?,'active')",p.id,p.name,p.device,pack(p.caps))
+    }
+    sql.exec("INSERT INTO flags VALUES('space',?)",space)
+  }
+  all(q,...args) { return [...this.sql.exec(q,...args)] }
+  one(q,...args) { return this.all(q,...args)[0] }
+  person(id) {
+    check(typeof id==='string' && actorName.test(id),400,'bad_actor')
+    const p=this.one('SELECT * FROM people WHERE id=?',id)
+    check(p,403,'not_allowed')
+    return {...p,caps:parse(p.caps)}
+  }
+  authenticate(who) {
+    check(!this.one("SELECT 1 FROM flags WHERE id='closed'"),410,'closed')
+    if(who!=='me') check(this.person(who).status==='active',403,'inactive')
+  }
+  room(id,who='me') {
+    check(isID(id),400,'bad_room')
+    const r=this.one('SELECT * FROM rooms WHERE id=?',id)
+    check(r,404,'room_unavailable')
+    const room=roomRow(r)
+    check(who==='me' || Object.hasOwn(room.members,who),404,'room_unavailable')
+    return room
+  }
+  allowed(p,role,wake) {
+    check(p.status==='active' && roles.has(role) && p.caps.includes(role),403,'capability')
+    check(typeof wake==='boolean' && !(role==='listen' && wake),400,'wake_not_allowed')
+  }
+  next() { return this.one('SELECT coalesce(max(seq),0)+1 AS n FROM messages').n }
+  save(r,now) {
+    this.sql.exec('UPDATE rooms SET title=?,archived=?,rev=rev+1,members=?,touched=?,pinned=? WHERE id=?',
+      r.title,+r.archived,pack(r.members),now,r.pinned,r.id)
+  }
+  closeWork(root,reason,now) {
+    // Undelivered questions must not reappear as tasks or in a later history.
+    this.sql.exec(`UPDATE jobs SET state=CASE WHEN state='running' AND ?='timeout' THEN 'unknown'
+      ELSE ? END,finished=?,reason=? WHERE root=? AND state IN ${ACTIVE}`,
+      reason,reason==='timeout'?'expired':'cancelled',now,reason,root)
+    this.sql.exec('DELETE FROM delivery WHERE msg=? AND acked IS NULL',root)
+  }
+  stopRoom(r,now,reason,bot=null) {
+    for (const {root} of this.all(`SELECT DISTINCT root FROM jobs WHERE room=? AND state IN ${ACTIVE}`,r.id)) {
+      this.closeWork(root,reason,now)
+    }
+    if(bot || reason==='archived') {
+      this.sql.exec(`DELETE FROM delivery WHERE acked IS NULL AND msg IN
+        (SELECT id FROM messages WHERE room=?) AND (? IS NULL OR bot=?)`,r.id,bot,bot)
+    }
+  }
+  expire(now) {
+    const expired=this.all(`SELECT DISTINCT root FROM jobs WHERE state IN ${ACTIVE}
+      AND (until<=? OR (lease IS NOT NULL AND lease<=?))`,now,now)
+    for(const row of expired) this.closeWork(row.root,'timeout',now)
+    return expired.length
+  }
+  alarmTime() {
+    const row=this.one(`SELECT min(coalesce(lease,until)) AS t FROM jobs WHERE state IN ${ACTIVE}`)
+    return Math.min(this.end,row.t ?? this.end)
+  }
+  insert(r,{id,who,role,kind,body,data=null,parent=null,root},now) {
+    const seq=this.next()
+    check(seq<=1000,429,'window_full')
+    this.sql.exec(`INSERT INTO messages(seq,${columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      seq,id,r.id,who,role,kind,body,data===null?null:pack(data),parent,root,now)
+    for(const bot of keys(r.members)) {
+      if(bot===who || this.person(bot).status!=='active') continue
+      this.sql.exec('INSERT INTO delivery VALUES(?,?,NULL)',id,bot)
+    }
+    this.sql.exec('UPDATE rooms SET touched=? WHERE id=?',now,r.id)
+  }
+  canReference(r,ref,bot) {
+    // Sequence alone is insufficient. A paused bot may never have been a recipient.
+    return ref && ref.seq>=r.members[bot].since && (ref.who===bot ||
+      !!this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=?',ref.id,bot))
+  }
+  post(r,m,now) {
+    check(exact(m,['op','key','room','rev','body','plan','mode','ttl','parent']))
+    check(content(m.body,1200) && ['sequence','parallel','panel','audit'].includes(m.mode) &&
+      Array.isArray(m.plan) && m.plan.length<=4 && new Set(m.plan).size===m.plan.length &&
+      Number.isInteger(m.ttl) && m.ttl>=5 && m.ttl<=3600,400,'bad_post')
+    const ids=keys(r.members)
+    check(ids.some(id=>this.person(id).status==='active'),403,'inactive')
+    if(m.mode==='panel') {
+      check(m.plan.length>=3 && r.members[m.plan.at(-1)]?.role==='editor',400,'need_editor')
+    }
+    if(m.mode==='audit') {
+      check(m.plan.length===4 && ['research','review','review','editor'].every(
+        (role,index)=>r.members[m.plan[index]]?.role===role),400,'need_reviewers')
+    }
+    if(m.parent!==null) {
+      check(isID(m.parent))
+      const ref=this.one('SELECT id,seq,who FROM messages WHERE id=? AND room=?',m.parent,r.id)
+      check(ref && ids.every(bot=>this.person(bot).status!=='active'||this.canReference(r,ref,bot)),403,'private_reference')
+    }
+    const id=nowId()
+    const until=Math.min(this.end,now+m.ttl*1000)
+    if(m.plan.length) {
+      check(until-now>=3000,410,'closing')
+      const active=this.one(`SELECT count(*) AS n FROM jobs WHERE state IN ${ACTIVE}`).n
+      check(active+m.plan.length<=32,429,'busy')
+      let depends=null
+      for(const [index,bot] of m.plan.entries()) {
+        const p=this.person(bot)
+        check(Object.hasOwn(r.members,bot) && r.members[bot].wake,403,'wake_denied')
+        const {role}=r.members[bot]
+        this.allowed(p,role,true)
+        const job=nowId()
+        if((m.mode==='panel'||m.mode==='audit') && index===m.plan.length-1) depends='all'
+        this.sql.exec(`INSERT INTO jobs(id,root,room,position,bot,role,depends,state,until)
+              VALUES(?,?,?,?,?,?,?,?,?)`,job,id,r.id,index,bot,role,depends,depends?'waiting':'queued',until)
+        if(m.mode==='sequence'||(m.mode==='audit'&&index===0)) depends=job
+      }
+    }
+    this.insert(r,{id,who:'me',role:'owner',kind:m.plan.length?'request':'note',body:m.body,
+      parent:m.parent,root:id,data:m.plan.length?{mode:m.mode,until}:null},now)
+    return {id,room:r.id}
+  }
+  manage(m,now) {
+    if(m.op==='new') {
+      check(exact(m,['op','key','title','kind','members']) && label(m.title) && ['dm','group'].includes(m.kind))
+      check(Array.isArray(m.members) && m.members.length>0 && m.members.length<=8 &&
+        (m.kind==='group' || m.members.length===1),400,'bad_members')
+      check(this.one('SELECT COUNT(*) AS n FROM rooms').n<48,429,'room_limit')
+      const members={}
+      for(const x of m.members) {
+        check(exact(x,['id','role','wake']) && !Object.hasOwn(members,x.id))
+        this.allowed(this.person(x.id),x.role,x.wake)
+        members[x.id]={role:x.role,wake:x.wake,publish:false,since:this.next()}
+      }
+      const id=nowId()
+      this.sql.exec('INSERT INTO rooms VALUES(?,?,?,1,?,0,?,NULL)',id,m.title,m.kind,pack(members),now)
+      return {room:id,rev:1}
+    }
+    if(m.op==='actor') {
+      check(exact(m,['op','key','bot','status','name','previous']) && label(m.name,24) &&
+        ['active','paused','revoked'].includes(m.status))
+      const p=this.person(m.bot)
+      check(m.previous===p.status && p.status!=='revoked',409,'actor_changed')
+      check(!this.one('SELECT 1 FROM people WHERE name=? AND id<>?',m.name,m.bot),409,'name_in_use')
+      if(m.status!==p.status) {
+        for(const r of this.all('SELECT * FROM rooms').map(roomRow)) {
+          if(!Object.hasOwn(r.members,p.id)) continue
+          // Pausing the runner leaves the identity in place, but blocks delivery
+          // and invalidates the current chain. A revoked ID cannot be reactivated.
+          this.stopRoom(r,now,'policy',p.id)
+          if (m.status==='revoked') delete r.members[p.id]
+          this.save(r,now)
+        }
+      }
+      this.sql.exec('UPDATE people SET name=?,status=? WHERE id=?',m.name,m.status,p.id)
+      return {bot:p.id,status:m.status}
+    }
+    const r=this.room(m.room)
+    check(m.rev===r.rev,409,'room_changed')
+    if(m.op==='edit') {
+      check(exact(m,['op','key','room','rev','title','archived']) && label(m.title) && typeof m.archived==='boolean')
+      if(!r.archived && m.archived) this.stopRoom(r,now,'archived')
+      r.title=m.title
+      r.archived=m.archived
+    } else {
+      check(!r.archived,409,'archived')
+      if(m.op==='post') return this.post(r,m,now)
+      if(m.op==='member') {
+        const fields=['op','key','room','rev','bot','role','wake']
+        check(exact(m,fields)||exact(m,[...fields,'publish']))
+        const publish=m.publish??false
+        check(typeof publish==='boolean'&&(!publish||(m.role!==null&&m.role!=='listen')),400,'publish_denied')
+        const bot=this.person(m.bot)
+        const prev=r.members[bot.id]
+        if (m.role===null) {
+          check(prev && r.kind==='group' && m.wake===false,400,'fixed_dm')
+          this.stopRoom(r,now,'removed',bot.id)
+          delete r.members[bot.id]
+        } else {
+          check(prev || (r.kind==='group' && keys(r.members).length<8),400,'fixed_dm')
+          this.allowed(bot,m.role,m.wake)
+          this.stopRoom(r,now,'policy')
+          r.members[bot.id]={role:m.role,wake:m.wake,publish,since:prev?.since??this.next()}
+        }
+      } else if(m.op==='pin') {
+        check(exact(m,['op','key','room','rev','id']) && (m.id===null || isID(m.id)),400,'bad_pin')
+        if(m.id!==null) {
+          const candidate=this.one("SELECT data FROM messages WHERE room=? AND id=? AND kind='answer'",r.id,m.id)
+          check(candidate && !['missing','refused','conflict'].includes(parse(candidate.data).type),400,'bad_pin')
+        }
+        r.pinned=m.id
+      } else {
+        check(m.op==='cancel' && exact(m,['op','key','room','rev','id']) && isID(m.id))
+        check(this.one(`SELECT 1 FROM jobs WHERE root=? AND room=? AND state IN ${ACTIVE}`,m.id,r.id),409,'already_final')
+        this.closeWork(m.id,'owner',now)
+        return {room:r.id,id:m.id}
+      }
+    }
+    this.save(r,now)
+    return {room:r.id,rev:r.rev+1}
+  }
+  notice(who,m,digest,now) {
+    // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
+    check(exact(m,['op','key','room','rev','body','data']) && isID(m.key) && content(m.body,1200))
+    const r=this.room(m.room,who)
+    const member=r.members[who]
+    check(!r.archived && member.publish===true && member.role!=='listen',403,'publish_denied')
+    check(r.rev===m.rev,409,'room_changed')
+    if(m.data!==null) {
+      check(member.role==='research' && exact(m.data,['type','metric','winner','records','source']) &&
+        m.data.type==='facts' && ['score','ms','loss'].includes(m.data.metric) &&
+        typeof m.data.source==='string' && /^fixture-[a-f0-9]{12}$/.test(m.data.source) &&
+        typeof m.data.winner==='string' && /^LAB-[0-9]{3}$/.test(m.data.winner) &&
+        Array.isArray(m.data.records) && m.data.records.length===3 && pack(m.data).length<=1200,400,'bad_report')
+    }
+    const key='note:'+who+':'+m.key
+    const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',key)
+    if(prior) {
+      check(prior.digest===digest,409,'key_conflict')
+      return {...parse(prior.reply),duplicate:true}
+    }
+    check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
+    const id=nowId()
+    this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
+    const result={room:r.id,id}
+    this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
+    return result
+  }
+  write(m,digest,now) {
+    check(writable.has(m.op) && isID(m.key),400,'need_key')
+    const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',m.key)
+    if(prior) {
+      check(prior.digest===digest,409,'key_conflict')
+      return {...parse(prior.reply),duplicate:true}
+    }
+    check(this.one('SELECT count(*) AS n FROM journal').n<1800,429,'window_full')
+    const result=this.manage(m,now)
+    this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',m.key,digest,m.op,result.room||null,pack(result),now)
+    return result
+  }
+  view(who,m,online) {
+    check(exact(m,['op','room','before']) && (m.room===null || isID(m.room)) &&
+          (m.before===null || Number.isSafeInteger(m.before) && m.before>0))
+    const mine=who==='me'
+    const rooms=this.all('SELECT * FROM rooms ORDER BY archived,touched DESC,rowid DESC').map(roomRow)
+      .filter(r=>mine || Object.hasOwn(r.members,who))
+    const inScope=new Set(rooms.flatMap(r=>keys(r.members)))
+    const people=this.all('SELECT * FROM people ORDER BY rowid').filter(p=>mine || inScope.has(p.id))
+      .map(p=>({...p,caps:parse(p.caps),online:p.status==='active' && online.includes(p.id)}))
+    const room=m.room===null?rooms[0]:rooms.find(r=>r.id===m.room)
+    check(m.room===null || room,404,'room_unavailable')
+    const out={who,rooms,people,room:room?.id??null,messages:[],jobs:[],delivery:[],next:null,until:this.end}
+    if(mine) {
+      out.pending=this.all(`SELECT room,root,bot,state,until FROM jobs WHERE state IN ${ACTIVE}
+        ORDER BY rowid`)
+    } else {
+      // Private pins and earlier membership boundaries never leak on rejoin.
+      for (const r of rooms) {
+        r.pinned=null
+        for(const [id,b] of Object.entries(r.members)) if(id!==who) delete b.since
+      }
+    }
+    if(!room) return out
+    const visible=mine?'':' AND seq>=? AND (who=? OR EXISTS (SELECT 1 FROM delivery WHERE bot=? AND msg=messages.id AND acked IS NOT NULL))'
+    const params=mine?[]:[room.members[who].since,who,who]
+    const msgs=this.all(`SELECT * FROM messages WHERE room=? AND seq<? ${visible} ORDER BY seq DESC LIMIT 61`,
+      room.id,m.before??Number.MAX_SAFE_INTEGER,...params)
+    if(msgs.length>60) {
+      msgs.pop()
+      out.next=msgs.at(-1).seq
+    }
+    out.messages=msgs.reverse().map(msgRow)
+    if (mine && room.pinned) {
+      out.highlight=msgRow(this.one('SELECT * FROM messages WHERE room=? AND id=?',room.id,room.pinned))
+    }
+    if(msgs.length) {
+      const ids=msgs.map(x=>x.id)
+      const vars=ids.map(()=>'?').join(',')
+      out.jobs=this.all(`SELECT id,root,position,bot,role,state,until,started,lease,finished,reply,reason
+        FROM jobs WHERE root IN (${vars}) ORDER BY rowid`,...ids)
+      if(mine) out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
+    }
+    return out
+  }
+  pending(who) {
+    const rows=this.all(`SELECT m.* FROM delivery d JOIN messages m ON d.msg=m.id
+      WHERE d.bot=? AND d.acked IS NULL ORDER BY m.seq LIMIT 24`,who).map(msgRow)
+    const work=this.all(`SELECT id,root,room,state FROM jobs WHERE bot=? AND state IN ('queued','running')
+      ORDER BY rowid`,who)
+    return {event:'inbox',messages:rows,jobs:work}
+  }
+  ack(who,m,now) {
+    check(exact(m,['op','ids']) && Array.isArray(m.ids) && m.ids.length>0 && m.ids.length<=24 && m.ids.every(isID))
+    for(const id of m.ids) {
+      const d=this.one('SELECT acked FROM delivery WHERE msg=? AND bot=?',id,who)
+      check(d,403,'not_deliverable')
+      if(d.acked===null) this.sql.exec('UPDATE delivery SET acked=? WHERE msg=? AND bot=?',now,id,who)
+    }
+    const more=!!this.one('SELECT 1 FROM delivery WHERE bot=? AND acked IS NULL LIMIT 1',who)
+    return {acked:m.ids.length,more}
+  }
+  run(who,m,hash,now) {
+    const finish=m.op==='finish'
+    check(exact(m,finish?['op','job','attempt','outcome','result']:['op','job','attempt']) &&
+      isID(m.job) && isID(m.attempt))
+    const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
+    check(j,403,'not_assigned')
+    const r=this.room(j.room,who)
+    const member=r.members[who]
+    check(!r.archived && member.wake && member.role===j.role,403,'policy')
+    this.allowed(this.person(who),member.role,true)
+    if(finish && j.resultHash) {
+      check(j.resultHash===hash && j.attempt===m.attempt,409,'already_final')
+      return {id:j.reply,state:j.state,duplicate:true}
+    }
+    check(['queued','running'].includes(j.state) && j.until>now,409,'unavailable')
+    check(j.attempt===null || j.attempt===m.attempt,409,'claimed')
+    const q=this.one('SELECT * FROM messages WHERE id=?',j.root)
+    check(q.seq>=member.since && this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=? AND acked IS NOT NULL',j.root,who),
+      409,'ack_required')
+    if(!finish) {
+      if(j.state==='queued') {
+        this.sql.exec("UPDATE jobs SET state='running',attempt=?,started=?,lease=? WHERE id=?",
+          m.attempt,now,Math.min(j.until,now+120000),j.id)
+      }
+      // In the two-reviewer plan each review receives only the original research.
+      // Even after a reconnect the other review will not enter its model input.
+      const paired=parse(q.data).mode==='audit' && j.role==='review'
+      const before=this.all(`SELECT m.* FROM messages m JOIN jobs j ON j.reply=m.id
+        WHERE j.root=? AND j.position<? AND j.state='done' AND m.seq>=?
+        AND (?=0 OR j.id=?) ORDER BY j.position`,j.root,j.position,member.since,+paired,j.depends)
+      const quote=q.parent?this.one('SELECT * FROM messages WHERE id=? AND room=? AND seq>=?',q.parent,r.id,member.since):null
+      return {id:j.id,role:j.role,room:j.room,question:msgRow(q),quote:this.canReference(r,quote,who)?msgRow(quote):null,
+        previous:j.depends?before.map(msgRow):[],lease:j.lease??Math.min(j.until,now+120000)}
+    }
+    check(j.state==='running' && j.lease>now,409,'unavailable')
+    check(['done','failed','unknown'].includes(m.outcome))
+    let reply=null
+    if(m.outcome==='done') {
+      check(exact(m.result,['body','data']) && content(m.result.body,1400) && isObject(m.result.data) &&
+        pack(m.result.data).length<=2400,400,'bad_result')
+      reply=nowId()
+      const parent=j.depends && j.depends!=='all'?this.one("SELECT reply FROM jobs WHERE id=? AND state='done'",j.depends)?.reply:j.root
+      check(parent,409,'missing_parent')
+      this.insert(r,{id:reply,who,role:j.role,kind:'answer',body:m.result.body,
+        data:m.result.data,parent,root:j.root},now)
+    } else check(m.result===null)
+    this.sql.exec('UPDATE jobs SET state=?,finished=?,reply=?,resultHash=? WHERE id=?',
+      m.outcome,now,reply,hash,j.id)
+    const noBasis=reply && ['missing','refused','conflict'].includes(m.result.data.type)
+    if(!reply || noBasis) {
+      // Keep independent siblings running. No model should be woken to repeat an absence of evidence.
+      this.sql.exec("UPDATE jobs SET state='skipped',reason=?,finished=? WHERE root=? AND state='waiting'",
+        noBasis?'no_evidence':'previous_failed',now,j.root)
+    } else {
+      this.sql.exec("UPDATE jobs SET state='queued' WHERE depends=? AND state='waiting'",j.id)
+      if(!this.one("SELECT 1 FROM jobs WHERE root=? AND (depends IS NULL OR depends!='all') AND state!='done'",j.root)) {
+        this.sql.exec("UPDATE jobs SET state='queued' WHERE root=? AND depends='all' AND state='waiting'",j.root)
+      }
+    }
+    return {id:reply,state:m.outcome}
+  }
+  handle(who,m,hash,now,online) {
+    this.authenticate(who)
+    check(isObject(m) && typeof m.op==='string')
+    if(m.op==='view') return this.view(who,m,online)
+    if(who==='me') {
+      if(m.op==='close') {
+        check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
+        for(const table of ['messages','delivery','rooms','jobs','people','journal']) this.sql.exec('DELETE FROM '+table)
+        this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
+        return {closed:true}
+      }
+      return this.write(m,hash,now)
+    }
+    if(m.op==='notice') return this.notice(who,m,hash,now)
+    if(m.op==='ack') return this.ack(who,m,now)
+    check(m.op==='claim' || m.op==='finish',403,'owner_only')
+    return this.run(who,m,hash,now)
+  }
+}

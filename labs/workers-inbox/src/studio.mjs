@@ -1,0 +1,131 @@
+import {DurableObject} from 'cloudflare:workers'
+import {check,bearer,isSecret,equal,json,input,digest,Denied} from './shared.mjs'
+import {Studio} from './studio-store.mjs'
+
+function error(e) {
+  return e instanceof Denied ? json({error:e.message},e.status) : json({error:'internal_failure'},500)
+}
+function route(req,env) {
+  const u=new URL(req.url)
+  const local=env.LOCAL==='1' && u.protocol==='http:' && u.hostname==='127.0.0.1'
+  check((local || u.protocol==='https:') && u.origin===env.PAGES && !u.search,404)
+  check(!req.headers.has('Origin') && !req.headers.has('Cookie'),403)
+  check(Date.now()<Number(env.END),410,'expired')
+  check((u.pathname==='/v1' && req.method==='POST') ||
+    (u.pathname==='/stream' && req.method==='GET' && req.headers.get('Upgrade')?.toLowerCase()==='websocket'),404)
+  return u.pathname
+}
+function safeClose(ws,code=1000) {
+  try { ws.close(code,'closed') } catch {}
+}
+function send(ws,body) {
+  try { ws.send(JSON.stringify(body)) } catch { safeClose(ws,1011) }
+}
+
+// Keep the existing SQLite class and deployment. A fresh space name isolates each trial.
+export class AgentMailbox extends DurableObject {
+  db() {
+    if(!this.studio) this.studio=this.ctx.storage.transactionSync(()=>
+      new Studio(this.ctx.storage.sql,this.env.SPACE,Number(this.env.END),JSON.parse(this.env.PEOPLE)))
+    return this.studio
+  }
+  sockets() {
+    return this.ctx.getWebSockets().filter(ws=>ws.readyState===1 && ws.deserializeAttachment()?.space===this.env.SPACE)
+  }
+  online() {
+    return this.sockets().map(ws=>ws.deserializeAttachment().who)
+  }
+  schedule() {
+    const at=this.db().alarmTime()
+    if(this.next!==at) {
+      this.next=at
+      this.ctx.waitUntil(this.ctx.storage.setAlarm(at))
+    }
+  }
+  notify(targets=null) {
+    const db=this.db()
+    for(const ws of this.sockets()) {
+      const {who}=ws.deserializeAttachment()
+      if(targets && !targets.includes(who)) continue
+      try {
+        // A paused bot gets no data. Keeping its already established connection
+        // lets a resume work without an SSH call or a polling loop.
+        if(who!=='me' && db.person(who).status==='paused') continue
+        db.authenticate(who)
+        if(who==='me') send(ws,{event:'change'})
+        else {
+          const pending=db.pending(who)
+          if(pending.messages.length || pending.jobs.length) send(ws,pending)
+        }
+      } catch { safeClose(ws,1008) }
+    }
+  }
+  async alarm() {
+    this.next=null
+    if(Date.now()>=Number(this.env.END) ||
+       this.ctx.id.toString()!==this.env.MAIL.idFromName(this.env.SPACE).toString()) {
+      for(const ws of this.ctx.getWebSockets()) safeClose(ws)
+      await this.ctx.storage.deleteAll()
+      this.studio=null
+      return
+    }
+    const db=this.db()
+    if(this.ctx.storage.transactionSync(()=>db.expire(Date.now()))) this.notify()
+    this.schedule()
+  }
+  async fetch(req) {
+    try {
+      const path=route(req,this.env)
+      const token=await bearer(req)
+      const auth=JSON.parse(this.env.ACCESS)
+      check(isSecret(token) && Object.values(auth).every(isSecret) &&
+        new Set(Object.values(auth)).size===Object.keys(auth).length,401,'unauthorized')
+      const who=Object.keys(auth).find(id=>equal(auth[id],token))
+      check(who,401,'unauthorized')
+      const m=path==='/v1'?await input(req):null
+      const fingerprint=await digest(JSON.stringify(m))
+      const now=Date.now()
+      check(now<Number(this.env.END),410,'expired')
+      const db=this.db()
+      db.authenticate(who)
+      if(this.ctx.storage.transactionSync(()=>db.expire(now))) this.notify()
+      this.schedule()
+      if(path==='/stream') {
+        const peers=this.ctx.getWebSockets(who).filter(ws=>ws.readyState===1)
+        check(peers.length<(who==='me'?6:1),409,'already_connected')
+        const [client,ws]=Object.values(new WebSocketPair())
+        this.ctx.acceptWebSocket(ws,[who])
+        ws.serializeAttachment({who,space:this.env.SPACE})
+        send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END)})
+        if(who!=='me') this.notify([who,'me'])
+        return new Response(null,{status:101,webSocket:client})
+      }
+      const result=this.ctx.storage.transactionSync(()=>db.handle(who,m,fingerprint,now,this.online()))
+      this.schedule()
+      if(m.op==='close') {
+        for(const ws of this.sockets()) safeClose(ws)
+      } else if(m.op==='ack') this.notify(result.more?[who,'me']:['me'])
+      else if(m.op==='claim') this.notify(['me'])
+      else if(m.op!=='view' && !result.duplicate) this.notify()
+      return json(result)
+    } catch(e) { return error(e) }
+  }
+  // Push only. All application writes use authenticated HTTPS and stable request IDs.
+  webSocketMessage(ws) { safeClose(ws,1008) }
+  webSocketClose(ws,code) {
+    if(code!==1006 && ws.readyState<3) safeClose(ws)
+    if(ws.deserializeAttachment()?.who!=='me' && Date.now()<Number(this.env.END)) this.notify(['me'])
+  }
+  webSocketError(ws) { safeClose(ws,1011) }
+}
+
+export default {
+  fetch(req,env) {
+    const u=new URL(req.url)
+    if(u.origin===env.ORIGIN && u.pathname==='/healthz' && !u.search &&
+        req.method==='GET' && Date.now()<Number(env.END)) {
+      return json({service:'SwarmTrail',stage:'studio',route:'worker'})
+    }
+    return new Response(null,{status:404})
+  }
+}

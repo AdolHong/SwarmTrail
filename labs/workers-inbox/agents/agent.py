@@ -48,8 +48,8 @@ class Local(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
-def generate(role, task, prompt, fields):
-    sock=ROOT/("mac-host" if role=="mac" else "host")/"model.sock"
+def generate(role, task, prompt, fields, *, socket_path=None, report=record):
+    sock=socket_path or ROOT/("mac-host" if role=="mac" else "host")/"model.sock"
     require(sock.is_socket() and sock.stat().st_uid==os.getuid(),"expected local model socket")
     conn=Local("localhost",timeout=100)
     conn.path=sock
@@ -68,7 +68,7 @@ def generate(role, task, prompt, fields):
         require(choice["finish_reason"]=="stop","local output truncated")
         value=json.loads(choice["message"]["content"])
         require(set(value)==set(fields),"wrong local response schema")
-        record("local_inference",role=role,task=task,ms=round((time.monotonic()-start)*1000),
+        report("local_inference",role=role,task=task,ms=round((time.monotonic()-start)*1000),
             tokens=out.get("usage",{}).get("completion_tokens"),result=value)
         return value
     finally:

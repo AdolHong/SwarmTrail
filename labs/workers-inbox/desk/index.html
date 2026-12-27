@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>SwarmTrail · 私人工作台</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/desk.css">
+  <script src="/desk.js" defer></script>
+</head>
+<body>
+<div id="shell">
+  <nav id="nav" aria-label="会话列表">
+    <div class="brand"><img src="/mark.svg" width="32" height="32" alt="">SwarmTrail
+      <button class="icon small-screen" data-icon="x" data-do="dismiss" aria-label="关闭导航"></button>
+    </div>
+    <button class="primary wide" data-do="new" data-icon="plus">新建会话</button>
+    <label class="search"><span data-icon="search"></span><input id="filter" type="search" placeholder="搜索会话或成员" aria-label="搜索会话或成员"></label>
+    <div class="nav-group" id="rooms"></div>
+    <footer>
+      <button data-do="bots" data-icon="team" class="flat wide">管理 Bot<span id="live" class="meta"></span></button>
+      <div class="connection"><span id="indicator"></span><span id="mode">正在连接</span><button data-do="stop" class="icon" data-icon="off" title="结束本次试用" aria-label="结束本次试用"></button></div>
+    </footer>
+  </nav>
+  <main>
+    <header class="top">
+      <button class="icon small-screen" data-do="nav" data-icon="list" aria-label="会话列表"></button>
+      <div class="title"><h1 id="heading">正在加载会话</h1><span id="sub" class="meta">私人工作台</span></div>
+      <button id="rename" class="icon" data-do="rename" data-icon="pen" title="修改会话名称" aria-label="修改会话名称"></button>
+      <button id="archive" class="flat" data-do="archive">归档</button>
+      <button class="icon show-side" data-do="side" data-icon="team" aria-label="会话成员与进度"></button>
+    </header>
+    <div id="banner" role="status" hidden></div>
+    <div id="pin" hidden></div>
+    <div id="stream" tabindex="0" aria-label="会话内容">
+      <div id="messages"><div class="loading">正在取回记录…</div></div>
+    </div>
+    <div id="bottom" hidden>
+      <form id="compose">
+        <div id="quote" hidden></div>
+        <div class="tools">
+          <select id="strategy" aria-label="协作方式">
+            <option value="note">只留言</option>
+            <option value="sequence">按顺序接力</option>
+            <option value="audit">查证后双人复核</option>
+            <option value="parallel">各自回答</option>
+            <option value="panel">先讨论再汇总</option>
+          </select>
+          <div id="choice" aria-label="点名成员"></div>
+        </div>
+        <textarea id="body" rows="2" maxlength="1200" placeholder="写下这件事需要解决的问题…" aria-label="消息正文"></textarea>
+        <div class="compose-foot">
+          <span id="explain" class="meta"></span>
+          <button type="submit" id="send" class="primary">发送</button>
+        </div>
+      </form>
+      <div class="notice"><span id="ttl">只用虚构资料</span><span class="shortcut">⌘ / Ctrl + Enter 发送</span></div>
+    </div>
+  </main>
+  <aside id="side" aria-label="协作详情">
+    <div class="side-title"><h2>协作详情</h2><button class="icon show-side" data-do="dismiss" data-icon="x" aria-label="关闭详情"></button></div>
+    <div id="detail"></div>
+  </aside>
+  <button id="scrim" data-do="dismiss" aria-label="收起侧栏" hidden></button>
+</div>
+<div id="toast" role="status" hidden></div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form id="modal">
+    <header><h2 id="dialog-title"></h2><button class="icon" data-icon="x" aria-label="关闭对话框" type="button" data-do="close"></button></header>
+    <div id="fields"></div>
+    <p id="error" role="alert" hidden></p>
+    <div class="submit"><button type="button" class="quiet" data-do="close">返回</button><button class="primary" id="apply" type="submit">确认</button></div>
+  </form>
+</dialog>
+</body>
+</html>

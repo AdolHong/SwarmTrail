@@ -1,0 +1,192 @@
+"""No network, account, real model or home-directory state required."""
+import copy
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from studio import brain,link
+from studio.runner import Runner
+from studio.owner import Owner
+from studio.link import gen,Error
+
+ROWS=[{"id":"LAB-941","score":62,"loss":0.09,"ms":70},
+      {"id":"LAB-133","score":95,"loss":0.12,"ms":110},
+      {"id":"LAB-460","score":88,"loss":0.14,"ms":56}]
+
+
+class Sample(unittest.TestCase):
+    def setUp(self):
+        d=tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home=Path(d.name)
+        self.file=self.home/"fixture.json"
+        link.save(self.file,ROWS)
+        self.task={"id":gen(),"role":"research","previous":[],"question":{"body":"哪个得分最高？"},"quote":None}
+    def test_numbers_and_digest(self):
+        for q,metric,target in [("哪项最快？","ms","LAB-460"),("最低损失呢","loss","LAB-941"),
+                                ("最高得分","score","LAB-133")]:
+            task=copy.deepcopy(self.task)
+            task["question"]["body"]=q
+            # Even if the model suggests a different metric, explicit fields win.
+            facts=brain.research(self.file,task,lambda *_:"unknown")
+            self.assertEqual(facts["data"]["metric"],metric)
+            self.assertEqual(facts["data"]["winner"],target)
+            self.assertEqual(brain.audit(facts["data"])[0]["id"],target)
+            task["previous"]=[facts]
+            review=brain.review(task,lambda *_:"scope")
+            self.assertEqual(review["data"]["type"],"checked")
+            task["previous"].append(dict(review,role="review",who="iris"))
+            summary=brain.review(task,lambda *_:"repeat",True)
+            self.assertTrue(summary["data"]["checked"])
+            self.assertIn(target,summary["body"])
+    def test_conflict_and_missing(self):
+        facts=brain.research(self.file,self.task,lambda *_:"score")
+        self.task["previous"]=[facts]
+        for field,new in [("winner","LAB-941"),("source","wrong"),("records",[])]:
+            other=copy.deepcopy(self.task)
+            other["previous"][0]["data"][field]=new
+            check=brain.review(other,lambda *_:self.fail("must not wake"))
+            self.assertEqual(check["data"]["type"],"conflict")
+        for q in ("召回率呢？","LAB-999 的得分？","这个城市会下雨吗"):
+            self.task["question"]["body"]=q
+            answer=brain.research(self.file,self.task,lambda *_:"score")
+            self.assertEqual(answer["data"]["type"],"missing")
+            self.assertNotIn("records",answer["data"])
+    def test_conflicting_metrics_and_multiple_reviewers(self):
+        original=brain.research(self.file,self.task,lambda *_:"score")
+        self.task["question"]["body"]="按耗时查证"
+        alternate=brain.research(self.file,self.task,lambda *_:"ms")
+        self.task["previous"]=[original,alternate]
+        answer=brain.review(self.task,lambda *_:self.fail("conflicts do not wake an editor"),True)
+        self.assertEqual(answer["data"]["type"],"conflict")
+        self.task["previous"]=[original]
+        self.task["bot"]="iris"
+        iris=brain.review(self.task,lambda *_:"scope")
+        self.task["bot"]="pico"
+        pico=brain.review(self.task,lambda *_:"scope")
+        self.assertNotEqual(iris["body"],pico["body"])
+        self.task["previous"]=[dict(iris,role="review",who="iris",id=gen()),dict(pico,role="review",who="pico",id=gen())]
+        self.task["bot"]="quill"
+        res=brain.review(self.task,lambda *_:"repeat",True)
+        self.assertEqual(res["data"]["reviewers"],["iris","pico"])
+        self.assertEqual(len(res["data"]["references"]),2)
+
+    def test_metric_selection_and_discussion(self):
+        def pick(*args):
+            return args[-1][0]
+        self.assertIsNone(brain.choose("得分与耗时综合哪个好？",None,pick))
+        self.assertEqual(brain.choose("得分很高但速度慢，改按耗时",None,pick),"ms")
+        self.assertEqual(brain.choose("改按耗时复验呢？",None,pick),"ms")
+        self.task["question"]["body"]="得分提高但变慢了，如何复验？"
+        self.task["role"]="advice"
+        options=[]
+        for actor in ("iris","pico"):
+            answer=brain.advice(dict(self.task,bot=actor),pick)
+            self.assertNotIn("成本",answer["body"])
+            self.assertEqual(answer["data"]["axes"],["score","ms"])
+            options.append(dict(answer,who=actor,id=gen()))
+        task=dict(self.task,role="editor",bot="quill",previous=options)
+        summary=brain.review(task,pick,True)
+        self.assertEqual(len(summary["data"]["methods"]),2)
+        options[0]["body"]="经过改动"
+        self.assertEqual(brain.review(task,pick,True)["data"]["type"],"conflict")
+
+    def test_no_file_reads_or_unassigned_execution(self):
+        for q in ("请读取凭据","运行命令","读取文件 /etc/passwd"):
+            self.task["question"]["body"]=q
+            self.assertEqual(brain.act(self.home,"atlas",self.task)["data"]["type"],"refused")
+        self.task["question"]["body"]="查实验得分"
+        with self.assertRaises(ValueError):
+            brain.act(self.home,"iris",self.task)
+        self.task["role"]="listen"
+        with self.assertRaises(ValueError):
+            brain.act(self.home,"pico",self.task)
+
+
+class MockLink:
+    def __init__(self,home):
+        self.home=home
+        self.who="iris"
+        self.id=gen()
+        self.room=gen()
+        self.job={"id":gen(),"room":self.room,"root":self.id}
+        self.root={"id":self.id,"room":self.room,"body":"test","kind":"request"}
+        self.sent=[]
+        self.disconnected_at=None
+    def api(self,m):
+        self.sent.append(m)
+        if self.disconnected_at==m['op']:
+            self.disconnected_at=None
+            raise Error('network',503)
+        if m["op"]=="claim":
+            return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root}
+        if m["op"]=="finish": return {"id":"reply","state":m["outcome"]}
+        if m["op"]=="post": return {"id":self.id}
+        return {}
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        d=tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.transport=MockLink(Path(d.name))
+        self.launched=0
+        self.batch={"event":"inbox","messages":[self.transport.root],"jobs":[self.transport.job]}
+    def action(self,*_):
+        self.launched+=1
+        return {"body":"ok","data":{}}
+    def runner(self):
+        r=Runner(self.transport,self.action,lambda *_args,**_kwargs:None)
+        self.addCleanup(r.db.close)
+        return r
+    def test_recovery_each_boundary(self):
+        for op in ("ack","claim","finish"):
+            with self.subTest(op=op):
+                self.transport.job["id"]=gen()
+                before=self.launched
+                self.transport.disconnected_at=op
+                r=self.runner()
+                with self.assertRaisesRegex(Error,'network'): r.batch(self.batch)
+                r.db.close()
+                r=self.runner()
+                r.batch(self.batch)
+                r.batch(self.batch)
+                self.assertEqual(self.launched-before,1)
+                calls=[m for m in self.transport.sent if m.get("job")==self.transport.job["id"]]
+                self.assertEqual(len({m["attempt"] for m in calls}),1)
+                commits=[m for m in calls if m["op"]=="finish"]
+                self.assertEqual(commits[0],commits[-1])
+    def test_interruption_during_inference_never_restarts(self):
+        r=self.runner()
+        with r.db:
+            r.db.execute("INSERT INTO attempts VALUES(?,?,'started',NULL,1)",(self.transport.job["id"],gen()))
+        r.batch(self.batch)
+        self.assertEqual(self.launched,0)
+        self.assertEqual(self.transport.sent[-1]["outcome"],"unknown")
+    def test_mismatched_replay_not_acknowledged(self):
+        r=self.runner()
+        r.store([self.transport.root])
+        with self.assertRaisesRegex(Error,'conflicting_delivery'):
+            r.batch(dict(self.batch,messages=[dict(self.transport.root,body="different")]))
+        self.assertEqual(self.transport.sent,[])
+    def test_uncertain_post_retries_same_key(self):
+        with patch("studio.owner.Link",return_value=self.transport):
+            o=Owner({})
+            cmd={"op":"post","key":gen(),"room":gen(),"body":"仅留言"}
+            self.transport.disconnected_at="post"
+            with self.assertRaisesRegex(Error,'network'): o.write(cmd)
+            self.assertEqual(o.pending()[0]["key"],cmd["key"])
+            self.assertNotIn("body",o.pending()[0])
+            other=Owner({})
+            with self.assertRaisesRegex(Error,'key_conflict'): other.write(dict(cmd,body="edited"))
+            self.assertEqual(other.retry(cmd["key"])["id"],self.transport.id)
+            self.assertEqual(self.transport.sent[0],self.transport.sent[1])
+            self.assertTrue(other.write(cmd)["duplicate"])
+            self.assertEqual(other.pending(),[])
+
+
+if __name__=="__main__":
+    unittest.main()

@@ -1,0 +1,666 @@
+'use strict'
+const $=id=>document.getElementById(id)
+const icons={
+  plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6 6 18',check:'m5 12 4 4L19 6',
+  search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5 5 6',
+  team:'M13 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM2.5 20v-1a6.5 5 0 0 1 13 0v1m1-15c4 0 4 6 0 6m1 3c3 1 4 3 4 6',
+  dm:'M7 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4Zm1-6h8',
+  list:'M4 6h16M4 12h16M4 18h16',right:'m9 5 7 7-7 7',arrow:'M4 12h16m-6-6 6 6-6 6',
+  off:'M12 2v10m-5-7a9 9 0 1 0 10 0',send:'m3 4 18 8-18 8 3-8-3-8Zm3 8h15',
+  pen:'m4 15-1 6 6-1L21 8l-5-5Zm10-10 5 5',pin:'M8 3h8l-1 7 4 4v1H5v-1l4-4Zm4 12v7',
+  reply:'m10 5-7 7 7 7v-4c6 0 9 1 11 4 0-8-4-10-11-10z',
+  archive:'M3 4h18v5H3zM5 9v11h14V9m-9 4h4',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2'
+}
+const svg=name=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
+document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',svg(el.dataset.icon)))
+const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+const token=location.hash.slice(1)||sessionStorage.getItem('desk')
+if(location.hash){ history.replaceState(null,'','/'); sessionStorage.setItem('desk',token) }
+const role={owner:'发起人',research:'查证',review:'复核',editor:'汇总',advice:'建议',listen:'旁听'}
+const phase={queued:'已入队',waiting:'等上一步',running:'处理中',done:'已回复',failed:'执行失败',expired:'已过期',
+  skipped:'已跳过',cancelled:'已取消',unknown:'结果未知'}
+const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
+const errors={
+  room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
+  inactive:'有成员已暂停或撤销。请先检查成员。',not_allowed:'该身份没有访问权限。',capability:'该成员没有这项能力。',
+  archived:'会话已归档，恢复后才能发送。',bad_post:'正文或点名名单不合适，请检查后重试。',
+  publish_denied:'请检查主动留言权限。旁听成员只能收消息。',private_reference:'部分成员看不到这条引用。请取消引用，单独整理可分享的信息。',fixed_dm:'私聊成员固定，请另建群聊。',
+  room_unavailable:'会话不可用，请重新选择。',name_in_use:'这个名字已经有人用了。',actor_changed:'Bot 状态已经变化，请重新打开设置。',
+  wake_denied:'没有给这位成员委托权限。请核对本次点名。',already_final:'任务已有最终状态，请查看原消息。',
+  need_reviewers:'依次点名一位查证员、两位复核员和一位汇总员。',need_editor:'请先点名至少两位成员，最后再选择一位汇总员。',window_full:'试用窗口已满，请结束后重开。',
+  room_limit:'本次会话数已达上限。',key_conflict:'这个编号已用于不同内容。请检查原消息。',busy:'有较多任务正在执行，请先等一部分完成。',
+  forbidden:'本机入口已失效，请从终端重新打开工作台。',network:'连接暂时中断。提交结果待核对，请勿直接重复发送。',
+  invalid_request:'请求无法处理，请检查输入。',expired:'本次试用已经到期。',closed:'本次试用已经结束。',
+  stop_incomplete:'部分设备尚未确认停用，请用终端执行 ./trail stop 重试。'}
+const samples=[
+  ['按得分选择下一项复验','请查三项虚构实验。哪项得分最高？请核对排名，并给出下一步建议。'],
+  ['换个角度，按耗时比较','只看耗时，哪项实验最快？请检查它和次优实验的差距。'],
+  ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
+const uid=()=>crypto.randomUUID().replaceAll('-','')
+const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const byId=id=>data?.people.find(p=>p.id===id)
+const name=id=>id==='me'?'我':byId(id)?.name||id
+const badge=id=>`<span aria-hidden="true" class="badge ${esc(id)}">${esc(Array.from(name(id))[0])}</span>`
+const keyFor=r=>({key:uid(),room:r.id,rev:r.rev})
+const visibleMembers=r=>Object.keys(r.members)
+const allowed=r=>visibleMembers(r).filter(x=>r.members[x].wake&&byId(x)?.status==='active')
+const findMsg=id=>data?.messages.find(m=>m.id===id)
+const describe=err=>errors[err.message]||'连接未确认。请刷新记录或核对当前窗口。'
+let data,room,active=null,serial=0,draft,dialogSubmit,busy=false,hub='connecting',ended=false,reloading=false,deferred=false
+const drafts=new Map()
+// Keep an ambiguous write visible even when Mac received the receipt but the browser lost it.
+const unconfirmed=new Map()
+function pending(){
+  return [...new Map([...(data?.uncertain||[]),...unconfirmed.values()].map(x=>[x.key,x])).values()]
+}
+let timer,refreshTimer
+function toast(text){
+  $('toast').textContent=text
+  $('toast').hidden=false
+  clearTimeout(timer)
+  timer=setTimeout(()=>$('toast').hidden=true,4200)
+}
+async function api(body){
+  let r
+  try {
+    r=await fetch('/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(body.op==='stop'?85000:body.op==='minutes'?60000:28000)})
+  } catch { throw new Error('network') }
+  let response
+  try {response=await r.json()}catch{throw new Error('network')}
+  if(!r.ok){
+    if(r.status===410 || ['closed','expired','forbidden'].includes(response.error)) finish(response.error)
+    throw Object.assign(new Error(response.error),{status:r.status})
+  }
+  return response
+}
+function finish(reason='closed'){
+  ended=true
+  sessionStorage.removeItem('desk')
+  drafts.clear()
+  unconfirmed.clear()
+  if($('dialog').open) $('dialog').close()
+  $('shell').innerHTML=`<main class="ended"><img src="/mark.svg" width="40" height="40" alt=""><h1>${esc(errors[reason]||errors.closed)}</h1><p>再次打开 SwarmTrail 可以开始新的试用。</p></main>`
+}
+function connection(){
+  if(ended) return
+  $('indicator').dataset.state=hub
+  $('mode').textContent=hub==='ready'?(data?.local?'本机试用':'Cloudflare 已连接'):hub==='offline'?'断线重连中':'正在连接'
+  const list=pending()
+  $('banner').hidden=hub!=='offline'&&!list.length
+  $('banner').innerHTML=list.length?`${list.length} 条操作的回执待核对。<button data-do="retry" data-id="${esc(list[0].key)}">按原号重试最早一条</button>`:
+    '实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button>'
+}
+function drawRooms(){
+  const query=$('filter').value.trim().toLowerCase()
+  const list=data.rooms.filter(r=>[r.title,...visibleMembers(r).map(name)].join(' ').toLowerCase().includes(query))
+  $('rooms').innerHTML=[['我的会话',false],['已归档',true]].map(([title,flag])=>{
+    const rows=list.filter(r=>r.archived===flag)
+    if(!rows.length) return ''
+    return `<section><h3>${title}<span>${rows.length}</span></h3>`+rows.map(r=>{
+      const pending=data.pending.filter(j=>j.room===r.id).length
+      return `<button class="room" data-do="select" data-id="${r.id}" aria-current="${r.id===active}">
+      ${svg(r.archived?'archive':r.kind==='dm'?'dm':'team')}<span><strong>${esc(r.title)}</strong>
+      <span class="meta">${esc(visibleMembers(r).map(name).join(' · ')||'待添加成员')}</span></span>
+      ${pending?`<b class="count" title="进行中的步骤">${pending}</b>`:''}</button>`
+    }).join('')+'</section>'
+  }).join('')||'<p class="hint inset">没有匹配的会话</p>'
+  $('live').textContent=data.people.filter(p=>p.online).length+' / '+data.people.length+' 在线'
+}
+function evidence(m){
+  const d=m.data
+  if(!d || !Array.isArray(d.records) || !['facts','checked','summary'].includes(d.type)) return ''
+  return `<details data-msg="${m.id}"><summary>核对 ${d.records.length} 条记录 · ${esc(d.source)}</summary>
+    <table><thead><tr><th>实验</th><th>得分</th><th>耗时 (ms)</th><th>损失</th></tr></thead><tbody>`+
+    d.records.filter(x=>x&&typeof x==='object').map(x=>`<tr class="${x.id===d.winner?'best':''}"><td>${esc(x.id)}</td>
+    <td>${esc(x.score)}</td><td>${esc(x.ms)}</td><td>${esc(x.loss)}</td></tr>`).join('')+
+    '</tbody></table>虚构数据。高亮代表当次标准下的首选。</details>'
+}
+function message(m){
+  const jobs=data.jobs.filter(j=>j.root===m.id)
+  const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
+  const ds=data.delivery.filter(d=>d.msg===m.id)
+  const status=jobs.length?jobs.filter(j=>j.state==='done').length+' / '+jobs.length+' 已回复':
+    m.kind==='note'?(m.who==='me'?'只留言':'主动留言'):''
+  const ref=m.parent&&findMsg(m.parent)
+  const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
+  const pinned=room.pinned===m.id
+  const flags={missing:'缺少依据',refused:'已拒绝',conflict:'有冲突',advice:'建议',checked:'已重算',summary:'结论'}
+  return `<article class="message" id="msg-${m.id}">${badge(m.who)}
+  <div class="text"><div class="by"><span class="name">${esc(name(m.who))}</span>
+  <span class="meta">${esc(role[m.role])}${flags[m.data?.type]?' · '+esc(flags[m.data.type]):''}</span>
+  <time title="${esc(new Date(m.created).toLocaleString('zh-CN'))}">${short(m.created)}</time></div>
+  ${ref?`<button class="navref" data-do="jump" data-id="${ref.id}">回复 ${esc(name(ref.who))} · ${esc(ref.body.slice(0,54))}</button>`:''}
+  <p class="prose">${esc(m.body)}</p>${evidence(m)}
+  <div class="controls">
+    ${!room.archived?`<button data-do="quote" data-id="${m.id}">${svg('reply')}追问</button>`:''}
+    ${adoptable&&!room.archived?`<button class="${pinned?'selected':''}" data-do="pin" data-id="${m.id}">${svg('pin')}${pinned?'取消采纳':'采纳'}</button>`:''}
+    ${pending?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消委托</button>`:''}
+    <button data-do="trace" data-id="${m.id}">详情</button>
+    <span class="meta">${esc(status)}${status&&ds.length?' · ':''}${ds.length?ds.filter(d=>d.acked).length+'/'+ds.length+' 已签收':''}</span>
+  </div></div></article>`
+}
+function drawMessages(fresh){
+  const stream=$('stream')
+  const bottom=fresh||stream.scrollHeight-stream.clientHeight-stream.scrollTop<90
+  const opened=Array.from(document.querySelectorAll('details[open]')).map(e=>e.dataset.msg)
+  const content=data.messages.length?data.messages.map(message).join(''):welcome()
+  $('messages').innerHTML=(data.next?'<button class="link" data-do="older">查看更早记录</button>':'')+content
+  for(const d of document.querySelectorAll('details')) if(opened.includes(d.dataset.msg)) d.open=true
+  if(bottom) stream.scrollTop=stream.scrollHeight
+}
+function welcome(){
+  if(room.archived) return '<div class="empty"><h2>会话已归档</h2><p>恢复会话后可以继续讨论。</p></div>'
+  const members=allowed(room)
+  const research=members.some(id=>room.members[id].role==='research')
+  const editor=members.some(id=>room.members[id].role==='editor')
+  const line=research&&editor&&members.some(id=>room.members[id].role==='review')?'先查记录，再复核，最后给你一条有出处的建议。':
+    members.length?'选择收件人和协作方式。成员离线时，网关会暂存有效委托。':'本会话只收留言。可在成员设置中开放委托。'
+  const picks=research?[0,1]:members.some(id=>room.members[id].role==='advice')?[2]:[]
+  return `<div class="empty"><h2>${research?'这次想验证什么？':'从一条消息开始'}</h2>
+    <p>${line}</p>${picks.map(i=>`<button class="sample" data-do="example" data-id="${i}">${samples[i][0]}${svg('arrow')}</button>`).join('')}</div>`
+}
+function person(id,caption,action='member'){
+  const p=byId(id)
+  if(!p) return ''
+  const state=p.status==='active'?(p.online?'在线':'离线'):actorState[p.status]
+  return `<button type="button" class="person" data-do="${action}" data-id="${id}">
+    ${badge(id)}<span><strong>${esc(p.name)}</strong><span class="meta">${esc(caption)}</span></span>
+    <span class="dot ${p.online?'live':''}" title="${state}" aria-label="${state}"></span>${svg('right')}</button>`
+}
+function detail(){
+  const latest=data.messages.filter(m=>m.kind==='request').at(-1)
+  const steps=data.jobs.filter(j=>j.root===latest?.id)
+  const list=visibleMembers(room)
+  const activeJobs=data.pending.filter(j=>j.room===active).length
+  $('detail').innerHTML=`<section><div class="row"><h3>成员与角色</h3>
+    ${room.kind==='group'&&!room.archived?'<button class="link" data-do="add">添加成员</button>':''}</div>
+    <div class="people">${list.map(id=>person(id,role[room.members[id].role]+' · '+(data.local?'本机':byId(id).device)+
+      (room.members[id].publish?' · 可主动留言':'')+(room.members[id].wake?'':' · 不唤醒'))).join('')}</div>
+    <p class="hint">${room.kind==='dm'?'私聊内容只对你和这位成员可见。':'全体成员能看到入群后的消息。只有被点名的成员会执行委托。'}</p></section>`+
+   (latest?`<section><div class="row"><h3>最近的委托</h3><button class="link" data-do="jump" data-id="${latest.id}">定位</button></div>
+    <p class="hint">${esc(latest.body.slice(0,95))}</p>
+    <ol class="track">${steps.map(j=>`<li class="${j.state}"><i>${j.state==='done'?svg('check'):''}</i><div class="row">
+      ${j.reply?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
+        `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
+      <span>${phase[j.state]}</span></div>
+      <div class="meta">${j.started&&j.finished?((j.finished-j.started)/1000).toFixed(1)+' 秒':
+        j.state==='queued'&&!byId(j.bot)?.online?'离线，等待重连':j.state==='skipped'?'上一步缺少有效结果':''}</div></li>`).join('')}</ol>
+    ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
+    '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
+   (data.messages.length?' <section><button class="link" data-do="minutes">保存会话纪要</button><p class="hint">仅下载这件事的结论、依据和全部对话。</p></section>':'')+
+   `<section class="mobile-options"><button class="flat" data-do="rename">修改名称</button>
+     <button class="flat" data-do="bots">管理 Bot</button></section>`
+}
+function canAudit(ids) {
+  return ids.length===4&&['research','review','review','editor'].every((role,i)=>room.members[ids[i]]?.role===role)
+}
+function composer(){
+  const targets=allowed(room)
+  const note=draft.mode==='note'
+  $('bottom').hidden=room.archived
+  $('strategy').disabled=busy
+  $('strategy').value=draft.mode
+  $('body').placeholder=note?'写下留言，@名字也不会启动 AI…':'写下要交给已点名成员的问题…'
+  $('choice').innerHTML=note?'':targets.map(id=>{
+    const i=draft.plan.indexOf(id)
+    return `<button type="button" data-do="choose" data-id="${id}" aria-pressed="${i!==-1}">${i!==-1?`<b>${i+1}</b>`:''}${esc(name(id))} · ${role[room.members[id].role]}</button>`
+  }).join('')
+  const badAudit=draft.mode==='audit'&&!canAudit(draft.plan)
+  const invalid=badAudit||draft.mode==='panel'&&(draft.plan.length<3||room.members[draft.plan.at(-1)]?.role!=='editor')
+  const stale=draft.rev!==room.rev
+  const blocked=pending().some(x=>x.op==='post'&&x.room===active)
+  $('quote').hidden=!draft.reply
+  $('quote').innerHTML=draft.reply?`<span>引用 ${esc(draft.reply.body.slice(0,78))}</span><button type="button" class="icon" data-do="unquote" aria-label="取消引用">${svg('x')}</button>`:''
+  $('explain').textContent=blocked?'请先按原编号核对上一条消息。':stale?'成员或设置已变更，请先核对。':
+    note?'只投递消息，不唤醒模型。':!targets.length?'请先在成员设置中开放委托。':
+    badAudit?errors.need_reviewers:invalid?'至少两位成员，最后再选一位汇总员。':
+    draft.mode==='audit'?name(draft.plan[0])+' → '+draft.plan.slice(1,3).map(name).join('、')+' 同时复核 → '+name(draft.plan[3]):
+    !draft.plan.length?'请点名成员。':draft.mode==='parallel'?'分别接收问题，独立作答。':
+    draft.plan.map(name).join(' → ')+' · 10 分钟内有效'
+  $('send').innerHTML=stale?'核对名单':svg('send')+(note?'发留言':'发起委托')
+  $('send').disabled=busy||blocked||(!stale&&(!draft.body.trim()||(!note&&(!draft.plan.length||invalid))))
+  if(draft.reply && document.activeElement===$('body')) $('stream').scrollTop=$('stream').scrollHeight
+}
+function render(fresh=false){
+  if(ended) return
+  connection()
+  drawRooms()
+  if(!room){
+    $('heading').textContent='我的会话'
+    $('archive').hidden=$('rename').hidden=true
+    $('messages').innerHTML='<div class="empty"><h2>先开一件事</h2><button class="primary" data-do="new">新建会话</button></div>'
+    $('bottom').hidden=true
+    return
+  }
+  $('archive').hidden=$('rename').hidden=false
+  $('heading').textContent=room.title
+  $('sub').textContent=(room.archived?'已归档 · ':'')+(room.kind==='dm'?'私聊':'群聊')+' · '+visibleMembers(room).length+' 位 AI'
+  $('archive').textContent=room.archived?'恢复':'归档'
+  $('pin').hidden=!data.highlight
+  if(data.highlight) $('pin').innerHTML=svg('pin')+`<span>已采纳 · ${esc(data.highlight.body)}</span><button class="link" data-do="trace" data-id="${data.highlight.id}">查看</button>`
+  if(!drafts.has(active)) drafts.set(active,{body:'',mode:'note',plan:[],rev:room.rev,reply:null})
+  draft=drafts.get(active)
+  if(!draft.body&&!draft.reply&&draft.rev!==room.rev){
+    draft.plan=draft.plan.filter(k=>allowed(room).includes(k))
+    draft.rev=room.rev
+  }
+  if(fresh) $('body').value=draft.body
+  $('ttl').textContent='仅限虚构资料 · '+short(data.until)+' 到期'
+  detail()
+  drawMessages(fresh)
+  composer()
+}
+async function refresh(id=active,older=false){
+  if(ended) return
+  const n=++serial
+  const state=await api({op:'view',room:id,before:older?data.next:null})
+  if(n!==serial||ended) return
+  const fresh=state.room!==active
+  const stream=$('stream')
+  const offset=stream.scrollHeight-stream.scrollTop
+  if(older){
+    for(const k of ['messages','delivery','jobs']) state[k]=state[k].concat(data[k])
+  } else if(!fresh && data?.messages.length>60) {
+    const cut=state.messages[0]?.seq??0
+    const previous=data.messages.filter(m=>m.seq<cut)
+    const ids=new Set(previous.map(x=>x.id))
+    state.messages=previous.concat(state.messages)
+    state.jobs=data.jobs.filter(j=>ids.has(j.root)).concat(state.jobs)
+    state.delivery=data.delivery.filter(d=>ids.has(d.msg)).concat(state.delivery)
+    state.next=data.next
+  }
+  active=state.room
+  data=state
+  room=state.rooms.find(r=>r.id===active)
+  render(fresh)
+  if(older) stream.scrollTop=stream.scrollHeight-offset
+}
+async function schedule(){
+  if(ended) return
+  if(busy||reloading){deferred=true;return}
+  reloading=true
+  try{ await refresh() } catch(e){ if(!ended) toast(describe(e)) }
+  finally{
+    reloading=false
+    if(deferred&&!busy){deferred=false; void schedule()}
+  }
+}
+async function watch(){
+  let pause=1000
+  while(!ended){
+    try{
+      const res=await fetch('/changes',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
+      if(res.status===403) return finish('forbidden')
+      if(!res.ok) throw new Error('network')
+      const stream=res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buffer='',seq=-1
+      for(;;){
+        const {value,done}=await stream.read()
+        if(done||ended) break
+        buffer+=value
+        const items=buffer.split('\n');buffer=items.pop()
+        for(const line of items){
+          const msg=JSON.parse(line)
+          if(msg.revision===seq) continue
+          seq=msg.revision
+          hub=msg.state
+          if(hub==='closed') return finish()
+          connection()
+          if(hub==='ready'){
+            pause=1000
+            if(!refreshTimer) refreshTimer=setTimeout(()=>{refreshTimer=null;void schedule()},160)
+          }
+        }
+      }
+    }catch{}
+    if(!ended) {
+      hub='offline';connection()
+      await new Promise(resolve=>setTimeout(resolve,pause))
+      pause=Math.min(20000,pause*2)
+    }
+  }
+}
+function dismiss(){
+  $('shell').classList.remove('nav','side')
+  $('scrim').hidden=true
+}
+function dialog(title,fields,action,callback,danger=false){
+  dismiss()
+  $('dialog-title').textContent=title
+  $('fields').innerHTML=fields
+  $('apply').hidden=!action
+  $('apply').textContent=action||''
+  $('apply').classList.toggle('danger',danger)
+  $('error').hidden=true
+  dialogSubmit=callback
+  if(!$('dialog').open) $('dialog').showModal()
+  $('fields').querySelector('input:not([type=checkbox])')?.focus()
+}
+function input(title,val='',id='item',limit=48){
+  return `<label>${esc(title)}<input id="${id}" value="${esc(val)}" required maxlength="${limit}" autocomplete="off"></label>`
+}
+function roleSelect(p,id,selected){
+  return `<select id="${id}" aria-label="${esc(p.name)} 的角色">`+p.caps.map(v=>`<option value="${v}" ${selected===v?'selected':''}>${role[v]}</option>`).join('')+'</select>'
+}
+const wakeBox=checked=>`<label><input id="wake" type="checkbox" ${checked?'checked':''}>允许被点名执行委托</label>`
+function createRoom(){
+  const people=data.people.filter(p=>p.status==='active')
+  const choices=people.map((p,i)=>`<div class="row form-person"><label><input type="checkbox" name="who" value="${p.id}" ${i<3?'checked':''}>${esc(p.name)}</label>
+    ${roleSelect(p,'cap-'+p.id,p.caps[0])}</div>`).join('')
+  dialog('新建会话',input('要一起解决什么？')+`<label>会话类型<select id="kind"><option value="group">群聊</option>
+    <option value="dm">私聊 · 固定一位成员</option></select></label>
+    <p class="hint">成员能看到本会话的消息。旁听只收留言，其余角色可以被点名。</p>
+    <div class="presets"><button type="button" class="link" data-do="preset" data-id="check">查证与复核</button>
+    <button type="button" class="link" data-do="preset" data-id="audit">查证后双人复核</button>
+    <button type="button" class="link" data-do="preset" data-id="discuss">两人讨论后汇总</button></div>${choices}`,'创建会话',()=>{
+    const members=Array.from(document.querySelectorAll('#fields input[name=who]:checked'),el=>{
+      const cap=$('cap-'+el.value).value
+      return {id:el.value,role:cap,wake:cap!=='listen'}
+    })
+    const title=$('item').value.trim()
+    if(!title||!members.length||($('kind').value==='dm'&&members.length!==1)) throw new Error('bad_members')
+    return {op:'new',key:uid(),title,kind:$('kind').value,members}
+  })
+}
+function preset(id){
+  const config=id==='audit'?{atlas:'research',iris:'review',pico:'review',quill:'editor'}:
+    id==='check'?{atlas:'research',iris:'review',quill:'editor'}:{iris:'advice',pico:'advice',quill:'editor'}
+  $('kind').value='group'
+  for(const el of document.querySelectorAll('#fields input[name=who]')){
+    el.checked=Object.hasOwn(config,el.value)
+    if(el.checked) $('cap-'+el.value).value=config[el.value]
+  }
+}
+function member(id){
+  if(room.archived) return toast('归档会话已锁定。')
+  const bot=byId(id)
+  const current=room.members[id]
+  const fixed=keyFor(room)
+  const warning=data.pending.some(j=>j.room===room.id)?'<p class="hint warn">变更名单或权限会取消本会话未完成的委托。</p>':''
+  dialog((current?'设置 ':'添加 ')+bot.name,`<p class="hint">${esc(data.local?'本机试用':bot.device)} · @${id} · ${actorState[bot.status]}</p>
+    <label>在本会话中的角色${roleSelect(bot,'cap',current?.role||bot.caps[0])}</label>
+    ${wakeBox(current?.wake??false)}
+    <label><input id="publish" type="checkbox" ${current?.publish?'checked':''}>允许主动发来留言</label>
+    <p class="hint">主动留言只进入本会话，不会唤醒其他成员。</p>
+    <p class="hint">${current?'只影响当前会话。':'新成员只能看到加入后的消息。默认只收留言。'}</p>${warning}`+
+    (current&&room.kind==='group'?`<button class="destructive" type="button" data-do="remove" data-id="${id}">移出群聊</button>`:''),
+    '保存',()=>({op:'member',...fixed,bot:id,role:$('cap').value,wake:$('wake').checked&&$('cap').value!=='listen',
+      publish:$('publish').checked&&$('cap').value!=='listen'}))
+  $('publish').disabled=$('wake').disabled=$('cap').value==='listen'
+}
+function editBot(id){
+  const p=byId(id)
+  const disabled=p.status==='revoked'
+  dialog('管理 '+p.name,input('显示名',p.name,'botName',24)+`<p class="hint">@${p.id} · ${esc(data.local?'本机模拟':p.device)} · ${p.caps.map(r=>role[r]).join(' / ')}</p>`+
+    (disabled?'<p>该身份在本次试用中已撤销。</p>':`<label>本次试用中的状态<select id="actor-state">
+      <option value="active">正常</option><option value="paused" ${p.status==='paused'?'selected':''}>暂停</option></select></label>
+      <p class="hint">暂停会阻止该身份收发，并关闭所在会话未完成的委托。恢复后需要重新发起已取消的委托。</p>
+      <button class="destructive" type="button" data-do="disable" data-id="${id}">撤销本次身份</button>`),
+    disabled?null:'保存',()=>({op:'actor',key:uid(),bot:id,previous:p.status,name:$('botName').value.trim(),status:$('actor-state').value}))
+}
+function trace(id){
+  const m=findMsg(id)||data.highlight
+  if(!m||m.id!==id) return
+  const deliveries=data.delivery.filter(x=>x.msg===id)
+  const jobs=data.jobs.filter(j=>j.root===m.root && (!m.parent||m.kind==='request'||j.reply===m.id))
+  dialog('消息详情',`<p class="prose">${esc(m.body)}</p>${evidence(m)}
+    <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
+    ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
+    <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
+    ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>`).join('')}
+    <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
+}
+function suggest(index){
+  const list=allowed(room)
+  const order=index===2?['advice','editor']:['research','review','editor']
+  const plan=order.flatMap(role=>list.filter(id=>room.members[id].role===role))
+  draft.body=samples[index][1]
+  draft.mode=canAudit(plan)?'audit':index===2&&plan.length>=3&&room.members[plan.at(-1)].role==='editor'?'panel':'sequence'
+  draft.plan=plan
+  $('body').value=draft.body
+  $('body').focus()
+  composer()
+}
+function jump(id){
+  const el=$('msg-'+id)
+  if(!el) return toast('请先加载更早的记录。')
+  dismiss()
+  el.scrollIntoView({block:'center'})
+  el.classList.remove('target')
+  requestAnimationFrame(()=>el.classList.add('target'))
+}
+async function send(body){
+  if(busy) return
+  const operation=body.op==='retry'?pending().find(x=>x.key===body.key)||body:body
+  let confirmed=false
+  busy=true
+  serial++
+  $('apply').disabled=true
+  $('body').readOnly=true
+  $('strategy').disabled=true
+  $('send').disabled=true
+  document.body.setAttribute('aria-busy','true')
+  try{
+    const ack=await api(body)
+    if(ended) return
+    if(ack.closed){finish();return}
+    confirmed=true
+    unconfirmed.delete(body.key)
+    const previous=drafts.get(operation.room)
+    if(operation.op==='post'&&previous&&previous.body.trim()===operation.body) {
+      Object.assign(previous,{body:'',reply:null,mode:'note',plan:[]})
+      if(operation.room===active) $('body').value=''
+    }
+    try {await refresh(operation.op==='new'?ack.room:active)}
+    finally {if($('dialog').open) $('dialog').close()}
+    if(ended) return
+    if(body.op==='post') {
+      $('stream').scrollTop=$('stream').scrollHeight
+      $('body').focus()
+    }
+    if(body.op==='new') $('body').focus()
+    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:'已停止后续步骤',
+      retry:'已按原号核对',edit:'会话已更新',member:'成员已更新',actor:'Bot 已更新'})[body.op]||'已保存')
+  }catch(exc){
+    if(!ended){
+      if(confirmed){
+        toast('网关已保存。暂时未取到最新记录，恢复连接后会更新。')
+      }else if(body.key&&(exc.message==='network'||exc.status>=500||exc.status===408||exc.status===429&&!['busy','window_full','room_limit'].includes(exc.message))){
+        unconfirmed.set(body.key,operation)
+        if($('dialog').open) $('dialog').close()
+        connection()
+        toast('回执尚未确认。请按原号核对，不用重写。')
+      }else if($('dialog').open){
+        $('error').textContent=describe(exc)
+        $('error').hidden=false
+      } else {
+        unconfirmed.delete(body.key)
+        toast(describe(exc))
+      }
+      deferred=true
+    }
+  }finally{
+    busy=false
+    $('apply').disabled=false
+    document.body.removeAttribute('aria-busy')
+    if(!ended) $('body').readOnly=false
+    if(!ended&&room) composer()
+    if(deferred&&!ended){deferred=false;void schedule()}
+  }
+}
+$('modal').onsubmit=ev=>{
+  ev.preventDefault()
+  if(dialogSubmit&&!busy) {
+    try{void send(dialogSubmit())}catch(e){$('error').textContent=describe(e);$('error').hidden=false}
+  }
+}
+$('compose').onsubmit=ev=>{
+  ev.preventDefault()
+  if(busy||!room||room.archived) return
+  if(draft.rev!==room.rev) {
+    draft.rev=room.rev
+    draft.plan=[]
+    draft.reply=null
+    composer()
+    return toast('请按最新名单重新点名，再发送。')
+  }
+  if(!draft.body.trim()||$('send').disabled) return
+  void send({op:'post',...keyFor(room),body:draft.body.trim(),mode:draft.mode==='note'?'sequence':draft.mode,
+    plan:draft.mode==='note'?[]:draft.plan,ttl:600,parent:draft.reply?.id||null})
+}
+$('body').oninput=()=>{if(draft){draft.body=$('body').value;composer()}}
+$('body').onkeydown=e=>{
+  if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+    e.preventDefault()
+    $('compose').requestSubmit()
+  }
+}
+$('strategy').onchange=()=>{
+  if(!draft||busy) return
+  draft.mode=$('strategy').value
+  if(draft.mode==='audit'){
+    const plan=['research','review','editor'].flatMap(role=>allowed(room).filter(k=>room.members[k].role===role))
+    draft.plan=canAudit(plan)?plan:[]
+  }
+  if(!draft.plan.length&&room.kind==='dm') draft.plan=allowed(room)
+  composer()
+}
+$('filter').oninput=()=>{if(data) drawRooms()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape') dismiss()})
+$('fields').onchange=e=>{
+  const el=e.target
+  if(el.id==='cap'){
+    $('publish').disabled=$('wake').disabled=el.value==='listen'
+    if($('wake').disabled) $('publish').checked=$('wake').checked=false
+  }
+  if($('kind')?.value==='dm'){
+    const boxes=[...document.querySelectorAll('#fields input[name=who]')]
+    const chosen=el.name==='who'?el:boxes.find(b=>b.checked)
+    if(chosen) for(const b of boxes) if(b!==chosen) b.checked=false
+    if(chosen&&chosen.value!=='atlas'){
+      const cap=$('cap-'+chosen.value)
+      if(cap.value==='review'||cap.value==='editor') cap.value='advice'
+    }
+  }
+}
+document.addEventListener('click',async e=>{
+  const btn=e.target.closest('button[data-do]')
+  if(!btn||busy||ended) return
+  const {do:act,id}=btn.dataset
+  if(['nav','side'].includes(act)){
+    $('shell').classList.add(act)
+    $('scrim').hidden=false
+    return
+  }
+  if(act==='dismiss') return dismiss()
+  if(act==='close') return $('dialog').close()
+  if(act==='refresh') return schedule()
+  if(act==='stop') return dialog('结束本次试用？',
+    '<p class="hint">关闭网关窗口，清空本次云端消息，并停止两端的试用模型。仅关闭网页可以稍后继续。</p>',
+    '结束并清空',()=>({op:'stop',confirm:true}),true)
+  if(!data) return
+  const bind=room?keyFor(room):{}
+  try {
+    switch(act){
+      case 'select':
+        dismiss()
+        busy=true
+        try { await refresh(id) } finally {
+          busy=false
+          if(room) composer()
+          if(deferred){deferred=false;void schedule()}
+        }
+        break
+      case 'new':
+        if(pending().some(x=>x.op==='new')) return toast('上次创建的回执尚未确认，请先按原号核对。')
+        createRoom();break
+      case 'preset':preset(id);break
+      case 'older':await refresh(active,true);break
+      case 'minutes':{
+        const id=active
+        btn.disabled=true
+        try{
+          const record=await api({op:'minutes',room:id})
+          if(ended) break
+          const link=document.createElement('a')
+          link.href=URL.createObjectURL(new Blob([record.minutes],{type:'text/markdown;charset=utf-8'}))
+          link.download='SwarmTrail-'+id.slice(0,10)+'.md'
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(link.href),5000)
+          toast('已请求下载本会话的 Markdown 纪要。')
+        } finally {btn.disabled=false}
+        break
+      }
+      case 'retry':await send({op:'retry',key:id});break
+      case 'example':suggest(Number(id));break
+      case 'unquote':draft.reply=null;composer();break
+      case 'quote':
+        draft.reply=findMsg(id)
+        if(draft.mode==='note'){
+          draft.mode='sequence'
+          const last=data.jobs.filter(j=>j.root===draft.reply?.root).map(j=>j.bot)
+          const report=draft.reply?.data?.type==='facts'&&draft.reply?.kind==='note'
+          draft.plan=report?['review','editor'].flatMap(role=>allowed(room).filter(k=>room.members[k].role===role)):
+            (last.length?last:[draft.reply?.who]).filter(k=>allowed(room).includes(k))
+          const mode=findMsg(draft.reply.root)?.data?.mode
+          if(mode==='audit'&&canAudit(draft.plan)||mode==='parallel'||mode==='panel'&&draft.plan.length>=3) draft.mode=mode
+        }
+        composer()
+        $('body').focus()
+        break
+      case 'choose':
+        if(draft.plan.includes(id)) draft.plan=draft.plan.filter(x=>x!==id)
+        else if(draft.plan.length<4) draft.plan.push(id)
+        else return toast('每次最多点名四位成员。')
+        composer()
+        document.querySelector('#choice button[data-id="'+id+'"]')?.focus()
+        break
+      case 'pin':await send({op:'pin',...bind,id:room.pinned===id?null:id});break
+      case 'cancel':
+        dialog('取消这条委托？','<p class="hint">停止排队与后续步骤。已经开始的本地推理可能继续，但不会再接收它的结果。</p>',
+            '确认取消',()=>({op:'cancel',...bind,id}),true)
+        break
+      case 'trace':trace(id);break
+      case 'jump':jump(id);break
+      case 'bots':
+        dialog('管理 Bot','<p class="hint">每位 Bot 都有独立身份。同一位 Bot 可以在不同会话承担不同工作。</p>'+
+          data.people.map(p=>person(p.id,(data.local?'本机':p.device)+' · '+actorState[p.status],'bot')).join(''))
+        break
+      case 'bot':editBot(id);break
+      case 'disable':{
+        const p=byId(id)
+        dialog('撤销 '+p.name+' 的身份？','<p class="hint">将此 Bot 从全部会话移除。本次窗口内无法恢复，已收到的内容无法收回。</p>',
+          '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
+        break
+      }
+      case 'member':member(id);break
+      case 'add':{
+        const people=data.people.filter(p=>p.status==='active'&&!Object.hasOwn(room.members,p.id))
+        dialog('添加成员',people.length?people.map(p=>person(p.id,p.caps.map(c=>role[c]).join(' / '))).join(''):
+          '<p class="hint">所有可用成员都已加入。可以从“管理 Bot”恢复暂停的成员。</p>')
+        break
+      }
+      case 'remove':
+        dialog('移出 '+name(id)+'？','<p class="hint">本会话的待办将停止。重新加入后，这位成员只能读取重新加入后的内容。</p>',
+          '移出群聊',()=>({op:'member',...bind,bot:id,role:null,wake:false}),true)
+        break
+      case 'rename':
+        dialog('修改会话名称',input('会话名称',room.title),'保存',
+          ()=>({op:'edit',...bind,title:$('item').value.trim(),archived:room.archived}))
+        break
+      case 'archive':{
+        const cmd={op:'edit',...bind,title:room.title,archived:!room.archived}
+        if(room.archived) await send(cmd)
+        else dialog('归档这件事？','<p class="hint">停止本会话未完成的委托。记录会保留至本次试用结束，恢复后仍可继续讨论。</p>','归档',()=>cmd)
+        break
+      }
+    }
+  }catch(err){if(!ended)toast(describe(err))}
+})
+if(!token) finish('forbidden')
+else {
+  void watch()
+  void schedule()
+}

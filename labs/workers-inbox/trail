@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Run ./trail or python3 -I -B trail from labs/workers-inbox."""
+import json
+import os
+from pathlib import Path
+import sys
+
+os.umask(0o077)
+sys.dont_write_bytecode=True
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from studio.link import Error,settings
+
+def dispatch():
+    cmd=sys.argv[1] if len(sys.argv)>1 else None
+    if cmd=="_bot":
+        from studio.runner import main
+        sys.argv.pop(1)
+        main()
+    elif cmd=="notice":
+        from studio.notice import main
+        sys.argv.pop(1)
+        main()
+    elif cmd=="_serve":
+        from studio.host import serve
+        serve(settings(sys.argv[2]))
+    elif cmd=="_host":
+        from studio.host import command
+        print(json.dumps(command(sys.argv[2:])))
+    else:
+        from studio.cli import main
+        main()
+
+if __name__=="__main__":
+    try:
+        dispatch()
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except Error as exc:
+        print("SwarmTrail · "+str(exc),file=sys.stderr)
+        raise SystemExit(1)

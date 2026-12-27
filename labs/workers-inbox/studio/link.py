@@ -1,0 +1,216 @@
+"""Transport shared by the command line, the local inbox and the two hosts."""
+import base64
+from contextlib import contextmanager
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import stat
+import sys
+import time
+from urllib.parse import urlsplit
+
+from agents.agent import WHEEL, encoded
+
+BASE = Path.home()/".local/share/swarmtrail/workers-lab"
+HOME = BASE/"studio"
+PACKAGE = Path(__file__).resolve().parent.parent
+ACTORS = [
+    dict(id="atlas", name="Atlas", device="unknownpc", caps=["research","advice","listen"]),
+    dict(id="iris", name="Iris", device="Mac", caps=["review","editor","advice","listen"]),
+    dict(id="quill", name="Quill", device="unknownpc", caps=["editor","review","advice","listen"]),
+    dict(id="pico", name="Pico", device="Mac", caps=["advice","review","listen"]),
+]
+DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
+IDS = {"me",*DEFAULT}
+ID = r"[0-9a-f]{32}"
+PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
+
+
+def now():
+    return time.time_ns() // 1000000
+
+
+def gen():
+    return secrets.token_hex(16)
+
+
+def proof(key):
+    return base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()).decode().rstrip("=")
+
+
+class Error(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def need(value, error):
+    if not value:
+        raise Error(error)
+
+
+def secure(path):
+    path.mkdir(mode=0o700,exist_ok=True)
+    info = path.lstat()
+    need(info.st_mode == stat.S_IFDIR|0o700 and info.st_uid == os.getuid(),"not_private")
+    return path
+
+
+def read(path):
+    info=path.lstat()
+    need(info.st_mode == stat.S_IFREG|0o600 and info.st_uid==os.getuid(),"not_private")
+    return json.loads(path.read_text())
+
+
+def save(path, obj):
+    tmp=path.parent/(".tmp-"+gen())
+    with tmp.open("x") as f:
+        os.fchmod(f.fileno(),0o600)
+        f.write(encoded(obj)+"\n")
+    os.replace(tmp,path)
+
+
+def folder(space):
+    need(isinstance(space,str) and re.fullmatch(ID,space),"wrong_window")
+    return secure(secure(secure(BASE)/"studio")/space)
+
+
+def settings(space=None):
+    if space is None:
+        need((HOME/"active").exists(),"not_started")
+        space=read(HOME/"active")
+    cfg=read(folder(space)/"config")
+    need(space==cfg["space"],"wrong_window")
+    return cfg
+
+
+def log(name,**info):
+    print(encoded(dict(at=now(),event=name,**info)),flush=True)
+
+
+def prepare(cfg,ids):
+    """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
+    d=folder(cfg["space"])
+    need(0 < int(cfg["end"])-now() <= 7300000,"expired")
+    need(re.fullmatch(PAGES,cfg["url"]) or (cfg.get("local") and re.fullmatch(
+        r"http://127\.0\.0\.1:[0-9]{4,5}",cfg["url"])),"wrong_site")
+    if (d/"config").exists():
+        need(read(d/"config")==cfg and not (d/"retired").exists(),"window_exists")
+    save(d/"config",cfg)
+    result={}
+    for who in ids:
+        need(who in IDS,"who")
+        path=d/(who+".token")
+        if not path.exists():
+            save(path,secrets.token_urlsafe(32))
+        result[who]=proof(read(path))
+    return result
+
+
+def remove_tokens(cfg):
+    d=folder(cfg["space"])
+    save(d/"retired",now())
+    for who in IDS:
+        (d/(who+".token")).unlink(missing_ok=True)
+
+
+def wheel():
+    path=BASE/"websockets.whl"
+    if path.exists() and str(path) not in sys.path:
+        need(hashlib.sha256(path.read_bytes()).hexdigest()==WHEEL,"wheel_mismatch")
+        sys.path.insert(0,str(path))
+    from websockets.sync.client import connect
+    return connect
+
+
+class Link:
+    """Direct TLS. Never follow an HTTP redirect or use an application proxy."""
+    def __init__(self,cfg,who):
+        need(who in IDS,"who")
+        self.cfg=cfg
+        self.who=who
+        self.home=folder(cfg["space"])
+        self.url=cfg["url"]
+        self.local=bool(cfg.get("local"))
+        need(re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}" if self.local else PAGES,self.url),"wrong_site")
+        self.parts=urlsplit(self.url)
+        self.port=self.parts.port or 443
+        self.tls=None if self.local else ssl.create_default_context()
+
+    def headers(self):
+        need(now()<self.cfg["end"],"expired")
+        f=self.home/(self.who+".token")
+        need(not (self.home/"retired").exists() and f.exists(),"closed")
+        key=read(f)
+        need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
+        return {"Authorization":"Bearer "+key}
+
+    def api(self,data):
+        # Body bytes are stable across retries, including retries after reboot.
+        raw=encoded(data).encode()
+        need(len(raw)<=16384,"too_large")
+        con=(http.client.HTTPConnection(self.parts.hostname,self.port,timeout=12) if self.local else
+             http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
+        try:
+            con.request("POST","/v1",raw,{**self.headers(),"Content-Type":"application/json",
+                "User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"})
+            resp=con.getresponse()
+            body=resp.read(2_000_001)
+            need(len(body)<=2_000_000,"too_large")
+            try:
+                result=json.loads(body)
+            except (ValueError,UnicodeError):
+                raise Error("http_"+str(resp.status),resp.status) from None
+            if resp.status!=200:
+                raise Error(result.get("error","http_"+str(resp.status)),resp.status)
+            return result
+        except (OSError,http.client.HTTPException) as exc:
+            raise Error("network",503) from exc
+        finally:
+            con.close()
+
+    @contextmanager
+    def stream(self):
+        from_web=wheel()
+        wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+"/stream"
+        headers=self.headers()
+        try:
+            with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
+                with from_web(wsurl,sock=sock,ssl=self.tls,proxy=None,compression=None,
+                         additional_headers=headers,open_timeout=12,close_timeout=3,max_size=700000,
+                         ping_interval=35,ping_timeout=20,user_agent_header="SwarmTrail-Studio/0.2") as ws:
+                    ready=json.loads(ws.recv(timeout=12))
+                    need(ready.get("event")=="ready" and ready.get("who")==self.who and
+                        ready.get("space")==self.cfg["space"],"wrong_window")
+                    yield ws
+        except Error:
+            raise
+        except Exception as exc:
+            status=getattr(getattr(exc,"response",None),"status_code",None)
+            if status:
+                raise Error("http_"+str(status),status) from exc
+            raise Error("disconnected",503) from exc
+
+
+def view(room=None,before=None):
+    return {"op":"view","room":room,"before":before}
+
+
+def roots(snapshot):
+    return [x for x in snapshot["messages"] if x["kind"]=="request"]
+
+
+def message(room,body,plan=None,parallel=False,parent=None,ttl=600,key=None):
+    return dict(op="post",key=key or gen(),room=room["id"],rev=room["rev"],body=body,
+                plan=plan or [],mode="parallel" if parallel else "sequence",parent=parent,ttl=ttl)
+
+
+def room_spec(title,bots,dm=False):
+    return dict(op="new",key=gen(),title=title,kind="dm" if dm else "group",
+                members=[dict(id=x,role=r,wake=r!="listen") for x,r in bots])

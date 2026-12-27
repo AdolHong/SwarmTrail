@@ -1,0 +1,67 @@
+"""Single outbound note from a local bot. Does not ask another bot to do any work."""
+import argparse
+import json
+import re
+import sqlite3
+import sys
+
+from agents.agent import encoded
+from studio.brain import act
+from studio.link import DEFAULT,ID,Link,need,settings,view
+
+SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
+
+
+def publish(link,room,rev,key,*,text=None,sample=None,run=act):
+    need(link.who in DEFAULT and re.fullmatch(ID,room) and re.fullmatch(ID,key) and
+         type(rev) is int and rev>0,"invalid_request")
+    need((text is None)!=(sample is None),"invalid_request")
+    if text is not None:
+        need(isinstance(text,str) and text.strip() and len(text)<=1200,"invalid_request")
+    else:
+        need(link.who=="atlas" and sample in SAMPLES,"unsupported_sample")
+    intent=encoded(dict(room=room,rev=rev,text=text,sample=sample))
+    db=sqlite3.connect(link.home/(link.who+"-notes.sqlite3"))
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
+        # Persist the generated note before network submission. Repeating the same command
+        # after a lost response will send identical bytes without running the model again.
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
+            if row:
+                need(row[0]==intent,"key_conflict")
+                packet=json.loads(row[1])
+            else:
+                scope=link.api(view(room))
+                r=next((r for r in scope["rooms"] if r["id"]==room),None)
+                need(r and r["rev"]==rev and not r["archived"],"room_changed")
+                member=r["members"].get(link.who)
+                need(member and member.get("publish") and member["role"]!="listen","publish_denied")
+                result=dict(body=text,data=None)
+                if sample:
+                    need(member["role"]=="research","publish_denied")
+                    task=dict(id=key,role="research",question={"body":SAMPLES[sample]},quote=None,previous=[])
+                    result=run(link.home,link.who,task,report=lambda *a,**kw:None)
+                    need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
+                packet=dict(op="notice",room=room,rev=rev,key=key,**result)
+                db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
+        return link.api(packet)
+    finally:
+        db.close()
+
+
+def main():
+    p=argparse.ArgumentParser(prog="./trail notice",description="在获准的 Bot 所在设备上向指定会话投递一条虚构消息。")
+    p.add_argument("bot",choices=list(DEFAULT))
+    p.add_argument("room",help="完整会话编号")
+    p.add_argument("rev",type=int,help="事先核对的成员版本")
+    p.add_argument("key",help="本次投递的 32 位小写十六进制编号，重试时保持不变")
+    p.add_argument("--window",help="设备上已启动的窗口编号")
+    content=p.add_mutually_exclusive_group(required=True)
+    content.add_argument("--sample",choices=list(SAMPLES),help="仅 Atlas 可从本机的虚构数据生成实验记录")
+    content.add_argument("--stdin",action="store_true",help="从标准输入读取虚构留言")
+    a=p.parse_args()
+    link=Link(settings(a.window),a.bot)
+    payload=sys.stdin.read(1202) if a.stdin else None
+    print(encoded(publish(link,a.room,a.rev,a.key,text=payload,sample=a.sample)))

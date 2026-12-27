@@ -1,0 +1,199 @@
+"""Foreground supervisor for a single, short-lived local lab. Never installed as a service."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+from agents.agent import Local, encoded
+from studio.link import (ACTORS,BASE,PACKAGE,Error,folder,log,need,now,prepare,
+                         read,remove_tokens,settings,wheel)
+
+MODEL_SHA="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+
+
+def actors(cfg):
+    device="Mac" if sys.platform=="darwin" else "unknownpc"
+    return [p["id"] for p in ACTORS if p["device"]==device or cfg.get("local")]
+
+
+def env():
+    # The model and each role inherit no API keys, proxy config, loader overrides or SSH agent.
+    return {"PATH":"/usr/bin:/bin","LANG":"en_US.UTF-8" if sys.platform=="darwin" else "C.UTF-8",
+            "HOME":str(Path.home()),"PYTHONUTF8":"1","OMP_NUM_THREADS":"3"}
+
+
+def python_cmd(*args):
+    return [sys.executable,"-I","-B",str(PACKAGE/"trail"),*args]
+
+
+def model_command(home):
+    clean=env()
+    if sys.platform=="darwin":
+        model=BASE/"mac-host/model.gguf"
+        binary=Path("/Applications/Ollama.app/Contents/Resources/llama-server")
+    else:
+        prev=BASE.parent/"m21-lab"
+        binary=prev/"llama/llama-server"
+        model=prev/"model.gguf"
+        clean["LD_LIBRARY_PATH"]=str(prev/"llama")+":"+str(prev/"runtime/usr/lib/x86_64-linux-gnu")
+    need(binary.is_file() and model.is_file(),"model_missing")
+    with model.open("rb") as f:
+        need(hashlib.file_digest(f,"sha256").hexdigest()==MODEL_SHA,"model_mismatch")
+    need(len(os.fsencode(home/"m.sock"))<104,"socket_path")
+    return ([str(binary),"--offline","--model",str(model),"--alias","local-lab","--host",str(home/"m.sock"),
+        "--ctx-size","2048","--parallel","1","--threads","3","--no-ui","--no-slots","--no-warmup",
+        "--reasoning","off","--cache-ram","0","--jinja"],clean)
+
+
+def spawn(home,name,cmd,clean,detach=False):
+    with (home/(name+".log")).open("ab") as out:
+        return subprocess.Popen(cmd,cwd=home,env=clean,stdin=subprocess.DEVNULL,stdout=out,
+                                stderr=subprocess.STDOUT,start_new_session=detach)
+
+
+def end_process(child):
+    if child and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=3)
+
+
+def request(cfg,op,who=""):
+    with socket.socket(socket.AF_UNIX) as c:
+        c.settimeout(15)
+        c.connect(str(folder(cfg["space"])/"ctl"))
+        c.sendall(encoded({"op":op,"who":who}).encode()+b"\n")
+        v=json.loads(c.makefile("rb").readline(8192))
+        need(v.get("ok"),"host_error")
+        return v
+
+
+def stop(cfg):
+    try:
+        return request(cfg,"stop")
+    except (ConnectionRefusedError,FileNotFoundError):
+        return {"ok":True,"running":False}
+
+
+def start(cfg):
+    home=folder(cfg["space"])
+    wheel()
+    try:
+        return request(cfg,"status")
+    except (ConnectionRefusedError,FileNotFoundError):
+        pass
+    child=spawn(home,"host",python_cmd("_serve",cfg["space"]),env(),detach=True)
+    for _ in range(250):
+        if child.poll() is not None:
+            raise Error("host_start_failed")
+        try:
+            return request(cfg,"status")
+        except (ConnectionRefusedError,FileNotFoundError):
+            time.sleep(.1)
+    end_process(child)
+    raise Error("host_timeout")
+
+
+def serve(cfg):
+    import fcntl
+    from studio.brain import fiction
+    home=folder(cfg["space"])
+    need(now()<cfg["end"] and not (home/"retired").exists(),"expired")
+    lock=(home/"lock").open("a")
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    children={}
+    ids=actors(cfg)
+    listener=socket.socket(socket.AF_UNIX)
+    def shutdown(*_):
+        raise SystemExit(0)
+    def start_bot(who):
+        need(who in ids,"not_local")
+        if who not in children or children[who].poll() is not None:
+            children[who]=spawn(home,who,python_cmd("_bot",cfg["space"],who),env())
+    def finish():
+        for name in [*ids,"model"]:
+            end_process(children.pop(name,None))
+    signal.signal(signal.SIGTERM,shutdown)
+    signal.signal(signal.SIGINT,shutdown)
+    try:
+        for name in ("m.sock","ctl"):
+            socket_path=home/name
+            if socket_path.is_socket(): socket_path.unlink()
+        if "atlas" in ids: fiction(home/"fixture.json")
+        cmd,clean=model_command(home)
+        children["model"]=spawn(home,"model",cmd,clean)
+        # llama-server binds the socket before it finishes loading the model.
+        for _ in range(160):
+            need(children["model"].poll() is None,"model_failed")
+            health=Local("localhost", timeout=1)
+            health.path=home/"m.sock"
+            try:
+                health.request("GET","/health")
+                if health.getresponse().status==200:
+                    break
+            except OSError:
+                pass
+            finally:
+                health.close()
+            time.sleep(.1)
+        else:
+            raise Error("model_timeout")
+        for who in ids: start_bot(who)
+        listener.bind(str(home/"ctl"))
+        listener.listen(4)
+        log("host_ready",actors=ids)
+        while now()<cfg["end"]:
+            listener.settimeout(max((cfg["end"]-now())/1000,.05))
+            try:
+                peer,_=listener.accept()
+            except socket.timeout:
+                break
+            with peer:
+                peer.settimeout(4)
+                try:
+                    req=json.loads(peer.makefile("rb").readline(512))
+                    op,who=req["op"],req.get("who")
+                    if op=="stop":
+                        finish()
+                    elif op=="offline" and who in ids:
+                        end_process(children.pop(who,None))
+                    elif op=="online" and who in ids:
+                        start_bot(who)
+                    else:
+                        need(op=="status","unknown_control")
+                    peer.sendall(encoded(dict(ok=True,live=[k for k,p in children.items() if p.poll() is None])).encode()+b"\n")
+                    if op=="stop": break
+                except (ValueError,Error,KeyError,OSError):
+                    try: peer.sendall(b'{"ok":false}\n')
+                    except OSError: pass
+    finally:
+        signal.signal(signal.SIGTERM,signal.SIG_IGN)
+        listener.close()
+        finish()
+        for name in ("m.sock","ctl"):
+            path=home/name
+            if path.is_socket(): path.unlink()
+        if now()>=cfg["end"]: remove_tokens(cfg)
+        lock.close()
+
+
+def command(args):
+    if args[0]=="prepare":
+        cfg=json.load(sys.stdin)
+        return prepare(cfg,actors(cfg))
+    cfg=settings(args[1])
+    if args[0]=="start": return start(cfg)
+    if args[0]=="stop": return stop(cfg)
+    if args[0]=="retire":
+        ret=stop(cfg)
+        remove_tokens(cfg)
+        return ret
+    return request(cfg,args[0],args[2] if len(args)>2 else "")

@@ -1,0 +1,290 @@
+"""Explicit, bounded startup on pre-existing lab resources. Never creates cloud projects."""
+import base64
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+
+from agents.agent import WHEEL,encoded
+from studio import host
+from studio.link import (ACTORS, BASE, HOME, IDS, PACKAGE, Error, Link, gen, need, now, secure,
+                         folder,prepare,save,read,settings,remove_tokens,room_spec,view)
+
+SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
+     "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","unknownpc"]
+WRANGLER=PACKAGE/"node_modules/.bin/wrangler"
+ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/host.py",
+           "studio/brain.py","studio/runner.py","studio/notice.py"]
+STAGE=PACKAGE/".local/studio/cloud"
+
+
+def trace(text):
+    print(text,file=sys.stderr,flush=True)
+
+
+@contextmanager
+def exclusive():
+    secure(secure(BASE)/"studio")
+    with (HOME/"startup.lock").open("a") as f:
+        try:
+            fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Error("already_starting") from None
+        yield
+
+
+def release():
+    files={k:base64.b64encode((PACKAGE/k).read_bytes()).decode() for k in ARTIFACTS}
+    revision=hashlib.sha256(encoded(files).encode()).hexdigest()[:24]
+    return revision,files
+
+
+def remote(cmd, stdin="", timeout=45):
+    try:
+        result=subprocess.run([*SSH,cmd],input=stdin,text=True,capture_output=True,timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Error("ssh_timeout") from None
+    if result.returncode!=0:
+        safe=[l for l in result.stderr.splitlines() if re.fullmatch(r"SwarmTrail · [a-z_]{1,40}",l)]
+        raise Error(safe[0] if safe else "unknownpc_unavailable")
+    return json.loads(result.stdout)
+
+
+def install_remote(cfg):
+    # Only the finite runner, with no developer environment, logs or credentials.
+    rev,files=release()
+    need(rev==cfg["revision"],"revision_changed")
+    src="""
+import os,base64,json,sys,stat,hashlib
+os.umask(0o077)
+data=json.load(sys.stdin)
+home=Path.home()/'.local/share/swarmtrail/workers-lab'
+for folder in (home,home/'studio',home/'studio'/'code',home/'studio'/'code'/data['revision']):
+    folder.mkdir(exist_ok=True,mode=0o700)
+    assert folder.lstat().st_mode==stat.S_IFDIR|0o700 and folder.stat().st_uid==os.getuid()
+assert hashlib.sha256((home/'websockets.whl').read_bytes()).hexdigest()==data['wheel']
+for name,blob in data['files'].items():
+    assert name in data['names'] and not name.startswith('/') and '..' not in name
+    out=folder/name
+    out.parent.mkdir(mode=0o700,exist_ok=True)
+    content=base64.b64decode(blob,validate=True)
+    if not out.exists():
+        with out.open('xb') as f: f.write(content)
+    assert not out.is_symlink() and out.read_bytes()==content
+print(json.dumps(True))
+"""
+    payload=encoded(dict(revision=rev,files=files,names=ARTIFACTS,wheel=WHEEL))
+    need(remote("python3 -I -B -c "+shlex.quote(src),payload),"transfer_failed")
+
+
+def control(cfg,device,op,who=""):
+    need(op in {"prepare","start","stop","retire","online","offline","status"},"unknown_control")
+    need(who=="" or who in IDS-{"me"},"bad_actor")
+    if device=="Mac" or cfg["local"]:
+        if op=="prepare": return prepare(cfg,["me",*host.actors(cfg)])
+        return host.command([op,cfg["space"],who])
+    need(device=="unknownpc" and re.fullmatch(r"[0-9a-f]{24}",cfg["revision"]),"unknown_host")
+    cmd='python3 -I -B "$HOME/.local/share/swarmtrail/workers-lab/studio/code/'+cfg["revision"]+'/trail" _host '
+    return remote(cmd+shlex.join([op,cfg["space"],who]),encoded(cfg) if op=="prepare" else "")
+
+
+def worker(args,at=PACKAGE,quiet=True):
+    env=dict(os.environ,WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",NO_COLOR="1",CI="true")
+    env.pop("WRANGLER_LOG",None)
+    try:
+        out=subprocess.run([str(WRANGLER),*args],cwd=at,env=env,capture_output=True,text=True,timeout=110)
+    except subprocess.TimeoutExpired:
+        raise Error("deployment_timeout") from None
+    if out.returncode:
+        if quiet and STAGE.exists():
+            save(STAGE/"last-error.json",{"exit":out.returncode,
+                "codes":re.findall(r"code: (\d{3,6})",out.stderr)})
+        raise Error("cloudflare_"+args[0])
+    return out.stdout
+
+
+def existing_project():
+    need(WRANGLER.exists(),"npm_ci_needed")
+    need(all((BASE/x).is_file() for x in ("origin","pages","name")),"project_missing")
+    origin=(BASE/"origin").read_text().strip()
+    pages=(BASE/"pages").read_text().strip()
+    name=(BASE/"name").read_text().strip()
+    need(re.fullmatch("swarmtrail-lab-[0-9a-f]{10}",name) and
+         re.fullmatch(re.escape("https://"+name)+r"\.[a-z0-9-]+\.workers\.dev",origin) and
+         re.fullmatch(re.escape("https://"+name)+r"(-[a-z0-9]+)?\.pages\.dev",pages),"wrong_project")
+    # Confirm credentials still point at this lab. No login, project creation or DNS changes.
+    projects=json.loads(worker(["pages","project","list","--json"],quiet=False))
+    need(any(name in row.values() for row in projects),"wrong_project")
+    versions=json.loads(worker(["versions","list","--name",name,"--json"],quiet=False))
+    need(isinstance(versions,list) and len(versions)>0,"missing_worker")
+    return name,origin,pages
+
+
+def deploy(cfg,proofs,dry=False):
+    name=cfg["name"]
+    for part in [PACKAGE/".local",STAGE.parent,STAGE,STAGE/"ingress",STAGE/"ingress/assets"]:
+        secure(part)
+    web=STAGE/"ingress"
+    (web/"assets/_worker.js").write_bytes((PACKAGE/"src/studio-pages.mjs").read_bytes())
+    shared,core=bindings(cfg,proofs)
+    binding={"name":"MAIL","class_name":"AgentMailbox"}
+    common=dict(name=name,compatibility_date="2026-08-01")
+    save(STAGE/"worker.json",dict(**common,main="../../../src/studio.mjs",send_metrics=False,
+        workers_dev=True,preview_urls=False,observability={"enabled":False},
+        vars=dict(shared,ORIGIN=cfg["origin"],PEOPLE=core["PEOPLE"]),
+        durable_objects={"bindings":[binding]},
+        migrations=[{"tag":"agents-v1","new_sqlite_classes":["AgentMailbox"]}]))
+    save(STAGE/"bindings.json",{"ACCESS":core["ACCESS"]})
+    save(web/"wrangler.json",dict(**common,pages_build_output_dir="./assets",vars=shared,
+        durable_objects={"bindings":[dict(binding,script_name=name)]}))
+    cmd=["deploy","--strict","-c",str(STAGE/"worker.json"),"--secrets-file",str(STAGE/"bindings.json")]
+    worker([*cmd,"--dry-run"])
+    if dry: return
+    worker(cmd)
+    worker(["pages","deploy","--project-name="+name,"--branch=trial","--commit-dirty=true",
+            "--commit-message=SwarmTrail temporary studio"],at=web)
+
+
+def bindings(cfg,proofs):
+    need(set(proofs)==IDS and len(set(proofs.values()))==len(IDS) and
+         all(re.fullmatch("[a-zA-Z0-9_-]{43}",x) for x in proofs.values()),"enrollment_failed")
+    return (dict(END=str(cfg["end"]),SPACE=cfg["space"],PAGES=cfg["url"]),
+            dict(ACCESS=encoded(proofs),PEOPLE=encoded(ACTORS)))
+
+
+def emulator(cfg,proofs):
+    shared,core=bindings(cfg,proofs)
+    home=folder(cfg["space"])
+    save(home/"sandbox.json",dict(shared=shared,core=core))
+    node=shutil.which("node")
+    need(node and WRANGLER.exists(),"npm_ci_needed")
+    child=host.spawn(home,"emulator",[node,str(PACKAGE/"studio/emulator.mjs"),str(home)],host.env(),True)
+    save(home/"emulator.pid",child.pid)
+
+
+def end_emulator(cfg):
+    home=folder(cfg["space"])
+    if (home/"emulator.pid").exists():
+        pid=read(home/"emulator.pid")
+        ps=subprocess.run(["ps","-p",str(pid),"-o","command="],text=True,capture_output=True)
+        if str(home) in ps.stdout and str(PACKAGE/"studio/emulator.mjs") in ps.stdout:
+            os.kill(pid,15)
+        (home/"sandbox.json").unlink(missing_ok=True)
+
+
+def reconnect(cfg):
+    # Explicit operator recovery only. No background watcher and no user-wide credentials.
+    need(now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists(),"closed")
+    me=Link(cfg,"me")
+    state=me.api(view())
+    need(state["until"]==cfg["end"],"wrong_window")
+    with me.stream() as ws:
+        for device in (["Mac"] if cfg["local"] else ["Mac","unknownpc"]):
+            profiles=[p for p in state["people"] if p["status"]=="active" and
+                      (cfg["local"] or p["device"]==device)]
+            if not profiles:
+                continue
+            host_state=control(cfg,device,"start")
+            if "model" not in host_state["live"]:
+                control(cfg,device,"stop")
+                host_state=control(cfg,device,"start")
+            for p in profiles:
+                if p["id"] not in host_state["live"]:
+                    control(cfg,device,"online",p["id"])
+        return wait_online(me,ws)
+
+
+def wait_online(me,ws,timeout=20):
+    deadline=time.monotonic()+timeout
+    while True:
+        state=me.api(view())
+        inactive=[p for p in state["people"] if p["status"]=="active" and not p["online"]]
+        left=deadline-time.monotonic()
+        if not inactive or left<=0:
+            return state
+        try:
+            ws.recv(timeout=left)
+        except TimeoutError:
+            return state
+
+
+def launch(local=False,minutes=120):
+    with exclusive():
+        if (HOME/"active").exists():
+            old=settings()
+            if old["end"]>now() and not (folder(old["space"])/"retired").exists():
+                need(old["local"]==local,"another_window")
+                trace("正在使用已开启的试用窗口。")
+                return old
+        need(5<=minutes<=120,"duration")
+        rev,_=release()
+        cfg=dict(space=gen(),end=now()+minutes*60000,revision=rev,local=local)
+        if local:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                cfg["url"]="http://127.0.0.1:"+str(sock.getsockname()[1])
+        else:
+            trace("核对现有测试项目，准备两个设备上的独立身份…")
+            cfg["name"],cfg["origin"],cfg["url"]=existing_project()
+            install_remote(cfg)
+        proofs=control(cfg,"Mac","prepare")
+        try:
+            if local:
+                emulator(cfg,proofs)
+            else:
+                proofs.update(control(cfg,"unknownpc","prepare"))
+                trace("正在向原有 Worker 和 Pages 部署限时收件箱…")
+                deploy(cfg,proofs)
+            me=Link(cfg,"me")
+            # Bounded wait for the new release. This never polls for messages.
+            for _ in range(15):
+                try:
+                    state=me.api(view())
+                    if state.get("until")==cfg["end"]: break
+                except Error:
+                    pass
+                time.sleep(.25 if local else 2)
+            else: raise Error("release_not_ready")
+            trace("正在加载本地模型…")
+            if not local: control(cfg,"unknownpc","start")
+            control(cfg,"Mac","start")
+            with me.stream() as ws:
+                state=wait_online(me,ws)
+            if not all(x["online"] for x in state["people"]):
+                trace("部分成员仍离线，允许先留言。")
+            me.api(room_spec("选一个实验继续",[("atlas","research"),("iris","review"),("quill","editor")]))
+            save(HOME/"active",cfg["space"])
+            return cfg
+        except BaseException:
+            trace("启动未完成，正在关闭本次窗口。")
+            retire(cfg)
+            raise
+
+
+def retire(cfg):
+    failures=[]
+    if now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
+        try:
+            Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
+        except Error as e:
+            if e.status!=410: failures.append("gateway")
+    if not cfg["local"]:
+        try: control(cfg,"unknownpc","retire")
+        except (Error,OSError,ValueError): failures.append("unknownpc")
+    try: host.stop(cfg)
+    except (Error,OSError): failures.append("Mac")
+    if cfg["local"]: end_emulator(cfg)
+    if not failures or now()>=cfg["end"]:
+        remove_tokens(cfg)
+    else:
+        save(HOME/"active",cfg["space"])
+        trace("仍待核实的停用项为 "+"、".join(failures)+"。可执行 ./trail stop 重试。")
+    return failures
