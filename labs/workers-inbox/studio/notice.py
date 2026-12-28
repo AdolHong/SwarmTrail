@@ -62,6 +62,8 @@ def main():
     content.add_argument("--sample",choices=list(SAMPLES),help="仅 Atlas 可从本机的虚构数据生成实验记录")
     content.add_argument("--stdin",action="store_true",help="从标准输入读取虚构留言")
     a=p.parse_args()
-    link=Link(settings(a.window),a.bot)
+    cfg=settings(a.window)
+    need(not cfg.get("web"),"请用 ./trail web note 发一封随机测试信。")
+    link=Link(cfg,a.bot)
     payload=sys.stdin.read(1202) if a.stdin else None
     print(encoded(publish(link,a.room,a.rev,a.key,text=payload,sample=a.sample)))

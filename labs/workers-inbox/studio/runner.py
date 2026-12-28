@@ -134,7 +134,12 @@ def main():
     p.add_argument("space")
     p.add_argument("who",choices=list(DEFAULT))
     a=p.parse_args()
-    runner=Runner(Link(settings(a.space),a.who))
+    cfg=settings(a.space)
+    action=act
+    if cfg.get("web"):
+        from studio.mac import answer
+        action=answer
+    runner=Runner(Link(cfg,a.who),action)
     try:
         runner.serve()
     finally:

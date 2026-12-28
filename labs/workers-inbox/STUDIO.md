@@ -2,7 +2,7 @@
 
 **按事情开一个会话。** 例如“检索实验下一轮选哪一个”。让 Atlas 查三条实验记录，Iris 核对得分，Pico 检查速度上的代价，Quill 等两份意见到齐后再给建议。你能在原处查看依据、追问、采纳或归档。
 
-[试用截图](studio-preview.png) · [双机实测记录](STUDIO-RESULTS.md) · [脱敏证据](studio-evidence.json) · [早期双端收发实验](README.md)
+[从 ChatGPT 连接 Mac](WEB-MAC.md) · [试用截图](studio-preview.png) · [双机实测记录](STUDIO-RESULTS.md) · [脱敏证据](studio-evidence.json) · [早期双端收发实验](README.md)
 
 当前是一个**只用虚构资料的限时实验**。模型在设备本地推理，Cloudflare 在窗口内能看到消息明文。请勿输入实际项目资料、个人文件、令牌或账号信息。工作台只在发起端的本机浏览器打开，不需要 ChatGPT、外部模型 API 或 Mac 转发消息。
 

@@ -151,14 +151,15 @@ class Link:
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
         return {"Authorization":"Bearer "+key}
 
-    def api(self,data):
+    def api(self,data,*,path='/v1'):
+        need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
         # Body bytes are stable across retries, including retries after reboot.
         raw=encoded(data).encode()
         need(len(raw)<=16384,"too_large")
         con=(http.client.HTTPConnection(self.parts.hostname,self.port,timeout=12) if self.local else
              http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
         try:
-            con.request("POST","/v1",raw,{**self.headers(),"Content-Type":"application/json",
+            con.request("POST",path,raw,{**self.headers(),"Content-Type":"application/json",
                 "User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"})
             resp=con.getresponse()
             body=resp.read(2_000_001)

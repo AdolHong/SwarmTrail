@@ -243,7 +243,7 @@ def advice(task,model):
     return result(text,"advice",references=[v["id"] for v in selected])
 
 
-def act(home,who,task,report=log):
+def act(home,who,task,report=log,*,web_iris=False):
     task=dict(task,bot=who)
     def model(label,prompt,options):
         field={"type":"string"}
@@ -256,7 +256,7 @@ def act(home,who,task,report=log):
         return answer["choice"]
     if re.search(BLOCK,task["question"]["body"],re.I):
         return result("超出本次授权范围。只处理虚构消息和实验记录。","refused")
-    if task["role"]=="research" and who=="atlas":
+    if task["role"]=="research" and (who=="atlas" or (web_iris and who=="iris")):
         return research(home/"fixture.json",task,model)
     if task["role"] in ("review","editor"):
         return review(task,model,task["role"]=="editor")

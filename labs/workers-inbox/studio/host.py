@@ -17,6 +17,9 @@ MODEL_SHA="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 
 
 def actors(cfg):
+    if cfg.get('web'):
+        need(sys.platform=='darwin','mac_required')
+        return ['iris']
     device="Mac" if sys.platform=="darwin" else "unknownpc"
     return [p["id"] for p in ACTORS if p["device"]==device or cfg.get("local")]
 
@@ -127,7 +130,7 @@ def serve(cfg):
         for name in ("m.sock","ctl"):
             socket_path=home/name
             if socket_path.is_socket(): socket_path.unlink()
-        if "atlas" in ids: fiction(home/"fixture.json")
+        if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
         cmd,clean=model_command(home)
         children["model"]=spawn(home,"model",cmd,clean)
         # llama-server binds the socket before it finishes loading the model.

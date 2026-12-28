@@ -50,7 +50,7 @@ export class Studio {
       check(flag.value === space, 403)
       return
     }
-    check(Array.isArray(people) && people.length >= 2 && people.length <= 12, 503)
+    check(Array.isArray(people) && people.length >= 1 && people.length <= 12, 503)
     for (const p of people) {
       check(actorName.test(p.id) && !Object.hasOwn(Object.prototype,p.id) && p.id !== 'me' &&
         label(p.name,24) && label(p.device,32) && Array.isArray(p.caps) &&
@@ -420,6 +420,7 @@ export class Studio {
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
         for(const table of ['messages','delivery','rooms','jobs','people','journal']) this.sql.exec('DELETE FROM '+table)
+        this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}
       }

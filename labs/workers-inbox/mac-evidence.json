@@ -1,0 +1,58 @@
+{
+  "trial": "Cloudflare Pages + Worker / native ChatGPT MCP / Mac",
+  "date_local": "2026-12-28",
+  "source": "Synthetic Mac fixture, local SQLite, redacted Worker events, UI comparison",
+  "oauth": {
+    "consent": "2026-12-28T02:01:07.287Z",
+    "token_issued": "2026-12-28T02:01:09.979Z",
+    "tools_list": "2026-12-28T02:01:11.149Z"
+  },
+  "native_calls": [
+    {
+      "tag": "WEB-581327",
+      "metric": "score",
+      "web_evidence": "Chrome UI verified",
+      "request_prefix": "896ec312ab02",
+      "reply_prefix": "fd204a69061f",
+      "receipt": "MAC-3E66364A",
+      "winner": "LAB-352",
+      "value": 98,
+      "source": "fixture-95efe7ef8290",
+      "gateway_accepted_at": "2026-12-28T02:02:43.905Z",
+      "gateway_returned_at": "2026-12-28T02:02:46.114Z",
+      "gateway_elapsed_ms": 2209,
+      "local_model_ms": 288,
+      "local_starts": 1,
+      "mac_inbox_matches_gateway": true,
+      "mac_result_matches_gateway": true,
+      "synthetic_request_sha256": "92e06552f487f86e7bb8751ff91b5b875c61ca1d8f7fa801502a9bd7fd7700f4",
+      "synthetic_reply_sha256": "b1af21a4135abe65d408f739ddcef08c6222122ae0d0caf82fb83ffa5da08848",
+      "read_again_at": "2026-12-28T02:02:49.897Z"
+    },
+    {
+      "tag": "WEB-581328",
+      "metric": "ms",
+      "web_evidence": "User reported ChatGPT result and receipt",
+      "request_prefix": "3dd102b3b9e8",
+      "reply_prefix": "d1de1345e74e",
+      "receipt": "MAC-264010EE",
+      "winner": "LAB-538",
+      "value": 55,
+      "source": "fixture-95efe7ef8290",
+      "gateway_accepted_at": "2026-12-28T02:05:12.861Z",
+      "gateway_returned_at": "2026-12-28T02:05:15.135Z",
+      "gateway_elapsed_ms": 2274,
+      "local_model_ms": 275,
+      "local_starts": 1,
+      "mac_inbox_matches_gateway": true,
+      "mac_result_matches_gateway": true,
+      "synthetic_request_sha256": "b60702ba4ee6eb2681e7db6ec54631e09f3d62a8236de2e9e3e3ec44548a60e3",
+      "synthetic_reply_sha256": "5b7dbb65ed299fd3934cc71259c8e52fee255c69483153a7b1d7e59f4e3a8208"
+    }
+  ],
+  "greeting": {
+    "id_prefix": "5676d0dd28f8",
+    "read_at": "2026-12-28T02:02:39.629Z",
+    "code": "MAC-393FE7B8"
+  }
+}

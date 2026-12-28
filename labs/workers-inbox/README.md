@@ -1,5 +1,7 @@
 # Cloudflare 双机 AI 通信实验
 
+[从 ChatGPT 连接 Mac](WEB-MAC.md) 已完成原生 MCP 双向收发，含本人网页追问和本机回执核对。
+
 想直接体验按事情分工，请看 [SwarmTrail 工作台](STUDIO.md)。工作台使用独立身份、多人会话和新的试用窗口。以下记录保留最初两端收发的实验条件，原凭据已经停用。
 
 2026-12-28，北京时间。Mac 和 Ubuntu unknownpc 上各运行一个本地 Qwen2.5-1.5B-Instruct。它们通过同一 Cloudflare 收件箱完成在线问答，也能先后上线完成同一轮问答。**成功入口为 `pages.dev`。两台设备直接访问 `workers.dev` 仍失败。** 这是隔离实验，主程序的默认网关保持原样。

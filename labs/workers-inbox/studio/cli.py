@@ -14,7 +14,7 @@ def clock(t):
 
 def parser():
     p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 按事情组队，明确点名才执行。当前仅限虚构资料。")
-    p.epilog="Bot 在所属设备主动留言的用法见 ./trail notice --help。"
+    p.epilog="ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。"
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
@@ -79,6 +79,8 @@ def run():
     if cmd in ("start","up"):
         cfg=provision.launch(local=a.local,minutes=a.minutes)
     else: cfg=settings()
+    if cfg.get("web"):
+        need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait"),"mac_window")
     if cmd=="reconnect":
         with provision.exclusive():
             state=provision.reconnect(cfg)
@@ -115,9 +117,10 @@ def run():
         if cmd=="people":
             return show(state["people"],*[f"@{x['id']}  {x['name']} · {x['device']}  "+"/".join(LABEL[r] for r in x["caps"]) for x in state["people"]])
         live=[x["id"] for x in state["people"] if x["online"]]
-        title="本机模拟" if cfg["local"] else "Cloudflare 双机"
+        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 双机"
+        hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
         return show(dict(local=cfg["local"],online=live,until=state["until"],pending=len(state["pending"])),
-                    f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),"执行 ./trail desk 打开工作台。")
+                    f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     r=owner.room(a.room)
     rid=r["id"]
@@ -147,7 +150,8 @@ HINTS={
     "not_started":"还没有会话。用 ./trail start 启动双机工作台，或 ./trail start --local 仅在本机体验。",
     "closed":"这个试用窗口已结束。执行 ./trail start 新开一个窗口。",
     "expired":"试用已到期。执行 ./trail start 新开窗口。",
-    "another_window":"另一个模式已在运行。用 ./trail desk 打开，切换前请先保存纪要再 ./trail stop。",
+    "another_window":"另一个模式已在运行。用 ./trail status 查看，切换前请先保存记录再 ./trail stop。",
+    "mac_window":"当前是 ChatGPT 与 Mac 的独立窗口。执行 ./trail web check 核对回执或 ./trail web stop 关闭。",
     "project_missing":"此处还没有配好的测试项目。已备好模型时可先用 ./trail start --local。",
     "npm_ci_needed":"缺少本地依赖。请参阅 STUDIO.md 的准备说明。",
     "already_starting":"另一次启动或停止仍在进行，请等待这次操作完成。",

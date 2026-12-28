@@ -63,6 +63,7 @@ def install_remote(cfg):
     rev,files=release()
     need(rev==cfg["revision"],"revision_changed")
     src="""
+from pathlib import Path
 import os,base64,json,sys,stat,hashlib
 os.umask(0o077)
 data=json.load(sys.stdin)
@@ -137,7 +138,8 @@ def deploy(cfg,proofs,dry=False):
     shared,core=bindings(cfg,proofs)
     binding={"name":"MAIL","class_name":"AgentMailbox"}
     common=dict(name=name,compatibility_date="2026-08-01")
-    save(STAGE/"worker.json",dict(**common,main="../../../src/studio.mjs",send_metrics=False,
+    entry="mac-worker" if cfg.get("web") else "studio"
+    save(STAGE/"worker.json",dict(**common,main="../../../src/"+entry+".mjs",send_metrics=False,
         workers_dev=True,preview_urls=False,observability={"enabled":False},
         vars=dict(shared,ORIGIN=cfg["origin"],PEOPLE=core["PEOPLE"]),
         durable_objects={"bindings":[binding]},
@@ -154,10 +156,15 @@ def deploy(cfg,proofs,dry=False):
 
 
 def bindings(cfg,proofs):
-    need(set(proofs)==IDS and len(set(proofs.values()))==len(IDS) and
+    ids={"me","iris"} if cfg.get("web") else IDS
+    need(set(proofs)==ids and len(set(proofs.values()))==len(ids) and
          all(re.fullmatch("[a-zA-Z0-9_-]{43}",x) for x in proofs.values()),"enrollment_failed")
-    return (dict(END=str(cfg["end"]),SPACE=cfg["space"],PAGES=cfg["url"]),
-            dict(ACCESS=encoded(proofs),PEOPLE=encoded(ACTORS)))
+    people=ACTORS
+    shared=dict(END=str(cfg["end"]),SPACE=cfg["space"],PAGES=cfg["url"])
+    if cfg.get("web"):
+        people=[dict(id="iris",name="Iris",device="Mac",caps=["research","listen"])]
+        shared["MAC_WEB"]="1"
+    return shared,dict(ACCESS=encoded(proofs),PEOPLE=encoded(people))
 
 
 def emulator(cfg,proofs):
@@ -187,7 +194,7 @@ def reconnect(cfg):
     state=me.api(view())
     need(state["until"]==cfg["end"],"wrong_window")
     with me.stream() as ws:
-        for device in (["Mac"] if cfg["local"] else ["Mac","unknownpc"]):
+        for device in (["Mac"] if cfg["local"] or cfg.get("web") else ["Mac","unknownpc"]):
             profiles=[p for p in state["people"] if p["status"]=="active" and
                       (cfg["local"] or p["device"]==device)]
             if not profiles:
@@ -221,7 +228,7 @@ def launch(local=False,minutes=120):
         if (HOME/"active").exists():
             old=settings()
             if old["end"]>now() and not (folder(old["space"])/"retired").exists():
-                need(old["local"]==local,"another_window")
+                need(not old.get("web") and old["local"]==local,"another_window")
                 trace("正在使用已开启的试用窗口。")
                 return old
         need(5<=minutes<=120,"duration")
@@ -276,7 +283,7 @@ def retire(cfg):
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
         except Error as e:
             if e.status!=410: failures.append("gateway")
-    if not cfg["local"]:
+    if not cfg["local"] and not cfg.get("web"):
         try: control(cfg,"unknownpc","retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
     try: host.stop(cfg)
