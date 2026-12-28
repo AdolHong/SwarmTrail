@@ -37,6 +37,11 @@ function valid(s,hash){return s.grant?.expires>Date.now() && equal(hash,s.grant.
 function required(s,hash){check(valid(s,hash),401,'unauthorized')}
 
 export class AgentMailbox extends Base {
+  get actor(){return 'iris'}
+  get device(){return 'Mac'}
+  get prompts(){return questions}
+  prune(){/* Optional device-specific state. */}
+  eventStatus(){return {}}
   change(fn){
     const db=this.db()
     return this.ctx.storage.transactionSync(()=>{
@@ -49,9 +54,11 @@ export class AgentMailbox extends Base {
       if(s.code?.expires<=now) delete s.code
       const previous=s.grant?.epoch
       if(s.grant?.expires<=now) delete s.grant
+      this.prune(s,now)
       const result=fn(s,db,now)
       // A new login supersedes the prior grant, including its undelivered work.
       if(previous && previous!==s.grant?.epoch){
+        this.prune(s,now,true)
         for(const item of Object.values(s.requests)){
           if(item.epoch!==previous) continue
           const job=db.one('SELECT state FROM jobs WHERE root=?',item.id)
@@ -98,16 +105,16 @@ export class AgentMailbox extends Base {
       equal(hash,JSON.parse(this.env.ACCESS).me),403,'denied')
     const m=await input(req)
     if(exact(m,['op'])&&m.op==='open'){
-      const create={op:'new',key:hex(16),title:'ChatGPT 与 Mac · 虚构消息',kind:'dm',
-        members:[{id:'iris',role:'research',wake:true}]}
+      const create={op:'new',key:hex(16),title:'ChatGPT 与 '+this.device+' · 虚构消息',kind:'dm',
+        members:[{id:this.actor,role:'research',wake:true}]}
       const createHash=await digest(JSON.stringify(create))
       return json(this.change((s,db,now)=>{
         if(!s.room){
           s.room=db.handle('me',create,createHash,now,[]).room
           const r=db.room(s.room)
-          r.members.iris.publish=true
+          r.members[this.actor].publish=this.actor==='iris'
           db.save(r,now)
-          audit(s,'mac_room_ready')
+          audit(s,this.actor==='iris'?'mac_room_ready':'research_room_ready')
         }
         const r=db.room(s.room)
         return {room:r.id,rev:r.rev}
@@ -115,8 +122,8 @@ export class AgentMailbox extends Base {
     }
     return json(this.change((s,db,now)=>{
       if(exact(m,['op'])&&m.op==='status') {
-        return {ready:!!s.room,online:this.online().includes('iris'),end:Number(this.env.END),
-          grantUntil:s.grant?.expires||null,requests:Object.keys(s.requests).length,events:s.log}
+        return {ready:!!s.room,online:this.online().includes(this.actor),end:Number(this.env.END),
+          grantUntil:s.grant?.expires||null,requests:Object.keys(s.requests).length,events:s.log,...this.eventStatus(s)}
       }
       if(exact(m,['op','pair'])&&m.op==='approve'){
         check(typeof m.pair==='string'&&/^[0-9a-f]{16}$/.test(m.pair)&&s.room&&s.pairs[m.pair]?.expires>now,403,'invalid_pair')
@@ -135,8 +142,8 @@ export class AgentMailbox extends Base {
   room(s,db) {
     check(isID(s.room),403,'unavailable')
     const r=db.room(s.room)
-    check(!r.archived && r.kind==='dm' && r.members.iris?.role==='research' &&
-      Object.keys(r.members).length===1 && db.person('iris').status==='active',403,'unavailable')
+    check(!r.archived && r.kind==='dm' && r.members[this.actor]?.role==='research' &&
+      Object.keys(r.members).length===1 && db.person(this.actor).status==='active',403,'unavailable')
     return r
   }
   reply(s,db,hash,root){
@@ -144,14 +151,18 @@ export class AgentMailbox extends Base {
     const r=this.room(s,db)
     const item=Object.values(s.requests).find(x=>x.id===root&&x.epoch===s.grant.epoch)
     if(!item) return {status:'not_found'}
-    const job=db.one('SELECT state,reply FROM jobs WHERE room=? AND root=? AND bot=?',r.id,root,'iris')
+    const job=db.one('SELECT state,reply FROM jobs WHERE room=? AND root=? AND bot=?',r.id,root,this.actor)
     check(job,404)
-    const receipt=db.one("SELECT acked FROM delivery WHERE msg=? AND bot='iris'",root)
-    const res={request_id:root,status:job.state,mac_received:!!receipt?.acked,tag:item.tag,metric:item.metric}
+    const receipt=db.one("SELECT acked FROM delivery WHERE msg=? AND bot=?",root,this.actor)
+    const res={request_id:root,status:job.state,[this.actor==='iris'?'mac_received':'device_received']:!!receipt?.acked,tag:item.tag,metric:item.metric}
     if(job.state==='done'){
-      const m=db.one("SELECT id,body FROM messages WHERE id=? AND root=? AND room=? AND who='iris' AND kind='answer'",job.reply,root,r.id)
+      const m=db.one("SELECT id,body,data FROM messages WHERE id=? AND root=? AND room=? AND who=? AND kind='answer'",job.reply,root,r.id,this.actor)
       check(m,404)
-      Object.assign(res,{sender:'Mac',message_id:m.id,body:m.body})
+      Object.assign(res,{sender:this.device,message_id:m.id,body:m.body})
+      if(this.actor==='atlas'){
+        const data=JSON.parse(m.data)
+        if(data.type==='facts')Object.assign(res,{source:data.source,winner:data.winner})
+      }
     }
     return res
   }
@@ -178,7 +189,7 @@ export class AgentMailbox extends Base {
     }
     if(p.name!=='send_to_mac') return failure(id,-32601,'Unknown tool')
     if(!exact(args,['tag','metric'])||typeof args.tag!=='string'||!/^WEB-[0-9]{6}$/.test(args.tag)||
-       typeof args.metric!=='string'||!Object.hasOwn(questions,args.metric))
+       typeof args.metric!=='string'||!Object.hasOwn(this.prompts,args.metric))
       return failure(id,-32602,'Only a synthetic WEB-123456 tag and one metric are accepted')
     const {tag,metric}=args
     const fingerprint=await digest(JSON.stringify([tag,metric]))
@@ -193,8 +204,8 @@ export class AgentMailbox extends Base {
       check(Object.keys(s.requests).length<24,429,'trial_limit')
       const ttl=Math.min(300,Math.floor((s.grant.expires-now)/1000))
       check(ttl>=5,409,'grant_ending')
-      const post={op:'post',key:hex(16),room:room.id,rev:room.rev,body:tag+' '+questions[metric],
-        plan:['iris'],mode:'sequence',ttl,parent:null}
+      const post={op:'post',key:hex(16),room:room.id,rev:room.rev,body:tag+' '+this.prompts[metric],
+        plan:[this.actor],mode:'sequence',ttl,parent:null}
       const {id:root}=db.handle('me',post,fingerprint,now,[])
       s.requests[tag]={id:root,tag,metric,epoch:s.grant.epoch}
       audit(s,'from_web',{ref:root.slice(0,12),metric})
@@ -202,7 +213,7 @@ export class AgentMailbox extends Base {
     })
     this.schedule()
     if(!ack.duplicate) this.notify()
-    if(this.online().includes('iris')) await this.waitFor(ack.id,hash)
+    if(this.online().includes(this.actor)) await this.waitFor(ack.id,hash)
     const reply=this.change((s,db)=>{
       const data=this.reply(s,db,hash,ack.id)
       audit(s,'to_web',{ref:ack.id.slice(0,12),status:data.status,duplicate:ack.duplicate})

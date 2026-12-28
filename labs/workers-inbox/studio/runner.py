@@ -139,6 +139,9 @@ def main():
     if cfg.get("web"):
         from studio.mac import answer
         action=answer
+    if cfg.get("ubuntu"):
+        from studio.ubuntu_device import answer
+        action=answer
     runner=Runner(Link(cfg,a.who),action)
     try:
         runner.serve()

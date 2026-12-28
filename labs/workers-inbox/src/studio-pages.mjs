@@ -1,6 +1,15 @@
 export default {
   fetch(req,env) {
     const url=new URL(req.url)
+    // Separate resource, credentials and SQLite object. Never forward an Ubuntu request to the Mac.
+    if(env.RESEARCH_SPACE && url.origin===env.PAGES && Date.now()<Number(env.RESEARCH_END)) {
+      const p=url.pathname
+      if(['/ubuntu/mcp','/ubuntu/authorize','/ubuntu/token','/ubuntu/control','/ubuntu/signal',
+          '/ubuntu/v1','/ubuntu/stream','/.well-known/oauth-protected-resource/ubuntu/mcp',
+          '/.well-known/oauth-authorization-server/ubuntu','/ubuntu/.well-known/oauth-authorization-server',
+          '/ubuntu/.well-known/oauth-protected-resource','/ubuntu/.well-known/oauth-protected-resource/mcp'].includes(p))
+        return env.MAIL.getByName(env.RESEARCH_SPACE).fetch(req)
+    }
     if(env.MAC_WEB==='1' && url.origin===env.PAGES && Date.now()<Number(env.END) &&
         ['/mcp','/mac-control','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp',
          '/.well-known/oauth-authorization-server','/token','/authorize'].includes(url.pathname))

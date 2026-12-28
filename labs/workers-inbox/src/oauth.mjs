@@ -6,6 +6,7 @@ const defaults={scopes:SCOPES,client:CLIENT,redirect:REDIRECT,
 const cookie='__Host-stlab-'
 
 export function discovery(path, origin, profile=defaults) {
+  origin+=profile.path||''
   if (['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(path))
     return json({resource:origin+'/mcp',authorization_servers:[origin],scopes_supported:profile.scopes,
       bearer_methods_supported:['header']})
@@ -17,13 +18,14 @@ export function discovery(path, origin, profile=defaults) {
   return null
 }
 export const challenge = (origin,profile=defaults) => json({error:'unauthorized'},401,
-  {'WWW-Authenticate':'Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource/mcp", scope="'+profile.scopes.join(' ')+'"'})
+  {'WWW-Authenticate':'Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource'+(profile.path||'')+'/mcp", scope="'+profile.scopes.join(' ')+'"'})
 
 function fields(params) {
   check(new Set(params.keys()).size===params.size)
   return Object.fromEntries(params)
 }
 function validate(p,origin,profile) {
+  origin+=profile.path||''
   const scope=profile.scopes.join(' ')
   check(p.client_id===profile.client && p.redirect_uri===profile.redirect && p.resource===origin+'/mcp')
   check((p.iss ?? origin)===origin)
@@ -50,7 +52,7 @@ export async function authorize(req, origin, update, profile=defaults) {
       '<p>'+profile.message+'</p>'+
       '<p>权限 '+scope+'，仅本次短期测试有效。</p>'+
       '<p>请在可信管理终端核准本页编号 <strong>'+pair+'</strong>（五分钟有效）。</p>'+
-      '<form method="post" action="/authorize"><input type="hidden" name="pair" value="'+pair+'">'+
+      '<form method="post" action="'+(profile.path||'')+'/authorize"><input type="hidden" name="pair" value="'+pair+'">'+
       '<button>已核准，允许连接</button></form></main></html>'
     return respond(page,200,{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'origin',
       'Set-Cookie':cookie+pair+'='+session+'; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300'})
@@ -71,7 +73,7 @@ export async function authorize(req, origin, update, profile=defaults) {
     audit(s,'consent')
     return item.state
   })
-  return respond(null,303,{Location:profile.redirect+'?'+new URLSearchParams({code,state,iss:origin}),
+  return respond(null,303,{Location:profile.redirect+'?'+new URLSearchParams({code,state,iss:origin+(profile.path||'')}),
     'Set-Cookie':cookie+pair+'=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'})
 }
 

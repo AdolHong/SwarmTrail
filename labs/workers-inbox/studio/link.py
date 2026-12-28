@@ -152,7 +152,12 @@ class Link:
         return {"Authorization":"Bearer "+key}
 
     def api(self,data,*,path='/v1'):
-        need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
+        if self.cfg.get('ubuntu'):
+            need(path=='/v1' or (path=='/control' and self.who=='me') or
+                 (path=='/signal' and self.who=='atlas'),'not_allowed')
+            path='/ubuntu'+path
+        else:
+            need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
         # Body bytes are stable across retries, including retries after reboot.
         raw=encoded(data).encode()
         need(len(raw)<=16384,"too_large")
@@ -179,7 +184,7 @@ class Link:
     @contextmanager
     def stream(self):
         from_web=wheel()
-        wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+"/stream"
+        wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+("/ubuntu/stream" if self.cfg.get("ubuntu") else "/stream")
         headers=self.headers()
         try:
             with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:

@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "trial": "ChatGPT web + Cloudflare Pages and Worker + unknownpc",
+  "scope": "One private research profile. Synthetic data only. Chrome operated by the implementer for the first question. No browser or Mac relay.",
+  "date": "2026-12-28",
+  "timeZone": "UTC",
+  "deviceRevision": "4bb5b5dae6b08becd2515338",
+  "transport": {
+    "differentLANsReported": true,
+    "deviceReportsDirectTLS": true,
+    "publicEntry": "pages.dev",
+    "proxyRequested": false,
+    "deviceOutbound": "WebSocket + HTTPS",
+    "macRelay": false,
+    "webhookBodyIncludesAnswer": false
+  },
+  "authorization": [
+    [
+      "pair_requested",
+      "2026-12-28T02:54:37.865Z"
+    ],
+    [
+      "pair_approved",
+      "2026-12-28T02:55:26.728Z"
+    ],
+    [
+      "consent",
+      "2026-12-28T02:55:33.764Z"
+    ],
+    [
+      "token_issued",
+      "2026-12-28T02:55:39.703Z"
+    ],
+    [
+      "tools_list",
+      "2026-12-28T02:55:40.691Z"
+    ],
+    [
+      "events_list",
+      "2026-12-28T02:55:40.798Z"
+    ]
+  ],
+  "queries": [
+    {
+      "initiator": "operator, separate offline probe",
+      "tag": "WEB-000001",
+      "requestPrefix": "c4f69081dde1",
+      "replyPrefix": "8a1f9ea5b535",
+      "stored": "2026-12-28T02:54:16.254Z",
+      "received": "2026-12-28T02:54:19.887Z",
+      "started": "2026-12-28T02:54:20.477Z",
+      "finished": "2026-12-28T02:54:21.174Z",
+      "deviceStarts": 1,
+      "model": null,
+      "modelMs": null,
+      "deviceReceipt": "UB-8DA6E861",
+      "offlineAtSubmission": true,
+      "samePacketSubmissions": 2,
+      "secondWasDuplicate": true,
+      "jobs": 1
+    },
+    {
+      "initiator": "ChatGPT native tools",
+      "tag": "WEB-740291",
+      "requestPrefix": "bf925b9abe50",
+      "replyPrefix": "17f790039718",
+      "stored": "2026-12-28T02:56:31.786Z",
+      "received": "2026-12-28T02:56:32.418Z",
+      "started": "2026-12-28T02:56:33.055Z",
+      "finished": "2026-12-28T02:56:36.670Z",
+      "deviceStarts": 1,
+      "model": "choose_tool",
+      "modelMs": 2944,
+      "deviceReceipt": "UB-862CAA5B",
+      "metric": "score",
+      "winner": "LAB-689",
+      "value": 93,
+      "source": "fixture-7ee81457eed7",
+      "webAudit": [
+        [
+          "from_web",
+          "2026-12-28T02:56:31.786Z",
+          "score"
+        ],
+        [
+          "to_web",
+          "2026-12-28T02:56:36.670Z",
+          "done"
+        ],
+        [
+          "reply_read",
+          "2026-12-28T02:56:39.676Z",
+          "done"
+        ]
+      ],
+      "matchedInBrowser": [
+        "full request ID",
+        "full reply ID",
+        "device receipt",
+        "winner",
+        "value",
+        "source"
+      ],
+      "cloudResponseMs": 4884
+    }
+  ],
+  "trigger": {
+    "status": "one live native delivery and one matching automatic read",
+    "initiator": "User requested a listener in the original ChatGPT web conversation",
+    "sender": "unknownpc",
+    "name": "message.created",
+    "messagePrefix": "0f815733efd4",
+    "deviceSignal": "虚构信号 HY-29004",
+    "displayedCode": "HY-29004",
+    "webhookBodyIncludesMessageText": false,
+    "attempts": 1,
+    "reads": 1,
+    "replayedSameEnvelopeAfterRead": 1,
+    "storedMessages": 1,
+    "additionalDeliveries": 0,
+    "webhookAckMs": 451,
+    "readAfterStorageMs": 25503,
+    "manualActionsAfterSubscription": "No other user prompt. Original chat refreshed once after the read and initial unsubscribe to see the persisted task response. No UI relay or polling.",
+    "subscriptionEnd": "Unsubscribed, then registered again 9.659 seconds later. Paused this task via the UI after explicit user approval. Resume button visible. No active listener at recheck.",
+    "events": [
+      {
+        "at": "2026-12-28T03:01:30.124Z",
+        "kind": "event_subscribed",
+        "status": 200
+      },
+      {
+        "at": "2026-12-28T03:01:44.265Z",
+        "kind": "stored",
+        "online": true,
+        "route": "unknownpc"
+      },
+      {
+        "at": "2026-12-28T03:01:44.306Z",
+        "attempt": 1,
+        "kind": "delivery_started"
+      },
+      {
+        "at": "2026-12-28T03:01:44.716Z",
+        "attempt": 1,
+        "kind": "webhook_ack",
+        "status": 200
+      },
+      {
+        "at": "2026-12-28T03:02:09.768Z",
+        "kind": "note_read",
+        "ref": "0f815733efd4"
+      },
+      {
+        "at": "2026-12-28T03:02:24.838Z",
+        "kind": "event_unsubscribed"
+      },
+      {
+        "at": "2026-12-28T03:02:34.497Z",
+        "kind": "event_subscribed",
+        "status": 200
+      },
+      {
+        "at": "2026-12-28T03:03:26.973Z",
+        "kind": "duplicate",
+        "route": "unknownpc"
+      },
+      {
+        "at": "2026-12-28T03:04:17.120Z",
+        "kind": "event_unsubscribed"
+      }
+    ],
+    "postFix": {
+      "gate": "One test envelope per window. After it is consumed and the listener is removed, reject a fresh subscription for this window before callback verification.",
+      "evidence": "Local workerd test for a rejected resubscribe; existing live object upgraded without registering another task.",
+      "checkedAfterPauseSeconds": 326,
+      "deviceOnlineAfterOperatorDisconnected": true,
+      "activeListener": false,
+      "pending": false,
+      "signalUsed": true,
+      "readCount": 1,
+      "duplicates": 1
+    }
+  }
+}

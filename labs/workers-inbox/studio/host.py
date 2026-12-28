@@ -17,6 +17,9 @@ MODEL_SHA="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 
 
 def actors(cfg):
+    if cfg.get('ubuntu'):
+        need(sys.platform=='linux' and not cfg.get('web') and not cfg['local'],'unknownpc_required')
+        return ['atlas']
     if cfg.get('web'):
         need(sys.platform=='darwin','mac_required')
         return ['iris']

@@ -16,6 +16,10 @@ def dispatch():
         from studio.runner import main
         sys.argv.pop(1)
         main()
+    elif cmd=="research":
+        from studio.research import main
+        sys.argv.pop(1)
+        main()
     elif cmd=="web":
         from studio.mac import main
         sys.argv.pop(1)

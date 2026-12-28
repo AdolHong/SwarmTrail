@@ -7,11 +7,11 @@ const principal=(s,hash)=>s.grant?.expires>Date.now() && equal(s.grant.hash,hash
 const failed=(id,code,message,data)=>json({jsonrpc:'2.0',id,error:{code,message,data}})
 const result=(id,value)=>json({jsonrpc:'2.0',id,result:value})
 
-export async function rpc(req,origin,snapshot,update) {
+export async function rpc(req,origin,snapshot,update,extension=null) {
   const hash=await bearer(req)
   const s=await snapshot()
   if ((!hash && (!req.headers.get('Content-Type') || !req.body || req.headers.get('Content-Length')==='0')) ||
-      (req.headers.has('Authorization') && !principal(s,hash))) return challenge(origin)
+      (req.headers.has('Authorization') && !principal(s,hash))) return challenge(origin,extension?.profile)
   if (req.method!=='POST') return respond(null,405,{Allow:'POST'})
   const msg=await input(req)
   check(isObject(msg) && msg.jsonrpc==='2.0' && typeof msg.method==='string')
@@ -21,16 +21,17 @@ export async function rpc(req,origin,snapshot,update) {
   check(typeof id==='string' || Number.isSafeInteger(id))
   if (method==='initialize') return result(id,{
     protocolVersion:versions.includes(p.protocolVersion)?p.protocolVersion:versions[0],
-    capabilities:{tools:{},events:{}},serverInfo:{name:'SwarmTrail Cloud',version:'0.1.0'}
+    capabilities:{tools:{},events:{}},serverInfo:extension?.info||{name:'SwarmTrail Cloud',version:'0.1.0'}
   })
   if (method==='ping') return result(id,{})
-  if (!principal(s,hash)) return challenge(origin)
+  if (!principal(s,hash)) return challenge(origin,extension?.profile)
   if (method==='tools/list' || method==='events/list') {
     const tools=method==='tools/list'
     await update(box=>{check(principal(box,hash),401); audit(box,tools?'tools_list':'events_list')})
-    return result(id,tools?{tools:[readTool]}:{events:[event]})
+    return result(id,tools?{tools:[...extension?.tools||[],readTool]}:{events:[event]})
   }
   if (method==='tools/call') {
+    if(extension && p.name!=='read_message')return extension.call(id,p,hash)
     if (p.name!=='read_message' || !exact(p.arguments,['message_id']) || !isID(p.arguments.message_id))
       return failed(id,-32602,'Expected one incoming message_id')
     const note=await update(box=>{
@@ -39,7 +40,7 @@ export async function rpc(req,origin,snapshot,update) {
         audit(box,'read_refused')
         return null
       }
-      box.reads++
+      box.reads=(box.reads||0)+1
       audit(box,'note_read',{ref:box.ref})
       return {status:'found',sender:SENDER,message_id:box.note.id,body:box.note.body}
     })
@@ -65,6 +66,15 @@ export async function rpc(req,origin,snapshot,update) {
     })
     return result(id,{})
   }
+  // A one-message trial cannot be silently rearmed by a later refresh. Unsubscribe
+  // remains idempotent. A live registration can still renew its delivery key.
+  if (extension?.oneShot && s.signalUsed && !s.sub) {
+    await update(box=>{ check(principal(box,hash),401);audit(box,'subscription_spent') })
+    return failed(id,-32602,'This single-message test has ended. A new test window is required.')
+  }
+  if(s.sub && s.sub.id===candidate.id && s.sub.key===candidate.key && s.sub.expires>Date.now()+60000 &&
+      s.sub.verified>Date.now()-60000 && s.sub.expires<=Date.now()+candidate.ttl)
+    return result(id,{id:s.sub.id,refreshBefore:new Date(s.sub.expires).toISOString(),cursor:null,truncated:false})
   if (s.sub && s.sub.id!==candidate.id) return failed(id,-32602,'Only one test listener is available')
   let status=0,reason='challenge_failed'
   try { status=await verify(candidate) }
@@ -83,7 +93,7 @@ export async function rpc(req,origin,snapshot,update) {
       const old=prev && prev.key!==candidate.key ? {oldKey:prev.key,oldUntil:Date.now()+60000} :
         prev?.oldUntil>Date.now() ? {oldKey:prev.oldKey,oldUntil:prev.oldUntil} : {}
       box.revision++
-      box.sub={...candidate,...old,expires,version:hex(10)}
+      box.sub={...candidate,...old,expires,verified:Date.now(),version:hex(10)}
       audit(box,'event_subscribed',{status})
       return expires
     })

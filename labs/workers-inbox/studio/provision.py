@@ -41,8 +41,8 @@ def exclusive():
         yield
 
 
-def release():
-    files={k:base64.b64encode((PACKAGE/k).read_bytes()).decode() for k in ARTIFACTS}
+def release(artifacts=ARTIFACTS):
+    files={k:base64.b64encode((PACKAGE/k).read_bytes()).decode() for k in artifacts}
     revision=hashlib.sha256(encoded(files).encode()).hexdigest()[:24]
     return revision,files
 
@@ -129,25 +129,47 @@ def existing_project():
     return name,origin,pages
 
 
-def deploy(cfg,proofs,dry=False):
+def build_project(cfg,shared,core,stage,entry):
     name=cfg["name"]
-    for part in [PACKAGE/".local",STAGE.parent,STAGE,STAGE/"ingress",STAGE/"ingress/assets"]:
+    for part in [PACKAGE/".local",stage.parent,stage,stage/"ingress",stage/"ingress/assets"]:
         secure(part)
-    web=STAGE/"ingress"
+    web=stage/"ingress"
     (web/"assets/_worker.js").write_bytes((PACKAGE/"src/studio-pages.mjs").read_bytes())
-    shared,core=bindings(cfg,proofs)
     binding={"name":"MAIL","class_name":"AgentMailbox"}
     common=dict(name=name,compatibility_date="2026-08-01")
-    entry="mac-worker" if cfg.get("web") else "studio"
-    save(STAGE/"worker.json",dict(**common,main="../../../src/"+entry+".mjs",send_metrics=False,
+    save(stage/"worker.json",dict(**common,main="../../../src/"+entry+".mjs",send_metrics=False,
         workers_dev=True,preview_urls=False,observability={"enabled":False},
         vars=dict(shared,ORIGIN=cfg["origin"],PEOPLE=core["PEOPLE"]),
         durable_objects={"bindings":[binding]},
         migrations=[{"tag":"agents-v1","new_sqlite_classes":["AgentMailbox"]}]))
-    save(STAGE/"bindings.json",{"ACCESS":core["ACCESS"]})
+    save(stage/"bindings.json",{k:core[k] for k in ("ACCESS","RESEARCH_ACCESS") if k in core})
     save(web/"wrangler.json",dict(**common,pages_build_output_dir="./assets",vars=shared,
         durable_objects={"bindings":[dict(binding,script_name=name)]}))
-    cmd=["deploy","--strict","-c",str(STAGE/"worker.json"),"--secrets-file",str(STAGE/"bindings.json")]
+    return ["deploy","--strict","-c",str(stage/"worker.json"),"--secrets-file",str(stage/"bindings.json")]
+
+
+def preserve_research(cfg,shared,core):
+    """Reopening the Mac must not disconnect a still active Ubuntu window."""
+    active=HOME/"research-active"
+    if not active.exists(): return False
+    peer=settings(read(active))
+    home=folder(peer["space"])
+    if peer["end"]<=now() or (home/"retired").exists() or not (home/"enrolled").exists():
+        return False
+    need(peer.get("ubuntu") and all(cfg[k]==peer[k] for k in ("name","url","origin"))
+         and peer["space"]!=cfg["space"],"different_project")
+    shared.update(RESEARCH_SPACE=peer["space"],RESEARCH_END=str(peer["end"]))
+    core["RESEARCH_ACCESS"]=read(home/"enrolled")
+    return True
+
+
+def deploy(cfg,proofs,dry=False):
+    name=cfg["name"]
+    shared,core=bindings(cfg,proofs)
+    entry="mac-worker" if cfg.get("web") else "studio"
+    if preserve_research(cfg,shared,core): entry="research-worker"
+    cmd=build_project(cfg,shared,core,STAGE,entry)
+    web=STAGE/"ingress"
     worker([*cmd,"--dry-run"])
     if dry: return
     worker(cmd)
