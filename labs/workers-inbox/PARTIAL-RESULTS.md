@@ -8,6 +8,14 @@
 - 工作台：委托下方的汇总、右侧「最近的委托」和「详情」。
 - ChatGPT：`research_status`、`delegation_status`、`read_mac_message` 返回 `last_evidence`（步骤和 UTC 时间）、`confirmed`，需要时另带 `next_step`。
 
+## 从原编号找到子任务和设备记录
+
+1. **原编号 → 子任务**　在 Mac 执行 `./trail trace 原编号`，每个分支一行，写有成员、状态和「子任务 …」。供程序读取时用 `./trail --json trace 原编号`，`jobs[]` 的 `root` 等于原编号，`id` 是子任务编号，`bot` 是成员，`reply` 是回信编号。只有回信编号时，对它执行 `trace` 会给出「原委托」和所属的子任务。
+2. **成员 → 设备**　`./trail people` 列出每个成员所在的设备。默认 Atlas、Quill 在 unknownpc，Iris、Pico 在 Mac。
+3. **子任务 → 设备记录**　到那台设备，用子任务编号只读查询。目录为 `~/.local/share/swarmtrail/workers-lab/studio/窗口编号/`，执行库是 `成员.sqlite3`，日志是 `成员.log`。查询命令和结果含义见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)「结果未知时人工核对」。设备执行库只认子任务编号，用原编号查不到。日志的 `started` 事件同时写有 `job`（子任务）和 `root`（原编号），可用来反查。
+
+没有领取过的分支在执行库里没有记录，这时查询输出 `null`，不是出错。
+
 ## 每个分支显示什么
 
 最后证据由网关按已存记录推导，三个入口共用。「未确认」表示之后发生了什么没有证据。
@@ -25,11 +33,13 @@
 | 获准启动或启动未记录后，被取消或撤权 | 已取消 | 已获准启动或已领取 | 未确认 | 同上 |
 | 过期，或领取前被取消 | 已过期、已取消 | 已存网关或已签收 | 已确认未获准开始 | 如仍需要，由本人新开委托 |
 | 执行端报告失败 | 失败 | 执行端已上报 | 已确认 | 先看执行记录 |
-| 明确拒绝、缺依据、有冲突 | 已答复，没有结论 | 已收到回信 | 已确认 | 看回信里的原因 |
+| 明确拒绝 | 已拒绝 | 已收到拒绝说明 | 已确认 | 看拒绝说明里的原因，不原样重发 |
+| 缺依据、有冲突 | 已答复，没有结论 | 已收到回信 | 已确认 | 看回信里的原因 |
 | 有结论的回信 | 已回复 | 已收到回信 | 已确认 | 无 |
 
 - 领取不是启动。任何入口都不用领取时间代替启动时间，两者的含义见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)。
 - 签收和答复分开计数，都由网关判断。签收按发送时的全部收件人计，规则见 [OFFLINE-CUSTODY.md](OFFLINE-CUSTODY.md)「多人会话的签收汇总」。答复只按被点名的分支计。例如三人群点名两位，可以同时显示「部分签收 2/3」和「1 / 2 已回复」。
+- 「已拒绝」是最终状态，但不是答复，也没有结论，不计入「已回复」。ChatGPT 的 `status` 仍是任务状态 `done`，要看 `last_evidence.step`：拒绝为 `refused`，回信为 `replied`。
 - 只有全部分支都是「已回复」时，终端汇总才不带「未全部完成」。
 - 迟到回复会被网关以 409 拒绝，分支保持原状态和原时间。原结果留在设备执行库，核对方法见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)。
 - 通知回执只存在于 `message.created` 来信提醒，不属于委托分支，不会显示为进展。
@@ -54,7 +64,8 @@
 |---|---|
 | 没有逐分支的最后证据、时间和下一步 | `test/partial.test.mjs`、`the original request shows its last evidence…` |
 | 用原委托编号查不到回信内容 | `test_original_request_shows_every_branch_with_its_own_receipt_time_and_next_step` |
-| 明确拒绝或缺依据也计为「已回复」 | `test_delivery_a_wait_and_a_refusal_are_not_called_success`、`a refusal and a delivered branch do not count as answered` |
+| 拒绝被写成「已答复」或「已收到回信」 | `test_a_refused_branch_is_never_an_answer_or_a_conclusion`、`a refused branch reads as refused everywhere…`、`a refused submission is marked as refused…` |
+| 缺依据也计为「已回复」 | `test_delivery_a_wait_and_a_refusal_are_not_called_success`、`an answer without a result and a delivered branch do not count as answered` |
 | 会话记录把多个委托的状态连成一行，看不出归属 | `test_history_names_the_request_each_state_belongs_to` |
 | 工作台加载过更早记录后，迟到回信不更新原委托 | `a late reply updates an original request that sits on an older loaded page, and appears once` |
 | 签收与答复各自计数，互不顶替 | `a group request partly received and partly answered keeps both counts, each from its own total`、`test_group_request_partly_received_and_partly_answered` |
@@ -74,12 +85,87 @@ python3 -I -B test/local_partial.py -v
 
 ## 需要真机或真实网络的检查
 
-以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、原委托编号、子任务编号和两端 `attempts`。
+以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、窗口编号、原委托编号、子任务编号和两端 `attempts`。启动次数按上文「从原编号找到子任务和设备记录」查询。
+
+### 停在指定阶段
+
+第 2、5 项要让设备停在某一步。在成员所在的设备上，先填好窗口编号和成员：
+
+```sh
+D=~/.local/share/swarmtrail/workers-lab/studio/窗口编号
+M=atlas
+P=$(pgrep -f "_bot 窗口编号 $M")
+```
+
+下面的命令只读执行库和日志，等下一条新任务走到指定步骤时冻结成员进程。**先运行它，再发委托。** `STAGE` 填 `claimed`（已领取，未获准启动）或 `action`（已获准，动作已开始）。
+
+```sh
+python3 -I -c '
+import json,os,signal,sqlite3,sys,time
+pid,home,who,stage=int(sys.argv[1]),*sys.argv[2:]
+if stage not in ("claimed","action"): sys.exit("STAGE")
+db=sqlite3.connect("file:"+home+"/"+who+".sqlite3?mode=ro",uri=True)
+rows=lambda: dict(db.execute("SELECT id,phase FROM attempts JOIN moments ON job=id"))
+old,job=set(rows()),None
+def entered():
+    with open(home+"/"+who+".log",errors="replace") as f: return any("\"started\"" in x and job in x for x in f)
+while not job:
+    time.sleep(.001)
+    job=next((x for x in rows() if x not in old),None)
+while stage=="action" and rows()[job] in ("pending","started") and not entered(): time.sleep(.005)
+os.kill(pid,signal.SIGSTOP)
+time.sleep(.2)
+db.execute("PRAGMA busy_timeout=300")
+# Stopped in the middle of a write counts as a miss too. Never leave the process frozen on a miss.
+try: phase=rows()[job]
+except sqlite3.Error: phase="busy"
+hit=phase==dict(claimed="pending",action="started")[stage]
+if not hit: os.kill(pid,signal.SIGCONT)
+print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
+' "$P" "$D" "$M" STAGE
+```
+
+- 输出 `"frozen": false` 表示没停住，进程已自动恢复。记「未触发」，换一条新委托重来，不算通过。
+- `"frozen": true` 后仍要以网关为准：`trace` 或查询工具应显示 `claimed` 阶段为「已领取，启动未确认」，`action` 阶段为「已获准启动」。不符也记「未触发」。
+- 用查分数的问题，它要调用模型，动作有几秒。问候会立即完成，停不住。
+- 恢复用 `kill -CONT $P`。每次查完都要恢复，再做下一项。冻结超过 24 秒左右，网关会显示该设备离线，这是正常的。租约最长 120 秒，要停在租约内查的，动作要快。
+
+命令由 `test/local_partial.py` 的 `test_documented_commands_hold_each_stage` 逐字取出并运行。本机回环没有 TLS 往返，领取到申请启动只隔不到一毫秒，外部命令停不住 `claimed`，所以测试让设备进程自己停在那里，只核对命令的输出。真机每次请求要先完成连接和握手，间隔有几十毫秒，但能否停住**没有验证过**，须当场确认。
+
+### 各项步骤
+
+编号与 [M2-ACCEPTANCE.md](M2-ACCEPTANCE.md) 的 R 编号相同。
 
 1. **物理断网，逆序**　对两台设备各派一个分支，两支都领取后断开设备网络，两分钟内恢复，让后点名的先答。通过条件：两支各启动 1 次，`trace` 中回信与子任务逐一对应，回信共 2 条。
-2. **断网超过租约**　一支领取后断网超过 120 秒，另一支正常。通过条件：前者为结果未知，最后证据是获准启动时间。恢复后迟到结果被拒，状态和时间不变。另一支保持已回复。
-3. **重开并重放**　第 1 项完成后退出并重开工作台和两端进程，重放一份已收完成包。通过条件：网关返回重复和原回信编号，启动次数不变，`trace` 前后一致。
+2. **断网超过租约**　用两人群并行点名 Atlas 和 Iris，在 unknownpc 上用 `action` 冻结 Atlas。
+   - **先取证，再断网。** 必须同时看到：`trace` 中 Atlas 为「已获准启动」，写有获准时间。设备执行库中该子任务启动 1、启动时间不为 `null`。缺任何一条都不要继续，记「未触发」。没有获准就到期的分支会显示「已过期」，不是本项要测的情况。
+   - 断开 unknownpc 的网络，从获准时间起等满 120 秒，看到 Atlas 变为「结果未知」后恢复网络，再 `kill -CONT`。
+   - 通过条件：Atlas 为结果未知，最后证据是获准启动时间，恢复后状态和时间不变，没有新增回信。设备执行库阶段为 `stopped`，启动仍为 1，保留了原结果或失败记录。Iris 保持已回复。
+3. **重开并重放**　分两部分，分开记录。
+   - **真机，重放一次已收的完成包**　在专用的空闲配对窗口，于 Mac 运行 `python3 -I -B test/live_pair.py --isolated`。它会短暂停止 Mac 成员、暂停并恢复一个测试成员，要求见 [M2-RECOVERY.md](M2-RECOVERY.md)。通过条件：输出 `PASS reverse`，其中 `iris_starts` 为 1，`replay_duplicate` 为 `True`。它重放的是自己刚完成的那条 Iris 分支，由测试程序直接提交，不经过设备进程。
+   - **真机，重开后再重放：不可测**　没有现成的安全命令能在两端重开后重发指定的旧完成包。不要手工拼装请求，也不要改执行库来触发。真机只做重开：退出并重开工作台和两端进程，再次查询第 1 项的原编号。通过条件：`trace` 和两端启动次数前后一致。这不能证明重放。
+   - **本机隔离重放**　`python3 -I -B test/local_partial.py -k test_reverse_replies -v`，使用临时目录、回环网关和虚构成员，不接触真实窗口。它重开网关和两端进程，把 Atlas 执行库里已收的完成包原样再交一次。通过条件：返回重复和原回信编号，启动各 1 次，`trace` 不变。
 4. **真实浏览器**　打开一条部分完成的委托，先加载更早记录，再等迟到回信。通过条件：原委托汇总随之更新，每条回信只出现一次，刷新后相同。
-5. **真实 ChatGPT**　设备离线、已签收未领取、已领取未确认启动、已获准启动、结果未知时各查一次原请求号。通过条件：ChatGPT 说出最后证据、时间和下一步，不说已完成或失败，网关 `requests` 不增加。
-6. **旧连接缩权**　保持成员设备在线，移出会话后由另一成员答复。另在 ChatGPT 重新登录，再用被取代的旧授权查原号。隔离单位是授权，不是对话。通过条件：旧设备连接收不到新内容，旧授权返回未授权，两处都看不到答案。
-7. **Cloudflare 重部署**　一支完成、一支待签收时重新部署同一项目。通过条件：两支状态、时间和回信编号不变，待签收的分支随后只启动 1 次。
+5. **真实 ChatGPT，五个阶段**　在网页窗口里做，成员是 unknownpc 上的 Atlas。五个阶段各用一条新委托和新标签，**一次只做一个**，查完并恢复后再做下一个。每次先制造阶段，再在 ChatGPT 提交，记下原请求号，然后让它用 `research_status` 按原请求号查一次。
+
+   | 阶段 | 怎样停住 | 应看到的 `last_evidence.step` | 怎样结束 |
+   |---|---|---|---|
+   | 设备离线 | 提交前 `kill -STOP $P`，等 `./trail research status` 显示设备离线 | `stored` | `kill -CONT $P` |
+   | 已签收，未领取 | 提交前在另一终端运行 `flock "$D/$M.run.lock" sleep 90` | `delivered` | 等它结束。设备约 10 秒内自动领取 |
+   | 已领取，启动未确认 | `claimed` 冻结 | `claimed` | 租约内 `kill -CONT $P` |
+   | 已获准启动 | `action` 冻结 | `cleared` | 查完就 `kill -CONT $P` |
+   | 结果未知 | 另发一条，再用 `action` 冻结，从获准时间起等满 120 秒 | `cleared`，`status` 为 `unknown` | `kill -CONT $P` |
+
+   - 占用运行锁期间，设备日志会反复出现 `runner_busy` 并重连，这是预期的。
+   - 每次查询前后各取一次 `./trail research status` 的 `requests`。提交委托时加 1，查询时不变。
+   - 通过条件：五次的步骤与上表一致，ChatGPT 说出最后证据、时间和下一步，不说已完成或失败，也不重新提交。步骤对不上的阶段记「未触发」并重做。
+6. **旧连接缩权**　分两节，在不同窗口做，分别记录，一节通过不能代替另一节。
+   - **成员访问，配对窗口**　建 Atlas、Iris 两人群，保持 Iris 在线，执行 `./trail remove 会话 iris`。移出一位成员会同时取消这个群里所有在途分支，包括留下的 Atlas 那一支，所以移出前的委托不能用来判断。移出后**另发一条新委托**，只点名 Atlas，记下新的原编号，等它答复。通过条件：新委托已回复。`./trail --json trace 新编号` 的 `delivery` 里没有 `iris`。在 Mac 只读查询 Iris 的收件库，`python3 -I -c 'import sqlite3,sys;print(sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True).execute("SELECT count(*) FROM inbox WHERE instr(packet,?)",sys.argv[2:]).fetchone()[0])' "$D/iris.sqlite3" 新编号` 输出 0。
+   - **网页授权，网页窗口**　隔离单位是授权，不是对话。按 [SESSION-ISOLATION.md](SESSION-ISOLATION.md) 撤权和新授权两个实验执行。通过条件：撤权后查原号要求重新连接，新授权查旧请求号返回 `not_found`，两处都看不到答案。重新登录后 ChatGPT 不再持有旧令牌，**被取代的旧令牌在网页上不可测**，只有本机检查 `relogin ends every read and submission of the old grant…`。
+7. **Cloudflare 重部署，回到同一版本**　在配对窗口做，Mac 成员须全部在线，所以待签收的一支放在 unknownpc。
+   1. 两人群并行点名 Atlas 和 Iris。提交前在 unknownpc 上 `kill -STOP $P`。等 Iris 已回复、Atlas 待签收，保存 `./trail --json trace 原编号` 和提交号。有效期用 `--ttl 1800`，以免部署时过期。
+   2. 在 Mac 执行 `./trail pair deploy --again`。它把同一窗口的同一内容再部署一次，窗口、成员和记录都保留。再执行 `./trail status` 确认仍是原窗口编号和到期时间。
+   3. 再取一次 `trace` 对比，然后 `kill -CONT $P`，等 Atlas 完成。
+   4. 需要连做第二次时，仍用同一条命令。**不要**切换提交、改动文件，也不要在控制台或用 wrangler 回滚。换了版本会被拒绝并停在 `expired_or_changed`，绕过它部署会停在 `gateway_changed`。退回旧版本不在本项范围，需要另开窗口。
+
+   通过条件：部署前后两支的状态、时间、子任务编号和回信编号不变，Iris 启动仍为 1。Atlas 随后只启动 1 次。

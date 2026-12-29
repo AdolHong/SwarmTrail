@@ -6,7 +6,9 @@ real network. No cloud, model, ChatGPT or second machine. Run: python3 -I -B tes
 from contextlib import closing
 import json
 from pathlib import Path
+import signal
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
@@ -145,6 +147,56 @@ class Partial(local_lease.Lab):
             for who in ("atlas","iris"):
                 seen=json.dumps(Link(self.cfg,who).api(local_lease.link.view(room["id"])))
                 for hidden in ("timeline","receipt","history"): self.assertNotIn(hidden,seen)
+
+    def test_documented_commands_hold_each_stage(self):
+        doc=(local_lease.HERE.parents[1]/"PARTIAL-RESULTS.md").read_text()
+        code=doc.split("python3 -I -c '\n")[1].split("\n'")[0]
+        def seen(root): return self.trace(root)["jobs"][0]
+        with self.gateway():
+            room=self.dm("atlas","research")
+            home=self.base("atlas")/"studio"/self.cfg["space"]
+            who=self.start("atlas",hold="atlas")
+            self.settle(who)
+            p=who[0]
+            (home/"atlas.log").symlink_to(self.tmp/"atlas.log")
+            # Offline: a frozen process receives nothing.
+            p.send_signal(signal.SIGSTOP)
+            root,_=self.ask(room,["atlas"])
+            time.sleep(1)
+            self.assertEqual(seen(root)["progress"]["last"],"stored")
+            (self.tmp/"atlas.go").touch()
+            p.send_signal(signal.SIGCONT)
+            self.state(root,"atlas","done")
+            # Received, not claimed: the run lock is taken.
+            lock=subprocess.Popen(["flock",str(home/"atlas.run.lock"),"sleep","2"])
+            root,ids=self.ask(room,["atlas"])
+            self.until(lambda: seen(root)["progress"]["last"]=="delivered")
+            time.sleep(.5)
+            self.assertEqual((seen(root)["progress"]["last"],self.did(ids["atlas"])),("delivered",[]))
+            lock.wait(timeout=10)
+            self.state(root,"atlas","done")
+            # Loopback has no TLS round trips, so the start request leaves before any watcher can act. The test
+            # process therefore stops itself right there, and only the command's report is checked for "claimed".
+            for stage,wanted in (("claimed","claimed"),("action","cleared")):
+                for _ in range(3): # A miss is allowed, and must be reported as one.
+                    for f in ("held","go"): (self.tmp/("atlas."+f)).unlink(missing_ok=True)
+                    if stage=="claimed":
+                        (self.tmp/"atlas.go").touch()
+                        (self.tmp/"atlas.log.start.before").touch()
+                    self.settle((p,"atlas",0))
+                    watch=subprocess.Popen([sys.executable,"-I","-c",code,str(p.pid),str(home),"atlas",stage],
+                                           stdout=subprocess.PIPE,text=True)
+                    time.sleep(.4)
+                    root,ids=self.ask(room,["atlas"])
+                    got=json.loads(watch.communicate(timeout=10)[0])
+                    self.assertEqual(got["job"],ids["atlas"])
+                    last=seen(root)["progress"]["last"]
+                    (self.tmp/"atlas.go").touch()
+                    p.send_signal(signal.SIGCONT)
+                    self.state(root,"atlas","done")
+                    self.assertEqual(self.did(ids["atlas"]),["atlas"])
+                    if got["frozen"] and last==wanted: break
+                else: self.fail(stage+" was never held")
 
     def test_open_connection_gets_no_result_after_its_member_is_removed(self):
         with self.gateway():
