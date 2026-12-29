@@ -17,6 +17,13 @@ const parse = JSON.parse
 const roomRow = r => ({...r, archived: !!r.archived, members: parse(r.members)})
 const msgRow = m => ({...m, data: m.data ? parse(m.data) : null})
 const writable = new Set(['new','edit','member','actor','post','cancel','pin'])
+// The claiming device promised to ask again before it starts, and was never told yes. Nothing ran.
+const UNSTARTED = 'id IN (SELECT job FROM clearance WHERE cleared IS NULL)'
+// jobs.started keeps its old column name but only ever meant the claim. It is never shown as a start.
+// A claim without a clearance row comes from before this check, so its start was not recorded.
+export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS NULL THEN NULL
+  WHEN c.began IS NOT NULL THEN 'began' WHEN c.cleared IS NOT NULL THEN 'cleared'
+  WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start`
 const columns = 'id,room,who,role,kind,body,data,parent,root,created'
 const tables = `
 CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, device TEXT, caps TEXT, status TEXT);
@@ -37,6 +44,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   depends TEXT, state TEXT, until INTEGER, attempt TEXT, started INTEGER, lease INTEGER,
   finished INTEGER, reply TEXT, resultHash TEXT, reason TEXT, UNIQUE(root,bot));
 CREATE INDEX IF NOT EXISTS assigned ON jobs(bot,state);
+CREATE TABLE IF NOT EXISTS clearance (
+  job TEXT PRIMARY KEY, cleared INTEGER, began INTEGER);
 CREATE TABLE IF NOT EXISTS note_state (
   msg TEXT PRIMARY KEY, until INTEGER, state TEXT, reason TEXT);
 CREATE TABLE IF NOT EXISTS journal (
@@ -115,7 +124,7 @@ export class Studio {
   }
   closeWork(root,reason,now) {
     // Undelivered questions must not reappear as tasks or in a later history.
-    this.sql.exec(`UPDATE jobs SET state=CASE WHEN state='running' AND ?='timeout' THEN 'unknown'
+    this.sql.exec(`UPDATE jobs SET state=CASE WHEN state='running' AND ?='timeout' AND NOT ${UNSTARTED} THEN 'unknown'
       ELSE ? END,finished=?,reason=? WHERE root=? AND state IN ${ACTIVE}`,
       reason,reason==='timeout'?'expired':'cancelled',now,reason,root)
     this.stopDelivery(reason==='timeout'?'expired':reason,now,'msg=?',root)
@@ -142,7 +151,7 @@ export class Studio {
         AND until>? AND (lease IS NULL OR lease>?)`,root,now,now)
       if(!live) this.closeWork(root,'timeout',now)
       else {
-        this.sql.exec(`UPDATE jobs SET state='unknown',reason='timeout',finished=?
+        this.sql.exec(`UPDATE jobs SET state=CASE WHEN ${UNSTARTED} THEN 'expired' ELSE 'unknown' END,reason='timeout',finished=?
           WHERE root=? AND state='running' AND lease<=?`,now,root,now)
         // A panel or audit summary requires every branch to have succeeded.
         this.sql.exec(`UPDATE jobs SET state='skipped',reason='previous_unknown',finished=?
@@ -399,8 +408,8 @@ export class Studio {
     if(msgs.length) {
       const ids=msgs.map(x=>x.id)
       const vars=ids.map(()=>'?').join(',')
-      out.jobs=this.all(`SELECT id,root,position,bot,role,state,until,started,lease,finished,reply,reason
-        FROM jobs WHERE root IN (${vars}) ORDER BY rowid`,...ids)
+      out.jobs=this.all(`SELECT id,root,position,bot,role,state,until,lease,finished,reply,reason,${START}
+        FROM jobs LEFT JOIN clearance c ON c.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
@@ -431,8 +440,10 @@ export class Studio {
     return {acked:m.ids.length,more}
   }
   run(who,m,hash,now) {
-    const finish=m.op==='finish'
-    check(exact(m,finish?['op','job','attempt','outcome','result']:['op','job','attempt']) &&
+    const finish=m.op==='finish', base=['op','job','attempt']
+    check((finish?exact(m,[...base,'outcome','result'])||
+        (exact(m,[...base,'outcome','result','began']) && Number.isSafeInteger(m.began) && m.began>0):
+      exact(m,base)||(m.op==='claim' && exact(m,[...base,'guarded']) && m.guarded===true)) &&
       isID(m.job) && isID(m.attempt))
     const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
     check(j,403,'not_assigned')
@@ -450,7 +461,17 @@ export class Studio {
     const q=this.one('SELECT * FROM messages WHERE id=?',j.root)
     check(q.seq>=member.since && this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=? AND acked IS NOT NULL',j.root,who),
       409,'ack_required')
+    const guard=this.one('SELECT cleared FROM clearance WHERE job=?',j.id)
+    if(m.op==='start') {
+      // The right was checked again above, for this claim. The lease is neither renewed nor extended.
+      check(guard && j.state==='running' && j.attempt===m.attempt,409,'unavailable')
+      this.sql.exec('UPDATE clearance SET cleared=coalesce(cleared,?) WHERE job=?',now,j.id)
+      return {id:j.id,lease:j.lease}
+    }
+    // Once promised, no start may skip the question.
+    check(!guard || (finish?guard.cleared!==null:m.guarded),409,'start_required')
     if(!finish) {
+      if(m.guarded) this.sql.exec('INSERT OR IGNORE INTO clearance VALUES(?,NULL,NULL)',j.id)
       if(j.state==='queued') {
         this.sql.exec("UPDATE jobs SET state='running',attempt=?,started=?,lease=? WHERE id=?",
           m.attempt,now,Math.min(j.until,now+120000),j.id)
@@ -479,6 +500,7 @@ export class Studio {
     } else check(m.result===null)
     this.sql.exec('UPDATE jobs SET state=?,finished=?,reply=?,resultHash=? WHERE id=?',
       m.outcome,now,reply,hash,j.id)
+    if(m.began) this.sql.exec('UPDATE clearance SET began=? WHERE job=?',m.began,j.id)
     const noBasis=reply && ['missing','refused','conflict'].includes(m.result.data.type)
     if(!reply || noBasis) {
       // Keep independent siblings running. No model should be woken to repeat an absence of evidence.
@@ -506,7 +528,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','rooms','jobs','people','journal','note_state','clearance']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}
@@ -515,7 +537,7 @@ export class Studio {
     }
     if(m.op==='notice') return this.notice(who,m,hash,now)
     if(m.op==='ack') return this.ack(who,m,now)
-    check(m.op==='claim' || m.op==='finish',403,'owner_only')
+    check(['claim','start','finish'].includes(m.op),403,'owner_only')
     return this.run(who,m,hash,now)
   }
 }

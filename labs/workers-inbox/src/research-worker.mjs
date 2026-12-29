@@ -1,5 +1,6 @@
 /** One Pages origin, independent resources, grants, device credentials and SQLite objects. */
 import {AgentMailbox as Mac,checkFirst} from './mac-worker.mjs'
+import {START} from './studio-store.mjs'
 import {authorize,challenge,discovery,token} from './oauth.mjs'
 import {rpc} from './mcp.mjs'
 import {claim,complete,deliver,queue} from './events.mjs'
@@ -443,7 +444,8 @@ export class AgentMailbox extends Mac {
           check(s.grant&&equal(s.grant.hash,hash),401,'unauthorized')
           const meta=s.delegations?.[args.request_id]
           check(meta&&meta.epoch===s.grant.epoch,404,'not_found')
-          const job=db.one('SELECT id,state,reply,reason,started,finished FROM jobs WHERE root=? AND bot=?',
+          const job=db.one(`SELECT id,state,reply,reason,finished,${START} FROM jobs
+            LEFT JOIN clearance c ON c.job=jobs.id WHERE root=? AND bot=?`,
             args.request_id,meta.target.id)
           const msg=db.one('SELECT body FROM messages WHERE id=?',args.request_id)
           const ack=db.one('SELECT acked FROM delivery WHERE msg=? AND bot=?',args.request_id,meta.target.id)
@@ -454,7 +456,7 @@ export class AgentMailbox extends Mac {
           }
           return {request_id:args.request_id,status:job?.state||'missing',target:meta.target,
             tag:meta.tag,metric:meta.metric,body:msg?.body??meta.body,received:!!ack?.acked,
-            started:!!job?.started,reply,reason:job?.reason||null,
+            claimed:!!job?.claimed,start:job?.start??null,reply,reason:job?.reason||null,
             ...(job?.state==='unknown'?{next_step:checkFirst(meta.target.device)}:{})}
         })
         return output(id,data)

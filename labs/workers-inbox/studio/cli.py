@@ -67,6 +67,16 @@ def parser():
     return p
 
 
+def execution(job):
+    """A claim is not a start. Say which one is on record, and when nothing is."""
+    if not (job.get("claimed") or job.get("started")): return "未领取"
+    start=job.get("start")
+    if start=="none": return "已领取，未启动"
+    if start=="began": return "已领取 · 启动 "+clock(job["began"])
+    if start=="cleared": return "已领取 · 获准启动 "+clock(job["cleared"])+"，实际启动未上报"
+    return "已领取 · 启动未记录"
+
+
 def trace_lines(data):
     msg=data["message"]
     labels={"queued":"等待签收","delivered":"已全部签收","expired":"已过期","cancelled":"已取消"}
@@ -83,10 +93,12 @@ def trace_lines(data):
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
     for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
     for job in data["jobs"]:
-        lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
+        lines.append(job["bot"]+" · "+STATES[job["state"]]+" · "+execution(job)+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
-        if job["state"]=="unknown" or (job["state"]=="cancelled" and job.get("started")):
+        if job["state"]=="unknown" or (job["state"]=="cancelled" and execution(job) not in ("未领取","已领取，未启动")):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
+    if any("start" not in j and j["state"] in ("queued","running") for j in data["jobs"]):
+        lines.append("网关版本较旧，不支持启动前核对，新版设备不会启动任务。请先更新网关。")
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
     if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")

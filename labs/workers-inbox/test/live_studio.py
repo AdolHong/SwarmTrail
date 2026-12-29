@@ -149,7 +149,7 @@ def live(cfg,base_id=None):
     response=done(dm,valid)
     assert job_states(response,valid)==["done"] and response["messages"][-1]["data"]["metric"]=="loss"
     received=until(user,dm,lambda s:receipt(s,n["id"],"atlas"))
-    assert [x["root"] for x in received["jobs"] if x['started']]==[valid]
+    assert [x["root"] for x in received["jobs"] if x['claimed']]==[valid]
     assert len([x for x in received["messages"] if x["root"]==valid])==2
     passed("offline_recovery",root=valid[:12],note=n["id"][:12],started=1,submitted_duplicates=2)
 
@@ -240,8 +240,8 @@ def live(cfg,base_id=None):
     assert job_states(combined,joined_id)==["done"]*4
     assert len(combined["messages"])==5
     jobs=combined["jobs"]
-    assert min(j["started"] for j in jobs[1:3])>=jobs[0]["finished"]
-    assert jobs[3]["started"]>=max(j["finished"] for j in jobs[1:3])
+    assert min(j["claimed"] for j in jobs[1:3])>=jobs[0]["finished"]
+    assert jobs[3]["claimed"]>=max(j["finished"] for j in jobs[1:3])
     proof=combined["messages"][-1]["data"]
     assert proof["reviewers"]==["iris","pico"] and proof["source"]==one["source"]
     assert proof["references"]==[j["reply"] for j in jobs[:3]]
@@ -251,7 +251,7 @@ def live(cfg,base_id=None):
     passed("one_question_four_bots",root=joined_id[:12],source=proof["source"],winner=proof["winner"],
         actors=[j["bot"] for j in jobs],turns=[m["id"][:12] for m in combined["messages"]],
         received=len(edges),elapsed_ms=jobs[-1]["finished"]-combined["messages"][0]["created"],
-        offsets_ms=[[j["started"]-combined["messages"][0]["created"],j["finished"]-combined["messages"][0]["created"]] for j in jobs])
+        offsets_ms=[[j["claimed"]-combined["messages"][0]["created"],j["finished"]-combined["messages"][0]["created"]] for j in jobs])
     report["end_ms"]=now()
     save(logdir/("checks-"+suffix+".json"),report)
     return report

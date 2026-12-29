@@ -122,7 +122,7 @@ export class AgentMailbox extends DurableObject {
       if(m.op==='close') {
         for(const ws of this.sockets()) safeClose(ws)
       } else if(m.op==='ack') this.notify(result.more?[who,'me']:['me'])
-      else if(m.op==='claim') this.notify(['me'])
+      else if(m.op==='claim' || m.op==='start') this.notify(['me'])
       else if(m.op!=='view' && m.op!=='receipt' && !result.duplicate) this.notify()
       return json(result)
     } catch(e) { return error(e) }

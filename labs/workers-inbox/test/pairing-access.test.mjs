@@ -189,7 +189,7 @@ test('revoking one device leaves no task behind and the others keep working',asy
   for(const m of [view(),notice(mine)]) await api(tokens.atlas,m,403)
   await stream(tokens.atlas,403)
   const state=await api(tokens.me,view(mine.room))
-  assert.deepEqual([state.jobs[0].state,state.jobs[0].started,state.pending],['cancelled',null,[]])
+  assert.deepEqual([state.jobs[0].state,state.jobs[0].claimed,state.pending],['cancelled',null,[]])
   await api(tokens.me,post({room:mine.room,rev:mine.rev+1},['atlas']),403)
   await api(tokens.me,actor('atlas','Atlas','active','revoked'),409)
   await api(tokens.me,post(other,['iris']))

@@ -39,7 +39,7 @@ def run(cfg):
         root=o.ask(group,"昨晚的实验谁得分最高？",["iris","atlas"],True,ttl=180)["id"]
         state=until(o,group,lambda s:job_states(s,root)==["queued","done"],timeout=100)
         jobs=[j for j in state["jobs"] if j["root"]==root]
-        assert jobs[1]["reply"] and not jobs[0]["started"]
+        assert jobs[1]["reply"] and not jobs[0]["claimed"]
         if unknown:
             # Commit a real start marker, interrupt the controlled action before saving a result.
             from studio.runner import Runner
@@ -186,7 +186,7 @@ def policy(cfg):
             if paused: change("active")
         finally: host.request(cfg,"online","pico")
     state=until(owner,room,lambda s:online(s) and any(d["msg"]==valid and d["acked"] for d in s["delivery"]))
-    assert [(j["root"],j["state"],j["started"]) for j in state["jobs"]]==[(task,"cancelled",None)]
+    assert [(j["root"],j["state"],j["claimed"]) for j in state["jobs"]]==[(task,"cancelled",None)]
     assert {d["msg"] for d in state["delivery"] if d["acked"]}=={valid,task}
     messages={m["id"]:m for m in state["messages"]}
     with closing(sqlite3.connect((bot.home/"pico.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:

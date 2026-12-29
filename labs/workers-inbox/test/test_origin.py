@@ -83,6 +83,7 @@ class Origin(unittest.TestCase):
         ok=lambda x:(200,json.dumps(x).encode(),None,0)
         if m["op"]=="claim": return ok(dict(id=m["job"],role="review",room=self.job["room"],
             question=dict(id=self.job["root"]),lease=link.now()+60000))
+        if m["op"]=="start": return ok(dict(id=m["job"]))
         if m["op"]=="finish": return ok(dict(id=gen(),state=m["outcome"]))
         if m["op"]=="receipt": return ok(dict(status="stored",answer=dict(id=self.kept,room=self.msg["room"])))
         return ok(dict(id=gen(),room=self.msg["room"]))
@@ -135,7 +136,7 @@ class Origin(unittest.TestCase):
                 self.assertIsNone(self.serve(self.runner()))
 
     def test_ack_claim_and_submit_survive_and_run_once(self):
-        for op,phase in (("ack",None),("claim","pending"),("finish","ready")):
+        for op,phase in (("ack",None),("claim","pending"),("start","pending"),("finish","ready")):
             for name,page in self.pages():
                 with self.subTest(op=op,page=name):
                     self.fresh()
@@ -157,7 +158,7 @@ class Origin(unittest.TestCase):
                     r.db.close()
 
     def test_stamped_refusal_settles_a_task(self):
-        for op,starts in (("claim",0),("finish",1)):
+        for op,starts in (("claim",0),("start",0),("finish",1)):
             for status,error in ((409,"unavailable"),(403,"policy"),(404,"room_unavailable")):
                 with self.subTest(op=op,error=error):
                     self.fresh()

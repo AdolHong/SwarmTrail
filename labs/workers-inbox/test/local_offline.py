@@ -195,6 +195,8 @@ class Offline(unittest.TestCase):
             ("before attempt commit","INSERT OR IGNORE INTO attempts",None,1,"done"),
             ("after attempt commit",None,("claim","before"),1,"done"),
             ("claim stored, reply lost",None,("claim","after"),1,"done"),
+            ("clearance not asked",None,("start","before"),1,"done"),
+            ("clearance stored, reply lost",None,("start","after"),1,"done"),
             ("before start marker commit","UPDATE attempts SET phase='started'",None,1,"done"),
             ("after start marker commit",None,"action",0,"unknown"),
             ("before result commit","UPDATE attempts SET phase='ready'",None,1,"unknown"),
@@ -281,13 +283,13 @@ class Offline(unittest.TestCase):
                 for mid,reason in ((cancelled,"owner" if plan else "cancelled"),(expired,"expired"),(revoked,"policy")):
                     data=self.owner.trace(mid)
                     self.assertEqual((data["delivery"],[x["reason"] for x in data["stopped"]]),([],[reason]))
-                    self.assertTrue(all(not j["started"] for j in data["jobs"]))
+                    self.assertTrue(all(not j["claimed"] for j in data["jobs"]))
                 self.control(room)
 
     def test_6_received_not_started_then_revoked(self):
         # Withdraw the right to run (the device may still receive), or pause the whole identity.
         for how in ("wake","identity"):
-            for point in (("claim","before"),("claim","after")):
+            for point in (("claim","before"),("claim","after"),("start","before"),("start","after")):
                 with self.subTest(withdrawn=how,cut=point):
                     self.withdrawn(how,point)
 

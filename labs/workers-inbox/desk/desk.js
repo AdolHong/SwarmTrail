@@ -39,6 +39,9 @@ const samples=[
   ['按得分选择下一项复验','请查三项虚构实验。哪项得分最高？请核对排名，并给出下一步建议。'],
   ['换个角度，按耗时比较','只看耗时，哪项实验最快？请检查它和次优实验的差距。'],
   ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
+// A claim is not a start. The gateway says which one is on record.
+const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:' · 未启动',began:j.began?' · '+short(j.began)+' 启动':'',
+  cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
@@ -193,7 +196,7 @@ function detail(){
       ${j.reply?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
         `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
       <span>${phase[j.state]}</span></div>
-      <div class="meta">${j.started&&j.finished?((j.finished-j.started)/1000).toFixed(1)+' 秒':
+      <div class="meta">${j.start==='none'?'已领取，未启动':j.claimed&&j.finished?((j.finished-j.claimed)/1000).toFixed(1)+' 秒':
         j.state==='queued'&&!byId(j.bot)?.online?'离线，等待重连':j.state==='skipped'?'上一步缺少有效结果':''}</div></li>`).join('')}</ol>
     ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
     '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
@@ -423,9 +426,9 @@ function trace(id){
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
-    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${execution(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>
-      ${j.state==='unknown'||(j.state==='cancelled'&&j.started)?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
+      ${j.state==='unknown'||(j.state==='cancelled'&&j.claimed&&j.start!=='none')?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
 function suggest(index){
