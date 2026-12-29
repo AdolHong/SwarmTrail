@@ -30,6 +30,8 @@ CREATE INDEX IF NOT EXISTS conversation ON messages(room,seq);
 CREATE TABLE IF NOT EXISTS delivery (
   msg TEXT, bot TEXT, acked INTEGER, PRIMARY KEY(msg,bot));
 CREATE INDEX IF NOT EXISTS unread ON delivery(bot,acked);
+CREATE TABLE IF NOT EXISTS stopped (
+  msg TEXT, bot TEXT, reason TEXT, at INTEGER, PRIMARY KEY(msg,bot));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, root TEXT, room TEXT, position INTEGER, bot TEXT, role TEXT,
   depends TEXT, state TEXT, until INTEGER, attempt TEXT, started INTEGER, lease INTEGER,
@@ -105,19 +107,25 @@ export class Studio {
     this.sql.exec('UPDATE rooms SET title=?,archived=?,rev=rev+1,members=?,touched=?,pinned=? WHERE id=?',
       r.title,+r.archived,pack(r.members),now,r.pinned,r.id)
   }
+  stopDelivery(reason,now,where,...args) {
+    // Never drop a waiting copy without a trace. Each recipient keeps its own reason.
+    this.sql.exec(`INSERT OR REPLACE INTO stopped SELECT msg,bot,?,? FROM delivery
+      WHERE acked IS NULL AND ${where}`,reason,now,...args)
+    this.sql.exec(`DELETE FROM delivery WHERE acked IS NULL AND ${where}`,...args)
+  }
   closeWork(root,reason,now) {
     // Undelivered questions must not reappear as tasks or in a later history.
     this.sql.exec(`UPDATE jobs SET state=CASE WHEN state='running' AND ?='timeout' THEN 'unknown'
       ELSE ? END,finished=?,reason=? WHERE root=? AND state IN ${ACTIVE}`,
       reason,reason==='timeout'?'expired':'cancelled',now,reason,root)
-    this.sql.exec('DELETE FROM delivery WHERE msg=? AND acked IS NULL',root)
+    this.stopDelivery(reason==='timeout'?'expired':reason,now,'msg=?',root)
   }
   stopRoom(r,now,reason,bot=null) {
     for (const {root} of this.all(`SELECT DISTINCT root FROM jobs WHERE room=? AND state IN ${ACTIVE}`,r.id)) {
       this.closeWork(root,reason,now)
     }
     if(bot || reason==='archived') {
-      this.sql.exec(`DELETE FROM delivery WHERE acked IS NULL AND msg IN
+      this.stopDelivery(reason,now,`msg IN
         (SELECT id FROM messages WHERE room=?) AND (? IS NULL OR bot=?)`,r.id,bot,bot)
       this.sql.exec(`UPDATE note_state SET state='cancelled',reason=?
         WHERE state='queued' AND msg IN (SELECT id FROM messages WHERE room=? AND kind='note' AND who='me')
@@ -145,7 +153,7 @@ export class Studio {
       AND EXISTS (SELECT 1 FROM delivery d WHERE d.msg=n.msg AND d.acked IS NULL)`,now)
     for(const row of notes) {
       this.sql.exec("UPDATE note_state SET state='expired',reason='expired' WHERE msg=?",row.msg)
-      this.sql.exec("DELETE FROM delivery WHERE msg=? AND acked IS NULL",row.msg)
+      this.stopDelivery('expired',now,'msg=?',row.msg)
     }
     return expired.length+notes.length
   }
@@ -295,7 +303,7 @@ export class Studio {
         const meta=this.one('SELECT state FROM note_state WHERE msg=?',m.id)
         check(meta&&meta.state==='queued',409,'already_final')
         this.sql.exec("UPDATE note_state SET state='cancelled',reason='cancelled' WHERE msg=?",m.id)
-        this.sql.exec('DELETE FROM delivery WHERE msg=? AND acked IS NULL',m.id)
+        this.stopDelivery('cancelled',now,'msg=?',m.id)
         return {room:r.id,id:m.id,state:'cancelled'}
       }
     }
@@ -304,11 +312,11 @@ export class Studio {
   }
   notice(who,m,digest,now) {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
-    check(exact(m,['op','key','room','rev','body','data']) && isID(m.key) && content(m.body,1200))
+    check(isID(m.key),400,'need_key')
+    check(exact(m,['op','key','room','rev','body','data']) && content(m.body,1200))
     const r=this.room(m.room,who)
     const member=r.members[who]
     check(!r.archived && member.publish===true && member.role!=='listen',403,'publish_denied')
-    check(r.rev===m.rev,409,'room_changed')
     if(m.data!==null) {
       check(member.role==='research' && exact(m.data,['type','metric','winner','records','source']) &&
         m.data.type==='facts' && ['score','ms','loss'].includes(m.data.metric) &&
@@ -322,6 +330,8 @@ export class Studio {
       check(prior.digest===digest,409,'key_conflict')
       return {...parse(prior.reply),duplicate:true}
     }
+    // After the replay lookup. A stored note must stay traceable when the room moves on.
+    check(r.rev===m.rev,409,'room_changed')
     check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
     const id=nowId()
     this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
@@ -391,7 +401,10 @@ export class Studio {
       const vars=ids.map(()=>'?').join(',')
       out.jobs=this.all(`SELECT id,root,position,bot,role,state,until,started,lease,finished,reply,reason
         FROM jobs WHERE root IN (${vars}) ORDER BY rowid`,...ids)
-      if(mine) out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
+      if(mine) {
+        out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
+        out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
+      }
     }
     return out
   }
@@ -493,7 +506,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}

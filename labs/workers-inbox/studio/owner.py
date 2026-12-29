@@ -33,6 +33,11 @@ def enabled(room):
     return [k for k,p in room["members"].items() if p["wake"] and p["role"]!="listen"]
 
 
+def silent(e):
+    # Raised before the gateway looks up the operation. Says nothing about an earlier attempt.
+    return str(e) in ("expired","closed","unauthorized","wrong_key") or str(e).startswith("http_")
+
+
 class Owner:
     def __init__(self,cfg):
         self.cfg=cfg
@@ -47,7 +52,7 @@ class Owner:
         raw=encoded(m)
         need(len(raw.encode())<=16384,"too_large")
         with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,now()))
+            retrying=not s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,now())).rowcount
             old=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
             need(old[0]==raw,"key_conflict")
             if old[1]:
@@ -56,7 +61,8 @@ class Owner:
         try:
             result=self.link.api(m)
         except Error as e:
-            if (400<=e.status<500 and e.status not in (408,429)) or str(e) in ("busy","window_full","room_limit"):
+            if not (retrying and silent(e)) and (400<=e.status<500 and e.status not in (408,429) or
+                    str(e) in ("busy","window_full","room_limit")):
                 with closing(sqlite3.connect(self.db)) as s, s:
                     s.execute("DELETE FROM outbox WHERE id=? AND answer IS NULL",(key,))
             raise
@@ -144,6 +150,7 @@ class Owner:
                      for j in data["jobs"]),"missing_origin")
         return {"room":room["id"],"message":msg,
                 "delivery":delivery,
+                "stopped":[d for d in data.get("stopped",[]) if d["msg"]==msg["id"]],
                 "jobs":[j for j in data["jobs"] if j["root"]==msg["id"] or j.get("reply")==msg["id"]]}
 
     def wait(self,room,root,timeout=90):

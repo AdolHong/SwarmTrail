@@ -199,8 +199,8 @@ class Recovery(unittest.TestCase):
     def test_mismatched_replay_not_acknowledged(self):
         r=self.runner()
         r.store([self.transport.root])
-        with self.assertRaisesRegex(Error,'conflicting_delivery'):
-            r.batch(dict(self.batch,messages=[dict(self.transport.root,body="different")]))
+        r.batch(dict(self.batch,messages=[dict(self.transport.root,body="different")]))
+        self.assertEqual(r.db.execute("SELECT reason FROM rejected").fetchall(),[("conflicting_delivery",)])
         self.assertEqual(self.transport.sent,[])
     def test_reconcile_after_restart_queries_only_key_and_digest(self):
         with patch("studio.owner.Link",return_value=self.transport):

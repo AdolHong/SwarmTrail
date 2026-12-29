@@ -1,15 +1,29 @@
 """A push consumer. The local inbox, attempt ID and result survive process restarts."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import random
+import re
 import sqlite3
 import time
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,Error,Link,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,gen,log,need,now,settings
+
+
+def wellformed(x,*ids):
+    return isinstance(x,dict) and all(isinstance(x.get(k),str) and re.fullmatch(ID,x[k]) for k in ids)
+
+
+def storable(m):
+    if not (wellformed(m,"id","room") and isinstance(m.get("body"),str) and
+            m.get("kind") in ("note","request","answer")): return False
+    try: encoded(m).encode()
+    except UnicodeEncodeError: return False
+    return True
 
 
 class Runner:
@@ -26,20 +40,35 @@ class Runner:
           result TEXT, started INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS settlements (job TEXT PRIMARY KEY, state TEXT NOT NULL, reply TEXT);
+        CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
 
     def note(self,event,**fields):
         self.report(event,who=self.link.who,**fields)
 
+    def reject(self,m,reason):
+        # Not stored, so never acknowledged. Keep the evidence without repeating it on redelivery.
+        data=encoded(m).encode("utf-8","backslashreplace")
+        mid=ascii(m["id"])[1:-1][:32] if isinstance(m,dict) and isinstance(m.get("id"),str) else None
+        if self.db.execute("INSERT OR IGNORE INTO rejected VALUES(?,?,?,?)",
+                           (hashlib.sha256(data).hexdigest(),mid,reason,now())).rowcount:
+            self.note("rejected",id=mid,reason=reason)
+
     def store(self,batch):
+        # One bad item must not roll back or hold up the valid items around it.
         ids=[]
         with self.db:
             for m in batch:
+                if not storable(m):
+                    self.reject(m,"bad_format")
+                    continue
                 data=encoded(m)
                 added=self.db.execute("INSERT OR IGNORE INTO inbox VALUES(?,?)",(m["id"],data)).rowcount
                 if not added:
                     old=self.db.execute("SELECT packet FROM inbox WHERE id=?",(m["id"],)).fetchone()
-                    need(old[0]==data,"conflicting_delivery")
+                    if old[0]!=data:
+                        self.reject(m,"conflicting_delivery")
+                        continue
                 else:
                     self.note("received",id=m["id"],kind=m["kind"])
                 ids.append(m["id"])
@@ -129,8 +158,13 @@ class Runner:
 
     def batch(self,data):
         need(data["event"]=="inbox","unexpected_event")
-        self.acknowledge(self.store(data["messages"]))
+        stored=self.store(data["messages"])
+        self.acknowledge(stored)
+        refused={m["id"] for m in data["messages"] if wellformed(m,"id")}-set(stored)
         for job in data["jobs"]:
+            if not wellformed(job,"id","room","root") or job["root"] in refused:
+                self.note("job_skipped",reason="bad_format" if not wellformed(job,"id","room","root") else "original_rejected")
+                continue
             self.process(job)
 
     def serve(self):

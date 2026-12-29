@@ -70,14 +70,18 @@ def parser():
 def trace_lines(data):
     msg=data["message"]
     labels={"queued":"等待签收","delivered":"已全部签收","expired":"已过期","cancelled":"已取消"}
-    reasons={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消"}
+    reasons={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
+             "owner":"发起人取消","expired":"等待过期"}
+    stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
     if msg.get("state"):
         status=labels.get(msg["state"],msg["state"])
+        if msg["state"]=="delivered" and stopped: status="部分签收，其余已停止投递"
         reason=reasons.get(msg.get("reason"))
         lines.append(status+(" · "+reason if reason else ""))
     for d in data["delivery"]:
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
+    for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))

@@ -121,12 +121,14 @@ function evidence(m){
     <td>${esc(x.score)}</td><td>${esc(x.ms)}</td><td>${esc(x.loss)}</td></tr>`).join('')+
     '</tbody></table>虚构数据。高亮代表当次标准下的首选。</details>'
 }
+const missed=id=>data.stopped.filter(d=>d.msg===id)
+const noteStatus=m=>m.state==='delivered'&&missed(m.id).length?'部分签收':notePhase[m.state]
 function message(m){
   const jobs=data.jobs.filter(j=>j.root===m.id)
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
   const ds=data.delivery.filter(d=>d.msg===m.id)
   const status=jobs.length?jobs.filter(j=>j.state==='done').length+' / '+jobs.length+' 已回复':
-    m.kind==='note'?[m.who==='me'?'只留言':'主动留言',notePhase[m.state],
+    m.kind==='note'?[m.who==='me'?'只留言':'主动留言',noteStatus(m),
       m.reason&&m.reason!==m.state?noteReason[m.reason]||m.reason:null].filter(Boolean).join(' · '):''
   const ref=m.parent&&findMsg(m.parent)
   const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
@@ -263,11 +265,12 @@ async function refresh(id=active,older=false){
   const n=++serial
   const state=await api({op:'view',room:id,before:older?data.next:null})
   if(n!==serial||ended) return
+  state.stopped??=[]
   const fresh=state.room!==active
   const stream=$('stream')
   const offset=stream.scrollHeight-stream.scrollTop
   if(older){
-    for(const k of ['messages','delivery','jobs']) state[k]=state[k].concat(data[k])
+    for(const k of ['messages','delivery','stopped','jobs']) state[k]=state[k].concat(data[k])
   } else if(!fresh && data?.messages.length>60) {
     const cut=state.messages[0]?.seq??0
     const previous=data.messages.filter(m=>m.seq<cut)
@@ -275,6 +278,7 @@ async function refresh(id=active,older=false){
     state.messages=previous.concat(state.messages)
     state.jobs=data.jobs.filter(j=>ids.has(j.root)).concat(state.jobs)
     state.delivery=data.delivery.filter(d=>ids.has(d.msg)).concat(state.delivery)
+    state.stopped=data.stopped.filter(d=>ids.has(d.msg)).concat(state.stopped)
     state.next=data.next
   }
   active=state.room
@@ -415,9 +419,10 @@ function trace(id){
     <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
-    ${m.state?`<p class="hint">${esc(notePhase[m.state]||m.state)}${m.reason?' · '+esc(noteReason[m.reason]||m.reason):''}</p>`:''}
+    ${m.state?`<p class="hint">${esc(noteStatus(m)||m.state)}${m.reason?' · '+esc(noteReason[m.reason]||m.reason):''}</p>`:''}
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
+    ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>
       ${j.state==='unknown'?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
