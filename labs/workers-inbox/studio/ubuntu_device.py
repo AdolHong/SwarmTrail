@@ -10,7 +10,7 @@ from contextlib import closing
 
 from studio import host
 from studio.brain import act,result
-from studio.runner import counts
+from studio.runner import acted,counts
 from studio.link import Error,Link,folder,gen,need,now,prepare,read,remove_tokens,save,settings
 
 RANKING=r'查(昨晚|今天|前天|同批|[0-9]{4}-[0-9]{2}-[0-9]{2})虚构实验，按(得分|耗时|损失)排名第([123])。'
@@ -88,13 +88,14 @@ def evidence(cfg):
         logs=[json.loads(line) for line in (home/"atlas.log").read_text().splitlines() if line.startswith("{")]
         settled=dict(db.execute("SELECT job,reply FROM settlements")) if db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settlements'").fetchone() else {}
-        for jid,starts,phase,packet in db.execute("SELECT id,started,phase,result FROM attempts ORDER BY rowid"):
+        for jid,marked,starts,phase,packet in db.execute("SELECT id,started,CASE WHEN "+acted(db)[0]+
+                " THEN started END,phase,result FROM attempts ORDER BY rowid"):
             events=[e for e in logs if e.get("job")==jid]
-            begin=next((e for e in events if e.get("event")=="started"),{})
+            begin=next((e for e in events if e.get("event") in ("started","starting")),{})
             end=next((e for e in events if e.get("event")=="settled"),{})
             model=next((e for e in events if e.get("event")=="model"),{})
             msg=incoming.get(begin.get("root"))
-            if not msg: continue
+            if not msg or not marked: continue
             match=re.fullmatch(QUESTION,msg["body"])
             if not match: continue
             row=dict(request=msg["id"],reply=settled.get(jid,end.get("id")),tag=match[1],starts=starts,phase=phase,

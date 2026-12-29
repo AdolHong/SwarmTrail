@@ -141,8 +141,8 @@ class Handoff(unittest.TestCase):
             r=runner("iris")
             packet=receive(r)
             send=r.link.api
-            def drop_finish(m):
-                result=send(m)
+            def drop_finish(m,**kw):
+                result=send(m,**kw)
                 if m["op"]=="finish": raise link.Error("network",503)
                 return result
             with patch.object(r.link,"api",side_effect=drop_finish):

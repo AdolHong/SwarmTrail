@@ -57,12 +57,20 @@ def device(o):
             print("claim",flush=True)
             sys.stdin.readline()
         freeze(m["op"]+".before")
+        sent=Path(o["log"]+".start.sent")
+        if m["op"]=="start" and sent.exists(): sent.rename(o["log"]+".sent")
         receipt=send(m,**kw)
         if m["op"]=="claim" and crash=="claimed": die()
         freeze(m["op"])
         if m["op"]=="finish" and crash=="committed": die()
         return receipt
     client.api=api
+    # The gateway may have said yes while the answer is still on its way to a frozen device.
+    getresponse=http.client.HTTPConnection.getresponse
+    def heard(con,*a,**kw):
+        freeze("sent")
+        return getresponse(con,*a,**kw)
+    http.client.HTTPConnection.getresponse=heard
     def action(_,who,task,report):
         if crash=="before_action": die()
         if o["hold"]:
@@ -72,6 +80,14 @@ def device(o):
         if crash=="after_action": die()
         return dict(body=o["name"]+" "+task["id"],data={})
     runner=Runner(client,action,lambda event,**kw: append(o["log"],json.dumps(dict(kw,event=event))))
+    if hasattr(runner,"fresh"):
+        fresh=runner.fresh
+        def check(*a):
+            freeze("check.before")
+            ok=fresh(*a)
+            if ok: freeze("check")      # The one point the device cannot see by itself.
+            return ok
+        runner.fresh=check
     if o["gate"]:
         for line in sys.stdin:
             runner.batch(json.loads(line))
@@ -232,10 +248,16 @@ class Lease(Lab):
             old[0].send_signal(signal.SIGCONT)
             self.until(lambda: self.log("iris","not_started_or_stale"))
             self.assertEqual(self.log("iris","not_started_or_stale")[0]["reason"],"unavailable")
-            self.assertEqual(self.facts(room),before)
+            # Nothing about the outcome changes. The owner only learns what the device's record says.
+            after=self.facts(room)
+            job,=after["jobs"]
+            self.assertEqual((job["state"],job["reply"],job["acted"],job["start"]),("unknown",None,"yes","began"))
+            self.assertTrue(job["refused"])
+            self.assertEqual([m["id"] for m in after["messages"]],[m["id"] for m in before["messages"]])
+            self.assertIn("未查明前不要重派",self.cli("trace",root))
             self.end(old[0])
             self.settle(self.start("iris"))
-            self.assertEqual(self.facts(room),before)
+            self.assertEqual(self.facts(room),after)
             self.assertEqual(self.did(jid),["iris"])
             # The late result is not lost. It stays in the device's own record.
             phase,starts,result=self.journal("iris",jid)
@@ -335,7 +357,8 @@ class Crash(Lab):
                 self.assertEqual(shown.count("未查明前不要重派"),2)
                 for who in ("quill","pico"): self.assertIn(jobs[who]["reply"],shown)
                 for p,_,_ in running: self.end(p)
-        for who in points: self.assertEqual(len(self.log(who,"started")),1)
+        # The marker is saved before the question. A start is logged only by a process that lived to tell.
+        for who in points: self.assertEqual((len(self.log(who,"starting")),self.journal(who,ids[who])[1]),(1,1))
         # Only a record kept outside the journal can tell the two unknown tasks apart.
         self.assertEqual((self.did(ids["atlas"]),self.did(ids["iris"])),([],["iris"]))
         self.assertEqual(self.journal("atlas",ids["atlas"])[:2],self.journal("iris",ids["iris"])[:2])
@@ -379,7 +402,11 @@ class BeforeStart(Lab):
     def frozen(self,p,who="iris"):
         mark=self.tmp/f"{who}.log.frozen"
         self.until(mark.exists)
-        self.until(lambda: Path(f"/proc/{p.pid}/stat").read_text().rsplit(")",1)[1].split()[0]=="T")
+        # The kernel tells the parent, on macOS as well as on Linux.
+        def stopped():
+            pid,status=os.waitpid(p.pid,os.WNOHANG|os.WUNTRACED)
+            return pid and os.WIFSTOPPED(status)
+        self.until(stopped)
         mark.unlink()
     def closed(self,jid,name="iris",claimed=True):
         self.until(lambda: self.journal(name,jid)[0]=="stopped")
@@ -496,23 +523,134 @@ class BeforeStart(Lab):
                         time.sleep(.5)
                         self.closed(ids["iris"])
 
-    def test_frozen_after_the_clearance_asks_again(self):
-        """A yes that has gone stale is not used. This bounds the gap, it does not remove it."""
+    def test_frozen_for_seconds_after_the_clearance_then_reopened(self):
+        """The accepted wide case: cleared, not started, frozen about 2 s, revoked, resumed, reopened."""
+        with self.gateway():
+            for seconds in (2,3.2):
+                with self.subTest(seconds=seconds):
+                    room=self.dm("iris","review")
+                    self.freeze("start")
+                    p=self.device("iris")
+                    root,ids=self.ask(room,["iris"])
+                    self.frozen(p)
+                    self.assertTrue(self.traced(root,ids["iris"])["cleared"])
+                    Owner(self.cfg).member(room,"iris","review",False)
+                    time.sleep(seconds)
+                    p.send_signal(signal.SIGCONT)
+                    self.closed(ids["iris"])
+                    # It asked again, which proves that the first yes was not used.
+                    job=self.traced(root,ids["iris"])
+                    self.assertEqual((job["start"],job["began"],job["acted"]),("unused",None,"no"))
+                    self.assertIn("没有执行",self.cli("trace",root))
+                    self.assertNotIn(self.HINT,self.cli("trace",root))
+                    self.end(p)
+                    self.settle(self.start("iris"))
+                    self.closed(ids["iris"])
+                    self.end(self.procs[-1])
+
+    def withdrawals(self):
+        """Three ways to take the right back, and how to undo each for the next round."""
+        def person(status):
+            owner=Owner(self.cfg)
+            owner.actor(next(p for p in owner.snapshot()["people"] if p["id"]=="iris"),status)
+        fresh=lambda r: Owner(self.cfg).room(r["id"])
+        return dict(revoke=(lambda r,x: Owner(self.cfg).member(fresh(r),"iris","review",False),None),
+            pause=(lambda r,x: person("paused"),lambda: person("active")),
+            cancel=(lambda r,x: Owner(self.cfg).write(dict(op="cancel",key=gen(),room=r["id"],rev=fresh(r)["rev"],id=x)),None))
+
+    def test_a_short_freeze_at_any_point_before_the_last_check_leads_to_a_new_question(self):
+        with self.gateway():
+            device=p,_,_=self.start("iris")
+            self.settle(device)
+            for point in ("start.before","start.sent","start","check.before"):
+                for name,(withdraw,undo) in self.withdrawals().items():
+                    with self.subTest(frozen=point,change=name):
+                        room=self.dm("iris","review")
+                        self.freeze(point)
+                        root,ids=self.ask(room,["iris"])
+                        self.frozen(p)
+                        withdraw(room,root)
+                        time.sleep(.15)
+                        p.send_signal(signal.SIGCONT)
+                        self.closed(ids["iris"])
+                        if undo: undo()
+                        job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["acted"]=="no"),None))
+                        # Cleared and not used is a different fact from never cleared. Neither ran.
+                        self.assertEqual((job["start"],bool(job["cleared"]),job["began"]),
+                                         ("none",False,None) if point=="start.before" else ("unused",True,None))
+                        self.assertNotIn(self.HINT,self.cli("trace",root))
+
+    def test_freeze_across_the_lease_end_never_acts(self):
+        with self.gateway():
+            device=p,_,_=self.start("iris")
+            self.settle(device)
+            for point in ("claim","start.before","start.sent","start","check.before"):
+                with self.subTest(frozen=point):
+                    room=self.dm("iris","review")
+                    self.freeze(point)
+                    root,ids=self.ask(room,["iris"],ttl=5)
+                    self.frozen(p)
+                    self.until(lambda: self.jobs(room,root)["iris"]["finished"])
+                    p.send_signal(signal.SIGCONT)
+                    self.closed(ids["iris"])
+
+    def test_too_little_lease_is_not_cleared(self):
+        """About 1.3 s before the end the gateway says no, so no yes is left to carry across it."""
         with self.gateway():
             room=self.dm("iris","review")
-            self.freeze("start")
+            self.freeze("start.before")
             p=self.device("iris")
-            root,ids=self.ask(room,["iris"])
+            root,ids=self.ask(room,["iris"],ttl=5)
             self.frozen(p)
-            Owner(self.cfg).member(room,"iris","review",False)
-            time.sleep(3.2)
+            time.sleep(max(0,self.jobs(room,root)["iris"]["lease"]-now()-1300)/1000)
             p.send_signal(signal.SIGCONT)
             self.closed(ids["iris"])
-            # The gateway did clear it, so from its side alone the start cannot be ruled out.
-            job=self.traced(root,ids["iris"])
-            self.assertEqual((job["start"],job["began"]),("cleared",None))
-            self.assertIn("实际启动未上报",self.cli("trace",root))
-            self.assertIn(self.HINT,self.cli("trace",root))
+            self.assertEqual(self.log("iris","not_started_or_stale")[0]["reason"],"lease_ending")
+
+    def test_known_gap_frozen_between_the_last_check_and_the_action_still_acts(self):
+        """KNOWN GAP, recorded and not accepted as safe. No local check can follow the last local check.
+        What still holds: the result is refused, the owner sees that it ran, and nothing runs again."""
+        with self.gateway():
+            ways=dict(self.withdrawals(),lease=(lambda r,x: self.until(lambda: self.jobs(r,x)["iris"]["finished"]),None))
+            for name,(withdraw,undo) in ways.items():
+                with self.subTest(change=name):
+                    room=self.dm("iris","review")
+                    self.freeze("check")
+                    p=self.device("iris")
+                    root,ids=self.ask(room,["iris"],ttl=5 if name=="lease" else 300)
+                    self.frozen(p)
+                    withdraw(room,root)
+                    time.sleep(.3)
+                    p.send_signal(signal.SIGCONT)
+                    self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+                    self.assertEqual((self.did(ids["iris"]),self.journal("iris",ids["iris"])[1]),(["iris"],1))
+                    if undo: undo()
+                    job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["refused"]),None))
+                    self.assertEqual((job["state"],job["acted"],job["reply"],job["start"]),("unknown" if name=="lease" else "cancelled","yes",None,"began"))
+                    self.assertTrue(job["claimed"] and job["cleared"] and job["began"])
+                    shown=self.cli("trace",root)
+                    self.assertIn("结果被拒",shown)
+                    self.assertIn(self.HINT,shown)
+                    self.end(p)
+                    self.settle(self.start("iris"))
+                    self.assertEqual(self.did(ids["iris"]),["iris"])
+                    self.end(self.procs[-1])
+
+    def test_killed_around_the_question(self):
+        """Never asked is provably not started, so it goes on. Asked and killed is unknown, and is not repeated."""
+        with self.gateway():
+            for point,state,acts in (("start.before","done",1),("start","unknown",0),("check.before","unknown",0)):
+                with self.subTest(killed=point):
+                    room=self.dm("iris","review")
+                    self.freeze(point)
+                    p=self.device("iris")
+                    root,ids=self.ask(room,["iris"])
+                    self.frozen(p)
+                    self.end(p)
+                    self.start("iris")
+                    job=self.until(lambda: next((j for j in self.jobs(room,root).values() if j["state"]==state),None))
+                    self.assertEqual((len(self.did(ids["iris"])),job["acted"]),(acts,"yes" if acts else "unknown"))
+                    self.end(self.procs[-1])
 
     def test_waiting_jobs_are_checked_one_by_one(self):
         with self.gateway():

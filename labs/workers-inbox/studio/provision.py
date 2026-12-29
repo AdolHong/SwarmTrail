@@ -364,7 +364,7 @@ def retire(cfg,deployed=True):
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
         except Error as e:
             if not closed(e): failures.append("gateway")
-        # A success page may come from anywhere. Ask again while the old grants would still be valid.
+        # Accepted is not yet over for everyone. Ask again while the old grants would still be valid.
         if not failures and not refused(cfg): failures.append("gateway")
     if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
         try: control(cfg,"unknownpc","retire")

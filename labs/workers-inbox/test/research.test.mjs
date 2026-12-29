@@ -769,7 +769,7 @@ for(const action of ['revoke','relogin','expiry']){
       assert.deepEqual([before.requests,before.delegations,before.jobs,before.claims,before.clearances,before.starts_reported],
         [4,1,5,2,1,1])
       const {work}=await ctl('status')
-      assert.deepEqual(work,{jobs:5,claims:2,clearances:1,starts_reported:1,starts_unrecorded:0})
+      assert.deepEqual(work,{jobs:5,claims:2,clearances:1,starts_reported:1,starts_unrecorded:0,results_refused:0})
       if(action==='expiry'){
         // Only the grant ran out. The window has most of its second hour left, so this is not the 410 path.
         const {end,grantUntil:left}=await ctl('status')
@@ -838,7 +838,7 @@ for(const action of ['revoke','relogin','expiry']){
 
 test('status counts requests, jobs, claims, clearances and reported starts apart, and an old claim as not recorded',async t=>{
   const {login,call,api,ctl,owner}=await lab(t)
-  const key=await login(),empty={jobs:0,claims:0,clearances:0,starts_reported:0,starts_unrecorded:0}
+  const key=await login(),empty={jobs:0,claims:0,clearances:0,starts_reported:0,starts_unrecorded:0,results_refused:0}
   assert.deepEqual((await ctl('status')).work,empty)
   const take=async(tag,extra)=>{
     const root=(await call(key,'ask_unknownpc',{tag,metric:'hello'})).structuredContent.request_id
@@ -859,6 +859,27 @@ test('status counts requests, jobs, claims, clearances and reported starts apart
   await check({jobs:1,claims:1,clearances:1,starts_reported:1})
   await take('WEB-640002',{})
   await check({jobs:2,claims:2,clearances:1,starts_reported:1,starts_unrecorded:1})
+  // A member that declines has still run. It counts like any other start and is nobody's refused result.
+  const declined=await take('WEB-640003',{guarded:true})
+  await api({op:'start',...declined})
+  await api({op:'finish',...declined,outcome:'done',began:Date.now(),result:{body:'out of scope',data:{type:'refused'}}})
+  await check({jobs:3,claims:3,clearances:2,starts_reported:2,starts_unrecorded:1})
+  const branch=async job=>(await api({op:'view',room:null,before:null},200,owner)).jobs.find(j=>j.id===job)
+  const said=await branch(declined.job)
+  assert.deepEqual([said.state,said.acted,said.refused,said.progress.last],['done','yes',null,'refused'])
+  // A result that arrives after the right was withdrawn is refused, but its start still happened.
+  const late=await take('WEB-640004',{guarded:true})
+  await api({op:'start',...late})
+  // Cleared, withdrawn, and asked again: this device never used its yes.
+  const unused=await take('WEB-640005',{guarded:true})
+  await api({op:'start',...unused})
+  await ctl('revoke')
+  await api({op:'finish',...late,outcome:'done',began:Date.now(),result:{body:'hello',data:{type:'greeting'}}},409)
+  await api({op:'start',...unused},409)
+  await check({jobs:5,claims:5,clearances:4,starts_reported:3,starts_unrecorded:1,results_refused:1})
+  const lost=await branch(late.job),idle=await branch(unused.job)
+  assert.deepEqual([lost.state,lost.acted,!!lost.refused,lost.progress.last,lost.progress.next],['cancelled','yes',true,'cleared','check_device'])
+  assert.deepEqual([idle.state,idle.start,idle.acted,idle.refused,idle.progress.next],['cancelled','unused','no',null,'not_run'])
 })
 
 test('a reply stored before grants were marked is neither sent again nor readable after a new login',async t=>{

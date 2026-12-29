@@ -25,7 +25,9 @@ class Edge(BaseHTTPRequestHandler):
         raw=b"" if data is None else json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Length",str(len(raw)))
-        if data is not None and code>=400: self.send_header(link.STAMP,self.server.stamp)
+        if data is not None:
+            self.send_header(link.STAMP,self.server.stamp)
+            self.send_header(link.REQUEST,link.proof(link.encoded(m)))
         self.end_headers()
         self.wfile.write(raw)
 
@@ -61,7 +63,7 @@ class Refusals(unittest.TestCase):
         if m["op"]=="claim":
             return 200,dict(id=m["job"],role="review",room=self.job["room"],
                 question=dict(id=self.job["root"]),lease=link.now()+60000)
-        if m["op"]=="start": return 200,dict(id=m["job"])
+        if m["op"]=="start": return 200,dict(id=m["job"],left=60000)
         if m["op"]=="finish": return 200,dict(id=gen(),state=m["outcome"])
         return 200,dict(id=gen(),room=gen())
 

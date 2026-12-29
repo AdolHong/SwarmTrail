@@ -179,9 +179,10 @@ def checked(home,snapshot,events):
 
 
 def tally(home,status):
-    work=status.get("work",{})
+    work,device=status.get("work",{}),counts(home/"iris.sqlite3")
     shown=[("请求",status["requests"]),("任务",work.get("jobs")),("网关领取",work.get("claims")),
-           ("获准启动",work.get("clearances")),("设备实际启动",counts(home/"iris.sqlite3")["starts"])]
+           ("获准启动",work.get("clearances")),("设备实际启动",device["starts"])]
+    if device["starts_unsure"]: shown.append(("设备不能确定",device["starts_unsure"]))
     return "累计  "+" · ".join(f"{k} {'未记录' if v is None else v}" for k,v in shown)
 
 

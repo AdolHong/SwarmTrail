@@ -50,7 +50,7 @@ const samples=[
   ['换个角度，按耗时比较','只看耗时，哪项实验最快？请检查它和次优实验的差距。'],
   ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
 // A claim is not a start. The gateway says which one is on record.
-const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',began:j.began?' · '+short(j.began)+' 启动（设备时间）':'',
+const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · '+short(j.began)+' 启动（设备时间）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
   cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -59,7 +59,7 @@ const byId=id=>data?.people.find(p=>p.id===id)
 // A refusal is final, but it is neither an answer nor a conclusion.
 const refused=j=>j.progress?.last==='refused'
 const outcome=j=>refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
-  j.state==='running'?({none:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
+  j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
   return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
@@ -68,7 +68,7 @@ function tally(jobs){
 function progress(j){
   const p=j.progress
   // A window opened before this version sends no progress. Keep the warning either way.
-  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&(j.claimed||j.started)&&j.start!=='none')?nextStep.check_device:''
+  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&(j.claimed||j.started)&&!['none','unused'].includes(j.start))?nextStep.check_device:''
   return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
     (p.next?`<br>下一步 ${nextStep[p.next]}`:'')
 }

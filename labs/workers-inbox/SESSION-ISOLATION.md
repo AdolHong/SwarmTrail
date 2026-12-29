@@ -22,10 +22,10 @@
 
 每组开始前和结束后各取一次，**只比较本组增量**，不要用累计值判断。
 
-1. 网关：`./trail research status`。`requests` 是直接提问，`delegations` 是定向委托。`work` 另列 `jobs`（任务）、`claims`（领取）、`clearances`（获准启动）、`starts_reported`（设备随结果上报的启动）和 `starts_unrecorded`（旧版领取，启动未记录）。`events` 只留最近 64 条，不能用来计数。
-2. 设备：在 unknownpc 的解包目录执行 `python3 -I -B device evidence`，取 `counts`。`records` 是执行记录行数，`claims` 是领取数，`starts` 是**实际启动次数**。`claims` 为 `null` 表示旧记录没有保存领取数。`attempts` 列表会略去部分记录，不能用来计数。
+1. 网关：`./trail research status`。`requests` 是直接提问，`delegations` 是定向委托。`work` 另列 `jobs`（任务）、`claims`（领取）、`clearances`（获准启动）、`starts_reported`（设备随结果上报的启动）、`starts_unrecorded`（旧版领取，启动未记录）和 `results_refused`（结果交来时已失权或到期，没有收下）。`events` 只留最近 64 条，不能用来计数。
+2. 设备：在 unknownpc 的解包目录执行 `python3 -I -B device evidence`，取 `counts`。`records` 是执行记录行数，`claims` 是领取数，`starts` 是**实际启动次数**，要有动作时间或执行结果才计入。`starts_unsure` 是只有启动标记的次数，正在执行或无法确定，不计为启动，也不能当作没有启动。任务都结束后它仍增加的，按[人工核对](LEASE-DECISIONS.md#结果未知时人工核对)处理。`claims` 为 `null` 表示旧记录没有保存领取数。`attempts` 列表会略去部分记录，不能用来计数。
 
-**是否启动只看设备的 `starts`。** 领取、获准启动和执行记录行数都不是启动，不能代替它。网关的 `starts_reported` 只作对照，启动后没能交回结果的不会计入。
+**是否启动只看设备的 `starts`。** 领取、获准启动和执行记录行数都不是启动，不能代替它。网关的 `starts_reported` 只作对照，启动后没能交回结果的不会计入。结果被拒不表示没有启动。
 
 样本日期所在的目录：
 
@@ -88,7 +88,7 @@ ST="$HOME/.local/share/swarmtrail/workers-lab/studio/$SPACE"
 8. 对话 U 查 WEB-840001 的请求号，提交新标签 WEB-840002，再重放旧确认号。预期都要求重新连接，不显示旧内容。此时不要点连接。
 9. 再取一次计数。
 
-通过条件：第 7 到第 9 步之间 `requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。对话 M 仍能查到自己的 WEB-820001。
+通过条件：第 7 到第 9 步之间 `requests`、`delegations`、`jobs` 和设备 `records`、`starts`、`starts_unsure` 的增量全为 0。对话 M 仍能查到自己的 WEB-820001。
 
 ## 实验 5　新授权
 
@@ -104,7 +104,7 @@ ST="$HOME/.local/share/swarmtrail/workers-lab/studio/$SPACE"
 | `message_status` 查来信号 | 能看到来信正文、已回复和签收状态，`reply.body` 为 `null` |
 
    旧标签会先被判为冲突，看不出旧父请求是否被拒，所以这两行要分开做。
-3. 通过条件：`requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。随后用标签 WEB-850002 按样本日期提问，应正常完成，`requests`、`jobs` 和设备 `starts` 各增加 1。
+3. 通过条件：`requests`、`delegations`、`jobs` 和设备 `records`、`starts`、`starts_unsure` 的增量全为 0。随后用标签 WEB-850002 按样本日期提问，应正常完成，`requests`、`jobs` 和设备 `starts` 各增加 1。
 4. 换身份：用另一个 ChatGPT 账号连接同一插件并核准，先重新取一次计数，再重复第 2 步。旧请求号换成第 3 步的，追问用从未用过的新标签 WEB-850003，旧标签一行用 WEB-850002。没有第二个账号时记为未测，不能用重新登录代替。
 
 ## 实验 6　授权自然到期
@@ -115,7 +115,7 @@ ST="$HOME/.local/share/swarmtrail/workers-lab/studio/$SPACE"
 2. 不撤权，不重新登录。等到 `grantUntil` 过后，**再多等 1 分钟**。
 3. 先取 `./trail research status`。必须正常返回 `requests` 等字段，`grantUntil` 为 `null`，且当前时间早于 `end`。若返回 `closed`，窗口已经结束，本组作废重做。
 4. 对话 U 查原请求号，再提交新标签 WEB-860001。预期都要求重新连接，不显示旧答案。此时不要点连接。
-5. 再取一次计数。窗口仍须开着，与第 1 步的基线相比，`requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。
+5. 再取一次计数。窗口仍须开着，与第 1 步的基线相比，`requests`、`delegations`、`jobs` 和设备 `records`、`starts`、`starts_unsure` 的增量全为 0。
 6. 重新连接并核准后查原请求号，预期 `not_found`。
 
 ## 核对与收尾

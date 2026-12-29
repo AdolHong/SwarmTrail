@@ -12,7 +12,7 @@
 
 1. **原编号 → 子任务**　在 Mac 执行 `./trail trace 原编号`，每个分支一行，写有成员、状态和「子任务 …」。供程序读取时用 `./trail --json trace 原编号`，`jobs[]` 的 `root` 等于原编号，`id` 是子任务编号，`bot` 是成员，`reply` 是回信编号。只有回信编号时，对它执行 `trace` 会给出「原委托」和所属的子任务。
 2. **成员 → 设备**　`./trail people` 列出每个成员所在的设备。默认 Atlas、Quill 在 unknownpc，Iris、Pico 在 Mac。
-3. **子任务 → 设备记录**　到那台设备，用子任务编号只读查询。目录为 `~/.local/share/swarmtrail/workers-lab/studio/窗口编号/`，执行库是 `成员.sqlite3`，日志是 `成员.log`。查询命令和结果含义见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)「结果未知时人工核对」。设备执行库只认子任务编号，用原编号查不到。日志的 `started` 事件同时写有 `job`（子任务）和 `root`（原编号），可用来反查。
+3. **子任务 → 设备记录**　到那台设备，用子任务编号只读查询。目录为 `~/.local/share/swarmtrail/workers-lab/studio/窗口编号/`，执行库是 `成员.sqlite3`，日志是 `成员.log`。查询命令和结果含义见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)「结果未知时人工核对」。设备执行库只认子任务编号，用原编号查不到。日志的 `starting`（准备询问网关，还没有动作）和 `started`（动作做过之后才写）都带有 `job`（子任务）和 `root`（原编号），可用来反查。
 
 没有领取过的分支在执行库里没有记录，这时查询输出 `null`，不是出错。
 
@@ -28,6 +28,7 @@
 | 已获准启动，没有后续 | 已获准启动 | 已获准启动，获准时间 | 未确认 | 等回信。实际启动随结果上报，等待到期不代表失败 |
 | 旧版设备领取，或领取于升级前 | 已领取，启动未记录 | 已领取，领取时间 | 未确认 | 等回信。到期仍无回信，先核对执行记录 |
 | 已领取未启动，随后过期、取消或撤权 | 已过期、已取消 | 已领取 | 已确认未启动 | 如仍需要，由本人新开委托 |
+| 获准启动后又来询问并被拒，随后过期、取消或撤权 | 已过期、已取消 | 已获准启动 | 已确认设备没有执行 | 如仍需要，由本人新开委托 |
 | 获准启动或启动未记录，租约已过 | 结果未知 | 已获准启动或已领取 | 未确认 | 按子任务编号核对设备执行记录 |
 | 设备重启后报告无法判断 | 结果未知 | 执行端已上报 | 未确认 | 同上 |
 | 获准启动或启动未记录后，被取消或撤权 | 已取消 | 已获准启动或已领取 | 未确认 | 同上 |
@@ -41,6 +42,7 @@
 - 签收和答复分开计数，都由网关判断。签收按发送时的全部收件人计，规则见 [OFFLINE-CUSTODY.md](OFFLINE-CUSTODY.md)「多人会话的签收汇总」。答复只按被点名的分支计。例如三人群点名两位，可以同时显示「部分签收 2/3」和「1 / 2 已回复」。
 - 「已拒绝」是最终状态，但不是答复，也没有结论，不计入「已回复」。ChatGPT 的 `status` 仍是任务状态 `done`，要看 `last_evidence.step`：拒绝为 `refused`，回信为 `replied`。
 - 只有全部分支都是「已回复」时，终端汇总才不带「未全部完成」。
+- 「已拒绝」指成员回信说不做。「结果被拒」指网关没有收下失权或到期后交来的结果，两者无关。结果被拒不表示没有动作，网关另记 `refused` 时间和 `acted`，见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)。
 - 迟到回复会被网关以 409 拒绝，分支保持原状态和原时间。原结果留在设备执行库，核对方法见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)。
 - 通知回执只存在于 `message.created` 来信提醒，不属于委托分支，不会显示为进展。
 
@@ -85,7 +87,7 @@ python3 -I -B test/local_partial.py -v
 
 ## 需要真机或真实网络的检查
 
-以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、窗口编号、原委托编号、子任务编号和两端 `attempts` 中该子任务的 `started`。启动次数只看这个值，网关的领取和获准启动都不是启动。查询方法见上文「从原编号找到子任务和设备记录」。
+以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、窗口编号、原委托编号、子任务编号和两端执行库中该子任务的启动次数和启动时间。启动 1 且有启动时间或执行结果，才是实际启动。只有启动 1 时不能确定。网关的领取和获准启动都不是启动。查询方法见上文「从原编号找到子任务和设备记录」。
 
 ### 停在指定阶段
 
@@ -97,7 +99,7 @@ M=atlas
 P=$(pgrep -f "_bot 窗口编号 $M")
 ```
 
-下面的命令只读执行库和日志，等下一条新任务走到指定步骤时冻结成员进程。**先运行它，再发委托。** `STAGE` 填 `claimed`（已领取，未获准启动）或 `action`（已获准，动作已开始）。
+下面的命令只读执行库，等下一条新任务走到指定步骤时冻结成员进程。**先运行它，再发委托。** `STAGE` 填 `claimed`（已领取，未获准启动）或 `action`（已获准，动作进行中）。
 
 ```sh
 python3 -I -c '
@@ -107,40 +109,43 @@ if stage not in ("claimed","action"): sys.exit("STAGE")
 db=sqlite3.connect("file:"+home+"/"+who+".sqlite3?mode=ro",uri=True)
 rows=lambda: dict(db.execute("SELECT id,phase FROM attempts JOIN moments ON job=id"))
 old,job=set(rows()),None
-def entered():
-    with open(home+"/"+who+".log",errors="replace") as f: return any("\"started\"" in x and job in x for x in f)
 while not job:
     time.sleep(.001)
     job=next((x for x in rows() if x not in old),None)
-while stage=="action" and rows()[job] in ("pending","started") and not entered(): time.sleep(.005)
+# The marker comes before the question to the gateway. Give the answer time to arrive and the action to begin.
+since=time.monotonic()
+while stage=="action" and rows()[job] in ("pending","started") and time.monotonic()-since<.6:
+    if rows()[job]=="pending": since=time.monotonic()
+    time.sleep(.005)
 os.kill(pid,signal.SIGSTOP)
 time.sleep(.2)
 db.execute("PRAGMA busy_timeout=300")
 # Stopped in the middle of a write counts as a miss too. Never leave the process frozen on a miss.
 try: phase=rows()[job]
 except sqlite3.Error: phase="busy"
-hit=phase==dict(claimed="pending",action="started")[stage]
+hit=phase=="started" or (stage,phase)==("claimed","pending")
 if not hit: os.kill(pid,signal.SIGCONT)
 print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
 ' "$P" "$D" "$M" STAGE
 ```
 
 - 输出 `"frozen": false` 表示没停住，进程已自动恢复。记「未触发」，换一条新委托重来，不算通过。
-- `"frozen": true` 后仍要以网关为准：`trace` 或查询工具应显示 `claimed` 阶段为「已领取，启动未确认」，`action` 阶段为「已获准启动」。不符也记「未触发」。
-- 用查分数的问题，它要调用模型，动作有几秒。问候会立即完成，停不住。
+- `"frozen": true` 只说明进程停在结果写入之前。启动标记在询问网关之前就写入，单看执行库分不出是否获准，所以**必须以网关为准**：`trace` 或查询工具应显示 `claimed` 阶段为「已领取，启动未确认」，`action` 阶段为「已获准启动」。不符也记「未触发」。
+- 用查分数的问题，它要调用模型，动作有几秒。问候会立即完成，停不住。`action` 在启动标记写入约 0.6 秒后冻结，动作更快结束的会报告没停住。
 - 恢复用 `kill -CONT $P`。每次查完都要恢复，再做下一项。冻结超过 24 秒左右，网关会显示该设备离线，这是正常的。租约最长 120 秒，要停在租约内查的，动作要快。
 
-命令由 `test/local_partial.py` 的 `test_documented_commands_hold_each_stage` 逐字取出并运行。本机回环没有 TLS 往返，领取到申请启动只隔不到一毫秒，外部命令停不住 `claimed`，所以测试让设备进程自己停在那里，只核对命令的输出。真机每次请求要先完成连接和握手，间隔有几十毫秒，但能否停住**没有验证过**，须当场确认。
+命令由 `test/local_partial.py` 的 `test_documented_commands_hold_each_stage` 逐字取出并运行。本机回环没有 TLS 往返，领取到申请启动只隔几毫秒，外部命令停不住 `claimed`，所以测试让设备进程自己停在那里，只核对命令的输出。真机每次请求要先完成连接和握手，间隔有几十毫秒，但能否停住**没有验证过**，须当场确认。
 
 ### 各项步骤
 
 编号与 [M2-ACCEPTANCE.md](M2-ACCEPTANCE.md) 的 R 编号相同。
 
-1. **物理断网，逆序**　对两台设备各派一个分支，两支都领取后断开设备网络，两分钟内恢复，让后点名的先答。通过条件：两支各启动 1 次，`trace` 中回信与子任务逐一对应，回信共 2 条。
+1. **物理断网，逆序**　对两台设备各派一个分支，两支都领取后断开设备网络，两分钟内恢复，让后点名的先答。通过条件：两支各实际启动 1 次，`trace` 中回信与子任务逐一对应，回信共 2 条。
 2. **断网超过租约**　用两人群并行点名 Atlas 和 Iris，在 unknownpc 上用 `action` 冻结 Atlas。
-   - **先取证，再断网。** 必须同时看到：`trace` 中 Atlas 为「已获准启动」，写有获准时间。设备执行库中该子任务启动 1、启动时间不为 `null`。缺任何一条都不要继续，记「未触发」。没有获准就到期的分支会显示「已过期」，不是本项要测的情况。
+   - **先取证，再断网。** 必须看到 `trace` 中 Atlas 为「已获准启动」，写有获准时间，并记下冻结的时刻。没有就不要继续，记「未触发」。没有获准就到期的分支会显示「已过期」，不是本项要测的情况。动作时间与结果一起写入，冻结期间查到的启动时间一定是 `null`，要等恢复后再查。
    - 断开 unknownpc 的网络，从获准时间起等满 120 秒，看到 Atlas 变为「结果未知」后恢复网络，再 `kill -CONT`。
-   - 通过条件：Atlas 为结果未知，最后证据是获准启动时间，恢复后状态和时间不变，没有新增回信。设备执行库阶段为 `stopped`，启动仍为 1，保留了原结果或失败记录。Iris 保持已回复。
+   - 通过条件：设备执行库的启动时间不为 `null`，且早于冻结时刻，证明动作在断网前已经开始。阶段为 `stopped`，启动为 1，保留了原结果或失败记录。网关上 Atlas 仍为结果未知，获准时间不变，`acted` 为 `yes`，`refused` 有时间，没有新增回信。Iris 保持已回复。
+   - 恢复后没有启动时间，或时间晚于冻结时刻的，只能记为「到期后启动 0」或「未触发」，不算通过。
 3. **重开并重放**　分两部分，分开记录。
    - **真机，重放一次已收的完成包**　在专用的空闲配对窗口，于 Mac 运行 `python3 -I -B test/live_pair.py --isolated`。它会短暂停止 Mac 成员、暂停并恢复一个测试成员，要求见 [M2-RECOVERY.md](M2-RECOVERY.md)。通过条件：输出 `PASS reverse`，其中 `iris_starts` 为 1，`replay_duplicate` 为 `True`。它重放的是自己刚完成的那条 Iris 分支，由测试程序直接提交，不经过设备进程。
    - **真机，重开后再重放：不可测**　没有现成的安全命令能在两端重开后重发指定的旧完成包。不要手工拼装请求，也不要改执行库来触发。真机只做重开：退出并重开工作台和两端进程，再次查询第 1 项的原编号。通过条件：`trace` 和两端启动次数前后一致。这不能证明重放。

@@ -8,7 +8,7 @@ const hash=s=>createHash('sha256').update(s).digest('base64url')
 const key=()=>randomBytes(32).toString('base64url'),id=()=>randomBytes(16).toString('hex')
 const modules=(...names)=>names.map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
 
-test('every refusal by a window names that window, and pages answered elsewhere never do',async t=>{
+test('every answer by a window names that window, and pages answered elsewhere never do',async t=>{
   const [me,iris,owner,atlas]=[key(),key(),key(),key()],END=String(Date.now()+600000)
   const env={PAGES:site,MAC_WEB:'1',SPACE:id(),END,RESEARCH_SPACE:id(),RESEARCH_END:END}
   const mf=new Miniflare(convertV4MiniflareOptions({cf:false,logRequests:false,workers:[
@@ -42,8 +42,8 @@ test('every refusal by a window names that window, and pages answered elsewhere 
     await seen(await connect(prefix+'/stream',bot),409,'already_connected',space)
     live.webSocket.close(1000,'ok')
     await seen(await send(prefix+(prefix?'/control':'/mac-control'),bot,{op:'status'}),403,'denied',space)
-    await seen(await send(prefix+'/v1',boss,view),200,null,null)
-    await seen(await send(prefix+'/v1',boss,{op:'close',space}),200,null,null)
+    await seen(await send(prefix+'/v1',boss,view),200,null,space)
+    await seen(await send(prefix+'/v1',boss,{op:'close',space}),200,null,space)
     await seen(await send(prefix+'/v1',boss,view),410,'closed',space)
   }
   // Pages answers these itself, without asking the window.

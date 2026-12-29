@@ -88,7 +88,7 @@ class MacTrial(unittest.TestCase):
             db.execute("CREATE TABLE inbox (id,packet)")
             db.execute("CREATE TABLE attempts (id,started,result)")
             db.execute("INSERT INTO inbox VALUES (?,?)",(root,json.dumps(m)))
-            db.execute("INSERT INTO attempts VALUES (?,1,?)",(self.task["id"],json.dumps(dict(result=result))))
+            db.execute("INSERT INTO attempts VALUES (?,1,?)",(self.task["id"],json.dumps(dict(outcome="done",result=result))))
             db.commit()
         with closing(sqlite3.connect(self.home/"iris-notes.sqlite3")) as db:
             db.execute("CREATE TABLE notes (body)")
@@ -100,5 +100,9 @@ class MacTrial(unittest.TestCase):
         self.assertEqual(mac.tally(self.home,status),
                          "累计  请求 2 · 任务 2 · 网关领取 2 · 获准启动 1 · 设备实际启动 1")
         self.assertIn("任务 未记录",mac.tally(self.home,dict(requests=2)))
+        with closing(sqlite3.connect(self.home/"iris.sqlite3")) as db:
+            db.execute("INSERT INTO attempts VALUES ('marked',1,NULL)")
+            db.commit()
+        self.assertTrue(mac.tally(self.home,status).endswith("设备实际启动 1 · 设备不能确定 1"))
         reply["body"]="changed"
         with self.assertRaises(Error): list(mac.checked(self.home,snapshot,events))

@@ -53,6 +53,8 @@ async function setup(t,{extraEditor=false}={}) {
     assert.equal(r.status,code,who+' '+body.op+' '+txt.slice(0,220))
     return txt?JSON.parse(txt):{}
   }
+  const raw=(who,body)=>mf.dispatchFetch(PAGES+'/v1',{method:'POST',body,
+    headers:{Authorization:'Bearer '+credentials[who],'Content-Type':'application/json'}})
   const connect=async(who,expected=101,pulse=false)=>{
     const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+credentials[who],
       ...(pulse?{'X-SwarmTrail-Pulse':'1'}:{})}})
@@ -69,7 +71,7 @@ async function setup(t,{extraEditor=false}={}) {
     assert.equal((await next()).who,who)
     return {ws,next,close:()=>ws.close(1000,'ok')}
   }
-  return {api,connect,start,owner:(...args)=>api('me',...args),space:env.SPACE}
+  return {api,raw,connect,start,owner:(...args)=>api('me',...args),space:env.SPACE}
 }
 
 test('a silent device expires while another heartbeat stays live, then the same inbox resumes',{timeout:42000},async t=>{
@@ -627,4 +629,48 @@ test('a guarded claim cannot be finished unless its start was cleared, and an ex
   await api('iris',never.start,409)
   assert.deepEqual([await plain.job(),await never.job(),await asked.job()].map(j=>[j.state,j.start]),
     [['unknown','unrecorded'],['expired','none'],['unknown','cleared']])
+})
+
+test('every answer names its window and request, and a refused result keeps what the device reported',async t=>{
+  const {owner,api,raw,space}=await setup(t)
+  const r=await owner(newRoom([team[1]],'dm'))
+  for(const [body,status] of [[view(r.room),200],[view(uid()),404]]) {
+    const text=JSON.stringify(body), res=await raw('me',text)
+    assert.equal(res.status,status)
+    assert.equal(res.headers.get('X-SwarmTrail-Window'),digest(space))
+    assert.equal(res.headers.get('X-SwarmTrail-Request'),digest(text))
+  }
+  const take=async(ttl=300)=>{
+    const q=await owner(post(r,['iris'],{ttl}))
+    const job=async()=>(await owner(view(r.room))).jobs.find(j=>j.root===q.id)
+    const held=claim((await job()).id)
+    await api('iris',ack(q.id))
+    const {lease}=await api('iris',{...held,guarded:true})
+    return {q,held,lease,job,start:{...held,op:'start'}}
+  }
+  const cancel=async x=>owner({op:'cancel',key:uid(),room:r.room,rev:r.rev,id:x.q.id})
+  const facts=async x=>x.job().then(j=>[j.state,j.start,j.acted,!!j.cleared,!!j.began,!!j.refused])
+  // Never told yes, told yes but asked again, acted, and unable to say.
+  const never=await take(),unused=await take(),acted=await take(),lost=await take()
+  for(const x of [unused,acted,lost]) assert.ok((await api('iris',x.start)).left>2000)
+  for(const x of [never,unused,acted,lost]) await cancel(x)
+  assert.equal((await api('iris',{...never.held,guarded:true},409)).error,'never_cleared')
+  await api('iris',{...never.start},409)
+  await api('iris',unused.start,409)
+  await api('iris',{...reply(acted.held),began:7},409)
+  await api('iris',{...acted.held,op:'finish',attempt:uid(),outcome:'unknown',result:null},409)
+  await api('iris',{...lost.held,op:'finish',outcome:'unknown',result:null},409)
+  assert.deepEqual(await facts(never),['cancelled','none','no',false,false,false])
+  assert.deepEqual(await facts(unused),['cancelled','unused','no',true,false,false])
+  assert.deepEqual(await facts(acted),['cancelled','began','yes',true,true,true])
+  assert.deepEqual(await facts(lost),['cancelled','cleared','unknown',true,false,true])
+  assert.deepEqual([await unused.job(),await acted.job()].map(j=>j.progress.next),['not_run','check_device'])
+  assert.equal((await owner(view(r.room))).messages.filter(m=>m.kind==='answer').length,0)
+
+  // Too close to the end: no yes, and the branch expires as never run.
+  const late=await take(5)
+  await wait(Math.max(0,late.lease-Date.now()-1350))
+  assert.equal((await api('iris',late.start,409)).error,'lease_ending')
+  await wait(Math.max(0,late.lease-Date.now())+60)
+  assert.deepEqual((await facts(late)).slice(0,3),['expired','none','no'])
 })

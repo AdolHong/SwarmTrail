@@ -31,6 +31,10 @@ class Partial(local_lease.Lab):
     def state(self,root,bot,wanted):
         return self.until(lambda: self.seen(root)[bot][0]==wanted)
 
+    def row(self,who,job):
+        with closing(sqlite3.connect((self.base(who)/"studio"/self.cfg["space"]/(who+".sqlite3")).as_uri()+"?mode=ro",uri=True)) as db:
+            return db.execute("SELECT began FROM moments WHERE job=?",(job,)).fetchone()[0]
+
     def test_reverse_replies_after_a_cut_survive_reopening_and_a_replayed_receipt(self):
         with self.gateway():
             room=self.group("atlas","iris")
@@ -191,11 +195,17 @@ class Partial(local_lease.Lab):
                     got=json.loads(watch.communicate(timeout=10)[0])
                     self.assertEqual(got["job"],ids["atlas"])
                     last=seen(root)["progress"]["last"]
+                    frozen=now()
+                    began=lambda: self.row("atlas",ids["atlas"])
+                    if got["frozen"]: self.assertIsNone(began())
                     (self.tmp/"atlas.go").touch()
                     p.send_signal(signal.SIGCONT)
                     self.state(root,"atlas","done")
                     self.assertEqual(self.did(ids["atlas"]),["atlas"])
-                    if got["frozen"] and last==wanted: break
+                    if got["frozen"] and last==wanted:
+                        # Only the time written after resuming shows whether the action was under way when it froze.
+                        self.assertEqual(began()<frozen,stage=="action")
+                        break
                 else: self.fail(stage+" was never held")
 
     def test_open_connection_gets_no_result_after_its_member_is_removed(self):

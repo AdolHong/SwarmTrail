@@ -33,9 +33,9 @@ def compete(cfg,packet,jid):
         dbhome=tmp/str(index)
         dbhome.mkdir()
         client=Link(cfg,"pico")
-        def submit(m):
+        def submit(m,**kw):
             if m["op"]=="claim": gate.wait()
-            receipt=client.api(m)
+            receipt=client.api(m,**kw)
             if m["op"]=="finish": raise Error("lost_receipt",503)
             return receipt
         def action(_,who,task,report):

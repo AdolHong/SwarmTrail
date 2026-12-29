@@ -152,7 +152,7 @@ class ResearchTrial(unittest.TestCase):
             db.execute("CREATE TABLE inbox (id TEXT PRIMARY KEY, packet TEXT NOT NULL)")
             db.execute("CREATE TABLE attempts (id TEXT PRIMARY KEY, started INTEGER, phase TEXT, result TEXT)")
             db.execute("INSERT INTO inbox VALUES (?,?)",(root,json.dumps(q)))
-            db.execute("INSERT INTO attempts VALUES (?,1,'done',?)",(jid,json.dumps(dict(result=out))))
+            db.execute("INSERT INTO attempts VALUES (?,1,'done',?)",(jid,json.dumps(dict(outcome="done",result=out))))
             db.commit()
         with patch.object(ubuntu_device,"folder",return_value=self.home):
             evidence=ubuntu_device.evidence(self.cfg)
@@ -174,13 +174,15 @@ class ResearchTrial(unittest.TestCase):
             db.execute("CREATE TABLE attempts (id TEXT PRIMARY KEY, attempt TEXT, phase TEXT, result TEXT, started INTEGER DEFAULT 0)")
             db.execute("INSERT INTO attempts VALUES('old','x','stopped',NULL,1)")
             db.commit()
-            # A journal from before claims were kept. Its start marker is real, its claims are unknown.
-            self.assertEqual(counts(path),dict(records=1,claims=None,starts=1))
+            # A journal from before claims were kept. Its claims are unknown, and a bare marker proves no start.
+            self.assertEqual(counts(path),dict(records=1,claims=None,starts=0,starts_unsure=1))
             db.execute("CREATE TABLE moments (job TEXT PRIMARY KEY, claimed INTEGER, lease INTEGER, began INTEGER, submitted INTEGER)")
-            db.execute("INSERT INTO attempts VALUES('held','x','pending',NULL,0),('asked','x','pending',NULL,0),('ran','x','done',NULL,1)")
+            db.execute("INSERT INTO attempts VALUES('held','x','pending',NULL,0),('asked','x','pending',NULL,0),('ran','x','done',NULL,1),"
+                       "('late','x','stopped','{\"outcome\":\"done\"}',1),('lost','x','done','{\"outcome\":\"unknown\"}',1)")
             db.execute("INSERT INTO moments VALUES('held',5,9,NULL,NULL),('ran',5,9,6,7)")
             db.commit()
-        want=dict(records=4,claims=2,starts=2)
+        # Proven by its time, proven by its result, and two that only have the marker.
+        want=dict(records=6,claims=2,starts=2,starts_unsure=2)
         self.assertEqual(counts(path),want)
         (self.home/"atlas.log").write_text("")
         with patch.object(ubuntu_device,"folder",return_value=self.home):
