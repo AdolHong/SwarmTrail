@@ -158,6 +158,16 @@ def submit(link,packet,mark,**kw):
     return result
 
 
+@contextmanager
+def receipt_errors(key):
+    """For explicit read-only lookups. Report only the caller's own number and the reason."""
+    try: yield
+    except Error as exc:
+        if not exc.outside and str(exc)!="network": raise
+        reason="回执缺少必要证据或与原操作不符" if str(exc)=="incomplete_receipt" else "未获得可核实的网关答复"
+        raise Unsure(f"{reason}。原操作编号 {key} 仍待核对，请勿重发，稍后按原号再次查询。（{exc}）",exc.status) from None
+
+
 def wants(value,*ids,rev=False,**same):
     """The fields without which this operation is not settled. The right origin and length do not make up for them.
     The caller keeps the number open and never sends again because of this alone."""

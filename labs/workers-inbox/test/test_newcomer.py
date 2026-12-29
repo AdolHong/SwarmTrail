@@ -256,7 +256,7 @@ class Device(Case):
         cfg=self.window()
         me=link.Link(cfg,"atlas")
         for retry in (True,False):
-            for field,value in (("id",None),("id",""),("delivery",None),("delivery",""),("id",link.gen()),("delivery","delivered")):
+            for field,value in (("id",None),("id",""),("delivery",None),("delivery",""),("id",link.gen()),("delivery","delivered"),("delivery","stopped")):
                 with self.subTest(retry=retry,field=field,value=value):
                     key,room,sent=link.gen(),self.room(),[]
                     with self.gateway(cfg,[room],sent,refuse="http_502"):
@@ -284,7 +284,11 @@ class Device(Case):
                     with self.gateway(cfg,[room],sent):
                         api=link.Link.api
                         def recover():
-                            return pair.say(cfg,"虚构",key,yes=True)["id"] if retry else pair.receipt(cfg,key)
+                            if retry: return pair.say(cfg,"虚构",key,yes=True)["id"]
+                            with patch.object(sys,"argv",["pair","receipt",key]),patch.object(pair,"manifest",return_value=cfg), \
+                                    contextlib.redirect_stdout(io.StringIO()) as output:
+                                pair.main()
+                                return output.getvalue()
                         def check(l,m):
                             if m["op"]!="receipt": return api(l,m)
                             if "verify" not in m: return answer
@@ -292,7 +296,12 @@ class Device(Case):
                             if m["verify"]!=expected: raise link.Error("incomplete_receipt",409)
                             return dict(status="verified")
                         with patch.object(link.Link,"api",check):
-                            with self.assertRaises(link.Error): recover()
+                            with self.assertRaises(link.Error) as refused: recover()
+                            if not retry:
+                                for part in (key,"仍待核对，请勿重发，稍后按原号再次查询","incomplete_receipt"):
+                                    self.assertIn(part,str(refused.exception))
+                                for private in ("虚构",answer.get("id"),good["id"],other):
+                                    if private: self.assertNotIn(private,str(refused.exception))
                             self.assertEqual(counts(),(1,0,0,0))
                             if value:
                                 # Older versions could have left a wrong mapping behind.

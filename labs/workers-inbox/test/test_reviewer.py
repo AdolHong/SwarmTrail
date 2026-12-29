@@ -182,6 +182,29 @@ class Consent(Case):
         self.assertIn(warning,result)
         self.assertIn(warning,self.on("--yes")[0])
 
+    def test_an_uncertain_delivery_is_not_a_confirmed_read_or_a_new_approval(self):
+        unknown="此前正文可能已被读取"
+        self.on()
+        for mode in ((),("--yes",)):
+            self.assertNotIn(unknown,"".join(self.on(*mode)))
+        path=reviewer.consent(self.cfg,"iris")
+        marker=path.with_name(path.name+".pending-demo")
+        marker.touch()
+        before=self.saved()
+        with self.assertRaisesRegex(Error,"not_confirmed"): self.on(typed="no\n")
+        self.assertEqual(before,self.saved())
+        result,prompt=self.on()
+        self.assertLess(prompt.index(unknown),prompt.index("输入 yes"))
+        self.assertIn(unknown,result)
+        self.assertIn(unknown,self.on("--yes")[0])
+        # A different successful handoff cannot resolve the interrupted one.
+        link.save(path.with_suffix(".handoff"),True)
+        self.assertIn(unknown,self.on("--yes")[0])
+        self.fault=Error("network",503)
+        with self.assertRaisesRegex(Error,unknown+".*没有启用"): self.on("--yes")
+        self.assertFalse(path.exists())
+        self.assertEqual(marker.read_bytes(),b"")
+
     def test_the_receiver_can_only_lower_the_largest_use(self):
         for wrong in ("9001","4000"):
             with self.assertRaisesRegex(Error,"review_limits"): self.on("--tokens",wrong)

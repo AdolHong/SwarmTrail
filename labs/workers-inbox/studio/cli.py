@@ -4,7 +4,7 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,Unsure,folder,need,now,read,settings,gen
+from studio.link import DEFAULT,Error,Unsure,folder,need,now,read,settings,gen,receipt_errors
 from studio.owner import Owner,LABEL,execution,may_have_run,roles
 from studio import provision,timeline
 from studio.timeline import outcome,refused
@@ -206,12 +206,12 @@ def run():
         return show(pending,*([f"{p['op']}  {p['key']}"+"  "+words[p["state"]]+("  "+p["text"] if p["op"]=="draft" else "") for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
-        result=owner.device_receipt(a.device,a.key)
+        with receipt_errors(a.key): result=owner.device_receipt(a.device,a.key)
         if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。")
         data=owner.trace(result["answer"]["id"])
         return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
     if cmd=="receipt":
-        result=owner.receipt(a.key)
+        with receipt_errors(a.key): result=owner.receipt(a.key)
         if result["status"]=="unknown":
             return show(result,"网关尚无该操作的回执，结果未知。未重发。")
         answer=result["answer"]

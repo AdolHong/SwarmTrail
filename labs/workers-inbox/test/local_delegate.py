@@ -59,6 +59,9 @@ def device(o):
         from studio import runner
         real=link.now
         for m in (link,runner,reviewer): m.now=lambda: real()+o["skew"]
+    if o.get("handoff"):
+        reviewer.host.python_cmd=lambda *a:[sys.executable,"-I","-B",str(HERE.with_name("local_consent.py")),
+                                            "supervise",str(Path(o["log"]).parent),o["handoff"]]
     if o["stall"]: reviewer.host.python_cmd=lambda *a: [sys.executable,"-I","-B",str(HERE),"supervisor",str(o["stall"]),o["log"]+".stall"]
     if o["deps"] not in sys.path: sys.path.append(o["deps"])
     if o["shipped"]:

@@ -154,7 +154,7 @@ def mark(proof):
 def receipt(cfg,key):
     """What became of a note this device sent, by its original number. Sends nothing again."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
-    result=notice.stored(Link(cfg,actor(cfg)),key)
+    with link.receipt_errors(key): result=notice.stored(Link(cfg,actor(cfg)),key)
     if not result: return "没有找到本机用这个编号发出的留言。没有重发。"
     return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 

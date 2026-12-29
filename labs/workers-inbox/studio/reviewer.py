@@ -275,7 +275,17 @@ def supervise():
                     try: child=subprocess.Popen(spec["cmd"],cwd=spec["cwd"],env=spec["env"],stdin=subprocess.PIPE,
                                                 stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
                     except OSError: return say("failed")
+                    # A separate empty marker for each pipe survives a lost confirmation.
+                    # No other concurrent delivery can clear it. No request data is stored.
+                    pending=None
+                    if path:
+                        try:
+                            fd,name=tempfile.mkstemp(dir=path.parent,prefix=path.name+".pending-")
+                            os.close(fd)
+                            pending=Path(name)
+                        except OSError: return say("unsure")
                     if clock()>=go["until"]:
+                        if pending: pending.unlink()
                         end_group(child)
                         child=None
                         say("late")
@@ -285,7 +295,9 @@ def supervise():
                         child.stdin.close()
                         # No text, identifiers or counters. A later switch cannot
                         # overtake this record because delivery still holds the lock.
-                        if path: save(path.with_suffix(".handoff"),True)
+                        if pending:
+                            save(path.with_suffix(".handoff"),True)
+                            pending.unlink()
                     except OSError: return say("unsure")
                     break
             except Unopened: return say("off")
@@ -371,22 +383,25 @@ def main():
     try: text=subprocess.run([a.claude,"--help"],env=clean(),cwd="/",stdin=subprocess.DEVNULL,capture_output=True,timeout=30).stdout.decode()
     except (OSError,subprocess.TimeoutExpired,UnicodeDecodeError): raise Error("claude_missing") from None
     need(all(re.search(re.escape(x)+r"(?![\w-])",text) for x in NEEDED),"claude_outdated")
-    warning="此前已经交付的正文仍可能被读取和处理，不会再次交付。"
     def previous():
-        return path.with_suffix(".handoff").exists()
+        if any(path.parent.glob(path.name+".pending-*")):
+            return "有正文不能确认是否已交付。此前正文可能已被读取，重新启用不会补发。"
+        if path.with_suffix(".handoff").exists():
+            return "已经交付的正文仍可能被读取，也可能已经读过。重新启用不会再次交付。"
+        return ""
     if not a.yes:
-        if previous(): print(warning,file=sys.stderr)
+        if warning:=previous(): print(warning,file=sys.stderr)
         print(NOTICE.format(who=a.bot,claude=a.claude,seconds=a.seconds,tokens=a.tokens,output=OUTPUT,most=MOST,total=MOST*a.tokens),file=sys.stderr)
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     # Serialize local switches. A missing, stale or malformed confirmation leaves no consent.
     with path.with_suffix(".lock").open("a") as lock:
         switching(lock)
-        path.unlink(missing_ok=True)
         prior=previous()
+        path.unlink(missing_ok=True)
         epoch=gen()
         try: closed=opening(link,epoch,spare)
         except Error as e:
-            raise Error("网关没有确认，没有启用。"+("请先更新网关。" if str(e)=="owner_only" else "请稍后再运行一次。")+"（"+str(e)+"）",e.status) from None
+            raise Error(prior+"网关没有确认，没有启用。"+("请先更新网关。" if str(e)=="owner_only" else "请稍后再运行一次。")+"（"+str(e)+"）",e.status) from None
         save(path,dict(claude=a.claude,seconds=a.seconds,tokens=a.tokens,epoch=epoch))
-    if prior: print(warning)
+    if prior: print(prior)
     print("已启用，只在本窗口有效，只对现在之后收到的委托生效。"+(f"之前 {closed} 条没有启动的已作废，不补跑。" if closed else "")+"用 ./trail reviewer off "+a.bot+" 关闭。")

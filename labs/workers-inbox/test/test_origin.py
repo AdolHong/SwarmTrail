@@ -379,6 +379,10 @@ class Origin(unittest.TestCase):
                                  lambda:Owner(self.cfg).write(m)):
                         with self.assertRaisesRegex(Error,"incomplete_receipt"): call()
                         self.assertEqual(self.state(key),"unsure")
+                    with patch.object(sys,"argv",["trail","receipt",key]),patch.object(cli,"settings",return_value=self.cfg), \
+                            self.assertRaisesRegex(Error,key+" 仍待核对，请勿重发，稍后按原号再次查询.*incomplete_receipt"):
+                        cli.main()
+                    self.assertEqual(self.state(key),"unsure")
                     # An older version has already put such an answer aside as final.
                     owner=Owner(self.cfg)
                     with contextlib.closing(sqlite3.connect(owner.db)) as db, db: db.execute("UPDATE outbox SET answer=? WHERE id=?",(link.encoded(part),key))
@@ -456,6 +460,10 @@ class Origin(unittest.TestCase):
         for part in (dict(id=gen()),dict(room=room),{}):
             self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=part))}
             with self.assertRaisesRegex(Error,"incomplete_receipt"): Owner(self.cfg).device_receipt("iris",gen())
+            key=gen()
+            with patch.object(sys,"argv",["trail","receipt",key,"--from","iris"]),patch.object(cli,"settings",return_value=self.cfg), \
+                    self.assertRaisesRegex(Error,key+" 仍待核对，请勿重发，稍后按原号再次查询.*incomplete_receipt"):
+                cli.main()
         full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
         link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
         asker=lambda:Asker(Link(self.cfg,"atlas"))

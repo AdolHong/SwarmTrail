@@ -1,6 +1,7 @@
 """Local consent and both pipes, with a separate switch process and no model."""
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +45,17 @@ def supervisor(root,where):
             pause(root)
             with original(*a): yield
         reviewer.delivery=before
+    if where in ("interrupt","exit"):
+        save=reviewer.save
+        def before_confirmation(path,value):
+            if path.suffix==".handoff":
+                # The input pipe is closed. Wait for the independent reader
+                # before interrupting the write of the confirmation itself.
+                pause(root)
+                if where=="exit": os._exit(1)
+                raise OSError("interrupted")
+            save(path,value)
+        reviewer.save=before_confirmation
     reviewer.supervise()
 
 
@@ -106,6 +118,44 @@ class Switch(local_delegate.Pair):
             self.assertEqual(self.counts(),(1,1,1) if sent else (0,0,0))
             self.assertEqual(outcome,["text" if sent else Unopened])
             self.assertEqual("已经交付的正文仍可能被读取" in feedback,sent or not direct)
+
+    def unconfirmed(self,where,interactive):
+        with self.gateway():
+            self.enable("iris")
+            room=self.pair()
+            path=self.place("iris")/"reviewer-iris"
+            before=link.read(path)
+            self.receiver(handoff=where)
+            asked=self.ask(wait=0)
+            args=["reviewer","on","iris","--claude",str(self.fake)]
+            if not interactive: args.append("--yes")
+            try:
+                self.until((self.tmp/"paused").exists)
+                self.until(lambda:self.counts()==(1,1,1))
+                self.assertIn("本次操作未完成",self.trail("iris",*args,text="yes\n",code=1))
+                self.assertEqual(link.read(path),before)
+            finally:
+                (self.tmp/"resume").touch()
+            key=asked["key"]
+            self.until(lambda:self.look(key)["state"]=="unknown")
+            feedback=self.trail("iris",*args,text="yes\n")
+            self.assertNotEqual(before["epoch"],link.read(path)["epoch"])
+            for result in (self.look(key),self.ask(key=key,wait=0)):
+                self.assertEqual((result["state"],result["answer"]),("unknown",None))
+            self.assertEqual(len(self.requests(room)),1)
+            self.assertFalse(path.with_suffix(".handoff").exists())
+            self.assertEqual(self.counts(),(1,1,1))
+            self.assertEqual(self.log("iris","session_opened"),[])
+            self.assertFalse([m for m in self.facts(room)["messages"] if m["kind"]=="answer"])
+            self.assertIn("已启用",feedback)
+            self.assertIn("此前正文可能已被读取",feedback)
+            self.assertIn("不能确认",feedback)
+            self.assertNotIn("此前已经交付",feedback)
+
+    def test_unconfirmed_interactive(self): self.unconfirmed("interrupt",True)
+    def test_unconfirmed_script(self): self.unconfirmed("interrupt",False)
+    def test_exit_interactive(self): self.unconfirmed("exit",True)
+    def test_exit_script(self): self.unconfirmed("exit",False)
 
     def test_direct_runner_interactive(self): self.exercise("runner",direct=True,interactive=True)
     def test_direct_queued_interactive(self): self.exercise("queued",direct=True,interactive=True)
