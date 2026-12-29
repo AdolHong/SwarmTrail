@@ -73,7 +73,17 @@ test('a claim without a confirmed start is its own state, before and after it en
   assert.doesNotMatch(x.$('fields').innerHTML,/不要重派/)
 })
 
-test('a refusal and a delivered branch do not count as answered',async()=>{
+test('a refused branch reads as refused everywhere, never as an answer or a conclusion',async()=>{
+  const x=await desk(()=>page([message(1,'request'),message(2,'answer',{who:'atlas',root:hex(1),parent:hex(1),data:{type:'refused'}})],[
+    job(901,'atlas','done',{last:'refused',confirmed:true,answered:false,next:'read_refusal'},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)})]))
+  await x.click('trace',hex(1))
+  assert.match(article(x.$('messages').innerHTML,1),/0 \/ 1 已回复 · 1 已拒绝/)
+  assert.match(x.$('fields').innerHTML,/已收到拒绝说明.*<dt>拒绝说明<\/dt>/s)
+  for(const html of [x.$('detail').innerHTML,x.$('fields').innerHTML]) assert.doesNotMatch(html,/已答复|没有结论|已收到回信|<dt>回信/)
+  assert.doesNotMatch(article(x.$('messages').innerHTML,2),/采纳/)
+})
+
+test('an answer without a result and a delivered branch do not count as answered',async()=>{
   const x=await desk(()=>page([message(1,'request')],[
     job(901,'atlas','done',{last:'replied',confirmed:true,answered:false,next:'read_reason'},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)}),
     job(902,'iris','queued',{last:'delivered',next:'await_start'})]))

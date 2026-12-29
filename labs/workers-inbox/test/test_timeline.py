@@ -78,7 +78,7 @@ class Timeline(unittest.TestCase):
     def test_start_is_a_device_time_or_openly_missing(self):
         text="\n".join(self.lines(entry("clear",T),entry("began",T-5000,clock="device",start="began"),
             entry("submit",T+9000,outcome="done",answered=True),entry("submit",T,outcome="done",answered=False),
-            entry("submit",T,"iris",outcome="failed"),
+            entry("submit",T,"iris",outcome="failed"),entry("submit",T,"iris",outcome="done",answered=False,refused=True),
             entry("end",T,"iris",state="unknown",reason="timeout",during=dict(step="clear",ms=120000,start="cleared")),
             entry("end",T,"iris",state="skipped",reason="previous_failed"),
             entry("clear",None),entry("began",None,clock="device",start="cleared"),
@@ -87,7 +87,7 @@ class Timeline(unittest.TestCase):
             entry("wake",T,"iris",on=False,left=True,by="me",during=dict(step="claim",ms=1000,start="unrecorded"))))
         for part in ("网关准许 atlas（unknownpc）启动，实际启动另计",
                      "设备时间  atlas（unknownpc）实际启动，不与其他行比先后","atlas（unknownpc）提交结果 · 已回复",
-                     "已答复，没有结论","iris（Mac）提交结果 · 失败",
+                     "已答复，没有结论","iris（Mac）提交结果 · 失败","iris（Mac）提交结果 · 已拒绝",
                      "iris（Mac）的任务结果未知 · 等待到期 · 获准启动 2 分钟后，可能已经启动",
                      "iris（Mac）的任务已跳过 · 上一步没有完成",
                      "未记录  网关准许 atlas（unknownpc）启动","未记录  atlas（unknownpc）实际启动。已获准启动，设备没有上报",

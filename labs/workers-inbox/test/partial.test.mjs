@@ -89,10 +89,19 @@ test('a refusal, a reported failure and a reported unknown are not shown as a us
   x.call('atlas',x.packet('atlas','done','refused'))
   x.call('iris',x.packet('iris','failed'))
   x.call('quill',x.packet('quill','unknown'))
-  assert.deepEqual(x.seen('atlas'),['done','replied',7000,true,'read_reason'])
+  // A refusal is final, but it is neither an answer nor a conclusion.
+  assert.deepEqual(x.seen('atlas'),['done','refused',7000,true,'read_refusal'])
   assert.equal(x.view().jobs[0].progress.answered,false)
   assert.deepEqual(x.seen('iris'),['failed','reported',7000,true,'review_failure'])
   assert.deepEqual(x.seen('quill'),['unknown','reported',7000,false,'check_device'])
+})
+
+test('missing or conflicting evidence stays an answer without a result, unlike a refusal',t=>{
+  for(const type of ['missing','conflict']) {
+    const x=lab(t)
+    x.ack('atlas');x.run('atlas');x.call('atlas',x.packet('atlas','done',type))
+    assert.deepEqual(x.seen('atlas'),['done','replied',1000,true,'read_reason'])
+  }
 })
 
 test('cancelling separates a branch that may have run from one that never started',t=>{

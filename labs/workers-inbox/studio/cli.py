@@ -4,8 +4,9 @@ import datetime
 import json
 
 from studio.link import DEFAULT,Error,need,settings,gen
-from studio.owner import Owner,LABEL,execution,may_have_run,outcome,roles
+from studio.owner import Owner,LABEL,execution,may_have_run,roles
 from studio import provision,timeline
+from studio.timeline import outcome,refused
 
 
 def clock(t):
@@ -69,7 +70,7 @@ def parser():
     return p
 
 
-EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信"}
+EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信","refused":"已收到拒绝说明"}
 # check_device keeps its own warning below, which also covers records without progress.
 NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
       "await_clearance":"设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。",
@@ -77,6 +78,7 @@ NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":
       "await_reply":"等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
       "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
       "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
+      "read_refusal":"请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。",
       "not_run":"没有设备获准开始。如仍需要，由本人新开委托。"}
 
 
@@ -111,7 +113,7 @@ def trace_lines(data):
     if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"]))
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
-                     " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
+                     " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
         progress=job.get("progress")
         if progress:
             lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE[progress["last"]]+

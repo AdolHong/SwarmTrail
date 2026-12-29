@@ -1,6 +1,8 @@
 """One message's history as text. The desk and ./trail trace print the same lines."""
 from datetime import datetime
 
+from studio import owner
+
 CLOCK={"gateway":"网关时间","device":"设备时间","owner":"本机时间"}
 REASON={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
         "owner":"发起人取消","expired":"等待过期","timeout":"等待到期","previous_failed":"上一步没有完成",
@@ -11,6 +13,15 @@ END={"cancelled":"已取消","expired":"已过期","unknown":"结果未知","ski
 STEP={"claim":"领取","clear":"获准启动"}
 START={"none":"从未启动","cleared":"可能已经启动","unrecorded":"是否启动没有记录","began":"已经启动"}
 ABSENT={"none":"。网关从未准许它启动","cleared":"。已获准启动，设备没有上报","unrecorded":"。设备或当时的网关版本较旧"}
+
+
+def refused(job):
+    return (job.get("progress") or {}).get("last")=="refused"
+
+
+def outcome(job):
+    """A refusal is final, but it is neither an answer nor a conclusion."""
+    return "已拒绝" if refused(job) else owner.outcome(job)
 
 
 def stamp(ms):
@@ -50,7 +61,7 @@ def describe(e):
         return who+"实际启动"+("，不与其他行比先后" if e["at"] is not None else ABSENT[e["start"]])
     if kind=="submit":
         empty=e["outcome"]=="done" and e.get("answered") is False
-        return who+"提交结果 · "+("已答复，没有结论" if empty else
+        return who+"提交结果 · "+("已拒绝" if e.get("refused") else "已答复，没有结论" if empty else
                                   {"done":"已回复","failed":"失败","unknown":"无法判断是否完成"}[e["outcome"]])
     if kind=="end":
         return f"{who}的任务{END[e['state']]}"+(" · "+REASON.get(e["reason"],e["reason"]) if e.get("reason") else "")+during(e)

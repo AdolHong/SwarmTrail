@@ -44,6 +44,7 @@ const steps={
     `Ask the user to look up this request_id in the execution record on ${d}. Do not send it again, even under a new tag, until that is settled.`,
   review_failure:d=>`${d} reported a failure. Ask the user to review the execution record on ${d} before deciding on a new request.`,
   not_run:()=>'This request ended before any device was allowed to start it. Only the user can decide on a new request.',
+  read_refusal:d=>`${d} refused this request. That is final, but it is not an answer and carries no conclusion. Give the user the stated reason and do not send it again.`,
   read_reason:d=>`${d} answered without a result. Give the user the reason in the reply and do not present it as a success.`
 }
 export function evidence({last,at,confirmed,next},device){

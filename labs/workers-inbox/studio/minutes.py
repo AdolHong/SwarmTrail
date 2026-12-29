@@ -2,7 +2,8 @@
 from datetime import datetime
 
 from studio.link import need
-from studio.owner import LABEL,execution,outcome
+from studio.owner import LABEL,execution
+from studio.timeline import outcome
 
 
 def _text(body):

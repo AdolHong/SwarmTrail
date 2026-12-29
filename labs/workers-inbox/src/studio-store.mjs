@@ -62,15 +62,16 @@ CREATE INDEX IF NOT EXISTS sender_events ON events(bot,msg);
 `
 
 /** Last fact on record for one branch, when it happened, and what to do next.
- * Stored, delivered, claimed and cleared are never outcomes, and a claim is never a start. `confirmed` means nothing further can happen.
+ * Stored, delivered, claimed and cleared are never outcomes, and a claim is never a start.
+ * A refusal is final but neither an answer nor a conclusion. `confirmed` means nothing further can happen.
  */
 function progress(j,{sent,acked,answer}) {
-  const [last,at]=j.reply?['replied',j.finished]:j.resultHash?['reported',j.finished]:
+  const [last,at]=j.reply?[answer==='refused'?'refused':'replied',j.finished]:j.resultHash?['reported',j.finished]:
     j.cleared?['cleared',j.cleared]:j.claimed?['claimed',j.claimed]:acked?['delivered',acked]:['stored',sent]
   const uncertain=j.state==='unknown'||(j.state==='cancelled'&&!!j.claimed&&j.start!=='none')
   const next=uncertain?'check_device':({waiting:'await_previous',queued:acked?'await_start':'await_device',
     running:{none:'await_clearance',unrecorded:'start_unrecorded'}[j.start]??'await_reply',failed:'review_failure',skipped:'see_previous',expired:'not_run',cancelled:'not_run',
-    done:unanswered.has(answer)?'read_reason':null})[j.state]
+    done:answer==='refused'?'read_refusal':unanswered.has(answer)?'read_reason':null})[j.state]
   return {last,at,confirmed:!uncertain&&!['waiting','queued','running'].includes(j.state),
     answered:j.state==='done'&&!unanswered.has(answer),next}
 }
@@ -189,7 +190,7 @@ export class Studio {
     for(const d of stopped) if(!seen('stop',d.bot)) rows.push([d.at,-1,base(d.at,'stop',d.bot,{reason:d.reason})])
     for(const j of jobs) {
       // The same for work, in the order one branch goes through them.
-      const reported=['reported','replied'].includes(j.progress.last)
+      const reported=['reported','replied','refused'].includes(j.progress.last)
       if(j.claimed&&!seen('claim',j.bot)) rows.push([j.claimed,-1,base(j.claimed,'claim',j.bot)])
       if(j.cleared&&!seen('clear',j.bot)) rows.push([j.cleared,-1,base(j.cleared,'clear',j.bot)])
       if(j.finished&&!seen('submit',j.bot)&&!seen('end',j.bot)) rows.push([j.finished,-1,reported?
@@ -216,7 +217,7 @@ export class Studio {
     const lost={}, open={}
     for(const e of out) {
       const j=jobs.find(j=>j.bot===e.who)
-      if(e.kind==='submit') e.answered=j?.progress.answered
+      if(e.kind==='submit') Object.assign(e,{answered:j?.progress.answered,refused:j?.progress.last==='refused'})
       if(['claim','clear'].includes(e.kind)) open[e.who]={step:e.kind,at:e.at}
       const loss=['wake','role','member'].includes(e.kind)&&!e.on||e.kind==='status'&&e.to!=='active'
       if(open[e.who]&&(loss||e.kind==='end')) {

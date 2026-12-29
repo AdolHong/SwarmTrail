@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import cli
+from studio import cli,minutes
 from studio.link import Error,gen
 from studio.owner import Owner
 
@@ -75,7 +75,7 @@ class Partial(unittest.TestCase):
             job(root["id"],"atlas","queued","delivered","await_start",False),
             job(root["id"],"iris","queued","stored","await_device",False),
             job(root["id"],"quill","running","claimed","await_clearance",False,start="none"),
-            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"refused",start="unrecorded")])
+            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"missing",start="unrecorded")])
         text=self.show("trace",root["id"])
         self.assertIn("未全部完成",text)
         self.assertNotIn("已回复",text)
@@ -84,6 +84,21 @@ class Partial(unittest.TestCase):
         for part in ("已签收，之后未确认","已存网关，之后未确认","已领取，之后未确认","已答复，没有结论","缺少依据"):
             self.assertIn(part,text)
         self.assertEqual(text.count("下一步"),4)
+
+    def test_a_refused_branch_is_never_an_answer_or_a_conclusion(self):
+        root=message("request")
+        refusal=message("answer",root["id"],who="atlas",body="超出范围",role="review")
+        self.page([root,refusal],[job(root["id"],"atlas","done","refused","read_refusal",True,refusal["id"],"refused",start="began")])
+        text=self.show("trace",root["id"])
+        for part in ("分支 1 · 1 已拒绝 · 未全部完成","atlas · 已拒绝 · ","拒绝说明 "+refusal["id"],"已收到拒绝说明","    超出范围"):
+            self.assertIn(part,text)
+        with patch.object(Owner,"room",return_value=dict(id=ROOM)): text+=self.show("history","分支")
+        self.pages[0].update(room=ROOM,who="me",people=[dict(id="atlas",name="Atlas")])
+        self.pages[0]["rooms"]=[dict(id=ROOM,rev=1,kind="group",title="虚构",pinned=None,members={})]
+        root["role"]="owner"
+        text+=minutes.minutes(Owner({}),ROOM)
+        self.assertIn("@atlas 复核 已拒绝",text)
+        for wrong in ("已答复","没有结论","已回复","已收到回信","回信 "): self.assertNotIn(wrong,text)
 
     def test_all_branches_answered_is_the_only_complete_summary(self):
         root=message("request")

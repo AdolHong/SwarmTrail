@@ -12,7 +12,7 @@ function lab(t,plan=['atlas'],{ttl=300,mode='parallel'}={}) {
   t.after(()=>db.close())
   const sql={exec:(q,...a)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...a)}
   const people=Object.keys(roles).map(id=>({id,name:id,device:'dev-'+id,caps:['research','review','editor','listen']}))
-  const x={now:1000},space=uid(),attempts={}
+  const x={now:1000,db},space=uid(),attempts={}
   x.open=()=>{x.s=new Studio(sql,space,10_000_000,people)}
   x.open()
   x.call=(who,m)=>x.s.handle(who,m,createHash('sha256').update(JSON.stringify(m)).digest('base64url'),x.now,[])
@@ -130,6 +130,16 @@ test('an older device leaves clearance and start unrecorded, and a revocation th
   x.now=4000;x.member('atlas',{wake:false})
   assert.deepEqual(x.brief(),['2000 claim atlas','4000 wake atlas false claim+2000:unrecorded','4000 end atlas cancelled',
     ' clear atlas',' began atlas unrecorded'])
+})
+
+test('a refused submission is marked as refused, also when the database kept no events',t=>{
+  const x=lab(t)
+  x.ack('atlas');x.claim('atlas');x.clear('atlas')
+  x.now=2000;x.finish('atlas',{result:{body:'超出范围',data:{type:'refused'}}})
+  const submit=()=>x.line().find(e=>e.kind==='submit')
+  assert.deepEqual([submit().at,submit().outcome,submit().answered,submit().refused],[2000,'done',false,true])
+  x.db.exec("DELETE FROM events WHERE kind='submit'")
+  assert.deepEqual([submit().at,submit().refused],[2000,true])
 })
 
 test('no member sees the timeline, the rights changes or the steps of other branches',t=>{

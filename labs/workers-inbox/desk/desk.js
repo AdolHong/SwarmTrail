@@ -23,14 +23,14 @@ const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分
   none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
   archived:'会话归档',removed:'成员移出',policy:'权限变化'}
-const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信'}
+const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信',refused:'已收到拒绝说明'}
 // check_device has its own warning, which names the step to check.
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
   await_clearance:'设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。',
   start_unrecorded:'设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。',
   await_reply:'等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
   review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
-  read_reason:'请看回信里的原因。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
+  read_reason:'请看回信里的原因。',read_refusal:'请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
   check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
@@ -56,7 +56,9 @@ const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
 // The gateway judges whether a reply is an answer, as it does for receipts.
-const outcome=j=>j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
+// A refusal is final, but it is neither an answer nor a conclusion.
+const refused=j=>j.progress?.last==='refused'
+const outcome=j=>refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
   j.state==='running'?({none:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
@@ -455,7 +457,7 @@ function trace(id){
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]}${j.state==='running'&&execution(j)||' · '+outcome(j)+execution(j)}</p>
       <p class="hint">${progress(j)}</p>
-      <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
+      <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>${refused(j)?'拒绝说明':'回信'}</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
