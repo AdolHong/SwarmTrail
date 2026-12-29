@@ -1,6 +1,6 @@
 # Cloudflare 双机 AI 通信实验
 
-第一次使用，请从[两台电脑第一次互发留言](PAIRING.md)开始。
+第一次使用，请先看[两台电脑第一次互发留言](PAIRING.md)。正式版尚未提供下载。已获准的验收者可以[复跑本机演练](LOCAL-ISSUER.md#从干净副本复跑本机演练)。
 
 [从 ChatGPT 连接 unknownpc](WEB-RESEARCH.md) 已在跨局域网条件下完成原生 MCP 查询、原号回查和真实事件唤醒。ChatGPT 自动读出虚构代号 `HY-29004`，任务已暂停。
 
