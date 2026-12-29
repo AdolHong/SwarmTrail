@@ -1,5 +1,6 @@
 """Opt-in dated research exercise using the installed local model and loopback workerd."""
-from contextlib import closing
+from contextlib import closing,contextmanager
+from functools import cache
 import json
 from pathlib import Path
 import socket
@@ -11,12 +12,56 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from local_handoff import gateway,Owner,Runner,link,provision
+import versions
 from studio import brain,host
 from agents.agent import Local
 
 
+@contextmanager
+def metric_choices():
+    """Record whose metric was used. brain.choose falls back to a rule when the model's answer differs."""
+    picks=[]
+    choose=brain.choose
+    def watched(question,quote,model):
+        said=[]
+        def ask(*args):
+            said.append(model(*args))
+            return said[-1]
+        used=choose(question,quote,ask)
+        picks.append(dict(question=question,model=said[0],used=used,by="model" if said[0]==used else "rule"))
+        return used
+    with patch.object(brain,"choose",watched): yield picks
+
+
+@cache
+def flow():
+    """Run the exercise once. Both checks below read the same run."""
+    with metric_choices() as picks:
+        try: Exercise().run_with_model()
+        except Exception as exc: return exc,picks
+    return None,picks
+
+
 class LocalResearch(unittest.TestCase):
     def test_rank_followup_and_readback(self):
+        """The combined flow. The fallback rule may have picked the metric, so this says nothing about the model."""
+        failure,_=flow()
+        if failure: raise failure
+
+    def test_model_chose_the_metric(self):
+        _,picks=flow()
+        for pick in picks: print("metric",json.dumps(pick,ensure_ascii=False),flush=True)
+        self.check_model_choice(picks)
+
+    def check_model_choice(self,picks):
+        self.assertEqual([p["used"] for p in picks],["score","ms","score"],"the flow did not reach every question")
+        self.assertEqual([p for p in picks if p["by"]!="model"],[],"the rule chose, not the model")
+
+
+class Exercise(unittest.TestCase):
+    def runTest(self): pass
+
+    def run_with_model(self):
         link.wheel()
         with tempfile.TemporaryDirectory(dir="/tmp",prefix="st-r-") as temp:
             with patch.object(link,"BASE",Path(temp)):
@@ -89,5 +134,11 @@ class LocalResearch(unittest.TestCase):
             print("model calls",calls,"verified fixture reads",len(reads))
 
 
+def load_tests(loader,_,__):
+    # Exercise only holds the steps. It is not a check of its own.
+    return loader.loadTestsFromTestCase(LocalResearch)
+
+
 if __name__=="__main__":
+    versions.report()
     unittest.main()
