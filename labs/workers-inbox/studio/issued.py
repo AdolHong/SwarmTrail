@@ -74,6 +74,7 @@ def cloud_install(rec):
 
 
 def install():
+    if sys.platform!="darwin" and not record().exists(): permitted()
     need(sys.platform=="darwin","mac_required")
     secure(link.BASE)
     if record().exists():
@@ -84,10 +85,10 @@ def install():
             return shown(rec)
     else:
         rec=None
-        yes("将为三端留言安装一个专用服务，只需一次。以后每次开窗都不再发布。\n"
-            "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n输入 yes 继续，直接回车返回。")
-    # Before there is a key or a record: is there any way to write that cannot hit something else?
     permitted()
+    if not rec:
+        yes("仅在本机隔离演练中模拟首装，不创建真实服务。\n"
+            "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n输入 yes 继续，直接回车返回。")
     from studio.setup import fetch_wheel
     fetch_wheel()
     if not rec:
@@ -302,8 +303,8 @@ def opened(cfg):
     save(home/"opened",now())
     (home/"opening").unlink()
     ready=pair.start_mac(cfg,me)
-    provision.trace("第 "+str(cfg["issued"]["round"])+" 轮已开启。请把下面两行分别私下交给 B 和 C，不要互换。")
-    return dict(ready,round=cfg["issued"]["round"],grants=dict(zip(("bot-b","bot-c"),grants[2:])))
+    provision.trace("第 "+str(cfg["issued"]["round"])+" 轮已开启。所有者和 A 端材料留在本机。分别执行 pair handoff bot-b 和 pair handoff bot-c，每次只交给指定端。")
+    return dict(ready,round=cfg["issued"]["round"])
 
 
 def evidence(cfg,rec):
@@ -340,6 +341,27 @@ def evidence(cfg,rec):
         raise Error("approval_changed") from None
 
 
+def handoff(who):
+    """Read one verified grant. No opening, signing, launch or evidence repair."""
+    from studio import pair
+    need(sys.platform=="darwin" and not bundled() and who in ("bot-b","bot-c"),"owner_only")
+    rec=service()
+    cfg=settings()
+    need(cfg.get("issued") and cfg.get("self")=="bot-a" and rec.get("local") is True,"wrong_window")
+    pair.resumable(cfg)
+    need(cfg==window(rec,cfg["issued"]["round"],cfg["space"],cfg["end"],"bot-a",cfg["revision"]),"wrong_window")
+    approval,pending,start=evidence(cfg,rec)
+    need(not pending,"unfinished_round")
+    me=Link(cfg,"me")
+    state=status(me,rec)
+    need(not state["retired"],"service_retired")
+    need(abs(now()-state["now"])<=SKEW,"clock_off")
+    need(start<=state["now"]<cfg["end"],"expired")
+    need((state["round"],state["space"],state["state"])==(cfg["issued"]["round"],cfg["space"],"open"),"round_over")
+    need(provision.snapshot(me)["until"]==cfg["end"],"wrong_window")
+    return approval["grants"][2 if who=="bot-b" else 3]
+
+
 def resume(cfg,entry="resume"):
     from studio import pair
     home=folder(cfg["space"])
@@ -360,7 +382,7 @@ def resume(cfg,entry="resume"):
         if pending:
             save(home/"opened",now())
             (home/"opening").unlink()
-        result=dict(pair.start_mac(cfg,me),round=state["round"],grants=dict(zip(("bot-b","bot-c"),approval["grants"][2:])))
+        result=dict(pair.start_mac(cfg,me),round=state["round"])
     else:
         need(pending and (previous or same and state["state"]=="opening"),"round_over")
         need(not state["retired"] and rec["state"]=="installed","service_retired")
@@ -393,6 +415,7 @@ def accept(grant):
     claims=content(grant)
     need(claims["aud"]==info["service"],"wrong_service")
     need(claims["sub"]==info["self"],"grant_not_mine")
+    need(now()<claims["exp"]*1000,"expired")
     if (HOME/"active").exists() and (old:=settings()).get("issued",{}).get("round")==claims["round"] and old["space"]==claims["space"]:
         need(read(folder(old["space"])/(info["self"]+".grant"))==grant,"grant_not_mine")
         return pair.device("start")
@@ -400,7 +423,6 @@ def accept(grant):
     need(path.exists(),"join_first")
     mine=read(path)["key"]
     need(claims["key"]==proof(mine),"grant_not_mine")
-    need(now()<claims["exp"]*1000,"expired")
     cfg=window(info,claims["round"],claims["space"],claims["exp"]*1000,info["self"],info["revision"])
     home=folder(cfg["space"])
     try:

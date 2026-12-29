@@ -536,7 +536,7 @@ def two():
 def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
-    sub.add_parser("setup",help="首次使用，在自己的 Cloudflare 账户建立网关")
+    sub.add_parser("setup",help="旧网关设置，真实新建已禁用。三端隔离演练见 install 帮助")
     sub.add_parser("cleanup",help="只读核对网关归属及移除证据")
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
@@ -547,9 +547,12 @@ def run():
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
-    sub.add_parser("install",help="安装一次专用服务。目前线上安装仍被拒绝，只能隔离演练")
-    sub.add_parser("bundle",help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
-    sub.add_parser("approve",help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
+    sub.add_parser("install",help=DRILL,description=DRILL)
+    give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
+    give.add_argument("recipient",choices=("bot-b","bot-c"))
+    give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
+    sub.add_parser("bundle",description=DRILL,help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
+    sub.add_parser("approve",description=DRILL,help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
     sub.add_parser("accept",help="在 B 或 C 上从标准输入读取本端的一行凭证并上线")
     sub.add_parser("inspect",help="只查看本机隔离服务的轮次和停用状态")
     sub.add_parser("seal",help="永久停用专用服务的开窗能力，用于签发密钥疑似外泄")
@@ -581,9 +584,15 @@ def run():
         elif args.op=="install": result=issued.install()
         elif args.op=="bundle": result=issued.bundles()
         elif args.op=="approve": result=issued.approve(args.minutes,two)
+        elif args.op=="handoff":
+            result=issued.handoff(args.recipient)
+            if args.json: result=dict(recipient=args.recipient,grant=result)
         elif args.op=="accept":
-            if sys.stdin.isatty(): provision.trace("请粘贴 A 交给本端的一行凭证。")
-            result=issued.accept(sys.stdin.readline(1300).strip())
+            if sys.stdin.isatty():
+                import getpass
+                grant=getpass.getpass("请粘贴所有者单独交给本端的一行凭证（不回显）。")
+            else: grant=sys.stdin.readline(1300).strip()
+            result=issued.accept(grant)
         elif args.op=="inspect": result=issued.inspect()
         elif args.op=="seal": result=issued.retire()
         elif args.op=="deploy":
@@ -606,13 +615,15 @@ def run():
 
 
 # Codes of windows issued on the owner's machine. They mean the same wherever they come up.
+DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
 ISSUED={
+    "owner_only":"仅所有者可取出本轮 B 或 C 的凭证。",
     "opening_unknown":"开窗结果未确认。保留原批准，用 pair inspect 查看，再用 pair resume 核验原窗。不要重新批准。",
     "retire_unknown":"永久停用尚未确认。请保留材料，用 pair inspect 查看。确认停用后再执行 stop 关闭原窗。",
     "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
-    "service_missing":"这台设备还没有专用服务。先执行 ./trail pair install。",
-    "service_unfinished":"专用服务还没有装完。执行 ./trail pair install 继续。",
-    "service_retired":"这个服务已永久停用，不能再开窗。需要另装新服务。",
+    "service_missing":"这台设备没有专用服务。"+DRILL,
+    "service_unfinished":"专用服务尚未就绪。"+DRILL,
+    "service_retired":"此服务已永久停收新窗。原窗须另行核对关闭，不要再次批准。",
     "wrong_service":"答复或凭证不属于这个服务，已停止。请核对程序包和凭证是否来自同一台 A。",
     "issuer_missing":"读不到签发密钥，或它与登记不符，没有签发。不要补造。当前窗口仍可用到关闭或到期，之后需要另装新服务。",
     "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
@@ -715,7 +726,7 @@ HINTS={
     "deploy_pending":"有一次部署还没有结束，未做改动。稍等几分钟再原样重试。",
     "deploy_failed":"这次部署没有生效，原来的版本仍在线上，记录未变。稍后用同一份回执重试。",
     "cloudflare_read":"没有读到完整的 Cloudflare 状态，已停止，未做改动。稍后原样重试。",
-    "wheel_missing":"缺少通信组件。在 Mac 上重新执行 ./trail pair setup，它会补齐。",
+    "wheel_missing":"缺少固定版本的离线通信组件，请先核对演练准备。"+DRILL,
     "wheel_download":"通信组件下载失败。检查网络和 python3 -m pip 是否可用，再重试。",
     "wheel_mismatch":"通信组件与核对过的版本不符，已停止。请重新传输配对包。",
     "model_missing":"模型文件或推理程序不完整。请按 PAIRING.md 的模型一节补齐。只收发留言不需要模型。",
@@ -755,12 +766,20 @@ def main():
     try: run()
     except ModuleNotFoundError as exc:
         if exc.name!="websockets": raise
-        raise Error("缺少通信组件。请在 Mac 重新执行 ./trail pair setup 并导出。（wheel_missing）") from None
+        raise Error(HINTS["wheel_missing"]+"（wheel_missing）") from None
     except (ConnectionRefusedError,FileNotFoundError):
         raise Error("本机程序没有在运行，或缺少文件。先执行 trail pair start。（not_running）") from None
     except Error as exc:
         code=str(exc)
         hint=ISSUED.get(code) or HINTS.get(code)
+        op=sys.argv[1] if len(sys.argv)>1 else ""
+        if op in ("install","bundle","approve","inspect","seal","handoff"):
+            if code=="unbound_write": hint=DRILL
+            elif code=="mac_required": hint="此操作只限所有者端。"+DRILL
+            elif code=="not_started": hint="没有已确认的原窗，不能领取。"+DRILL
+            elif code=="node_missing": hint="缺少离线 Node.js 组件。"+DRILL
+        if code=="expired" and (issued.bundled() or op=="handoff"):
+            hint="本轮凭证已到期。请核对时钟，由所有者查看登记，确认到期且未停用后，B、C 用原程序包分别 pair join，重新核对指纹、批准并领取新凭证。"
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
         if not hint and code.startswith("http_"):

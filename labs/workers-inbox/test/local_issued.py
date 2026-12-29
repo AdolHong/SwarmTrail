@@ -77,6 +77,14 @@ class Trial(local_three.Three):
         raise RuntimeError("请使用显式隔离演练入口")
 
     @classmethod
+    def step(cls,role,action):
+        if not cls.steps: return
+        print(role+" · "+action,flush=True)
+        try: choice=input("输入 yes 执行，其他输入结束本次临时演练：")
+        except EOFError: choice=""
+        if choice!="yes": raise SystemExit("已停止。未执行所选步骤，临时演练将释放。")
+
+    @classmethod
     def call(cls,x,*args,stdin="",lose="",ahead="",simulate=False,confirm=None):
         proc=subprocess.Popen([sys.executable,"-I","-B","-c",BOOT+RUN,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],
             text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
@@ -91,7 +99,10 @@ class Trial(local_three.Three):
                     line=proc.stderr.readline()
                     assert line
                     shown+=line
-                for who,mark in confirm.items(): assert who+"  指纹 "+mark in shown
+                for who,mark in confirm.items():
+                    assert who+"  指纹 "+mark in shown
+                    cls.step("所有者",who+" 的批准页指纹 "+mark+"，请与该端登记时显示的指纹核对")
+                cls.step("所有者","两端均核对正确，明确批准本轮 60 分钟普通留言")
                 assert "输入 yes 批准" in shown
                 stdin="yes\n"
             if simulate:
@@ -106,6 +117,9 @@ class Trial(local_three.Three):
                 assert cls.gateway.stdout.readline()=="ready\n"
                 stdin="ready\n"
             out,err=proc.communicate(stdin,timeout=30)
+            grant_pattern=r"[\w-]{40,}\.[\w-]{80,}\.[\w-]{80,}"
+            assert not re.search(grant_pattern,shown+err)
+            if args[:2]!=("pair","handoff"): assert not re.search(grant_pattern,out)
             return subprocess.CompletedProcess(args,proc.returncode,out,shown+err)
         finally:
             if proc.poll() is None:
@@ -144,6 +158,7 @@ class Trial(local_three.Three):
         original=link.read(home/"approved")
         before=self.totals()[2:]
         self.refuses("unfinished_round","a","pair","approve",stdin=answer+"yes\n")
+        self.refuses("unfinished_round","a","pair","handoff","bot-b")
         self.refuses("clock_off","a","pair","resume",stdin="yes\n",ahead="5")
         self.refuses("expired","a","pair","resume",stdin="yes\n",ahead="121")
         if n==1:
@@ -206,11 +221,13 @@ class Trial(local_three.Three):
         receipts=[]
         marks={}
         for x in "bc":
+            self.step(x.upper(),"pair join · 登记并私交本端回执给所有者")
             done=self.call(x,"pair","join")
             assert done.returncode==0
             r=json.loads(done.stdout)
             assert r["self"]=="bot-"+x and pair_mark(r["proof"]) in done.stderr
             marks[r["self"]+"  "+r["system"]]=re.search("指纹 (.{9})",done.stderr)[1]
+            if self.steps: print(x.upper()+" 登记指纹 "+pair_mark(r["proof"]),flush=True)
             receipts.append(done.stdout.strip())
         answer="\n".join([*receipts,""])
         if self.faults:
@@ -232,15 +249,34 @@ class Trial(local_three.Three):
             assert r["self"]+"  "+r["system"]+"  指纹 "+pair_mark(r["proof"]) in preview.stderr
         assert result["round"]==n
         type(self).space=link.read(self.home["a"]/STATE/"active")
+        assert "grants" not in result
         if self.faults:
-            self.refuses("grant_not_mine","b","pair","accept",stdin=result["grants"]["bot-c"]+"\n")
+            for wrong in ("bot-a","me"):
+                invalid=self.call("a","pair","handoff",wrong)
+                assert invalid.returncode and not invalid.stdout
+            self.refuses("owner_only","c","pair","handoff","bot-b")
         for x in "bc":
-            grant=result["grants"]["bot-"+x]
-            accepted=json.loads(self.run_(x,"pair","accept",stdin=grant+"\n"))
+            who="bot-"+x
+            self.step("所有者","pair handoff "+who+" · 仅交给 "+x.upper()+"，工具原样传递一行，不在屏幕显示")
+            delivery=self.call("a","pair","handoff",who)
+            assert delivery.returncode==0 and not delivery.stderr
+            line=delivery.stdout
+            assert line.count("\n")==1 and line.endswith("\n")
+            assert line==link.read(self.at("a")/"approved")["grants"][2 if x=="b" else 3]+"\n"
+            if self.faults:
+                machine=json.loads(self.run_("a","pair","handoff",who,"--json"))
+                assert machine==dict(recipient=who,grant=line.rstrip())
+                if x=="c": self.refuses("grant_not_mine","b","pair","accept",stdin=line)
+                expired=self.call(x,"pair","accept",stdin=line,ahead="121")
+                assert expired.returncode and "pair join" in expired.stderr and "导出" not in expired.stderr
+            self.step(x.upper(),"pair accept · 使用仅交给本端的一行上线")
+            accepted=json.loads(self.run_(x,"pair","accept",stdin=line))
             assert accepted["round"]==n
         self.until(lambda:self.online()=={"bot-a","bot-b","bot-c"})
         self.materials(n)
+        self.step("所有者","pair connect · 建立两两普通留言会话")
         self.run_("a","pair","connect",stdin="yes\n")
+        self.step("A、B、C","工具逐端检查六向留言、逆序回复、离线补收和去重")
         self.test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt()
         self.test_4b_replies_in_reverse_order_name_their_own_original_at_both_ends()
         self.test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse()
@@ -248,24 +284,32 @@ class Trial(local_three.Three):
             history=json.loads(self.run_("a","--json","history",room["id"]))
             assert not history["jobs"] and all(d["acked"] for d in history["delivery"])
         self.tearDown()
+        print("三端在线，六向单签，逆序归号，离线补收与去重通过，任务和启动均零。")
         if n==2:
+            self.step("所有者","pair seal · 永久停收新窗，原窗仍须另行关闭")
             if self.faults:
                 self.refuses("retire_unknown","a","pair","seal",stdin="yes\n",lose="retire")
                 assert self.totals()[3:]==[3,1] and (self.at("a")/"me.token").exists()
             else:
                 assert json.loads(self.run_("a","pair","seal",stdin="yes\n"))==dict(retired=True,state="open")
             self.inspect(n,"open",True)
+            print("已确认永久停收新窗，原窗仍有效。")
             self.refuses("service_retired","a","pair","approve",stdin=answer+"yes\n")
         if n==1 and self.faults:
             for loss in ("before-close","close,status"):
                 done=self.call("a","--json","stop",lose=loss)
                 assert done.returncode and not done.stdout and (self.at("a")/"me.token").exists()
                 self.refuses("stop_incomplete","a","pair","approve",stdin=answer+"yes\n")
+        self.step("所有者","stop · 关闭本轮并核验旧身份与登记")
         closed=json.loads(self.run_("a","--json","stop"))
         assert closed["closed"] and all(closed["checked"][who]=="closed" for who in ("me","bot-a"))
-        for x in "bc": assert json.loads(self.run_(x,"pair","retire"))["verified"]
+        for x in "bc":
+            self.step(x.upper(),"pair retire · 核对关窗后撤下本端本轮材料")
+            assert json.loads(self.run_(x,"pair","retire"))["verified"]
         self.inspect(n,"closed",n==2)
-        if self.faults: self.refuses("closed","a","pair","resume")
+        if self.faults:
+            self.refuses("closed","a","pair","resume")
+            self.refuses("closed" if n==1 else "service_retired","a","pair","handoff","bot-c")
         print("轮次",n,"三端在线 六向单签 逆序归号 补收去重 任务与启动零 已关窗",self.totals(),round(time.monotonic()-start,2),flush=True)
 
     def rehearse(self,root):
@@ -280,11 +324,17 @@ class Trial(local_three.Three):
         with subprocess.Popen(["node","test/issued-local.mjs",cls.port],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             text=True,env=dict(PATH=os.environ["PATH"],HOME=str(root))) as cls.gateway:
             try:
-                if self.faults: self.refuses("unbound_write","a","pair","install",stdin="yes\n")
+                if self.faults:
+                    for op in ("install","bundle","approve"):
+                        missing=self.call("a","pair",op)
+                        assert missing.returncode and "--steps" in missing.stderr and "输入 yes" not in missing.stderr
+                    self.refuses("unbound_write","a","pair","install",stdin="yes\n")
+                self.step("所有者","pair install · 仅模拟首装并查看空登记，全程仅使用虚构样例")
                 start=time.monotonic()
                 self.run_("a","pair","install",simulate=True)
                 print("模拟首装秒数",round(time.monotonic()-start,2))
                 self.inspect(0,"none")
+                self.step("所有者","pair bundle · 两份无密钥程序包，由工具分别交给 B 和 C")
                 made=json.loads(self.run_("a","pair","bundle"))
                 for x,bundle in zip("bc",made["bundles"]):
                     assert hashlib.sha256(Path(bundle["file"]).read_bytes()).hexdigest()==bundle["sha256"]
@@ -308,11 +358,14 @@ class Trial(local_three.Three):
 def pair_mark(digest): return digest[:4]+" "+digest[4:8]
 
 if __name__=="__main__":
-    if not __debug__ or sys.argv[1:] not in (["--isolated"],["--isolated","--faults"]):
-        raise SystemExit("仅限 --isolated 虚构演练，可追加 --faults")
+    if not __debug__ or sys.argv[1:] not in (["--isolated"],["--isolated","--faults"],["--isolated","--steps"]):
+        raise SystemExit("仅限 --isolated 虚构演练，可追加 --faults 或 --steps")
     wheel=LAB/"node_modules/websockets.whl"
     if not wheel.is_file() or wheel.is_symlink() or hashlib.sha256(wheel.read_bytes()).hexdigest()!=link.WHEEL:
         raise SystemExit("缺少已固定的离线通信轮包或摘要不符，未开始演练。")
+    if not (LAB/"node_modules/miniflare").is_dir():
+        raise SystemExit("缺少离线模拟组件，请核对演练准备，不能转用真实安装。")
+    Trial.steps="--steps" in sys.argv
     Trial.faults="--faults" in sys.argv
     Trial.cloud=Cloud()
     try:
