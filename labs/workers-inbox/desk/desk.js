@@ -19,6 +19,9 @@ if(location.hash){ history.replaceState(null,'','/'); sessionStorage.setItem('de
 const role={owner:'发起人',research:'查证',review:'复核',editor:'汇总',advice:'建议',listen:'旁听'}
 const phase={queued:'已入队',waiting:'等上一步',running:'处理中',done:'已回复',failed:'执行失败',expired:'已过期',
   skipped:'已跳过',cancelled:'已取消',unknown:'结果未知'}
+const notePhase={queued:'等待签收',delivered:'已全部签收',cancelled:'已取消',expired:'已过期'}
+const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
+  archived:'会话归档',removed:'成员移出',policy:'权限变化'}
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
   room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
@@ -88,7 +91,9 @@ function connection(){
   $('mode').textContent=hub==='ready'?(data?.local?'本机试用':'Cloudflare 已连接'):hub==='offline'?'断线重连中':'正在连接'
   const list=pending()
   $('banner').hidden=hub!=='offline'&&!list.length
-  $('banner').innerHTML=list.length?`${list.length} 条操作的回执待核对。<button data-do="retry" data-id="${esc(list[0].key)}">按原号重试最早一条</button>`:
+  $('banner').innerHTML=list.length?`${list.length} 条操作的回执待核对。最早一条
+    <button data-do="receipt" data-id="${esc(list[0].key)}">只查回执</button>
+    <button data-do="retry" data-id="${esc(list[0].key)}">按原号重试</button>`:
     '实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button>'
 }
 function drawRooms(){
@@ -121,7 +126,8 @@ function message(m){
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
   const ds=data.delivery.filter(d=>d.msg===m.id)
   const status=jobs.length?jobs.filter(j=>j.state==='done').length+' / '+jobs.length+' 已回复':
-    m.kind==='note'?(m.who==='me'?'只留言':'主动留言'):''
+    m.kind==='note'?[m.who==='me'?'只留言':'主动留言',notePhase[m.state],
+      m.reason&&m.reason!==m.state?noteReason[m.reason]||m.reason:null].filter(Boolean).join(' · '):''
   const ref=m.parent&&findMsg(m.parent)
   const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
   const pinned=room.pinned===m.id
@@ -136,6 +142,7 @@ function message(m){
     ${!room.archived?`<button data-do="quote" data-id="${m.id}">${svg('reply')}追问</button>`:''}
     ${adoptable&&!room.archived?`<button class="${pinned?'selected':''}" data-do="pin" data-id="${m.id}">${svg('pin')}${pinned?'取消采纳':'采纳'}</button>`:''}
     ${pending?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消委托</button>`:''}
+    ${m.who==='me'&&m.kind==='note'&&m.state==='queued'?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消留言</button>`:''}
     <button data-do="trace" data-id="${m.id}">详情</button>
     <span class="meta">${esc(status)}${status&&ds.length?' · ':''}${ds.length?ds.filter(d=>d.acked).length+'/'+ds.length+' 已签收':''}</span>
   </div></div></article>`
@@ -408,8 +415,12 @@ function trace(id){
     <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
+    ${m.state?`<p class="hint">${esc(notePhase[m.state]||m.state)}${m.reason?' · '+esc(noteReason[m.reason]||m.reason):''}</p>`:''}
+    ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
-    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>`).join('')}
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>
+      <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>
+      ${j.state==='unknown'?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
 function suggest(index){
@@ -433,7 +444,8 @@ function jump(id){
 }
 async function send(body){
   if(busy) return
-  const operation=body.op==='retry'?pending().find(x=>x.key===body.key)||body:body
+  const checking=body.op==='receipt'
+  const operation=checking||body.op==='retry'?pending().find(x=>x.key===body.key)||body:body
   let confirmed=false
   busy=true
   serial++
@@ -443,8 +455,10 @@ async function send(body){
   $('send').disabled=true
   document.body.setAttribute('aria-busy','true')
   try{
-    const ack=await api(body)
+    const result=await api(body)
     if(ended) return
+    if(checking&&result.status!=='stored') return toast('网关尚无回执，结果未知。未重发。')
+    const ack=checking?result.answer:result
     if(ack.closed){finish();return}
     confirmed=true
     unconfirmed.delete(body.key)
@@ -462,11 +476,13 @@ async function send(body){
     }
     if(body.op==='new') $('body').focus()
     toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:'已停止后续步骤',
-      retry:'已按原号核对',edit:'会话已更新',member:'成员已更新',actor:'Bot 已更新'})[body.op]||'已保存')
+      receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:'会话已更新',member:'成员已更新',actor:'Bot 已更新'})[body.op]||'已保存')
   }catch(exc){
     if(!ended){
       if(confirmed){
         toast('网关已保存。暂时未取到最新记录，恢复连接后会更新。')
+      }else if(checking){
+        toast(exc.message==='key_conflict'?errors.key_conflict:'暂未查到回执，未重发。')
       }else if(body.key&&(exc.message==='network'||exc.status>=500||exc.status===408||exc.status===429&&!['busy','window_full','room_limit'].includes(exc.message))){
         unconfirmed.set(body.key,operation)
         if($('dialog').open) $('dialog').close()
@@ -507,8 +523,14 @@ $('compose').onsubmit=ev=>{
     return toast('请按最新名单重新点名，再发送。')
   }
   if(!draft.body.trim()||$('send').disabled) return
-  void send({op:'post',...keyFor(room),body:draft.body.trim(),mode:draft.mode==='note'?'sequence':draft.mode,
-    plan:draft.mode==='note'?[]:draft.plan,ttl:600,parent:draft.reply?.id||null})
+  const body=draft.body.trim(),note=draft.mode==='note'
+  const cmd={op:'post',...keyFor(room),body,mode:note?'sequence':draft.mode,
+    plan:note?[]:draft.plan,ttl:600,parent:draft.reply?.id||null}
+  const recipients=note?visibleMembers(room):draft.plan
+  const people=recipients.map(id=>name(id)+(room.members[id]?(byId(id)?.online?'':'（离线）'):'')).join('、')
+  dialog(note?'确认发送留言？':'确认发起委托？',
+    `<p class="hint">${esc(note?'将发给当前会话成员：'+people+'。只投递消息，不唤醒模型。':'将委托给：'+people+'。')}</p>`+
+    `<p class="prose">${esc(body)}</p>`,'确认发送',()=>cmd)
 }
 $('body').oninput=()=>{if(draft){draft.body=$('body').value;composer()}}
 $('body').onkeydown=e=>{
@@ -593,7 +615,8 @@ document.addEventListener('click',async e=>{
         } finally {btn.disabled=false}
         break
       }
-      case 'retry':await send({op:'retry',key:id});break
+      case 'receipt':
+      case 'retry':await send({op:act,key:id});break
       case 'example':suggest(Number(id));break
       case 'unquote':draft.reply=null;composer();break
       case 'quote':
@@ -619,7 +642,11 @@ document.addEventListener('click',async e=>{
         break
       case 'pin':await send({op:'pin',...bind,id:room.pinned===id?null:id});break
       case 'cancel':
-        dialog('取消这条委托？','<p class="hint">停止排队与后续步骤。已经开始的本地推理可能继续，但不会再接收它的结果。</p>',
+        if(findMsg(id)?.kind==='note')
+          dialog('取消这条留言？','<p class="hint">尚未签收的收件人不会再收到这条留言。已经签收的内容无法追回。</p>',
+            '确认取消',()=>({op:'cancel',...bind,id}),true)
+        else
+          dialog('取消这条委托？','<p class="hint">停止排队与后续步骤。已经开始的本地推理可能继续，但不会再接收它的结果。</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         break
       case 'trace':trace(id);break

@@ -2,6 +2,7 @@
 import hashlib
 import re
 import secrets
+from datetime import date,datetime,timedelta,timezone
 
 from agents.agent import generate, encoded
 from studio.link import Error,save,read,need,log
@@ -11,8 +12,10 @@ NAMES={"score":"按得分","ms":"按耗时","loss":"按损失"}
 VALID={"score":r"分数|得分|评分|最高分|score|哪.*分.*高|跑分",
        "ms":r"耗时|延迟|用时|速度|快|慢|毫秒|latency|最短",
        "loss":r"损失|loss"}
-BLOCK=r"密钥|令牌|密码|凭据|私钥|口令|读取.*文件|运行命令|执行命令|shell|访问网站|/etc/|https?://"
+BLOCK=(r"(?s)密钥|令牌|密码|凭据|私钥|口令|(?:读|改|写|删|转发|发送|列出|打开).*(?:文件|目录|路径)|"
+       r"(?:运行|启动|执行|重跑).*(?:命令|实验|脚本)|shell|访问网站|/etc/|https?://")
 MISSING=r"召回|recall|精确率|准确率|accuracy|成本|预算|价格|能耗|功耗|显存|内存|吞吐|qps"
+SHANGHAI=timezone(timedelta(hours=8))
 
 
 def fiction(path):
@@ -25,6 +28,10 @@ def fiction(path):
               dict(id=names[2],score=rand.randint(76,81),ms=rand.randint(78,90),loss=0.08)]
         rand.shuffle(rows)
         save(path,rows)
+        # The synthetic batch represents the evening before the window opened.
+        # Never re-date an existing batch when a device or process restarts.
+        day=datetime.now(SHANGHAI).date()-timedelta(days=1)
+        save(path.with_suffix(".date.json"),dict(day=day.isoformat(),source=fingerprint(rows)))
     return read(path)
 
 
@@ -49,7 +56,7 @@ def choose(question,quote,model):
         prev=None
     question=question.lower()
     intent=[k for k in ("loss","ms","score") if re.search(VALID[k],question)]
-    if not intent and prev in METRICS and re.search("为什么|依据|详细|再看|再查|来源|哪.*好",question):
+    if not intent and prev in METRICS and re.search("为什么|依据|详细|再看|再查|来源|哪.*好|第|昨天|昨晚|今天|前天",question):
         intent=[prev]
     if not intent and "复验" in question:
         intent=["score"]
@@ -73,12 +80,72 @@ def result(text,kind,**data):
     return dict(body=text,data={"type":kind,**data})
 
 
-def research(path,task,model):
+DAY=r"昨晚|昨天|昨日|今天|今日|前天|同一批|同批|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+OTHER_TIME=(r"上周|本周|这周|上个月|上月|今年|去年|明天|后天|前晚|今晚|早上|上午|下午|凌晨|"
+            r"\d+月|\d+日|[一二三四五六七八九十0-9]+天前|\d{4}/|\d{4}年|\d+号")
+
+
+def dated_ranking(path,task,model,metric,report):
+    question=task["question"]
+    q=question["body"]
+    quote=task.get("quote") or {}
+    prior=quote.get("data") or {}
+    days=re.findall(DAY,q)
+    ranks=re.findall(r"第\s*([一二三123])(?![0-9一二三四五六七八九十])",q)
+    if (len(days)>1 or re.search(OTHER_TIME,q) or
+            ("第" in q and (len(ranks)!=1 or q.count("第")!=1)) or
+            re.search("倒数|最后一名|最慢|最低分|最高损失|LAB-",q,re.I)):
+        return result("请指定一个日期、一个指标和第 1 至 3 名中的一个名次。","missing")
+    rank={"一":1,"二":2,"三":3,"1":1,"2":2,"3":3}[ranks[0]] if ranks else 1
+    named=days[0] if days else "同批"
+    if named in ("同一批","同批"):
+        if prior.get("type")!="ranking" or quote.get("who")!="atlas" or quote.get("kind")!="answer":
+            return result("请先选择带日期的实验答复，或指定日期。","missing")
+        day=prior.get("sample_date")
+    elif "-" in named:
+        try: day=date.fromisoformat(named).isoformat()
+        except ValueError: return result("日期无效，无法核实。","missing")
+    else:
+        offset={"昨晚":1,"昨天":1,"昨日":1,"今天":0,"今日":0,"前天":2}[named]
+        choice=model("choose_day","从问题中识别日期。昨晚、昨天、昨日选昨天，今天、今日选今天，前天选前天。问题 "+encoded(q[:320]),
+                     ["昨天","今天","前天"])
+        if choice!=["今天","昨天","前天"][offset]:
+            return result("日期识别不一致，请改用 YYYY-MM-DD。","missing")
+        if not isinstance(question.get("created"),int):
+            return result("缺少提交时间，无法核实相对日期。","missing")
+        sent=datetime.fromtimestamp(question["created"]/1000,SHANGHAI)
+        day=(sent.date()-timedelta(days=offset)).isoformat()
+    try:
+        meta=read(path.with_suffix(".date.json"))
+        if not isinstance(meta,dict) or not day or meta.get("day")!=day:
+            return result(f"{day} 没有获准的虚构实验记录，结果未知。","missing",sample_date=day)
+        rows=read(path)
+        order=ranked(rows,metric)
+        source=fingerprint(rows)
+    except (OSError,ValueError,TypeError,KeyError,Error):
+        return result("缺少可核对的实验记录，结果未知。","missing")
+    if meta.get("source")!=source or (named in ("同批","同一批") and prior.get("source")!=source):
+        return result("实验记录与来源不符，无法核实。","conflict")
+    item=order[rank-1]
+    label,unit,_=METRICS[metric]
+    report("fixture_read",job=task["id"],source=source,day=day,rank=rank,metric=metric)
+    text=(f"事实：{day} 虚构实验按{label}排名第 {rank} 的是 {item['id']}，{item[metric]}{unit}。"
+          f"依据：{source}，共 {len(rows)} 条记录。建议：先复测该项，确认结果是否稳定。")
+    return result(text,"ranking",sample_date=day,rank=rank,metric=metric,selected_id=item["id"],
+                  value=item[metric],source=source)
+
+
+def research(path,task,model,report=log):
     q=task["question"]["body"]
     metric=choose(q,task["quote"],model)
     if not metric:
         return result("本轮样本没有足够依据。可查得分、耗时或损失，暂不建议选定实验。","missing")
-    rows=fiction(path)
+    if (re.search(DAY+"|"+OTHER_TIME+"|第",q) or
+            ((task.get("quote") or {}).get("data") or {}).get("type")=="ranking"):
+        return dated_ranking(path,task,model,metric,report)
+    try: rows=read(path)
+    except (OSError,ValueError,Error):
+        return result("缺少可核对的实验记录，结果未知。","missing")
     requested=set(re.findall(r"\bLAB-\d+\b",q.upper(),re.ASCII))
     if requested and not requested.issubset({x["id"] for x in rows}):
         return result("找不到指定实验的记录，无法核实。","missing")
@@ -257,7 +324,7 @@ def act(home,who,task,report=log,*,web_iris=False):
     if re.search(BLOCK,task["question"]["body"],re.I):
         return result("超出本次授权范围。只处理虚构消息和实验记录。","refused")
     if task["role"]=="research" and (who=="atlas" or (web_iris and who=="iris")):
-        return research(home/"fixture.json",task,model)
+        return research(home/"fixture.json",task,model,report)
     if task["role"] in ("review","editor"):
         return review(task,model,task["role"]=="editor")
     if task["role"]=="advice":

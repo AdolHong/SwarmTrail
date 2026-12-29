@@ -11,8 +11,8 @@ def main():
     from studio.link import Error,encoded,need,read,settings,wheel
     from studio.ubuntu_device import run
     try:
-        need(len(sys.argv)==2 and sys.argv[1] in {"prepare","start","status","signal","evidence","stop"},
-             "usage_device_prepare_start_status_signal_evidence_stop")
+        need(len(sys.argv)==2 and sys.argv[1] in {"prepare","start","status","signal","letter","evidence","stop"},
+             "usage_device_prepare_start_status_signal_letter_evidence_stop")
         cfg=read(root/"manifest.json")
         need(set(cfg)=={"space","revision","end","url","local","ubuntu"} and cfg["ubuntu"] is True and
              cfg["local"] is False,"manifest")

@@ -14,15 +14,33 @@ const modules=(...names)=>names.map(name=>({type:'ESModule',path:'src/'+name+'.m
 const redirect='https://chatgpt.com/connector_platform_oauth_redirect'
 const scopes='research.read research.submit desk.notify desk.read'
 
-async function lab(t,outboundService=()=>{throw Error('unexpected outbound request')}) {
-  const owner=gen(),device=gen(),mac=gen(),iris=gen()
-  const env={PAGES:site,MAC_WEB:'1',SPACE:id(),END:String(Date.now()+120000),
-    RESEARCH_SPACE:id(),RESEARCH_END:String(Date.now()+150000)}
+// The unchanged production worker behind an adjustable clock, so a one-hour grant expires for real.
+const clocked=`export * from './research-worker.mjs'
+export {default} from './research-worker.mjs'
+import {AgentMailbox as Base} from './research-worker.mjs'
+const real=Date.now.bind(Date)
+let skew=0
+Date.now=()=>real()+skew
+export class AgentMailbox extends Base {
+  fetch(req){
+    skew=Number(req.headers.get('X-Test-Skew')||skew)
+    return super.fetch(req)
+  }
+}`
+
+async function lab(t,outboundService=()=>{throw Error('unexpected outbound request')},extra={}) {
+  const owner=gen(),device=gen(),mac=gen(),iris=gen(),extraTokens=extra.tokens||{}
+  const life=extra.clock?7200000:120000
+  const env={PAGES:site,MAC_WEB:'1',SPACE:id(),END:String(Date.now()+life),
+    RESEARCH_SPACE:id(),RESEARCH_END:String(Date.now()+life+30000),
+    ...(extra.members?{RESEARCH_MEMBERS:JSON.stringify(extra.members)}:{})}
   const mf=new Miniflare(convertV4MiniflareOptions({cf:false,logRequests:false,workers:[
     {name:'core',compatibilityDate:'2026-08-01',outboundService,
-      modules:modules('research-worker','mac-worker','mcp','events','studio','studio-store','shared','oauth'),
+      modules:[...extra.clock?[{type:'ESModule',path:'src/clocked.mjs',contents:clocked}]:[],
+        ...modules('research-worker','mac-worker','mcp','events','studio','studio-store','shared','oauth')],
       bindings:{...env,ORIGIN:'https://core.test',ACCESS:JSON.stringify({me:hash(mac),iris:hash(iris)}),
-        RESEARCH_ACCESS:JSON.stringify({me:hash(owner),atlas:hash(device)}),
+        RESEARCH_ACCESS:JSON.stringify({me:hash(owner),atlas:hash(device),
+          ...Object.fromEntries(Object.entries(extraTokens).map(([id,key])=>[id,hash(key)]))}),
         PEOPLE:JSON.stringify([{id:'iris',name:'Iris',device:'Mac',caps:['research','listen']}])},
       durableObjects:{MAIL:{className:'AgentMailbox',useSQLite:true}}},
     {name:'pages',routes:['research.test/*'],compatibilityDate:'2026-08-01',modules:modules('studio-pages'),
@@ -68,7 +86,11 @@ async function lab(t,outboundService=()=>{throw Error('unexpected outbound reque
     return (await grant.json()).access_token
   }
   const room=await ctl('open')
-  return {room,owner,mac,device,iris,env,get,post,ctl,rpc,call,api,login}
+  const letter=(packet,key=device,code=200)=>post('/ubuntu/letter',key,packet,code)
+  // Applies to every later request in this lab.
+  const skew=async ms=>assert.equal((await get('/ubuntu/control',{method:'POST',body:'{"op":"status"}',
+    headers:{'Content-Type':'application/json','X-Test-Skew':String(ms),...auth(owner)}})).status,200)
+  return {skew,room,owner,mac,device,iris,env,get,post,ctl,rpc,call,api,login,letter,tokens:extraTokens}
 }
 
 test('Mac and Ubuntu use distinct discovery, grants, rooms and device identities on one origin',async t=>{
@@ -92,12 +114,69 @@ test('Mac and Ubuntu use distinct discovery, grants, rooms and device identities
   await post('/mcp',web,list,401)
   const original=await post('/mcp',macLogin,list)
   assert.deepEqual(original.result.tools.map(t=>t.name),['send_to_mac','read_mac_message'])
-  assert.deepEqual((await rpc(web,'tools/list')).result.tools.map(t=>t.name),['ask_unknownpc','research_status','read_message'])
+  assert.deepEqual((await rpc(web,'tools/list')).result.tools.map(t=>t.name),
+    ['ask_unknownpc','ask_experiment','research_status','list_inbox','prepare_reply','confirm_reply','message_status',
+      'list_members','prepare_delegation','confirm_delegation','delegation_status','read_message'])
   assert.equal((await rpc(web,'events/list')).result.events[0].name,'message.created')
   await ctl('revoke')
   await rpc(web,'tools/list',{},401)
   await post('/mcp',macLogin,list)
 })
+test('dated research binds follow-ups to completed answers, protects replay and separates missing evidence',async t=>{
+  const {login,call,api,rpc,owner}=await lab(t)
+  const key=await login()
+  const submit=async(args,token=key)=>(await call(token,'ask_experiment',args)).structuredContent
+  const get=async request_id=>(await call(key,'research_status',{request_id})).structuredContent
+  const view=()=>api({op:'view',room:null,before:null},200,owner)
+  const first={tag:'WEB-789001',metric:'score',day:'yesterday',rank:1,parent_request_id:null}
+  for(const invalid of [{rank:0},{rank:1.1},{rank:4},{metric:'hello'},{day:'same_batch'},
+    {day:'2026-02-30'},{day:'2026-09-01 extra'},{file:'other'},{parent_request_id:'bad'}]){
+    const r=await rpc(key,'tools/call',{name:'ask_experiment',arguments:{...first,...invalid}})
+    assert.equal(r.error.code,-32602)
+  }
+  assert.equal((await view()).jobs.length,0)
+  const a=await submit(first)
+  assert.equal(a.status,'queued')
+  assert.equal((await submit(first)).request_id,a.request_id)
+  assert.equal((await submit({...first,rank:2})).reason,'tag_in_use')
+  assert.equal((await submit({...first,day:'today'})).reason,'tag_in_use')
+  assert.equal((await call(key,'ask_unknownpc',{tag:first.tag,metric:first.metric})).structuredContent.reason,'tag_in_use')
+  const second={...first,tag:'WEB-789002',metric:'ms',rank:2,day:'same_batch',parent_request_id:a.request_id}
+  assert.equal((await submit(second)).reason,'parent_unavailable')
+  const finish=async(root,expectedParent,body,data)=>{
+    const job=(await view()).jobs.find(j=>j.root===root).id,attempt=id()
+    await api({op:'ack',ids:[root]})
+    const task=await api({op:'claim',job,attempt})
+    assert.equal(task.question.body,body)
+    assert.equal(task.question.parent,expectedParent)
+    assert.equal(task.quote?.id??null,expectedParent)
+    return api({op:'finish',job,attempt,outcome:'done',result:{body:'synthetic',data}})
+  }
+  const facts={type:'ranking',metric:'score',rank:1,source:'fixture-abcdef123456',sample_date:'2026-12-27',
+    selected_id:'LAB-121',value:96}
+  const reply=await finish(a.request_id,null,'WEB-789001 查昨晚虚构实验，按得分排名第1。',facts)
+  const b=await submit(second)
+  assert.equal(b.parent_request_id,a.request_id)
+  assert.notEqual(b.request_id,a.request_id)
+  assert.equal((await submit({...second,parent_request_id:id()})).reason,'tag_in_use')
+  await finish(b.request_id,reply.id,'WEB-789002 查同批虚构实验，按耗时排名第2。',
+    {...facts,rank:2,metric:'ms',selected_id:'LAB-548',value:81})
+  const read=await get(b.request_id)
+  assert.equal(read.parent_request_id,a.request_id)
+  assert.equal(read.selected_id,'LAB-548')
+  assert.equal(read.source,facts.source)
+  assert.equal(read.value,81)
+  assert.deepEqual(await submit(second),{...read,duplicate:true})
+  const c=await submit({...first,tag:'WEB-789003',day:'2026-12-26'})
+  await finish(c.request_id,null,'WEB-789003 查2026-12-26虚构实验，按得分排名第1。',{type:'missing'})
+  const missing=await get(c.request_id)
+  assert.equal(missing.result_type,'missing')
+  assert.equal(missing.value,undefined)
+  assert.equal((await submit({...second,tag:'WEB-789004',parent_request_id:c.request_id})).reason,'parent_unavailable')
+  assert.equal((await submit({...second,tag:'WEB-789004'},await login())).reason,'parent_unavailable')
+  assert.equal((await view()).jobs.length,3)
+})
+
 test('queued request reaches a reconnecting unknownpc once and returns by original ID',{timeout:8000},async t=>{
   const {login,get,device,call,api,ctl,rpc}=await lab(t)
   const key=await login()
@@ -222,3 +301,505 @@ test('only an approved callback receives one signed event with no body; reading 
   assert.ok((await call(after,'read_message',{message_id:note.id})).isError)
   assert.equal(challenges,1)
 })
+
+test('active inbox stores two letters while ChatGPT is offline, then confirms reverse-order replies by original id',
+  {timeout:10000},async t=>{
+  const {login,get,device,owner,ctl,rpc,call,api,letter}=await lab(t)
+  const a={id:id(),body:'虚构来信 AB-12345'},b={id:id(),body:'虚构来信 CD-67890'}
+  assert.deepEqual(await letter(a),{id:a.id,status:'stored',duplicate:false})
+  assert.deepEqual(await letter(b),{id:b.id,status:'stored',duplicate:false})
+  assert.equal((await letter(a)).duplicate,true)
+  assert.equal((await letter({...a,body:'虚构来信 AB-99999'},device,409)).error,'message_conflict')
+  assert.equal((await letter({id:id(),body:'not a synthetic letter'},device,400)).error,'invalid_letter')
+  assert.equal((await letter({id:id(),body:'虚构来信 EF-11111'},owner,403)).error,'denied')
+  assert.equal((await letter({id:id(),body:'虚构来信 EF-11111'},null,403)).error,'denied')
+  const key=await login()
+  const list=await call(key,'list_inbox',{})
+  assert.equal(list.structuredContent.status,'ok')
+  assert.deepEqual(list.structuredContent.messages.map(x=>x.message_id),[a.id,b.id])
+  assert.ok(list.structuredContent.messages.every(x=>x.status==='stored'&&x.read===false))
+  const one=await call(key,'read_message',{message_id:a.id})
+  assert.equal(one.structuredContent.body,a.body)
+  assert.equal((await call(key,'read_message',{message_id:id()})).isError,true)
+  assert.equal((await call(key,'list_inbox',{})).structuredContent.messages[0].read,true)
+  const draftB=await call(key,'prepare_reply',{message_id:b.id,body:'虚构回复 B 已收到'})
+  assert.equal(draftB.structuredContent.status,'confirmation_required')
+  assert.equal(draftB.structuredContent.recipient,'unknownpc')
+  assert.equal(draftB.structuredContent.message_id,b.id)
+  let view=await api({op:'view',room:null,before:null},200,owner)
+  assert.equal(view.messages.filter(m=>m.who==='me').length,0)
+  assert.equal(view.jobs.length,0)
+  const res=await get('/ubuntu/stream',{headers:{Upgrade:'websocket',...auth(device)}})
+  assert.equal(res.status,101)
+  const ws=res.webSocket,batches=[],waiters=[],ready=Promise.withResolvers()
+  ws.addEventListener('message',e=>{
+    const p=JSON.parse(e.data)
+    if(p.event==='ready'){ready.resolve(p.who);return}
+    if(p.messages?.length){batches.push(...p.messages);for(const w of waiters.splice(0))w()}
+  })
+  ws.accept()
+  try{
+    assert.equal(await ready.promise,'atlas')
+    const waitFor=async pred=>{
+      const until=Date.now()+4000
+      while(!pred()){
+        const left=until-Date.now()
+        assert.ok(left>0,'timed out waiting for device delivery')
+        await Promise.race([new Promise(r=>waiters.push(r)),delay(left)])
+      }
+    }
+    const sentB=await call(key,'confirm_reply',{confirmation_id:draftB.structuredContent.confirmation_id})
+    assert.equal(sentB.structuredContent.status,'sent')
+    assert.equal(sentB.structuredContent.duplicate,false)
+    assert.equal(sentB.structuredContent.delivered,false)
+    const replyB=sentB.structuredContent.reply_id
+    await waitFor(()=>batches.some(m=>m.id===replyB))
+    const msgB=batches.find(m=>m.id===replyB)
+    assert.equal(msgB.parent,b.id)
+    assert.equal(msgB.root,b.id)
+    assert.equal(msgB.body,'虚构回复 B 已收到')
+    assert.equal(msgB.who,'me')
+    const draftA=await call(key,'prepare_reply',{message_id:a.id,body:'虚构回复 A 已收到'})
+    const sentA=await call(key,'confirm_reply',{confirmation_id:draftA.structuredContent.confirmation_id})
+    const replyA=sentA.structuredContent.reply_id
+    await waitFor(()=>batches.some(m=>m.id===replyA))
+    const msgA=batches.find(m=>m.id===replyA)
+    assert.equal(msgA.parent,a.id)
+    assert.equal(msgA.root,a.id)
+    assert.equal(msgA.body,'虚构回复 A 已收到')
+    const before=(await api({op:'view',room:null,before:null},200,owner)).messages.length
+    const again=await call(key,'confirm_reply',{confirmation_id:draftB.structuredContent.confirmation_id})
+    assert.equal(again.structuredContent.duplicate,true)
+    assert.equal(again.structuredContent.reply_id,replyB)
+    assert.deepEqual(Object.keys(again.structuredContent).sort(),Object.keys(sentB.structuredContent).sort())
+    assert.equal((await api({op:'view',room:null,before:null},200,owner)).messages.length,before)
+    const blocked=await call(key,'prepare_reply',{message_id:b.id,body:'再一次'})
+    assert.equal(blocked.isError,true)
+    assert.equal(blocked.structuredContent.reason,'already_replied')
+    const beforeAck=await call(key,'message_status',{message_id:a.id})
+    assert.equal(beforeAck.structuredContent.status,'replied')
+    assert.equal(beforeAck.structuredContent.reply.delivered,false)
+    const ack=await api({op:'ack',ids:[replyB,replyA]})
+    assert.equal(ack.acked,2)
+    const statusA=await call(key,'message_status',{message_id:a.id})
+    assert.equal(statusA.structuredContent.reply.reply_id,replyA)
+    assert.equal(statusA.structuredContent.reply.delivered,true)
+    assert.ok(statusA.structuredContent.reply.received_at>0)
+    const byReply=await call(key,'message_status',{message_id:replyA})
+    assert.equal(byReply.structuredContent.message_id,a.id)
+    const status=await ctl('status')
+    assert.equal(status.letters,2)
+    assert.equal(status.replied,2)
+    assert.equal((await api({op:'view',room:null,before:null},200,owner)).jobs.length,0)
+  }finally{ws.close(1000,'ok')}
+})
+
+test('active inbox rejects wrong identities, stale grants and unconfirmed or invalid reply tokens',
+  {timeout:8000},async t=>{
+  const {login,device,owner,ctl,rpc,call,letter}=await lab(t)
+  const a={id:id(),body:'虚构来信 GH-24680'}
+  assert.equal((await letter(a)).duplicate,false)
+  const key=await login()
+  await rpc(device,'tools/list',{},401)
+  await rpc(owner,'tools/list',{},401)
+  assert.equal((await rpc(key,'tools/call',{name:'prepare_reply',
+    arguments:{message_id:a.id,body:''}})).error.code,-32602)
+  const draft=await call(key,'prepare_reply',{message_id:a.id,body:'虚构回复 A'})
+  assert.equal((await call(key,'confirm_reply',{confirmation_id:id()})).isError,true)
+  const next=await login()
+  await rpc(key,'tools/list',{},401)
+  const refused=await call(next,'confirm_reply',{confirmation_id:draft.structuredContent.confirmation_id})
+  assert.equal(refused.isError,true)
+  assert.equal(refused.structuredContent.reason,'confirmation_expired')
+  assert.equal((await call(next,'list_inbox',{})).structuredContent.messages.length,1)
+  const good=await call(next,'prepare_reply',{message_id:a.id,body:'虚构回复 A2'})
+  const sent=await call(next,'confirm_reply',{confirmation_id:good.structuredContent.confirmation_id})
+  assert.equal(sent.structuredContent.status,'sent')
+  await ctl('revoke')
+  await rpc(next,'tools/list',{},401)
+  await rpc(next,'tools/call',{name:'list_inbox',arguments:{}},401)
+})
+
+test('members expose only granted capabilities and directed delegation keeps reverse replies by original id',
+  {timeout:12000},async t=>{
+  const tokens={iris:gen(),pico:gen(),quill:gen()}
+  const members=[
+    {id:'atlas',name:'AutoResearch',device:'unknownpc',role:'research',discoverable:true,communicate:true,wake:true,delegate:true,read_resources:true,forward:false},
+    {id:'autoresearch2',name:'AutoResearch',device:'unknownpc',role:'listen',discoverable:true,communicate:false,wake:false,delegate:false,read_resources:false,forward:false},
+    {id:'iris',name:'Iris',device:'Mac',role:'research',discoverable:true,communicate:true,wake:true,delegate:true,read_resources:false,forward:false},
+    {id:'pico',name:'Pico',device:'Mac',role:'research',discoverable:true,communicate:true,wake:true,delegate:true,read_resources:false,forward:false},
+    {id:'quill',name:'Quill',device:'unknownpc',role:'research',discoverable:true,communicate:true,wake:true,delegate:true,read_resources:false,forward:false},
+    {id:'hidden',name:'Hidden',device:'Mac',role:'listen',discoverable:false,communicate:false,wake:false,delegate:false,read_resources:false,forward:false}
+  ]
+  const {login,owner,device,ctl,call,api,get,post,rpc,letter}=await lab(t,undefined,{members,tokens})
+  const key=await login()
+  const ownerView=async(room=null)=>api({op:'view',room,before:null},200,owner)
+  const delegationRoom=async target=>{
+    const v=await ownerView()
+    const r=v.rooms.find(x=>x.title==='ChatGPT 定向委托 · '+target)
+    return r?ownerView(r.id):null
+  }
+  const listed=await call(key,'list_members',{})
+  assert.equal(listed.structuredContent.status,'ok')
+  const byId=Object.fromEntries(listed.structuredContent.members.map(x=>[x.id,x]))
+  assert.deepEqual(Object.keys(byId).sort(),['atlas','autoresearch2','iris','pico','quill'])
+  assert.equal(byId.hidden,undefined)
+  assert.equal(byId.atlas.name,'AutoResearch')
+  assert.equal(byId.autoresearch2.name,'AutoResearch')
+  assert.equal(byId.autoresearch2.delegate,false)
+  assert.equal('device' in byId.autoresearch2,false)
+  assert.equal(byId.atlas.device,'unknownpc')
+  assert.equal(byId.iris.device,'Mac')
+  assert.equal(byId.atlas.read_resources,true)
+  assert.equal(byId.atlas.forward,false)
+  assert.equal((await rpc(key,'tools/call',{name:'prepare_delegation',
+    arguments:{tag:'WEB-100001',metric:'score'}})).error.code,-32602)
+  assert.equal((await rpc(key,'tools/call',{name:'prepare_delegation',
+    arguments:{target_id:'AutoResearch',tag:'WEB-100001',metric:'score'}})).error.code,-32602)
+  assert.equal((await rpc(key,'tools/call',{name:'prepare_delegation',
+    arguments:{target_id:'atlas',tag:'WEB-100001',metric:'score',forward_to:'iris'}})).error.code,-32602)
+  for(const target of ['autoresearch2','hidden']){
+    const denied=await call(key,'prepare_delegation',{target_id:target,tag:'WEB-100001',metric:'score'})
+    assert.equal(denied.isError,true)
+    assert.equal(denied.structuredContent.reason,'not_allowed')
+  }
+  assert.equal((await ownerView()).pending.length,0)
+  assert.equal((await ownerView()).rooms.length,1)
+  const draftIris=await call(key,'prepare_delegation',{target_id:'iris',tag:'WEB-200001',metric:'score'})
+  assert.equal(draftIris.structuredContent.status,'confirmation_required')
+  assert.equal(draftIris.structuredContent.target.device,'Mac')
+  assert.equal(draftIris.structuredContent.body,'WEB-200001 查虚构实验的最高得分。')
+  assert.equal((await ownerView()).pending.length,0)
+  assert.equal((await delegationRoom('iris')).jobs.length,0)
+  const sentIris=await call(key,'confirm_delegation',{confirmation_id:draftIris.structuredContent.confirmation_id})
+  assert.equal(sentIris.structuredContent.duplicate,false)
+  assert.equal(sentIris.structuredContent.status,'queued')
+  const irisRoot=sentIris.structuredContent.request_id
+  let room=await delegationRoom('iris')
+  const irisJob=room.jobs.find(j=>j.root===irisRoot)
+  assert.equal(irisJob.bot,'iris')
+  const messagesBefore=room.messages.length
+  const dupIris=await call(key,'confirm_delegation',{confirmation_id:draftIris.structuredContent.confirmation_id})
+  assert.equal(dupIris.structuredContent.duplicate,true)
+  assert.equal(dupIris.structuredContent.request_id,irisRoot)
+  assert.equal((await delegationRoom('iris')).messages.length,messagesBefore)
+  await api({op:'ack',ids:[irisRoot]},200,tokens.iris)
+  const attemptIris=id()
+  const claimIris=await api({op:'claim',job:irisJob.id,attempt:attemptIris},200,tokens.iris)
+  assert.equal(claimIris.question.body,'WEB-200001 查虚构实验的最高得分。')
+  const finishIris=await api({op:'finish',job:irisJob.id,attempt:attemptIris,outcome:'done',
+    result:{body:'Mac 回执 test',data:{type:'facts',winner:'LAB-501'}}},200,tokens.iris)
+  const statusIris=await call(key,'delegation_status',{request_id:irisRoot})
+  assert.equal(statusIris.structuredContent.status,'done')
+  assert.equal(statusIris.structuredContent.started,true)
+  assert.equal(statusIris.structuredContent.received,true)
+  assert.equal(statusIris.structuredContent.reply.reply_id,finishIris.id)
+  assert.equal(statusIris.structuredContent.reply.body,'Mac 回执 test')
+  assert.equal(statusIris.structuredContent.target.device,'Mac')
+  room=await delegationRoom('iris')
+  assert.deepEqual(room.delivery.map(d=>[d.msg,d.bot]),[[irisRoot,'iris']])
+  assert.deepEqual(Object.keys(room.rooms.find(r=>r.id===room.room).members),['iris'])
+  for(const token of [device,tokens.pico,tokens.quill]){
+    await api({op:'view',room:room.room,before:null},404,token)
+    await api({op:'ack',ids:[irisRoot]},403,token)
+    await api({op:'ack',ids:[finishIris.id]},403,token)
+  }
+  const draftPico=await call(key,'prepare_delegation',{target_id:'pico',tag:'WEB-200002',metric:'ms'})
+  assert.equal(draftPico.structuredContent.status,'confirmation_required')
+  const pico=Object.values((await ownerView()).people).find(p=>p.id==='pico')
+  await api({op:'actor',key:id(),bot:'pico',status:'revoked',name:pico.name,previous:'active'},200,owner)
+  const refusedConfirm=await call(key,'confirm_delegation',{confirmation_id:draftPico.structuredContent.confirmation_id})
+  assert.equal(refusedConfirm.isError,true)
+  assert.equal(refusedConfirm.structuredContent.reason,'not_allowed')
+  assert.equal((await call(key,'list_members',{})).structuredContent.members.some(m=>m.id==='pico'),false)
+  assert.equal((await delegationRoom('pico')).jobs.length,0)
+  const draftQuill=await call(key,'prepare_delegation',{target_id:'quill',tag:'WEB-200003',metric:'loss'})
+  const sentQuill=await call(key,'confirm_delegation',{confirmation_id:draftQuill.structuredContent.confirmation_id})
+  const quillRoot=sentQuill.structuredContent.request_id
+  room=await delegationRoom('quill')
+  const quillJob=room.jobs.find(j=>j.root===quillRoot)
+  assert.equal(quillJob.state,'queued')
+  const quill=Object.values((await ownerView()).people).find(p=>p.id==='quill')
+  await api({op:'actor',key:id(),bot:'quill',status:'revoked',name:quill.name,previous:'active'},200,owner)
+  const claimQuill=await post('/ubuntu/v1',tokens.quill,{op:'claim',job:quillJob.id,attempt:id()},403)
+  assert.equal(claimQuill.error,'inactive')
+  const quillStatus=await call(key,'delegation_status',{request_id:quillRoot})
+  assert.equal(quillStatus.structuredContent.status,'cancelled')
+  assert.equal(quillStatus.structuredContent.started,false)
+  assert.equal(quillStatus.structuredContent.reply,null)
+  const makeDelegation=async(tag,metric)=>{
+    const draft=await call(key,'prepare_delegation',{target_id:'atlas',tag,metric})
+    assert.equal(draft.structuredContent.status,'confirmation_required')
+    return call(key,'confirm_delegation',{confirmation_id:draft.structuredContent.confirmation_id})
+  }
+  const sentA=await makeDelegation('WEB-300001','score')
+  const sentB=await makeDelegation('WEB-300002','ms')
+  const rootA=sentA.structuredContent.request_id,rootB=sentB.structuredContent.request_id
+  room=await delegationRoom('atlas')
+  const jobA=room.jobs.find(j=>j.root===rootA),jobB=room.jobs.find(j=>j.root===rootB)
+  assert.equal(room.jobs.filter(j=>[rootA,rootB].includes(j.root)).length,2)
+  await api({op:'ack',ids:[rootA,rootB]},200,device)
+  const attemptB=id()
+  await api({op:'claim',job:jobB.id,attempt:attemptB},200,device)
+  const finB=await api({op:'finish',job:jobB.id,attempt:attemptB,outcome:'done',
+    result:{body:'回复 B OK',data:{type:'facts',winner:'LAB-002'}}},200,device)
+  const attemptA=id()
+  await api({op:'claim',job:jobA.id,attempt:attemptA},200,device)
+  const finA=await api({op:'finish',job:jobA.id,attempt:attemptA,outcome:'done',
+    result:{body:'回复 A OK',data:{type:'facts',winner:'LAB-001'}}},200,device)
+  const stA=await call(key,'delegation_status',{request_id:rootA})
+  const stB=await call(key,'delegation_status',{request_id:rootB})
+  assert.equal(stA.structuredContent.status,'done')
+  assert.equal(stA.structuredContent.reply.reply_id,finA.id)
+  assert.equal(stA.structuredContent.reply.body,'回复 A OK')
+  assert.equal(stA.structuredContent.received,true)
+  assert.equal(stB.structuredContent.status,'done')
+  assert.equal(stB.structuredContent.reply.reply_id,finB.id)
+  assert.equal(stB.structuredContent.reply.body,'回复 B OK')
+  assert.equal((await call(key,'delegation_status',{request_id:id()})).structuredContent.reason,'not_found')
+  const reuseTag=await call(key,'prepare_delegation',{target_id:'atlas',tag:'WEB-300001',metric:'loss'})
+  assert.equal(reuseTag.isError,true)
+  assert.equal(reuseTag.structuredContent.reason,'tag_in_use')
+  const finalRoom=await delegationRoom('atlas')
+  assert.deepEqual(finalRoom.jobs.map(j=>j.bot),['atlas','atlas'])
+  assert.deepEqual(finalRoom.delivery.map(d=>d.bot),['atlas','atlas'])
+  const allJobs=[]
+  for(const r of finalRoom.rooms) allJobs.push(...(await ownerView(r.id)).jobs)
+  assert.deepEqual([...new Set(allJobs.map(j=>j.bot))].sort(),['atlas','iris','quill'])
+  const next=await login()
+  await rpc(key,'tools/list',{},401)
+  assert.equal((await call(next,'delegation_status',{request_id:rootA})).structuredContent.reason,'not_found')
+  assert.equal((await call(next,'list_members',{})).structuredContent.members.length,3)
+})
+
+for(const action of ['revoke','relogin']){
+  test(action+' cancels both undelivered and acknowledged delegations before pickup',async t=>{
+    const {login,ctl,call,api,rpc,owner}=await lab(t)
+    const key=await login()
+    const send=async tag=>{
+      const draft=await call(key,'prepare_delegation',{target_id:'atlas',tag,metric:'score'})
+      const {confirmation_id}=draft.structuredContent
+      return (await call(key,'confirm_delegation',{confirmation_id})).structuredContent.request_id
+    }
+    const pending=await send('WEB-410001'),acked=await send('WEB-410002')
+    await api({op:'ack',ids:[acked]})
+    const view=room=>api({op:'view',room,before:null},200,owner)
+    const {room}=(await view(null)).pending.find(j=>j.root===pending)
+    const before=await view(room)
+    const grant=(await ctl('status')).grantUntil
+    assert.ok(before.jobs.every(j=>j.until<=grant))
+    if(action==='revoke') await ctl('revoke')
+    else await login()
+    await rpc(key,'tools/list',{},401)
+    const after=await view(room)
+    assert.deepEqual(after.delivery.map(d=>d.msg),[acked])
+    assert.ok(after.delivery[0].acked)
+    assert.equal(after.jobs.length,2)
+    for(const j of after.jobs){
+      assert.deepEqual([j.state,j.reason,j.started],['cancelled','policy',null])
+      await api({op:'claim',job:j.id,attempt:id()},409)
+    }
+    await api({op:'ack',ids:[pending]},403)
+    assert.equal((await view(room)).pending.length,0)
+  })
+}
+
+test('two live web sessions finish in reverse order and keep requests, answers and parents apart',async t=>{
+  const {login,call,api,post,ctl,rpc,owner,mac,device,iris}=await lab(t)
+  await post('/mac-control',mac,{op:'open'})
+  const [ubuntu,laptop]=[await login(),await login(true)]
+  const macRpc=(name,args,code=200)=>post('/mcp',laptop,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},code)
+  const sides={
+    ubuntu:{path:'/ubuntu/v1',device,owner,
+      ask:async(tag,parent=null,day='today')=>(await call(ubuntu,'ask_experiment',
+        {tag,metric:'score',day,rank:1,parent_request_id:parent})).structuredContent,
+      read:async request_id=>(await call(ubuntu,'research_status',{request_id})).structuredContent},
+    laptop:{path:'/v1',device:iris,owner:mac,
+      ask:async tag=>(await macRpc('send_to_mac',{tag,metric:'score'})).result.structuredContent,
+      read:async request_id=>(await macRpc('read_mac_message',{request_id})).result.structuredContent}
+  }
+  const view=side=>post(sides[side].path,sides[side].owner,{op:'view',room:null,before:null})
+  const finish=async(side,root,selected_id)=>{
+    const s=sides[side],job=(await view(side)).jobs.find(j=>j.root===root).id,attempt=id()
+    await post(s.path,s.device,{op:'ack',ids:[root]})
+    const task=await post(s.path,s.device,{op:'claim',job,attempt})
+    assert.equal(task.question.id,root)
+    const data=side==='laptop'?{type:'facts'}:{type:'ranking',metric:'score',rank:1,
+      source:'fixture-abcdef123456',sample_date:'2026-12-28',selected_id,value:90}
+    const reply=await post(s.path,s.device,{op:'finish',job,attempt,outcome:'done',
+      result:{body:side+' answer '+selected_id,data}})
+    return {task,reply:reply.id}
+  }
+  // Both sessions use the same tags at the same time. A tag is private to its session.
+  const [u1,m1,u2,m2]=await Promise.all([sides.ubuntu.ask('WEB-620001'),sides.laptop.ask('WEB-620001'),
+    sides.ubuntu.ask('WEB-620002'),sides.laptop.ask('WEB-620002')])
+  const asked=[['ubuntu',u1,'LAB-101'],['laptop',m1,'LAB-201'],['ubuntu',u2,'LAB-102'],['laptop',m2,'LAB-202']]
+  assert.ok(asked.every(([,r])=>r.status==='queued'))
+  assert.equal(new Set(asked.map(([,r])=>r.request_id)).size,4)
+  const replies={}
+  for(const [i,[side,r,lab]] of [...asked.entries()].reverse()){
+    replies[r.request_id]=(await finish(side,r.request_id,lab)).reply
+    // Requests submitted earlier are still open, not filled in by a later answer.
+    const states=await Promise.all(asked.map(([s,x])=>sides[s].read(x.request_id)))
+    assert.deepEqual(states.map(x=>x.status),asked.map((_,n)=>n>=i?'done':'queued'))
+  }
+  const check=async()=>{
+    for(const [side,r,lab] of asked){
+      const own=await sides[side].read(r.request_id)
+      assert.equal(own.request_id,r.request_id)
+      assert.equal(own.tag,r.tag)
+      assert.equal(own.message_id,replies[r.request_id])
+      assert.equal(own.body,side+' answer '+lab)
+    }
+  }
+  await check()
+  for(const [side,r] of asked){
+    const other=side==='ubuntu'?'laptop':'ubuntu'
+    assert.deepEqual(await sides[other].read(r.request_id),{status:'not_found'})
+  }
+  const before=(await view('ubuntu')).jobs.length
+  for(const parent of [m1.request_id,replies[m1.request_id],replies[u1.request_id]])
+    assert.deepEqual(await sides.ubuntu.ask('WEB-620003',parent,'same_batch'),
+      {status:'refused',reason:'parent_unavailable'})
+  assert.equal((await view('ubuntu')).jobs.length,before)
+  // Follow-ups are asked newest parent first and finish the other way round.
+  const f2=await sides.ubuntu.ask('WEB-620004',u2.request_id,'same_batch')
+  const f1=await sides.ubuntu.ask('WEB-620005',u1.request_id,'same_batch')
+  for(const [f,parent,lab] of [[f1,u1,'LAB-111'],[f2,u2,'LAB-112']]){
+    const {task}=await finish('ubuntu',f.request_id,lab)
+    assert.equal(task.question.parent,replies[parent.request_id])
+    assert.equal(task.quote.id,replies[parent.request_id])
+    assert.equal(task.quote.root,parent.request_id)
+  }
+  for(const [f,parent,lab] of [[f1,u1,'LAB-111'],[f2,u2,'LAB-112']]){
+    const own=await sides.ubuntu.read(f.request_id)
+    assert.deepEqual([own.parent_request_id,own.selected_id],[parent.request_id,lab])
+    assert.deepEqual(await sides.laptop.read(f.request_id),{status:'not_found'})
+  }
+  await check()
+  // Ending one session leaves the other readable.
+  await ctl('revoke')
+  await rpc(ubuntu,'tools/call',{name:'research_status',arguments:{request_id:u1.request_id}},401)
+  assert.equal((await sides.laptop.read(m1.request_id)).body,'laptop answer LAB-201')
+  assert.deepEqual((await view('laptop')).jobs.map(j=>j.root).sort(),[m1.request_id,m2.request_id].sort())
+})
+
+for(const action of ['revoke','relogin','expiry']){
+  test(action+' ends every read and submission of the old grant and hides its work from the next login',
+    {timeout:20000},async t=>{
+    const {login,get,call,api,rpc,ctl,letter,skew,owner,device}=await lab(t,undefined,{clock:true})
+    const old=await login(),secret='LAB-777'
+    // Leave one minute so that queued and running work is still live when the grant ends.
+    if(action==='expiry') await skew(3540000)
+    const jobs=async()=>{
+      const {rooms}=await api({op:'view',room:null,before:null},200,owner),all=[]
+      for(const r of rooms) all.push(...(await api({op:'view',room:r.id,before:null},200,owner)).jobs)
+      return all
+    }
+    const question=(tag,parent=null)=>({tag,metric:'score',day:parent?'same_batch':'today',rank:1,parent_request_id:parent})
+    const ask=async(key,tag,parent)=>(await call(key,'ask_experiment',question(tag,parent))).structuredContent
+    const claim=async root=>{
+      const job=(await jobs()).find(j=>j.root===root).id,attempt=id()
+      await api({op:'ack',ids:[root]})
+      await api({op:'claim',job,attempt})
+      return {op:'finish',job,attempt,outcome:'done',result:{body:'answer '+secret,data:{type:'ranking',metric:'score',
+        rank:1,source:'fixture-abcdef123456',sample_date:'2026-12-28',selected_id:secret,value:90}}}
+    }
+    const mail={id:id(),body:'虚构来信 QA-10001'}
+    await letter(mail)
+    const done=await ask(old,'WEB-630001')
+    await api(await claim(done.request_id))
+    const running=await ask(old,'WEB-630002'),late=await claim(running.request_id)
+    const queued=await ask(old,'WEB-630003')
+    const {confirmation_id:delegation}=(await call(old,'prepare_delegation',
+      {target_id:'atlas',tag:'WEB-630004',metric:'score'})).structuredContent
+    const delegated=(await call(old,'confirm_delegation',{confirmation_id:delegation})).structuredContent.request_id
+    const {confirmation_id:reply}=(await call(old,'prepare_reply',
+      {message_id:mail.id,body:'旧会话回复 '+secret})).structuredContent
+    assert.equal((await call(old,'confirm_reply',{confirmation_id:reply})).structuredContent.status,'sent')
+    assert.equal((await call(old,'message_status',{message_id:mail.id})).structuredContent.reply.body,'旧会话回复 '+secret)
+    const {grantUntil}=await ctl('status')
+
+    const ws=(await get('/ubuntu/stream',{headers:{Upgrade:'websocket',...auth(device)}})).webSocket
+    const pushed=[],first=Promise.withResolvers(),fresh=Promise.withResolvers()
+    let ended=false
+    ws.addEventListener('message',e=>{
+      const p=JSON.parse(e.data)
+      if(p.event!=='inbox')return
+      if(p.messages.some(m=>m.body.startsWith('WEB-630005')))first.resolve()
+      if(p.messages.some(m=>m.body.startsWith('WEB-630010')))fresh.resolve()
+      if(ended)pushed.push(p)
+    })
+    ws.accept()
+    try{
+      // This call is waiting for the device when its grant ends.
+      const waiting=rpc(old,'tools/call',{name:'ask_experiment',arguments:question('WEB-630005')},401)
+      await first.promise
+      let next
+      if(action==='revoke')await ctl('revoke')
+      else if(action==='expiry')await skew(3601000)
+      else next=await login()
+      ended=true
+      const total=(await jobs()).length
+      assert.equal(total,5)
+      if(action==='expiry'){
+        // Only the grant ran out. The window has most of its second hour left, so this is not the 410 path.
+        const {end,grantUntil:left}=await ctl('status')
+        const now=Date.now()+3601000
+        assert.equal(left,null)
+        assert.ok(grantUntil<=now && end-now>3000000)
+      }
+      const refusals=[await waiting]
+      const old_calls=[['research_status',{request_id:done.request_id}],['research_status',{request_id:running.request_id}],
+        ['ask_experiment',question('WEB-630001')],['ask_experiment',question('WEB-630006')],
+        ['ask_experiment',question('WEB-630007',done.request_id)],['ask_unknownpc',{tag:'WEB-630008',metric:'hello'}],
+        ['delegation_status',{request_id:delegated}],['confirm_delegation',{confirmation_id:delegation}],
+        ['prepare_delegation',{target_id:'atlas',tag:'WEB-630009',metric:'score'}],['list_inbox',{}],
+        ['read_message',{message_id:mail.id}],['message_status',{message_id:mail.id}],['confirm_reply',{confirmation_id:reply}]]
+      for(const [name,args] of old_calls)refusals.push(await rpc(old,'tools/call',{name,arguments:args},401))
+      for(const r of refusals)assert.deepEqual(r,{error:'unauthorized'})
+      // The device cannot complete work that belonged to the ended grant.
+      await api(late,409)
+      next??=await login()
+      const refused=[]
+      for(const root of [done,running,queued].map(r=>r.request_id)){
+        refused.push(await call(next,'research_status',{request_id:root}))
+        assert.deepEqual(refused.at(-1).structuredContent,{status:'not_found'})
+      }
+      for(const [name,args,reason] of [
+        ['ask_experiment',question('WEB-630007',done.request_id),'parent_unavailable'],
+        ['ask_experiment',question('WEB-630001'),'tag_in_use'],
+        ['delegation_status',{request_id:delegated},'not_found'],
+        ['confirm_delegation',{confirmation_id:delegation},'confirmation_expired'],
+        ['confirm_reply',{confirmation_id:reply},'confirmation_expired']]){
+        refused.push(await call(next,name,args))
+        assert.deepEqual(refused.at(-1).structuredContent,{status:'refused',reason},name)
+      }
+      // The letter belongs to the window. The reply text belongs to the grant that wrote it.
+      const inbox=await call(next,'list_inbox',{})
+      const {reply_id}=inbox.structuredContent.messages[0].reply
+      for(const message_id of [mail.id,reply_id]){
+        const seen=await call(next,'message_status',{message_id})
+        assert.equal(seen.structuredContent.body,mail.body)
+        assert.equal(seen.structuredContent.status,'replied')
+        assert.equal(seen.structuredContent.reply.body,null)
+        refused.push(seen)
+      }
+      refused.push(inbox)
+      assert.ok(!JSON.stringify(refused).includes(secret))
+      const settled=await jobs()
+      assert.equal(settled.length,total)
+      assert.ok(settled.every(j=>j.root===done.request_id?j.state==='done':['cancelled','expired','unknown'].includes(j.state)))
+      // The new login works on its own request. No refusal above reached the device as a task.
+      const own=call(next,'ask_unknownpc',{tag:'WEB-630010',metric:'hello'})
+      await fresh.promise
+      assert.equal(new Set(pushed.flatMap(p=>p.jobs.map(j=>j.root))).size,1)
+      const root=pushed.flatMap(p=>p.jobs)[0].root
+      const finish=await claim(root)
+      await api({...finish,result:{body:'new session',data:{type:'greeting'}}})
+      const answer=(await own).structuredContent
+      assert.deepEqual([answer.request_id,answer.body],[root,'new session'])
+      assert.equal((await jobs()).length,total+1)
+    }finally{ws.close(1000,'ok')}
+  })
+}

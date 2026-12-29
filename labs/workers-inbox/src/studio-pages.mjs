@@ -4,7 +4,7 @@ export default {
     // Separate resource, credentials and SQLite object. Never forward an Ubuntu request to the Mac.
     if(env.RESEARCH_SPACE && url.origin===env.PAGES && Date.now()<Number(env.RESEARCH_END)) {
       const p=url.pathname
-      if(['/ubuntu/mcp','/ubuntu/authorize','/ubuntu/token','/ubuntu/control','/ubuntu/signal',
+      if(['/ubuntu/mcp','/ubuntu/authorize','/ubuntu/token','/ubuntu/control','/ubuntu/signal','/ubuntu/letter',
           '/ubuntu/v1','/ubuntu/stream','/.well-known/oauth-protected-resource/ubuntu/mcp',
           '/.well-known/oauth-authorization-server/ubuntu','/ubuntu/.well-known/oauth-authorization-server',
           '/ubuntu/.well-known/oauth-protected-resource','/ubuntu/.well-known/oauth-protected-resource/mcp'].includes(p))

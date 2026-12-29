@@ -1,7 +1,7 @@
 /** One owner, many principals. Only this module changes room, work or delivery state.
  * All calls run synchronously inside one SQLite transaction in the Durable Object.
  */
-import {check,exact,hex,isID,isObject} from './shared.mjs'
+import {check,exact,hex,isID,isObject,isSecret} from './shared.mjs'
 
 const ACTIVE = "('waiting','queued','running')"
 const actorName = /^[a-z][a-z0-9_-]{1,24}$/
@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   depends TEXT, state TEXT, until INTEGER, attempt TEXT, started INTEGER, lease INTEGER,
   finished INTEGER, reply TEXT, resultHash TEXT, reason TEXT, UNIQUE(root,bot));
 CREATE INDEX IF NOT EXISTS assigned ON jobs(bot,state);
+CREATE TABLE IF NOT EXISTS note_state (
+  msg TEXT PRIMARY KEY, until INTEGER, state TEXT, reason TEXT);
 CREATE TABLE IF NOT EXISTS journal (
   id TEXT PRIMARY KEY, digest TEXT, op TEXT, room TEXT, reply TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
@@ -48,6 +50,21 @@ export class Studio {
     const flag = this.one("SELECT value FROM flags WHERE id='space'")
     if (flag) {
       check(flag.value === space, 403)
+      // Retire the old shared delegation room before any device can reconnect.
+      // Keep owner history and existing receipts, never replay its pending data.
+      const web=this.one("SELECT value FROM flags WHERE id='mac_web'")
+      const state=web && parse(web.value)
+      if(state?.delegateRoom) {
+        const room=this.room(state.delegateRoom)
+        const now=Date.now()
+        this.stopRoom(room,now,'archived')
+        room.archived=true
+        room.members={}
+        this.save(room,now)
+        delete state.delegateRoom
+        state.delegationDrafts={}
+        this.sql.exec("UPDATE flags SET value=? WHERE id='mac_web'",pack(state))
+      }
       return
     }
     check(Array.isArray(people) && people.length >= 1 && people.length <= 12, 503)
@@ -102,17 +119,41 @@ export class Studio {
     if(bot || reason==='archived') {
       this.sql.exec(`DELETE FROM delivery WHERE acked IS NULL AND msg IN
         (SELECT id FROM messages WHERE room=?) AND (? IS NULL OR bot=?)`,r.id,bot,bot)
+      this.sql.exec(`UPDATE note_state SET state='cancelled',reason=?
+        WHERE state='queued' AND msg IN (SELECT id FROM messages WHERE room=? AND kind='note' AND who='me')
+        AND NOT EXISTS (SELECT 1 FROM delivery WHERE msg=note_state.msg AND acked IS NULL)`,reason,r.id)
     }
   }
   expire(now) {
     const expired=this.all(`SELECT DISTINCT root FROM jobs WHERE state IN ${ACTIVE}
       AND (until<=? OR (lease IS NOT NULL AND lease<=?))`,now,now)
-    for(const row of expired) this.closeWork(row.root,'timeout',now)
-    return expired.length
+    for(const {root} of expired) {
+      // A branch lease ends independently. Only the common deadline (or
+      // exhaustion of all runnable branches) closes the whole request.
+      const live=this.one(`SELECT 1 FROM jobs WHERE root=? AND state IN ('queued','running')
+        AND until>? AND (lease IS NULL OR lease>?)`,root,now,now)
+      if(!live) this.closeWork(root,'timeout',now)
+      else {
+        this.sql.exec(`UPDATE jobs SET state='unknown',reason='timeout',finished=?
+          WHERE root=? AND state='running' AND lease<=?`,now,root,now)
+        // A panel or audit summary requires every branch to have succeeded.
+        this.sql.exec(`UPDATE jobs SET state='skipped',reason='previous_unknown',finished=?
+          WHERE root=? AND state='waiting' AND depends='all'`,now,root)
+      }
+    }
+    const notes=this.all(`SELECT msg FROM note_state n WHERE state='queued' AND until<=?
+      AND EXISTS (SELECT 1 FROM delivery d WHERE d.msg=n.msg AND d.acked IS NULL)`,now)
+    for(const row of notes) {
+      this.sql.exec("UPDATE note_state SET state='expired',reason='expired' WHERE msg=?",row.msg)
+      this.sql.exec("DELETE FROM delivery WHERE msg=? AND acked IS NULL",row.msg)
+    }
+    return expired.length+notes.length
   }
   alarmTime() {
     const row=this.one(`SELECT min(coalesce(lease,until)) AS t FROM jobs WHERE state IN ${ACTIVE}`)
-    return Math.min(this.end,row.t ?? this.end)
+    const note=this.one(`SELECT min(until) AS t FROM note_state n WHERE state='queued'
+      AND EXISTS (SELECT 1 FROM delivery d WHERE d.msg=n.msg AND d.acked IS NULL)`)
+    return Math.min(this.end,row.t ?? this.end,note.t ?? this.end)
   }
   insert(r,{id,who,role,kind,body,data=null,parent=null,root},now) {
     const seq=this.next()
@@ -170,6 +211,7 @@ export class Studio {
     }
     this.insert(r,{id,who:'me',role:'owner',kind:m.plan.length?'request':'note',body:m.body,
       parent:m.parent,root:id,data:m.plan.length?{mode:m.mode,until}:null},now)
+    if(!m.plan.length) this.sql.exec("INSERT INTO note_state VALUES(?,?,?,?)",id,until,'queued',null)
     return {id,room:r.id}
   }
   manage(m,now) {
@@ -243,9 +285,18 @@ export class Studio {
         r.pinned=m.id
       } else {
         check(m.op==='cancel' && exact(m,['op','key','room','rev','id']) && isID(m.id))
-        check(this.one(`SELECT 1 FROM jobs WHERE root=? AND room=? AND state IN ${ACTIVE}`,m.id,r.id),409,'already_final')
-        this.closeWork(m.id,'owner',now)
-        return {room:r.id,id:m.id}
+        const active=this.one(`SELECT 1 FROM jobs WHERE root=? AND room=? AND state IN ${ACTIVE}`,m.id,r.id)
+        if(active) {
+          this.closeWork(m.id,'owner',now)
+          return {room:r.id,id:m.id}
+        }
+        const note=this.one("SELECT id FROM messages WHERE id=? AND room=? AND kind='note' AND who='me'",m.id,r.id)
+        check(note,409,'already_final')
+        const meta=this.one('SELECT state FROM note_state WHERE msg=?',m.id)
+        check(meta&&meta.state==='queued',409,'already_final')
+        this.sql.exec("UPDATE note_state SET state='cancelled',reason='cancelled' WHERE msg=?",m.id)
+        this.sql.exec('DELETE FROM delivery WHERE msg=? AND acked IS NULL',m.id)
+        return {room:r.id,id:m.id,state:'cancelled'}
       }
     }
     this.save(r,now)
@@ -321,7 +372,17 @@ export class Studio {
       msgs.pop()
       out.next=msgs.at(-1).seq
     }
-    out.messages=msgs.reverse().map(msgRow)
+    const noteStates=new Map()
+    if(msgs.length) {
+      const vars=msgs.map(()=>'?').join(',')
+      for(const n of this.all(`SELECT msg,until,state,reason FROM note_state WHERE msg IN (${vars})`,
+        ...msgs.map(x=>x.id))) noteStates.set(n.msg,n)
+    }
+    out.messages=msgs.reverse().map(m=>{
+      const row=msgRow(m), note=noteStates.get(m.id)
+      if(note) Object.assign(row,{until:note.until,state:note.state,reason:note.reason})
+      return row
+    })
     if (mine && room.pinned) {
       out.highlight=msgRow(this.one('SELECT * FROM messages WHERE room=? AND id=?',room.id,room.pinned))
     }
@@ -346,7 +407,12 @@ export class Studio {
     for(const id of m.ids) {
       const d=this.one('SELECT acked FROM delivery WHERE msg=? AND bot=?',id,who)
       check(d,403,'not_deliverable')
-      if(d.acked===null) this.sql.exec('UPDATE delivery SET acked=? WHERE msg=? AND bot=?',now,id,who)
+      if(d.acked===null) {
+        this.sql.exec('UPDATE delivery SET acked=? WHERE msg=? AND bot=?',now,id,who)
+        this.sql.exec(`UPDATE note_state SET state='delivered',reason=NULL
+          WHERE msg=? AND state='queued'
+          AND NOT EXISTS (SELECT 1 FROM delivery WHERE msg=? AND acked IS NULL)`,id,id)
+      }
     }
     const more=!!this.one('SELECT 1 FROM delivery WHERE bot=? AND acked IS NULL LIMIT 1',who)
     return {acked:m.ids.length,more}
@@ -365,7 +431,8 @@ export class Studio {
       check(j.resultHash===hash && j.attempt===m.attempt,409,'already_final')
       return {id:j.reply,state:j.state,duplicate:true}
     }
-    check(['queued','running'].includes(j.state) && j.until>now,409,'unavailable')
+    check(['queued','running'].includes(j.state) && j.until>now &&
+      (j.lease===null || j.lease>now),409,'unavailable')
     check(j.attempt===null || j.attempt===m.attempt,409,'claimed')
     const q=this.one('SELECT * FROM messages WHERE id=?',j.root)
     check(q.seq>=member.since && this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=? AND acked IS NOT NULL',j.root,who),
@@ -417,9 +484,16 @@ export class Studio {
     check(isObject(m) && typeof m.op==='string')
     if(m.op==='view') return this.view(who,m,online)
     if(who==='me') {
+      if(m.op==='receipt') {
+        check(exact(m,['op','key','digest']) && isID(m.key) && isSecret(m.digest))
+        const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',m.key)
+        if(!prior) return {status:'unknown'}
+        check(prior.digest===m.digest,409,'key_conflict')
+        return {status:'stored',answer:parse(prior.reply)}
+      }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','rooms','jobs','people','journal']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}

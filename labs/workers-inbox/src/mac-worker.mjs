@@ -59,10 +59,10 @@ export class AgentMailbox extends Base {
       // A new login supersedes the prior grant, including its undelivered work.
       if(previous && previous!==s.grant?.epoch){
         this.prune(s,now,true)
-        for(const item of Object.values(s.requests)){
-          if(item.epoch!==previous) continue
-          const job=db.one('SELECT state FROM jobs WHERE root=?',item.id)
-          if(job && ['queued','running','waiting'].includes(job.state)) db.closeWork(item.id,'policy',now)
+        // Both web entry points share this grant. Cancel in the same transaction
+        // as revoke/replacement, including work acknowledged but not yet claimed.
+        for(const item of [...Object.values(s.requests),...Object.values(s.delegations||{})]){
+          if(item.epoch===previous) db.closeWork(item.request_id??item.id,'policy',now)
         }
       }
       db.sql.exec("INSERT OR REPLACE INTO flags VALUES('mac_web',?)",JSON.stringify(s))
@@ -155,6 +155,10 @@ export class AgentMailbox extends Base {
     check(job,404)
     const receipt=db.one("SELECT acked FROM delivery WHERE msg=? AND bot=?",root,this.actor)
     const res={request_id:root,status:job.state,[this.actor==='iris'?'mac_received':'device_received']:!!receipt?.acked,tag:item.tag,metric:item.metric}
+    if(item.query){
+      const {day,rank,parent_request_id}=item.query
+      Object.assign(res,{day,rank,parent_request_id})
+    }
     if(job.state==='done'){
       const m=db.one("SELECT id,body,data FROM messages WHERE id=? AND root=? AND room=? AND who=? AND kind='answer'",job.reply,root,r.id,this.actor)
       check(m,404)
@@ -162,11 +166,25 @@ export class AgentMailbox extends Base {
       if(this.actor==='atlas'){
         const data=JSON.parse(m.data)
         if(data.type==='facts')Object.assign(res,{source:data.source,winner:data.winner})
+        if(item.query){
+          check(['ranking','missing','conflict','refused'].includes(data.type),409,'invalid_result')
+          res.result_type=data.type
+          if(data.type==='ranking'){
+            check(data.rank===item.query.rank && data.metric===item.metric,409,'invalid_result')
+            const {source,sample_date,selected_id,value}=data
+            check(/^fixture-[0-9a-f]{12}$/.test(source) && /^LAB-[0-9]{3}$/.test(selected_id) &&
+              Number.isFinite(value) && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(sample_date),409,'invalid_result')
+            if(item.query.day==='same_batch'){
+              check(source===item.parentSource && sample_date===item.parentDate,409,'source_changed')
+            }
+            Object.assign(res,{source,sample_date,selected_id,value})
+          }
+        }
       }
     }
     return res
   }
-  async call(id,p,hash){
+  async call(id,p,hash,query=null){
     const args=p.arguments??{}
     if(p.name==='read_mac_message'){
       if(!exact(args,[])&&!(exact(args,['request_id']) && isID(args.request_id)))
@@ -192,22 +210,30 @@ export class AgentMailbox extends Base {
        typeof args.metric!=='string'||!Object.hasOwn(this.prompts,args.metric))
       return failure(id,-32602,'Only a synthetic WEB-123456 tag and one metric are accepted')
     const {tag,metric}=args
-    const fingerprint=await digest(JSON.stringify([tag,metric]))
+    const fingerprint=await digest(JSON.stringify([tag,metric,query]))
     const ack=this.change((s,db,now)=>{
       required(s,hash)
       const room=this.room(s,db)
       const saved=s.requests[tag]
       if(saved) {
-        check(saved.metric===metric&&saved.epoch===s.grant.epoch,409,'tag_in_use')
+        check(saved.metric===metric&&saved.epoch===s.grant.epoch&&
+          JSON.stringify(saved.query??null)===JSON.stringify(query),409,'tag_in_use')
         return {id:saved.id,duplicate:true}
+      }
+      let parent=null,prior
+      if(query?.parent_request_id){
+        prior=this.reply(s,db,hash,query.parent_request_id)
+        check(prior.status==='done' && prior.result_type==='ranking',409,'parent_unavailable')
+        parent=prior.message_id
       }
       check(Object.keys(s.requests).length<24,429,'trial_limit')
       const ttl=Math.min(300,Math.floor((s.grant.expires-now)/1000))
       check(ttl>=5,409,'grant_ending')
-      const post={op:'post',key:hex(16),room:room.id,rev:room.rev,body:tag+' '+this.prompts[metric],
-        plan:[this.actor],mode:'sequence',ttl,parent:null}
+      const post={op:'post',key:hex(16),room:room.id,rev:room.rev,body:tag+' '+(query?.body??this.prompts[metric]),
+        plan:[this.actor],mode:'sequence',ttl,parent}
       const {id:root}=db.handle('me',post,fingerprint,now,[])
-      s.requests[tag]={id:root,tag,metric,epoch:s.grant.epoch}
+      s.requests[tag]={id:root,tag,metric,epoch:s.grant.epoch,query,
+        parentSource:prior?.source,parentDate:prior?.sample_date}
       audit(s,'from_web',{ref:root.slice(0,12),metric})
       return {id:root,duplicate:false}
     })

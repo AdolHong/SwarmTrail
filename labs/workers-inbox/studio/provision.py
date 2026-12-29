@@ -216,7 +216,7 @@ def reconnect(cfg):
     state=me.api(view())
     need(state["until"]==cfg["end"],"wrong_window")
     with me.stream() as ws:
-        for device in (["Mac"] if cfg["local"] or cfg.get("web") else ["Mac","unknownpc"]):
+        for device in (["Mac"] if cfg["local"] or cfg.get("web") or cfg.get("paired") else ["Mac","unknownpc"]):
             profiles=[p for p in state["people"] if p["status"]=="active" and
                       (cfg["local"] or p["device"]==device)]
             if not profiles:
@@ -231,11 +231,12 @@ def reconnect(cfg):
         return wait_online(me,ws)
 
 
-def wait_online(me,ws,timeout=20):
+def wait_online(me,ws,timeout=20,expected=None):
     deadline=time.monotonic()+timeout
     while True:
         state=me.api(view())
-        inactive=[p for p in state["people"] if p["status"]=="active" and not p["online"]]
+        inactive=[p for p in state["people"] if p["status"]=="active" and not p["online"]
+                  and (expected is None or p["id"] in expected)]
         left=deadline-time.monotonic()
         if not inactive or left<=0:
             return state
@@ -245,17 +246,19 @@ def wait_online(me,ws,timeout=20):
             return state
 
 
-def launch(local=False,minutes=120):
+def launch(local=False,minutes=120,service=False):
     with exclusive():
+        need(5<=minutes<=1500,"duration")
+        need(not(local and service),"service_local")
         if (HOME/"active").exists():
             old=settings()
             if old["end"]>now() and not (folder(old["space"])/"retired").exists():
                 need(not old.get("web") and old["local"]==local,"another_window")
                 trace("正在使用已开启的试用窗口。")
                 return old
-        need(5<=minutes<=120,"duration")
         rev,_=release()
         cfg=dict(space=gen(),end=now()+minutes*60000,revision=rev,local=local)
+        if service: cfg["service"]=True
         if local:
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1",0))
@@ -305,7 +308,7 @@ def retire(cfg):
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
         except Error as e:
             if e.status!=410: failures.append("gateway")
-    if not cfg["local"] and not cfg.get("web"):
+    if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
         try: control(cfg,"unknownpc","retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
     try: host.stop(cfg)

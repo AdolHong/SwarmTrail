@@ -1,9 +1,11 @@
-"""Foreground supervisor for a single, short-lived local lab. Never installed as a service."""
+"""Supervisor for one bounded local lab window. Service mode is opt-in for long runs."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import signal
+import shlex
 import socket
 import subprocess
 import sys
@@ -82,20 +84,134 @@ def request(cfg,op,who=""):
         return v
 
 
+def service_name(cfg):
+    return "com.swarmtrail.lab."+cfg["space"] if sys.platform=="darwin" else "swarmtrail-lab-"+cfg["space"]+".service"
+
+
+def service_path(cfg):
+    if sys.platform=="darwin":
+        return Path.home()/"Library"/"LaunchAgents"/(service_name(cfg)+".plist")
+    return Path.home()/".config"/"systemd"/"user"/service_name(cfg)
+
+
+def service_install(cfg):
+    path=service_path(cfg)
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    tmp=path.parent/(".tmp-"+cfg["space"])
+    if sys.platform=="darwin":
+        home=folder(cfg["space"])
+        data={"Label":service_name(cfg),"ProgramArguments":python_cmd("_serve",cfg["space"]),
+              "WorkingDirectory":str(home),"EnvironmentVariables":{"PYTHONUTF8":"1"},
+              "RunAtLoad":True,
+              "StandardOutPath":str(home/"host.log"),"StandardErrorPath":str(home/"host.log")}
+        with tmp.open("wb") as f:
+            os.fchmod(f.fileno(),0o600)
+            plistlib.dump(data,f)
+    else:
+        text=("[Unit]\nDescription=SwarmTrail lab window\n\n[Service]\nType=simple\n"
+              "ExecStart="+" ".join(shlex.quote(x) for x in python_cmd("_serve",cfg["space"]))+"\n"
+              "WorkingDirectory="+str(folder(cfg["space"]))+"\n"
+              "Environment=PYTHONUTF8=1\nRestart=no\n\n[Install]\nWantedBy=default.target\n")
+        with tmp.open("w") as f:
+            os.fchmod(f.fileno(),0o600)
+            f.write(text)
+    tmp.replace(path)
+    return path
+
+
+def _run_service(args):
+    try:
+        return subprocess.run(args,capture_output=True,text=True,timeout=30)
+    except (OSError,subprocess.TimeoutExpired):
+        raise Error("service_start_failed") from None
+
+
+def service_start(cfg):
+    path=service_install(cfg)
+    if sys.platform=="darwin":
+        label=service_name(cfg)
+        domain="gui/"+str(os.getuid())+"/"+label
+        _run_service(["launchctl","bootout",domain])
+        result=_run_service(["launchctl","bootstrap","gui/"+str(os.getuid()),str(path)])
+        if result.returncode:
+            result=_run_service(["launchctl","kickstart","-k",domain])
+        need(result.returncode==0,"service_start_failed")
+    else:
+        unit=service_name(cfg)
+        _run_service(["systemctl","--user","daemon-reload"])
+        result=_run_service(["systemctl","--user","enable","--now",unit])
+        need(result.returncode==0,"service_start_failed")
+
+
+def service_remove(cfg,quiet=False):
+    path=service_path(cfg)
+    if sys.platform=="darwin":
+        label=service_name(cfg)
+        if quiet:
+            # bootout can terminate this very process before it returns.
+            path.unlink(missing_ok=True)
+            try: _run_service(["launchctl","bootout","gui/"+str(os.getuid())+"/"+label])
+            except Error: pass
+        else:
+            _run_service(["launchctl","bootout","gui/"+str(os.getuid())+"/"+label])
+            path.unlink(missing_ok=True)
+    else:
+        unit=service_name(cfg)
+        try:
+            _run_service(["systemctl","--user","disable","--now",unit] if not quiet
+                         else ["systemctl","--user","disable",unit])
+        except Error:
+            if not quiet: raise
+        # The user manager may be unavailable at login. Drop only our own link.
+        link=path.parent/"default.target.wants"/unit
+        if link.is_symlink() and link.resolve()==path.resolve():
+            link.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        try: _run_service(["systemctl","--user","daemon-reload"])
+        except Error:
+            if not quiet: raise
+
+
 def stop(cfg):
     try:
-        return request(cfg,"stop")
+        result=request(cfg,"stop")
     except (ConnectionRefusedError,FileNotFoundError):
-        return {"ok":True,"running":False}
+        result={"ok":True,"running":False}
+    if cfg.get("service"): service_remove(cfg)
+    return result
+
+
+def retire_window(cfg):
+    try:
+        remove_tokens(cfg)
+    finally:
+        if cfg.get("service"): service_remove(cfg,quiet=True)
+
+
+def require_live_window(cfg):
+    home=folder(cfg["space"])
+    if now()>=cfg["end"] or (home/"retired").exists():
+        retire_window(cfg)
+        raise Error("expired")
+    return home
 
 
 def start(cfg):
-    home=folder(cfg["space"])
+    home=require_live_window(cfg)
     wheel()
     try:
         return request(cfg,"status")
     except (ConnectionRefusedError,FileNotFoundError):
         pass
+    if cfg.get("service"):
+        need(not cfg.get("local"),"service_local")
+        service_start(cfg)
+        for _ in range(250):
+            try:
+                return request(cfg,"status")
+            except (ConnectionRefusedError,FileNotFoundError):
+                time.sleep(.1)
+        raise Error("host_timeout")
     child=spawn(home,"host",python_cmd("_serve",cfg["space"]),env(),detach=True)
     for _ in range(250):
         if child.poll() is not None:
@@ -111,8 +227,7 @@ def start(cfg):
 def serve(cfg):
     import fcntl
     from studio.brain import fiction
-    home=folder(cfg["space"])
-    need(now()<cfg["end"] and not (home/"retired").exists(),"expired")
+    home=require_live_window(cfg)
     lock=(home/"lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     children={}
@@ -187,7 +302,7 @@ def serve(cfg):
         for name in ("m.sock","ctl"):
             path=home/name
             if path.is_socket(): path.unlink()
-        if now()>=cfg["end"]: remove_tokens(cfg)
+        if now()>=cfg["end"]: retire_window(cfg)
         lock.close()
 
 

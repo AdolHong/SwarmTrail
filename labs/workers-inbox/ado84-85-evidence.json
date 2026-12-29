@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "trial": "Engineering HTTPS MCP client + Cloudflare Pages/Worker + real unknownpc device; not ChatGPT web",
+  "date": "2026-12-28",
+  "timeZone": "Asia/Shanghai",
+  "candidate": "28bfa12",
+  "note": "The device bundle was exported from 28bfa12; evidence collection fix b856672 was copied to the device after replies so device-side replies could be read. Message, inbox, reply and delegation paths are identical.",
+  "transport": {
+    "publicEntry": "pages.dev",
+    "deviceDirectTLS": true,
+    "deviceReportsDirect": true,
+    "macRelay": false
+  },
+  "authorization": {
+    "oauthClient": "swarmtrail-unknownpc",
+    "pkce": "S256",
+    "firstToken": "issued by local test client",
+    "oldTokenAfterRelogin": 401,
+    "afterRevoke": 401,
+    "newGrantOldDelegation": "not_found"
+  },
+  "inbox": {
+    "letters": [
+      {
+        "prefix": "43681dae2be7",
+        "body": "虚构来信 AD-82865"
+      },
+      {
+        "prefix": "0e387aee3256",
+        "body": "虚构来信 MR-18809"
+      }
+    ],
+    "read": {
+      "prefix": "43681dae2be7",
+      "body": "虚构来信 AD-82865"
+    },
+    "replies": [
+      {
+        "originalPrefix": "0e387aee3256",
+        "replyPrefix": "63ed02ffc0cd",
+        "body": "虚构回复 B 已收到",
+        "sender": "unknownpc",
+        "delivered": true,
+        "ackDelayMs": 639
+      },
+      {
+        "originalPrefix": "43681dae2be7",
+        "replyPrefix": "3a650e508309",
+        "body": "虚构回复 A 已收到",
+        "sender": "unknownpc",
+        "delivered": true,
+        "ackDelayMs": 650
+      }
+    ],
+    "duplicateConfirm": {
+      "duplicate": true,
+      "sameReply": true
+    },
+    "device": {
+      "direct": true,
+      "lettersStored": 2,
+      "repliesReceived": 2,
+      "attemptsBeforeDelegation": 0
+    }
+  },
+  "delegation": {
+    "members": [
+      {
+        "id": "atlas",
+        "name": "AutoResearch",
+        "device": "unknownpc",
+        "discoverable": true,
+        "communicate": true,
+        "wake": true,
+        "delegate": true,
+        "read_resources": true,
+        "forward": false
+      }
+    ],
+    "prepared": {
+      "target": {
+        "id": "atlas",
+        "name": "AutoResearch",
+        "device": "unknownpc"
+      },
+      "body": "WEB-500001 查虚构实验的最高得分。",
+      "sentBeforeConfirm": false
+    },
+    "sent": {
+      "requestPrefix": "8597825faac1",
+      "tag": "WEB-500001",
+      "metric": "score",
+      "target": "atlas"
+    },
+    "status": {
+      "state": "done",
+      "received": true,
+      "started": true,
+      "replyPrefix": "50995e163315",
+      "receipt": "UB-F959B749",
+      "winner": "LAB-907",
+      "value": 93,
+      "source": "fixture-166f135494af"
+    },
+    "duplicateConfirm": {
+      "duplicate": true,
+      "sameRequest": true
+    },
+    "device": {
+      "direct": true,
+      "starts": 1,
+      "model": "choose_tool",
+      "modelMs": 3012,
+      "receipt": "UB-F959B749",
+      "winner": "LAB-907",
+      "value": 93,
+      "source": "fixture-166f135494af"
+    },
+    "refusals": {
+      "missingTarget": -32602,
+      "unknownTarget": "not_found",
+      "sameTagDifferentMetric": "tag_in_use"
+    }
+  }
+}

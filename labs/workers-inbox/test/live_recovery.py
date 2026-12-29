@@ -1,5 +1,10 @@
 """Opt-in failure injection. Uses only the current synthetic trial, no system/network changes."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier
+from types import SimpleNamespace
+from tempfile import TemporaryDirectory
 import os
 from pathlib import Path
 import sys
@@ -8,13 +13,55 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from live_studio import create,denied,until,job_states
 from studio import provision
-from studio.link import Link,folder,gen,now,save,settings
+from studio.link import Link,Error,folder,gen,now,save,settings
+from studio.brain import act
 from studio.owner import Owner
 from studio.runner import Runner
 
 
 class Interrupted(BaseException):
     """Simulate process death after the durable start marker, before commit."""
+
+
+def compete(cfg,packet,jid):
+    """Two independent local journals compete for one claim on the live gateway."""
+    gate=Barrier(2,timeout=25)
+    calls=[]
+    with TemporaryDirectory() as tmp:
+        def instance(index):
+            dbhome=Path(tmp)/str(index)
+            dbhome.mkdir()
+            client=Link(cfg,"pico")
+            def submit(m):
+                if m["op"]=="claim": gate.wait()
+                receipt=client.api(m)
+                if m["op"]=="finish": raise Error("lost_receipt",503)
+                return receipt
+            def action(_,who,task,report):
+                calls.append(index)
+                return act(client.home,who,task,report)
+            identity=SimpleNamespace(home=dbhome,who="pico",api=submit)
+            worker=Runner(identity,action,lambda *a,**kw:None)
+            with closing(worker.db):
+                try: worker.batch(packet)
+                except Error as e:
+                    if str(e)!="lost_receipt": raise
+                return worker.db.execute("SELECT phase,started,attempt FROM attempts WHERE id=?",(jid,)).fetchone()
+        with ThreadPoolExecutor(2) as pool:
+            states=list(pool.map(instance,[0,1]))
+        assert len(calls)==1
+        winner=calls[0]
+        assert states[winner][:2]==("ready",1) and states[1-winner][:2]==("stopped",0)
+        client=Link(cfg,"pico")
+        denied(409,client.api,dict(op="claim",job=jid,attempt=states[1-winner][2]))
+        identity=SimpleNamespace(home=Path(tmp)/str(winner),who="pico",api=client.api)
+        worker=Runner(identity,report=lambda *a,**kw:None)
+        with closing(worker.db):
+            worker.recover()
+            worker.recover()
+            answer=worker.db.execute("SELECT reply FROM settlements WHERE job=?",(jid,)).fetchone()[0]
+            assert answer and worker.db.execute("SELECT phase,started FROM attempts WHERE id=?",(jid,)).fetchone()==("done",1)
+            return answer
 
 
 def exercise(cfg):
@@ -55,6 +102,13 @@ def exercise(cfg):
                     if any(m["id"]==root for m in data["messages"]):
                         return data
                 raise AssertionError("missing delivery")
+
+            root,jid=hold("给虚构实验提出一条复测建议。")
+            reply=compete(cfg,batch_for(root),jid)
+            first=o.snapshot(room["id"])
+            assert [m["id"] for m in first["messages"] if m["kind"]=="answer"]==[reply]
+            assert job_states(first,root)==["done"]
+            record("competing_claims_lost_finish",root,instances=2,starts=1,answers=1,recovered=reply[:12])
 
             for mode in ("cancel","ttl"):
                 root,jid=hold("请提出一条虚构实验建议。",ttl=12 if mode=="ttl" else 90)
@@ -105,6 +159,6 @@ def exercise(cfg):
 
 if __name__=="__main__":
     os.umask(0o077)
-    if sys.argv[1:]!=["--isolated"]:
+    if sys.argv[1:]!=["--isolated"] or not __debug__:
         raise SystemExit("Requires --isolated on an existing synthetic trial.")
     exercise(settings())

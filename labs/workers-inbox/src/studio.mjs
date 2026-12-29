@@ -2,6 +2,14 @@ import {DurableObject} from 'cloudflare:workers'
 import {check,bearer,isSecret,equal,json,input,digest,Denied} from './shared.mjs'
 import {Studio} from './studio-store.mjs'
 
+const HEARTBEAT_MS=8000
+const QUIET_MS=3*HEARTBEAT_MS
+
+export function livePeer(meta,space,now) {
+  // Pre-upgrade attachments have no deadline field. Retire them once.
+  return meta?.space===space && (meta.deadline===null || meta.deadline>now)
+}
+
 function error(e) {
   return e instanceof Denied ? json({error:e.message},e.status) : json({error:'internal_failure'},500)
 }
@@ -30,7 +38,13 @@ export class AgentMailbox extends DurableObject {
     return this.studio
   }
   sockets() {
-    return this.ctx.getWebSockets().filter(ws=>ws.readyState===1 && ws.deserializeAttachment()?.space===this.env.SPACE)
+    const now=Date.now()
+    return this.ctx.getWebSockets().filter(ws=>{
+      if(ws.readyState!==1) return false
+      if(livePeer(ws.deserializeAttachment(),this.env.SPACE,now)) return true
+      safeClose(ws,4000)
+      return false
+    })
   }
   online() {
     return this.sockets().map(ws=>ws.deserializeAttachment().who)
@@ -91,12 +105,14 @@ export class AgentMailbox extends DurableObject {
       if(this.ctx.storage.transactionSync(()=>db.expire(now))) this.notify()
       this.schedule()
       if(path==='/stream') {
-        const peers=this.ctx.getWebSockets(who).filter(ws=>ws.readyState===1)
+        const peers=this.sockets().filter(ws=>ws.deserializeAttachment().who===who)
         check(peers.length<(who==='me'?6:1),409,'already_connected')
         const [client,ws]=Object.values(new WebSocketPair())
         this.ctx.acceptWebSocket(ws,[who])
-        ws.serializeAttachment({who,space:this.env.SPACE})
-        send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END)})
+        const pulse=who!=='me' && req.headers.get('X-SwarmTrail-Pulse')==='1'
+        ws.serializeAttachment({who,space:this.env.SPACE,deadline:pulse?now+QUIET_MS:null})
+        send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),
+          ...(pulse?{heartbeat:HEARTBEAT_MS}:{})})
         if(who!=='me') this.notify([who,'me'])
         return new Response(null,{status:101,webSocket:client})
       }
@@ -106,12 +122,17 @@ export class AgentMailbox extends DurableObject {
         for(const ws of this.sockets()) safeClose(ws)
       } else if(m.op==='ack') this.notify(result.more?[who,'me']:['me'])
       else if(m.op==='claim') this.notify(['me'])
-      else if(m.op!=='view' && !result.duplicate) this.notify()
+      else if(m.op!=='view' && m.op!=='receipt' && !result.duplicate) this.notify()
       return json(result)
     } catch(e) { return error(e) }
   }
-  // Push only. All application writes use authenticated HTTPS and stable request IDs.
-  webSocketMessage(ws) { safeClose(ws,1008) }
+  // Only a negotiated heartbeat may refresh presence. It cannot renew a job or grant.
+  webSocketMessage(ws,body) {
+    const meta=ws.deserializeAttachment(),now=Date.now()
+    if(body!=='pulse' || meta?.deadline==null || now>=Number(this.env.END) ||
+       !livePeer(meta,this.env.SPACE,now)) return safeClose(ws,1008)
+    ws.serializeAttachment({...meta,deadline:now+QUIET_MS})
+  }
   webSocketClose(ws,code) {
     if(code!==1006 && ws.readyState<3) safeClose(ws)
     if(ws.deserializeAttachment()?.who!=='me' && Date.now()<Number(this.env.END)) this.notify(['me'])

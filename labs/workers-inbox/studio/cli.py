@@ -14,13 +14,14 @@ def clock(t):
 
 def parser():
     p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 按事情组队，明确点名才执行。当前仅限虚构资料。")
-    p.epilog="ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。"
+    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。"
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
         a=s.add_parser(action,help=summary)
         a.add_argument("--local",action="store_true",help="仅用本机模型和本地 workerd，不部署云端")
-        a.add_argument("--minutes",type=int,default=120,help="窗口时长 5 到 120 分钟")
+        a.add_argument("--minutes",type=int,default=120,help="窗口时长 5 到 1500 分钟")
+        a.add_argument("--service",action="store_true",help="安装用户级自启服务，整机重启后恢复本窗口")
     for action,summary in [("desk","打开已启动的本机工作台"),("status","连接与有效时间"),
                            ("rooms","查看全部会话"),("people","查看 Bot、设备与可用角色"),
                            ("reconnect","在原窗口恢复设备进程，保留消息和旧编号"),("pending","核对提交回执未明的操作"),("stop","关闭试用并撤销云端窗口")]:
@@ -56,12 +57,36 @@ def parser():
             a.add_argument("--publish",action="store_true",help="另行允许在该会话主动发来留言")
         if action in ("pin","cancel","wait"): a.add_argument("id")
         if action=="history": a.add_argument("--before",type=int)
+    s.add_parser("trace",help="按原号查询留言或委托的存储、签收和执行状态").add_argument("id")
     a=s.add_parser("bot",help="设置名字、暂停或恢复一位 Bot")
     a.add_argument("bot",choices=DEFAULT)
     a.add_argument("--name")
     a.add_argument("--state",choices=["active","paused"])
+    s.add_parser("receipt",help="只核对原操作的网关回执，不重发").add_argument("key")
     s.add_parser("retry",help="按原编号原样重试").add_argument("key")
     return p
+
+
+def trace_lines(data):
+    msg=data["message"]
+    labels={"queued":"等待签收","delivered":"已全部签收","expired":"已过期","cancelled":"已取消"}
+    reasons={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消"}
+    lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
+    if msg.get("state"):
+        status=labels.get(msg["state"],msg["state"])
+        reason=reasons.get(msg.get("reason"))
+        lines.append(status+(" · "+reason if reason else ""))
+    for d in data["delivery"]:
+        lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
+    for job in data["jobs"]:
+        lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
+                     " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
+        if job["state"]=="unknown":
+            lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
+    if msg.get("root") and msg["root"]!=msg["id"]:
+        lines.append("原委托 "+msg["root"])
+    if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")
+    return lines
 
 
 def run():
@@ -77,10 +102,10 @@ def run():
             for line in lines: print(line)
         else: print("已保存",data.get("room") or data.get("id") or "")
     if cmd in ("start","up"):
-        cfg=provision.launch(local=a.local,minutes=a.minutes)
+        cfg=provision.launch(local=a.local,minutes=a.minutes,service=a.service)
     else: cfg=settings()
     if cfg.get("web"):
-        need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait"),"mac_window")
+        need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait","trace"),"mac_window")
     if cmd=="reconnect":
         with provision.exclusive():
             state=provision.reconnect(cfg)
@@ -91,7 +116,7 @@ def run():
     if cmd=="stop":
         with provision.exclusive():
             need(not provision.retire(cfg),"stop_incomplete")
-        return show({"closed":True},"窗口已关闭。")
+        return show({"closed":True},"窗口已关闭。"+(" 请在 Ubuntu 执行 python3 -I -B trail pair retire 停止本地进程并清退凭据。" if cfg.get("paired") else ""))
     if cmd in ("start","desk"):
         from studio.desk import serve
         return serve(cfg)
@@ -105,7 +130,16 @@ def run():
     if cmd=="pending":
         pending=owner.pending()
         return show(pending,*([f"{p['op']}  {p['key']}" for p in pending] or ["没有待核对的提交。"]))
+    if cmd=="receipt":
+        result=owner.receipt(a.key)
+        if result["status"]=="unknown":
+            return show(result,"网关尚无该操作的回执，结果未知。未重发。")
+        answer=result["answer"]
+        return show(result,"网关已记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
     if cmd=="retry": return show(owner.retry(a.key))
+    if cmd=="trace":
+        data=owner.trace(a.id)
+        return show(data,*trace_lines(data))
     if cmd in ("status","up","rooms","people","bot"):
         state=owner.snapshot()
         if cmd=="bot":
@@ -159,7 +193,9 @@ HINTS={
     "model_missing":"未找到实验用的本地模型或推理程序。不会自动下载或改用付费模型。",
     "model_mismatch":"模型文件与已核对版本不符，未启动。",
     "not_private":"请检查试用目录归属与权限，目录应仅当前用户可访问。",
-    "duration":"试用时间为 5 到 120 分钟。",
+    "duration":"试用时间为 5 到 1500 分钟。",
+    "service_local":"本机模拟模式不安装自启服务，请改用双机模式或去掉 --service。",
+    "service_start_failed":"自启服务未能启动，请检查本机服务管理器。",
     "room_changed":"会话已变化。请先确认最新成员、权限和角色。",
     "choose_room":"请用 ./trail rooms 查看会话，再用 -r 选择一个。",
     "ambiguous_id":"存在多个匹配项，请使用更长的编号。",
@@ -172,7 +208,8 @@ HINTS={
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "key_conflict":"同一编号已用于其他内容，请核对原操作。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail wait 会话编号 委托编号 查原委托。",
-    "network":"连接中断。先用 ./trail pending 查未确认的操作，重试用 ./trail retry 原编号。",
+    "need_key":"请提供 ./trail pending 中的完整操作编号。",
+    "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",
     "stop_incomplete":"部分设备尚未确认停止。用 ./trail stop 重试。",
     "host_start_failed":"本地试用进程启动失败。请检查本机模型路径和版本。",

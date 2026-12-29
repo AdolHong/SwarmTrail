@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import brain,link
+from studio import brain,cli,link
 from studio.runner import Runner
 from studio.owner import Owner
 from studio.link import gen,Error
@@ -122,8 +122,9 @@ class MockLink:
             self.disconnected_at=None
             raise Error('network',503)
         if m["op"]=="claim":
-            return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root}
-        if m["op"]=="finish": return {"id":"reply","state":m["outcome"]}
+            return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root,
+                    "lease":link.now()+10000}
+        if m["op"]=="finish": return {"id":"reply" if m["outcome"]=="done" else None,"state":m["outcome"]}
         if m["op"]=="post": return {"id":self.id}
         return {}
 
@@ -166,12 +167,59 @@ class Recovery(unittest.TestCase):
         r.batch(self.batch)
         self.assertEqual(self.launched,0)
         self.assertEqual(self.transport.sent[-1]["outcome"],"unknown")
+    def test_overlapping_runner_cannot_report_unknown_or_start_again(self):
+        first,second=self.runner(),self.runner()
+        def during(*args):
+            with self.assertRaisesRegex(Error,"runner_busy"):
+                second.batch(self.batch)
+            return self.action(*args)
+        first.do=during
+        first.batch(self.batch)
+        second.batch(self.batch)
+        self.assertEqual(self.launched,1)
+        self.assertEqual([x["outcome"] for x in self.transport.sent if x["op"]=="finish"],["done"])
+
+    def test_no_start_on_delayed_claim(self):
+        with patch("studio.runner.now",return_value=link.now()+20000):
+            self.runner().batch(self.batch)
+        self.assertEqual(self.launched,0)
+        self.assertEqual([m["op"] for m in self.transport.sent],["ack","claim"])
+
+    def test_committed_finish_missing_from_feed_reconciles_on_connect(self):
+        self.transport.disconnected_at="finish"
+        with self.assertRaisesRegex(Error,"network"): self.runner().batch(self.batch)
+        before=self.transport.sent[-1]
+        r=self.runner()
+        r.recover()
+        r.recover()
+        self.assertEqual(self.launched,1)
+        self.assertEqual(self.transport.sent[-2:],[before,before])
+        self.assertEqual(r.db.execute("SELECT state,reply FROM settlements").fetchall(),[("done","reply")])
+
     def test_mismatched_replay_not_acknowledged(self):
         r=self.runner()
         r.store([self.transport.root])
         with self.assertRaisesRegex(Error,'conflicting_delivery'):
             r.batch(dict(self.batch,messages=[dict(self.transport.root,body="different")]))
         self.assertEqual(self.transport.sent,[])
+    def test_reconcile_after_restart_queries_only_key_and_digest(self):
+        with patch("studio.owner.Link",return_value=self.transport):
+            cmd=link.message({"id":gen(),"rev":1},"虚构留言 📬")
+            self.transport.disconnected_at="post"
+            with self.assertRaisesRegex(Error,"network"): Owner({}).write(cmd)
+            other=Owner({})
+            answer={"id":gen(),"room":cmd["room"]}
+            with patch.object(self.transport,"api",side_effect=[
+                    {"status":"unknown"},{"status":"stored","answer":answer}]) as api:
+                self.assertEqual(other.receipt(cmd["key"]),{"status":"unknown"})
+                self.assertEqual(len(other.pending()),1)
+                self.assertEqual(other.receipt(cmd["key"])["answer"],answer)
+                self.assertEqual(other.pending(),[])
+                self.assertEqual(other.retry(cmd["key"]),dict(answer,duplicate=True))
+                self.assertEqual(api.call_count,2)
+                for c in api.call_args_list:
+                    self.assertEqual(c.args[0],dict(op="receipt",key=cmd["key"],digest=link.proof(link.encoded(cmd))))
+
     def test_uncertain_post_retries_same_key(self):
         with patch("studio.owner.Link",return_value=self.transport):
             o=Owner({})
@@ -186,6 +234,51 @@ class Recovery(unittest.TestCase):
             self.assertEqual(self.transport.sent[0],self.transport.sent[1])
             self.assertTrue(other.write(cmd)["duplicate"])
             self.assertEqual(other.pending(),[])
+
+
+class Trace(unittest.TestCase):
+    def test_trace_late_reply_uses_original_branch_without_mixing_delivery(self):
+        root,answer,room=gen(),gen(),gen()
+        job=dict(id=gen(),root=root,reply=answer,bot="atlas",state="done",started=2)
+        sent=dict(msg=answer,bot="iris",acked=None)
+        latest=dict(rooms=[dict(id=room)],messages=[dict(id=answer,root=root,kind="answer")],
+                    delivery=[sent],jobs=[],next=50)
+        older=dict(messages=[dict(id=root,root=root,kind="request")],jobs=[job],
+                   delivery=[dict(msg=root,bot="atlas",acked=1)],next=None)
+        with patch.object(Owner,"__init__",return_value=None),patch.object(
+                Owner,"snapshot",side_effect=[latest,latest,older]):
+            data=Owner({}).trace(answer)
+        self.assertEqual(data["delivery"],[sent])
+        self.assertEqual(data["jobs"],[job])
+        self.assertIn("原委托 "+root,cli.trace_lines(data))
+        job.update(state="unknown",reply=None)
+        self.assertIn("不要重派"," ".join(cli.trace_lines(data)))
+
+    def test_human_trace_shows_custody_policy_and_no_execution(self):
+        data=dict(room=gen(),message=dict(id=gen(),kind="note",state="cancelled",reason="policy"),
+                  delivery=[],jobs=[])
+        lines=cli.trace_lines(data)
+        self.assertIn("已取消 · 权限变化",lines)
+        self.assertIn("仅留言 · 0 个任务",lines)
+        self.assertIn(data["message"]["id"],lines[0])
+
+    def test_trace_reports_original_message_delivery_and_jobs(self):
+        with tempfile.TemporaryDirectory() as d:
+            transport=MockLink(Path(d))
+            root=gen()
+            msg=dict(id=root,kind="note",body="离线留言",state="expired",reason="expired",created=1)
+            page=dict(rooms=[dict(id=transport.room,title="r")],messages=[msg],
+                      delivery=[dict(msg=root,bot="atlas",acked=None)],
+                      jobs=[dict(id=gen(),root=root,bot="atlas",state="queued")],next=None)
+            transport.api=lambda body: page
+            with patch("studio.owner.Link",return_value=transport):
+                owner=Owner({})
+            data=owner.trace(root[:8])
+            self.assertEqual(data["message"]["id"],root)
+            self.assertEqual(data["message"]["state"],"expired")
+            self.assertEqual(data["delivery"],[dict(msg=root,bot="atlas",acked=None)])
+            self.assertEqual(data["jobs"][0]["root"],root)
+            with self.assertRaises(Error): owner.trace("not-an-id")
 
 
 if __name__=="__main__":

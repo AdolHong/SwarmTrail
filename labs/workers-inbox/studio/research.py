@@ -159,7 +159,23 @@ def checked(snapshot,events,device):
         need(r and r["kind"]=="answer" and r["who"]=="atlas" and r["root"]==root and
              r["data"].get("receipt")==row.get("receipt") and isinstance(row.get("receipt"),str) and
              re.fullmatch("UB-[A-F0-9]{8}",row["receipt"]) and row["receipt"] in r["body"],"reply_mismatch")
-        if event["metric"]!="hello":
+        if match[3]:
+            data=r["data"]
+            need(row.get("parent")==q.get("parent") and row.get("result_type")==data.get("type"),
+                 "reply_mismatch")
+            if q.get("parent"):
+                prior=messages.get(q["parent"])
+                need(prior and prior["room"]==q["room"] and prior["kind"]=="answer" and prior["who"]=="atlas"
+                     and prior["data"].get("type")=="ranking","wrong_thread")
+            if data.get("type")=="ranking":
+                need(row.get("reads")==1 and row.get("model")=="choose_tool" and
+                     row["metric"]==event["metric"] and row["rank"]==int(match[5]) and
+                     all(row[k]==data.get(k) for k in ("sample_date","source","metric","rank","selected_id","value")),
+                     "evidence_mismatch")
+            else:
+                need(data.get("type") in ("missing","conflict","refused") and row.get("reads")==0,
+                     "unexpected_result")
+        elif event["metric"]!="hello":
             need(row.get("model")=="choose_tool" and row["metric"]==event["metric"] and
                  all(row[f]==r["data"].get(f) for f in ("source","winner","metric")) and
                  any(a["id"]==row["winner"] and a[row["metric"]]==row["value"]

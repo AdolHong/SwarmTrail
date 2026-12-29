@@ -143,6 +143,9 @@ class Handler(BaseHTTPRequestHandler):
             elif op=="minutes":
                 need(isinstance(body.get("room"),str),"invalid_request")
                 data={"minutes":minutes(owner,body["room"])}
+            elif op=="receipt":
+                need(set(body)=={"op","key"} and isinstance(body["key"],str),"invalid_request")
+                data=owner.receipt(body["key"])
             elif op=="retry":
                 need(isinstance(body.get("key"),str),"invalid_request")
                 data=owner.retry(body.get("key"))

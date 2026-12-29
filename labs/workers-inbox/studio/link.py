@@ -12,6 +12,7 @@ import socket
 import ssl
 import stat
 import sys
+import threading
 import time
 from urllib.parse import urlsplit
 
@@ -30,6 +31,8 @@ DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
 IDS = {"me",*DEFAULT}
 ID = r"[0-9a-f]{32}"
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
+MAX_MINUTES = 1500
+MAX_WINDOW_MS = MAX_MINUTES * 60000
 
 
 def now():
@@ -97,7 +100,7 @@ def log(name,**info):
 def prepare(cfg,ids):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
     d=folder(cfg["space"])
-    need(0 < int(cfg["end"])-now() <= 7300000,"expired")
+    need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
     need(re.fullmatch(PAGES,cfg["url"]) or (cfg.get("local") and re.fullmatch(
         r"http://127\.0\.0\.1:[0-9]{4,5}",cfg["url"])),"wrong_site")
     if (d/"config").exists():
@@ -154,7 +157,7 @@ class Link:
     def api(self,data,*,path='/v1'):
         if self.cfg.get('ubuntu'):
             need(path=='/v1' or (path=='/control' and self.who=='me') or
-                 (path=='/signal' and self.who=='atlas'),'not_allowed')
+                 (path in ('/signal','/letter') and self.who=='atlas'),'not_allowed')
             path='/ubuntu'+path
         else:
             need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
@@ -186,15 +189,34 @@ class Link:
         from_web=wheel()
         wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+("/ubuntu/stream" if self.cfg.get("ubuntu") else "/stream")
         headers=self.headers()
+        if self.who!="me":
+            headers["X-SwarmTrail-Pulse"]="1"
         try:
             with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
                 with from_web(wsurl,sock=sock,ssl=self.tls,proxy=None,compression=None,
                          additional_headers=headers,open_timeout=12,close_timeout=3,max_size=700000,
-                         ping_interval=35,ping_timeout=20,user_agent_header="SwarmTrail-Studio/0.2") as ws:
+                         ping_interval=10,ping_timeout=8,user_agent_header="SwarmTrail-Studio/0.3") as ws:
                     ready=json.loads(ws.recv(timeout=12))
                     need(ready.get("event")=="ready" and ready.get("who")==self.who and
                         ready.get("space")==self.cfg["space"],"wrong_window")
-                    yield ws
+                    if self.who=="me" or ready.get("heartbeat")!=8000:
+                        yield ws
+                        return
+                    # Keep presence separate from model work and the job lease.
+                    stop=threading.Event()
+                    def pulse():
+                        while not stop.wait(8):
+                            try: ws.send("pulse")
+                            except (OSError,RuntimeError): return
+                            except Exception:
+                                # The receive loop owns reconnect and error reporting.
+                                return
+                    thread=threading.Thread(target=pulse,daemon=True)
+                    thread.start()
+                    try: yield ws
+                    finally:
+                        stop.set()
+                        thread.join(timeout=1)
         except Error:
             raise
         except Exception as exc:

@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "trial": "Studio dual-host: Mac controller + Cloudflare Pages/Worker + Mac and unknownpc devices",
+  "date": "2026-12-28",
+  "timeZone": "Asia/Shanghai",
+  "candidate": "f6aec49",
+  "scope": "Real Cloudflare and real unknownpc/Mac device processes, direct operator API; not ChatGPT web; fictional data only.",
+  "transport": {
+    "publicEntry": "pages.dev",
+    "devices": [
+      "Mac",
+      "unknownpc"
+    ],
+    "operators": "Mac",
+    "chatGptWeb": false
+  },
+  "inbox": {
+    "validOffline": {
+      "idPrefix": "909391733a7c",
+      "state": "delivered",
+      "ackDelayMs": 4951,
+      "deviceInboxCount": 1,
+      "duplicateSameKey": true
+    },
+    "cancelledOffline": {
+      "idPrefix": "cbd091c421d9",
+      "state": "cancelled",
+      "deviceInboxUnchanged": true,
+      "nextValidPrefix": "332d987ebbf4",
+      "nextValidState": "delivered"
+    },
+    "expiredOffline": {
+      "idPrefix": "832be638f870",
+      "state": "expired",
+      "deviceInboxUnchanged": true
+    },
+    "revokedOffline": {
+      "idPrefix": "8335b0c85112",
+      "state": "cancelled",
+      "reason": "policy",
+      "traceState": "cancelled",
+      "macControlPrefix": "3273507513bb",
+      "macControlState": "delivered"
+    },
+    "trace": {
+      "roomPrefix": "9eb1e571d553",
+      "messageState": "delivered",
+      "deliveryAcked": true,
+      "jobs": 0,
+      "deviceAttempts": 0
+    }
+  },
+  "service": {
+    "mac": {
+      "manager": "launchd LaunchAgent",
+      "plistCreated": true,
+      "launchctlState": "running",
+      "live": [
+        "model",
+        "iris",
+        "pico"
+      ],
+      "stopRemovedPlist": true
+    },
+    "unknownpc": {
+      "manager": "systemd user service",
+      "unitActive": "active",
+      "unitFileCreated": true,
+      "stopState": "inactive",
+      "stopRemovedUnit": true
+    },
+    "note": "Service start/stop plumbing verified; real reboot and 24h continuous run remain unverified."
+  },
+  "cleanup": {
+    "localTokensRemoved": true,
+    "remoteTokensRetired": true,
+    "servicesRemoved": true,
+    "gatewayWindow": "temporary trial left to expire and clear cloud tables; no credentials retained"
+  }
+}

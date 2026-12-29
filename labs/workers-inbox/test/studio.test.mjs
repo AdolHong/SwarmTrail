@@ -53,8 +53,9 @@ async function setup(t,{extraEditor=false}={}) {
     assert.equal(r.status,code,who+' '+body.op+' '+txt.slice(0,220))
     return txt?JSON.parse(txt):{}
   }
-  const connect=async(who,expected=101)=>{
-    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+credentials[who]}})
+  const connect=async(who,expected=101,pulse=false)=>{
+    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+credentials[who],
+      ...(pulse?{'X-SwarmTrail-Pulse':'1'}:{})}})
     assert.equal(r.status,expected,r.status===101?'':await r.text())
     if(r.status!==101) return
     const ws=r.webSocket, pending=[], listeners=[]
@@ -70,6 +71,29 @@ async function setup(t,{extraEditor=false}={}) {
   }
   return {api,connect,start,owner:(...args)=>api('me',...args),space:env.SPACE}
 }
+
+test('a silent device expires while another heartbeat stays live, then the same inbox resumes',{timeout:42000},async t=>{
+  const {owner,connect,api}=await setup(t)
+  const r=await owner(newRoom())
+  const dead=await connect('atlas',101,true)
+  const active=await connect('iris',101,true)
+  const timer=setInterval(()=>active.ws.send('pulse'),6000)
+  t.after(()=>clearInterval(timer))
+  await connect('atlas',409,true)
+  await wait(25000)
+  const state=await owner(view(r.room))
+  assert.equal(state.people.find(x=>x.id==='atlas').online,false)
+  assert.equal(state.people.find(x=>x.id==='iris').online,true)
+  const stored=await owner(post(r))
+  const next=await connect('atlas',101,true)
+  assert.equal((await next.next()).messages[0].id,stored.id)
+  await api('atlas',ack(stored.id))
+  await connect('atlas',409,true)
+  clearInterval(timer)
+  active.close()
+  next.close()
+  dead.close()
+})
 
 test('offline note survives eviction, no automatic work, receipt and idempotent owner send', {timeout:10000}, async t=>{
   const {start,api,connect,owner}=await setup(t)
@@ -93,6 +117,25 @@ test('offline note survives eviction, no automatic work, receipt and idempotent 
   assert.equal((await api('atlas',view(r.room))).messages.length,1)
   assert.equal((await owner(view(r.room))).delivery.filter(d=>d.acked).length,1)
   ws2.close()
+})
+
+test('receipt is owner-only and survives a lost response and gateway restart without resubmission',async t=>{
+  const {owner,api,start}=await setup(t)
+  const r=await owner(newRoom([team[0]],'dm'))
+  const msg=post(r,[],{body:'虚构留言 📬'})
+  const query={op:'receipt',key:msg.key,digest:digest(JSON.stringify(msg))}
+  assert.deepEqual(await owner(query),{status:'unknown'})
+  assert.equal((await owner(view(r.room))).messages.length,0)
+  const first=await owner(msg)
+  await start()
+  await api('atlas',query,403)
+  await owner({...query,digest:digest('another message')},409)
+  const before=await owner(view(r.room))
+  for(let i=0;i<2;i++) assert.deepEqual(await owner(query),{status:'stored',answer:first})
+  assert.deepEqual(await owner(view(r.room)),before)
+  assert.equal(before.messages.length,1)
+  assert.equal(before.delivery.length,1)
+  assert.equal(before.jobs.length,0)
 })
 
 test('one task moves through three independent identities in order and survives replay',async t=>{
@@ -265,6 +308,112 @@ test('lease expiry and offline TTL are final, no late wake or double execution',
   assert.equal(s.pending('quill').jobs.length,0)
 })
 
+test('an expired reviewer cannot renew, take over or invalidate the other reviewer',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const {Studio}=await import('../src/studio-store.mjs')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...args)}
+  const s=new Studio(sql,uid(),1000000,bots)
+  let now=1000
+  const call=(who,m)=>s.handle(who,m,digest(JSON.stringify(m)),now,[])
+  const r=call('me',newRoom())
+  const q=call('me',post(r,['atlas','iris','quill'],{mode:'panel'}))
+  const [a,b]=call('me',view()).jobs.map(j=>claim(j.id))
+  for(const who of ['atlas','iris']) call(who,ack(q.id))
+  const first=call('atlas',a)
+  now+=30000
+  assert.equal(call('atlas',a).lease,first.lease)
+  assert.throws(()=>call('atlas',claim(a.job)),/claimed/)
+  const other=call('iris',b)
+  now=first.lease
+  assert.throws(()=>call('atlas',a),/unavailable/)
+  assert.equal(s.expire(now),1)
+  assert.equal(s.alarmTime(),other.lease)
+  assert.throws(()=>call('atlas',reply(a)),/unavailable/)
+  const answer=call('iris',reply(b))
+  assert.equal(call('iris',reply(b)).id,answer.id)
+  assert.throws(()=>call('iris',reply(b,'different')),/already_final/)
+  const end=call('me',view())
+  assert.deepEqual(end.jobs.map(j=>j.state),['unknown','done','skipped'])
+  assert.equal(end.messages.length,2)
+  assert.equal(end.messages[1].parent,q.id)
+  assert.equal(end.pending.length,0)
+})
+
+test('upgrade retires only the legacy shared delegation room before reconnect',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const {Studio}=await import('../src/studio-store.mjs')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...args)}
+  const space=uid(),end=Date.now()+60000,open=()=>new Studio(sql,space,end,bots)
+  let s=open()
+  const call=(who,m)=>s.handle(who,m,digest(JSON.stringify(m)),Date.now(),[])
+  const shared=call('me',newRoom()),other=call('me',newRoom())
+  const saved=call('me',post(other,['iris']))
+  const request=call('me',post(shared,['atlas']))
+  call('atlas',ack(request.id))
+  sql.exec("INSERT INTO flags VALUES('mac_web',?)",JSON.stringify({
+    delegateRoom:shared.room,delegationDrafts:{old:{}},requests:{}}))
+  s=open()
+  const state=call('me',view(shared.room))
+  assert.equal(state.jobs[0].state,'cancelled')
+  assert.equal(state.delivery.length,1)
+  assert.ok(state.delivery[0].acked)
+  for(const actor of ['atlas','iris','quill']){
+    assert.deepEqual(s.pending(actor).messages.map(m=>m.id),[saved.id])
+    assert.throws(()=>call(actor,view(shared.room)),/room_unavailable/)
+  }
+  const old=JSON.parse(s.one("SELECT value FROM flags WHERE id='mac_web'").value)
+  assert.equal(old.delegateRoom,undefined)
+  assert.deepEqual(old.delegationDrafts,{})
+  s=open()
+  assert.deepEqual(call('me',view(shared.room)),state)
+  assert.equal(s.pending('iris').jobs[0].root,saved.id)
+})
+
+test('offline note status separates queued, delivered, cancelled, expired and revoked outcomes',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const {Studio}=await import('../src/studio-store.mjs')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...args)}
+  const s=new Studio(sql,uid(),1000000,bots)
+  let now=1000
+  const call=(who,m)=>s.handle(who,m,digest(JSON.stringify(m)),now,[])
+  const r=call('me',newRoom())
+  const message=id=>call('me',view(r.room)).messages.find(x=>x.id===id)
+  const first=call('me',post(r,[],{ttl:5}))
+  assert.equal(message(first.id).state,'queued')
+  assert.equal(message(first.id).until,6000)
+  assert.equal(s.alarmTime(),6000)
+  call('atlas',ack(first.id))
+  assert.equal(message(first.id).state,'queued')
+  now=6001
+  assert.equal(s.expire(now),1)
+  assert.equal(message(first.id).state,'expired')
+  assert.equal(message(first.id).reason,'expired')
+  assert.equal(s.pending('iris').messages.some(x=>x.id===first.id),false)
+  assert.throws(()=>call('iris',ack(first.id)),/not_deliverable/)
+  const second=call('me',post(r,[],{ttl:300}))
+  call('me',{op:'cancel',key:uid(),...r,id:second.id})
+  assert.equal(message(second.id).state,'cancelled')
+  assert.equal(message(second.id).reason,'cancelled')
+  assert.equal(s.pending('atlas').messages.some(x=>x.id===second.id),false)
+  assert.throws(()=>call('me',{op:'cancel',key:uid(),...r,id:second.id}),/already_final/)
+  const third=call('me',post(r,[],{ttl:300}))
+  for(const who of ['atlas','iris','quill']) call(who,ack(third.id))
+  assert.equal(message(third.id).state,'delivered')
+  const dm=call('me',newRoom([member('atlas','research')],'dm'))
+  const fourth=call('me',post(dm,[],{ttl:300}))
+  call('me',{op:'actor',key:uid(),bot:'atlas',status:'revoked',name:'atlas',previous:'active'})
+  const notice=call('me',view(dm.room)).messages.find(x=>x.id===fourth.id)
+  assert.equal(notice.state,'cancelled')
+  assert.equal(notice.reason,'policy')
+  assert.equal(s.pending('atlas').messages.some(x=>x.id===fourth.id),false)
+})
+
 test('history remains addressable when inbox batches and history pages differ',async t=>{
   const {api,owner}=await setup(t)
   const r=await owner(newRoom([team[0]],'dm'))
@@ -398,4 +547,44 @@ test('one request fans out to two reviewers and joins only after both, including
   await api('editor',reply(calls[3]))
   assert.deepEqual(await states(),['done','done','done','done'])
   assert.equal((await snapshot()).messages.length,5)
+})
+
+test('offline batch with expiry, cancellation, revoked contact, lost first ACK and malformed replay',{timeout:20000},async t=>{
+  const {owner,api,connect,start}=await setup(t)
+  const r=await owner(newRoom([member('atlas','research')],'dm'))
+  const r2=await owner(newRoom([member('iris','research')],'dm'))
+  const req=post(r,[],{body:'valid'})
+  const a=await owner(req)
+  const b=await owner(post(r,[],{body:'cancel'}))
+  const c=await owner(post(r,[],{body:'expire',ttl:5}))
+  const d=await owner(post(r2,[],{body:'policy'}))
+  await owner({op:'cancel',key:uid(),...r,id:b.id})
+  await owner({op:'actor',key:uid(),bot:'iris',status:'revoked',name:'iris',previous:'active'})
+  await wait(5100)
+  await start()
+  const states=await owner(view(r.room))
+  assert.deepEqual(states.messages.map(m=>m.state),['queued','cancelled','expired'])
+  const revoked=await owner(view(r2.room))
+  assert.equal(revoked.messages.find(m=>m.id===d.id).reason,'policy')
+  assert.equal(revoked.delivery.length,0)
+  assert.equal((await owner(req)).id,a.id)
+  assert.equal((await owner({...req,body:'changed'},409)).error,'key_conflict')
+  const {key,...bad}=req
+  assert.equal((await owner(bad,400)).error,'need_key')
+  for(let attempt=0;attempt<2;attempt++){
+    const ws=await connect('atlas')
+    try{
+      const packet=await ws.next()
+      assert.deepEqual(packet.messages.map(m=>[m.id,m.body]),[[a.id,'valid']])
+      assert.deepEqual(packet.jobs,[])
+      if(attempt)await api('atlas',ack(a.id))
+    } finally { ws.close() }
+    await wait(80)
+  }
+  const end=await owner(view(r.room))
+  assert.equal(end.delivery.filter(d=>d.acked).length,1)
+  assert.equal(end.jobs.length,0)
+  const next=await owner(post(r,[],{body:'after'}))
+  await api('atlas',ack(next.id))
+  assert.deepEqual((await api('atlas',view(r.room))).messages.map(m=>m.id),[a.id,next.id])
 })

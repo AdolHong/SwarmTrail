@@ -1,11 +1,12 @@
 """Owner-facing API. A durable outbox preserves the exact operation across uncertain responses."""
+from contextlib import closing
 import json
 import re
 import sqlite3
 import time
 
 from agents.agent import encoded
-from studio.link import (DEFAULT,Error,Link,gen,message,need,now,room_spec,view)
+from studio.link import (DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,view)
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 STATES={"waiting":"等上一步","queued":"已入队","running":"处理中","done":"已回复","failed":"失败",
@@ -37,7 +38,7 @@ class Owner:
         self.cfg=cfg
         self.link=Link(cfg,"me")
         self.db=self.link.home/"outbox.sqlite3"
-        with sqlite3.connect(self.db) as s:
+        with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
 
     def write(self,m):
@@ -45,7 +46,7 @@ class Owner:
         need(m.get("op") in WRITES and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"bad_operation")
         raw=encoded(m)
         need(len(raw.encode())<=16384,"too_large")
-        with sqlite3.connect(self.db) as s:
+        with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,now()))
             old=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
             need(old[0]==raw,"key_conflict")
@@ -56,23 +57,39 @@ class Owner:
             result=self.link.api(m)
         except Error as e:
             if (400<=e.status<500 and e.status not in (408,429)) or str(e) in ("busy","window_full","room_limit"):
-                with sqlite3.connect(self.db) as s:
+                with closing(sqlite3.connect(self.db)) as s, s:
                     s.execute("DELETE FROM outbox WHERE id=? AND answer IS NULL",(key,))
             raise
-        with sqlite3.connect(self.db) as s:
+        with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("UPDATE outbox SET answer=? WHERE id=?",(encoded(result),key))
         return result
 
     def pending(self):
-        with sqlite3.connect(self.db) as s:
+        with closing(sqlite3.connect(self.db)) as s, s:
             return [{"key":key,"op":json.loads(body)["op"],"room":json.loads(body).get("room"),"at":at}
                     for key,body,at in s.execute("SELECT id,body,at FROM outbox WHERE answer IS NULL ORDER BY at")]
 
     def retry(self,key):
-        with sqlite3.connect(self.db) as s:
+        with closing(sqlite3.connect(self.db)) as s, s:
             body=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
         need(body is not None,"not_found")
         return self.write(json.loads(body[0]))
+
+    def receipt(self,key):
+        """Reconcile the durable outbox without resubmitting an uncertain operation."""
+        need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
+        with closing(sqlite3.connect(self.db)) as s, s:
+            row=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
+        need(row is not None,"not_found")
+        result=self.link.api(dict(op="receipt",key=key,digest=proof(row[0])))
+        if result.get("status")=="unknown":
+            return result
+        answer=result.get("answer")
+        need(result.get("status")=="stored" and isinstance(answer,dict),"invalid_receipt")
+        with closing(sqlite3.connect(self.db)) as s, s:
+            s.execute("UPDATE outbox SET answer=? WHERE id=? AND body=? AND answer IS NULL",
+                      (encoded(answer),key,row[0]))
+        return result
 
     def snapshot(self,room=None,before=None):
         return self.link.api(view(room,before))
@@ -96,6 +113,38 @@ class Owner:
             before=data.get("next")
             if not before or len(matches)>1 or len(needle)==32 and matches:
                 return prefix(matches,needle)
+
+    def locate(self,needle):
+        need(isinstance(needle,str) and re.fullmatch("[a-f0-9]{4,32}",needle),"bad_id")
+        matches=[]
+        for r in self.snapshot()["rooms"]:
+            before=None
+            while True:
+                data=self.snapshot(r["id"],before)
+                for m in data["messages"]:
+                    if m["id"].startswith(needle):
+                        # The gateway enforces a unique full ID for the whole window.
+                        if len(needle)==32:
+                            return r,data,m
+                        matches.append((r,data,m))
+                        if len(matches)>1: raise Error("ambiguous_id")
+                before=data.get("next")
+                if not before: break
+        need(matches,"not_found")
+        return matches[0]
+
+    def trace(self,needle):
+        room,data,msg=self.locate(needle)
+        delivery=[d for d in data["delivery"] if d["msg"]==msg["id"]]
+        # Jobs are paginated with the request. A late reply may be pages away.
+        if msg["kind"]=="answer":
+            while not any(j.get("reply")==msg["id"] for j in data["jobs"]) and data.get("next"):
+                data=self.snapshot(room["id"],data["next"])
+            need(any(j.get("reply")==msg["id"] and j["root"]==msg["root"]
+                     for j in data["jobs"]),"missing_origin")
+        return {"room":room["id"],"message":msg,
+                "delivery":delivery,
+                "jobs":[j for j in data["jobs"] if j["root"]==msg["id"] or j.get("reply")==msg["id"]]}
 
     def wait(self,room,root,timeout=90):
         deadline=time.monotonic()+timeout

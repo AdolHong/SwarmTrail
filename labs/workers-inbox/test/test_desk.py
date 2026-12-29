@@ -116,6 +116,15 @@ class TestLocalGate(unittest.TestCase):
         self.assertNotIn(self.s.secret,body)
         self.assertTrue(json.loads(body)["local"])
 
+    def test_receipt_query_never_calls_retry(self):
+        key=gen()
+        with patch.object(self.o,"receipt",create=True,return_value={"status":"unknown"}) as receipt:
+            self.assertEqual(self.call({"op":"receipt","key":key,"body":"ignored"})[0],400)
+            status,body=self.call({"op":"receipt","key":key})
+            self.assertEqual(status,200)
+            self.assertEqual(json.loads(body),{"status":"unknown"})
+            receipt.assert_called_once_with(key)
+
     def test_malformed_actions_and_download(self):
         for m in ({"op":"stop"},{"op":"stop","confirm":"yes"},{"op":"minutes"},
                   {"op":"retry","key":[]},{"op":"unsupported"},["view"]):

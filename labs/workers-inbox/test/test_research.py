@@ -2,6 +2,8 @@
 import copy
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import sys
 import tempfile
@@ -43,6 +45,46 @@ class ResearchTrial(unittest.TestCase):
             self.assertRegex(out["data"]["receipt"],r"^UB-[0-9A-F]{8}$")
             self.assertIn(out["data"]["receipt"],out["body"])
 
+    def test_dated_read_reopens_fixture_and_requires_the_same_conversation(self):
+        path=self.home/"fixture.json"
+        rows=brain.fiction(path)
+        stamp=link.read(path.with_suffix(".date.json"))
+        room=gen()
+        def ask(text,quote=None):
+            question=dict(id=gen(),created=link.now(),body="WEB-654321 "+text,room=room,
+                          parent=quote["id"] if quote else None)
+            return ubuntu_device.answer(self.home,"atlas",dict(self.task,question=question,quote=quote),
+                                        lambda *args,**kw:None)
+        with patch("studio.brain.generate",return_value={"choice":"score"}):
+            first=ask("查"+stamp["day"]+"虚构实验，按得分排名第1。")
+            self.assertEqual(first["data"]["selected_id"],brain.ranked(rows,"score")[0]["id"])
+            self.assertNotIn("records",first["data"])
+            prior=dict(first,id=gen(),kind="answer",who="atlas",room=room)
+            follow="查同批虚构实验，按耗时排名第2。"
+            for change in (dict(room=gen()),dict(who="iris"),dict(kind="note"),dict(data={"type":"missing"})):
+                with self.assertRaisesRegex(Error,"invalid_parent"): ask(follow,{**prior,**change})
+            self.assertEqual(ask(follow,prior)["data"]["selected_id"],brain.ranked(rows,"ms")[1]["id"])
+            rows[0]["score"]+=1
+            link.save(path,rows)
+            self.assertEqual(ask(follow,prior)["data"]["type"],"conflict")
+            path.unlink()
+            self.assertEqual(ask(follow,prior)["data"]["type"],"missing")
+            self.assertFalse(path.exists())
+
+    def test_day_is_resolved_at_submission_in_shanghai_and_missing_is_not_a_guess(self):
+        path=self.home/"fixture.json"
+        rows=brain.fiction(path)
+        link.save(path.with_suffix(".date.json"),{"day":"2026-12-27","source":brain.fingerprint(rows)})
+        def ask(q,at="2026-12-27T16:00:00+00:00"):
+            when=int(brain.datetime.fromisoformat(at).timestamp()*1000)
+            task=dict(self.task,question=dict(body=q,created=when))
+            return brain.research(path,task,lambda name,*_:"昨天" if name=="choose_day" else "score",
+                                  lambda *args,**kwargs:None)["data"]
+        self.assertEqual(ask("昨晚得分如何？")["sample_date"],"2026-12-27")
+        self.assertEqual(ask("昨晚得分如何？","2026-12-27T15:59:59+00:00")["type"],"missing")
+        for q in ("昨天和今天得分","上周得分","2026-02-30得分","昨天得分第4名","昨天得分第12名","查同批得分"):
+            self.assertEqual(ask(q)["type"],"missing",q)
+
     def test_ubuntu_only_outbound_and_only_atlas(self):
         with patch.object(host.sys,"platform","darwin"):
             with self.assertRaises(Error):host.actors(self.cfg)
@@ -69,6 +111,79 @@ class ResearchTrial(unittest.TestCase):
             self.assertNotIn(data["body"],json.dumps(res,ensure_ascii=False))
             self.assertEqual(send.call_args_list[0],send.call_args_list[1])
             self.assertEqual(send.call_args.kwargs["path"],"/signal")
+
+    def test_device_saves_same_letter_before_retry_and_sends_a_new_one_next(self):
+        with patch.object(ubuntu_device,"folder",return_value=self.home),patch.object(ubuntu_device,"Link") as client:
+            send=client.return_value.api
+            send.side_effect=Error("network",503)
+            with self.assertRaises(Error):ubuntu_device.send_letter(self.cfg)
+            with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
+                first=db.execute("SELECT id,body FROM letters WHERE sent=0").fetchone()
+            self.assertRegex(first[1],r"^虚构来信 [A-Z]{2}-[0-9]{5}$")
+            send.side_effect=None
+            send.return_value={"id":first[0],"status":"stored","duplicate":True}
+            res=ubuntu_device.send_letter(self.cfg)
+            self.assertTrue(res["duplicate"])
+            self.assertEqual(send.call_args_list[0],send.call_args_list[1])
+            self.assertEqual(send.call_args.kwargs["path"],"/letter")
+            send.side_effect=lambda packet,**kw:{"id":packet["id"],"status":"stored","duplicate":False}
+            second=ubuntu_device.send_letter(self.cfg)
+            self.assertFalse(second["duplicate"])
+            self.assertNotEqual(send.call_args_list[2].args[0]["id"],first[0])
+            self.assertEqual(send.call_args_list[2].kwargs["path"],"/letter")
+            with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM letters WHERE sent=1").fetchone()[0],2)
+
+    def test_dated_evidence_reconciles_actual_device_read_and_rejects_changed_result(self):
+        rows=brain.fiction(self.home/"fixture.json")
+        stamp=link.read(self.home/"fixture.date.json")
+        jid,root,reply=gen(),gen(),gen()
+        q=dict(id=root,kind="request",parent=None,
+               body="WEB-452871 查"+stamp["day"]+"虚构实验，按得分排名第2。")
+        logs=[dict(event="connected",proxy=False),dict(event="started",job=jid,root=root),
+              dict(event="model",job=jid,task="choose_tool",ms=1)]
+        def report(event,**kwargs): logs.append(dict(event=event,**kwargs))
+        with patch("studio.brain.generate",return_value={"choice":"score"}):
+            out=ubuntu_device.answer(self.home,"atlas",dict(self.task,id=jid,question=q),report)
+        logs.append(dict(event="settled",job=jid,id=reply))
+        (self.home/"atlas.log").write_text("".join(json.dumps(e)+"\n" for e in logs))
+        with closing(sqlite3.connect(self.home/"atlas.sqlite3")) as db:
+            db.execute("CREATE TABLE inbox (id TEXT PRIMARY KEY, packet TEXT NOT NULL)")
+            db.execute("CREATE TABLE attempts (id TEXT PRIMARY KEY, started INTEGER, phase TEXT, result TEXT)")
+            db.execute("INSERT INTO inbox VALUES (?,?)",(root,json.dumps(q)))
+            db.execute("INSERT INTO attempts VALUES (?,1,'done',?)",(jid,json.dumps(dict(result=out))))
+            db.commit()
+        with patch.object(ubuntu_device,"folder",return_value=self.home):
+            evidence=ubuntu_device.evidence(self.cfg)
+        row=evidence["attempts"][0]
+        self.assertEqual(row["reads"],1)
+        self.assertEqual(row["selected_id"],brain.ranked(rows,"score")[1]["id"])
+        snap=dict(messages=[q,dict(out,id=reply,who="atlas",kind="answer",root=root)],
+                  jobs=[dict(root=root,bot="atlas",state="done",reply=reply)],
+                  delivery=[dict(msg=root,bot="atlas",acked=1)])
+        events=[dict(ref=root[:12],metric="score",kind=k,status="done") for k in ("from_web","reply_read")]
+        self.assertTrue(list(research.checked(snap,events,evidence))[0]["reread"])
+        out["data"]["value"]+=1
+        with self.assertRaisesRegex(Error,"evidence_mismatch"): list(research.checked(snap,events,evidence))
+
+    def test_evidence_reports_letters_and_received_replies(self):
+        root=gen()
+        with closing(sqlite3.connect(self.home/"atlas.sqlite3")) as db:
+            db.execute("CREATE TABLE inbox (id TEXT PRIMARY KEY, packet TEXT NOT NULL)")
+            db.execute("CREATE TABLE attempts (id TEXT PRIMARY KEY, attempt TEXT, phase TEXT, result TEXT, started INTEGER)")
+            db.execute("INSERT INTO inbox VALUES (?,?)",(root,json.dumps(
+                dict(id=root,kind="note",who="me",body="虚构回复 A 已收到",parent=root,root=root))))
+            db.commit()
+        (self.home/"atlas.log").write_text(json.dumps(dict(event="connected",proxy=False))+"\n")
+        with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
+            db.execute("CREATE TABLE letters (id TEXT PRIMARY KEY, body TEXT, created INTEGER, sent INTEGER)")
+            db.execute("INSERT INTO letters VALUES (?,?,?,1)",(gen(),"虚构来信 AB-12345",1))
+            db.commit()
+        with patch.object(ubuntu_device,"folder",return_value=self.home):
+            data=ubuntu_device.evidence(self.cfg)
+        self.assertTrue(data["direct"])
+        self.assertIn("虚构来信 AB-12345",json.dumps(data["letters"],ensure_ascii=False))
+        self.assertEqual(data["replies"],[dict(id=root,parent=root,root=root,body="虚构回复 A 已收到")])
 
     def test_bundle_only_has_the_finite_device_program(self):
         version,files=research.bundle()

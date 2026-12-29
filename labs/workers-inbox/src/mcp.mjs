@@ -36,13 +36,21 @@ export async function rpc(req,origin,snapshot,update,extension=null) {
       return failed(id,-32602,'Expected one incoming message_id')
     const note=await update(box=>{
       check(principal(box,hash),401)
-      if (!box.note || box.note.id!==p.arguments.message_id) {
-        audit(box,'read_refused')
-        return null
+      const id=p.arguments.message_id
+      if (box.note && box.note.id===id) {
+        box.reads=(box.reads||0)+1
+        audit(box,'note_read',{ref:box.ref})
+        return {status:'found',sender:SENDER,message_id:id,body:box.note.body}
       }
-      box.reads=(box.reads||0)+1
-      audit(box,'note_read',{ref:box.ref})
-      return {status:'found',sender:SENDER,message_id:box.note.id,body:box.note.body}
+      const letter=box.letters?.[id]
+      if (letter) {
+        letter.read=true
+        box.reads=(box.reads||0)+1
+        audit(box,'letter_read',{ref:id.slice(0,12)})
+        return {status:'found',sender:letter.sender,message_id:id,body:letter.body}
+      }
+      audit(box,'read_refused')
+      return null
     })
     const data=note || {status:'refused'}
     return result(id,{content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data,isError:!note})
