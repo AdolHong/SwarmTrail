@@ -211,9 +211,11 @@ class Approval(Case):
 
     def files(self): return {p.name:p.read_bytes() for p in self.home.iterdir()}
 
-    def deploy(self,cfg,proofs,dry=False,again=False):
+    def deploy(self,cfg,proofs,dry=False,again=False,approve=None):
         self.deployed.append(dict(proofs))
         if self.fails=="before": raise Error("not_logged_in")
+        approve(dict(account="example",name=NAME,project="sample",worker=dict(store="sample",version="v1")),
+                "build",self.fails=="after" or not (self.home/"sent").exists())
         provision.begin(cfg)
         if self.fails=="after": raise Error("deploy_unknown")
 

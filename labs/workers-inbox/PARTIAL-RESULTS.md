@@ -121,6 +121,7 @@ if stage not in ("claimed","action"): sys.exit("STAGE")
 db=sqlite3.connect("file:"+home+"/"+who+".sqlite3?mode=ro",uri=True)
 rows=lambda: dict(db.execute("SELECT id,phase FROM attempts JOIN moments ON job=id"))
 old,job=set(rows()),None
+if os.environ.get("TRAIL_WATCH_READY")=="1": print("ready",flush=True)
 while not job:
     time.sleep(.001)
     job=next((x for x in rows() if x not in old),None)

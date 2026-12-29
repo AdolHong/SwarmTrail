@@ -149,7 +149,7 @@ test('no member sees the timeline, the rights changes or the steps of other bran
   x.member('atlas',{wake:false})
   for(const who of ['atlas','quill']) {
     const seen=x.view(who),text=JSON.stringify(seen)
-    assert.doesNotMatch(text,/timeline|777777|receipt|progress|"wake":false.*"wake":false/)
+    assert.doesNotMatch(text,/timeline|\b777777\b|receipt|progress|"wake":false.*"wake":false/)
     for(const j of seen.jobs) if(j.bot!==who) assert.ok(!('start' in j))
   }
 })

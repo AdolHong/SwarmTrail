@@ -282,12 +282,12 @@ test('the desk keeps the right to delegate when another setting is changed',()=>
     sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}}})
   vm.runInContext(source,page)
   page.document={getElementById:id=>boxes[id]}
-  const sent=JSON.parse(vm.runInContext(`let shown,save
-    dialog=(title,html,label,make)=>{shown=html;save=make}
+  const sent=JSON.parse(vm.runInContext(`let memberForm,save
+    dialog=(title,html,label,make)=>{memberForm=html;save=make}
     data={local:true,pending:[],people:[{id:'atlas',name:'A',device:'d',caps:['review','listen'],status:'active'}]}
     room={id:'r',rev:3,kind:'group',archived:false,members:{atlas:{role:'review',wake:false,publish:true,delegate:true}}}
     member('atlas')
-    JSON.stringify({shown,cmd:save()})`,page))
+    JSON.stringify({shown:memberForm,cmd:save()})`,page))
   assert.match(sent.shown,/id="delegate" type="checkbox" checked/)
   assert.deepEqual([sent.cmd.publish,sent.cmd.delegate],[true,true])
   boxes.cap.value='listen'

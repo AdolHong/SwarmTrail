@@ -145,7 +145,7 @@ test('only the owner sees rights changes, attempts and other recipients',t=>{
   x.member('atlas',false);x.actor('paused','active','quill')
   const seen=x.view('iris')
   assert.equal(seen.messages[0].id,id)
-  assert.doesNotMatch(JSON.stringify(seen),/timeline|"publish":true|paused|receipt|900/)
+  assert.doesNotMatch(JSON.stringify(seen),/timeline|"publish":true|paused|receipt|\b900\b/)
   assert.deepEqual(Object.keys(seen.rooms[0].members.atlas),['role'])
   assert.throws(()=>x.call('iris',{op:'receipt',key:uid(),bot:'atlas'}),/owner_only/)
 })

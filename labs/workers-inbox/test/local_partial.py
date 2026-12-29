@@ -241,8 +241,10 @@ class Partial(local_lease.Lab):
                         (self.tmp/"atlas.log.start.before").touch()
                     self.settle((p,"atlas",0))
                     watch=subprocess.Popen([sys.executable,"-I","-c",code,str(p.pid),str(home),"atlas",stage],
-                                           stdout=subprocess.PIPE,text=True)
-                    time.sleep(.4)
+                                           stdout=subprocess.PIPE,text=True,env=dict(os.environ,TRAIL_WATCH_READY="1"))
+                    self.procs.append(watch)
+                    # No request until the watcher has excluded only the earlier jobs.
+                    self.assertEqual(first_line(watch,10),"ready")
                     root,ids=self.ask(room,["atlas"])
                     got=json.loads(watch.communicate(timeout=10)[0])
                     self.assertEqual(got["job"],ids["atlas"])
