@@ -203,8 +203,9 @@ def run():
         closing=(owner.link.home/"closing").exists()
         title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 双机"
         hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
-        return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"])),
-                    f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),
+        return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"]),
+                         window_check=owner.window_check()),
+                    f"{title} · {clock(state['until'])} 到期","窗口比对码 "+owner.window_check(),"在线 "+"、".join(live),
                     "曾要求关闭但没有得到确认，窗口可能仍开着。请执行 ./trail stop。" if closing else hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     r=owner.room(a.room)

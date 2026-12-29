@@ -30,6 +30,7 @@ class Ledger:
         self.entries[0]["body"]=chr(96)*3+"\n<script>untrusted()</script>\n![third party](https://test.invalid/)"
     def pending(self):
         return []
+    def window_check(self): return "0A1B-2C3D-4E5F"
     def snapshot(self,rid=None,before=None):
         self.calls.append((rid,before))
         return {"who":"me","rooms":[dict(id=self.other,title="不可导出"),dict(id=self.rid,title="本会话",
@@ -115,6 +116,7 @@ class TestLocalGate(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertNotIn(self.s.secret,body)
         self.assertTrue(json.loads(body)["local"])
+        self.assertEqual(json.loads(body)["window_check"],"0A1B-2C3D-4E5F")
 
     def test_receipt_query_never_calls_retry(self):
         key=gen()

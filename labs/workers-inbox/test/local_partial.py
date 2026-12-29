@@ -2,22 +2,63 @@
 
 Loopback workerd and real device processes from local_lease.py. The cut is a stopped gateway, not a
 real network. No cloud, model, ChatGPT or second machine. Run: python3 -I -B test/local_partial.py -v
+Needs node, the packages of `npm ci`, websockets, and for the stage commands the program flock (util-linux).
+Anything missing is named before the first test starts, and the run fails.
 """
 from contextlib import closing
+import fcntl
+import http.client
 import json
+import os
 from pathlib import Path
+import selectors
+import shutil
 import signal
 import sqlite3
 import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
 from local_lease import Error,Link,Owner,desk
-from studio.link import gen,now
+from studio.link import gen,now,proof,read,save,view
 from studio.notice import publish
+
+
+LOCKING="test_documented_commands_hold_each_stage"
+
+
+def missing(locking):
+    """Everything this file needs and does not find, in words that say how to get it."""
+    lab=local_lease.HERE.parents[1]
+    gaps=[]
+    if not shutil.which("node"): gaps.append("node")
+    if not (lab/"node_modules/miniflare").is_dir(): gaps.append("node_modules（在本目录执行 npm ci --ignore-scripts）")
+    try: local_lease.link.wheel()
+    except (Error,ImportError): gaps.append("websockets（安装 agents/requirements.txt 固定的版本）")
+    # The guide holds the run lock with it. Linux has it from util-linux, macOS does not ship it.
+    if locking and not shutil.which("flock"): gaps.append("flock（Linux 装 util-linux，macOS 执行 brew install flock）")
+    return gaps
+
+
+def load_tests(loader,tests,pattern):
+    def names(t): return [n for x in t for n in names(x)] if isinstance(t,unittest.TestSuite) else [t.id()]
+    gaps=missing(any(n.endswith(LOCKING) for n in names(tests)))
+    if gaps: sys.exit("缺少依赖，没有运行任何检查：\n  "+"\n  ".join(gaps))
+    return tests
+
+
+def first_line(p,seconds):
+    """One line from a process that says when it is ready, or an error that says what did not happen."""
+    with selectors.DefaultSelector() as s:
+        s.register(p.stdout,selectors.EVENT_READ)
+        if not s.select(seconds): raise AssertionError(f"{seconds} 秒内没有取得运行锁：{p.args}")
+    line=p.stdout.readline()
+    if not line: raise AssertionError(f"占用运行锁的命令已退出，代码 {p.wait(5)}：{p.args}")
+    return line.strip()
 
 
 class Partial(local_lease.Lab):
@@ -172,11 +213,22 @@ class Partial(local_lease.Lab):
             p.send_signal(signal.SIGCONT)
             self.state(root,"atlas","done")
             # Received, not claimed: the run lock is taken.
-            lock=subprocess.Popen(["flock",str(home/"atlas.run.lock"),"sleep","2"])
+            # The guide's own command. Only its wait is replaced, so the lock is let go when this test says so.
+            hold=doc.split("| 已签收，未领取 | 提交前在另一终端运行 `")[1].split("`")[0]
+            self.assertIn("sleep 90",hold)
+            lock=subprocess.Popen(["sh","-c",hold.replace("sleep 90","read x")],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                  text=True,env=dict(os.environ,D=str(home),M="atlas"))
+            self.procs.append(lock)
+            self.assertEqual(first_line(lock,10),"已占用")
+            with (home/"atlas.run.lock").open("a") as f, self.assertRaises(BlockingIOError):
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            blocked=lambda: [e for e in self.log("atlas","link") if e["reason"]=="runner_busy"]
+            before=len(blocked())
             root,ids=self.ask(room,["atlas"])
             self.until(lambda: seen(root)["progress"]["last"]=="delivered")
-            time.sleep(.5)
+            self.until(lambda: len(blocked())>before)     # It tried, and the lock stopped it.
             self.assertEqual((seen(root)["progress"]["last"],self.did(ids["atlas"])),("delivered",[]))
+            lock.stdin.close()
             lock.wait(timeout=10)
             self.state(root,"atlas","done")
             # Loopback has no TLS round trips, so the start request leaves before any watcher can act. The test
@@ -207,6 +259,47 @@ class Partial(local_lease.Lab):
                         self.assertEqual(began()<frozen,stage=="action")
                         break
                 else: self.fail(stage+" was never held")
+
+    def test_a_lock_that_is_never_taken_is_reported(self):
+        with (self.tmp/"x.lock").open("a") as f:
+            fcntl.flock(f,fcntl.LOCK_EX)
+            for command,text in ((["sleep","30"],"没有取得运行锁"),(["false"],"已退出，代码 1")):
+                p=subprocess.Popen(command,stdout=subprocess.PIPE,text=True)
+                self.procs.append(p)
+                with self.assertRaisesRegex(AssertionError,text): first_line(p,.3)
+        with patch.object(shutil,"which",return_value=None):
+            self.assertEqual([x.split("（")[0] for x in missing(True)],["node","flock"])
+            self.assertEqual(missing(False),["node"])
+
+    def test_one_window_shows_one_code_in_both_places_and_after_a_redeploy(self):
+        def terminal(): return json.loads(self.cli("--json","status"))["window_check"]
+        def page():
+            with desk(self.cfg) as look: return look(None)["window_check"]
+        with self.gateway():
+            code=terminal()
+            self.assertRegex(code,r"^([0-9A-F]{4}-){2}[0-9A-F]{4}$")
+            self.assertEqual(page(),code)
+            self.assertIn("窗口比对码 "+code,self.cli("status"))
+            # Nothing that names the window or opens it can be read from the code, and the gateway takes it for nothing.
+            flat=code.replace("-","").lower()
+            for secret in (self.cfg["space"],proof(self.cfg["space"]),read(self.home/"me.token"),proof(read(self.home/"me.token"))):
+                self.assertNotIn(flat,secret.lower())
+            for guess in (code,flat):
+                con=http.client.HTTPConnection("127.0.0.1",int(self.cfg["url"].rsplit(":")[-1]),timeout=10)
+                try:
+                    con.request("POST","/v1",json.dumps(view()),{"Content-Type":"application/json","Authorization":"Bearer "+guess})
+                    self.assertEqual(con.getresponse().status,401)
+                finally: con.close()
+        with self.gateway(): self.assertEqual((terminal(),page()),(code,code))
+        # Another window of the same machine, and the same window number with another owner.
+        other=dict(self.cfg,space=gen())
+        local_lease.link.prepare(other,["me"])
+        self.assertNotEqual(Owner(other).window_check(),code)
+        save(self.home/"me.token","x"*43)
+        self.assertNotEqual(Owner(self.cfg).window_check(),code)
+        # A member's device has no owner token, so it cannot make the code.
+        (self.home/"me.token").unlink()
+        with self.assertRaisesRegex(Error,"closed"): Owner(self.cfg).window_check()
 
     def test_open_connection_gets_no_result_after_its_member_is_removed(self):
         with self.gateway():
