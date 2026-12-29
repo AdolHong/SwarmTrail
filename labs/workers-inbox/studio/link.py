@@ -38,8 +38,15 @@ STAMP = "X-SwarmTrail-Window"
 REQUEST = "X-SwarmTrail-Request"
 MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
+# The one place that says where a service installed once may live.
+SERVICE = r"https://swarmtrail-svc-[0-9a-f]{10}\.[a-z0-9-]{1,63}\.workers\.dev"
 MAX_MINUTES = 1500
 MAX_WINDOW_MS = MAX_MINUTES * 60000
+
+
+def site(cfg):
+    """Loopback for the simulator, otherwise the address this kind of window may have."""
+    return bool(re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}" if cfg.get("local") else SERVICE if cfg.get("issued") else PAGES,cfg["url"]))
 
 
 def people(cfg):
@@ -202,8 +209,7 @@ def prepare(cfg,members,keys=None):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
     d=folder(cfg["space"])
     need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
-    need(re.fullmatch(PAGES,cfg["url"]) or (cfg.get("local") and re.fullmatch(
-        r"http://127\.0\.0\.1:[0-9]{4,5}",cfg["url"])),"wrong_site")
+    need(site(cfg) or not cfg.get("issued") and re.fullmatch(PAGES,cfg["url"]),"wrong_site")
     if (d/"config").exists():
         need(read(d/"config")==cfg and not (d/"retired").exists(),"window_exists")
     save(d/"config",cfg)
@@ -222,6 +228,7 @@ def remove_tokens(cfg):
     save(d/"retired",now())
     for who in ids(cfg):
         (d/(who+".token")).unlink(missing_ok=True)
+        (d/(who+".grant")).unlink(missing_ok=True)
 
 
 def check_wheel(path):
@@ -253,9 +260,12 @@ class Link:
         self.cfg=cfg
         self.who=who
         self.home=folder(cfg["space"])
-        self.url=cfg["url"]
-        self.local=bool(cfg.get("local"))
-        need(re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}" if self.local else PAGES,self.url),"wrong_site")
+        self.connect()
+
+    def connect(self):
+        self.url=self.cfg["url"]
+        self.local=bool(self.cfg.get("local"))
+        need(site(self.cfg),"wrong_site")
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
         self.tls=None if self.local else ssl.create_default_context()
@@ -267,7 +277,10 @@ class Link:
         need((self.asking or not (self.home/"retired").exists()) and f.exists(),"closed")
         key=read(f)
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
-        return {"Authorization":"Bearer "+key}
+        if not self.cfg.get("issued"): return {"Authorization":"Bearer "+key}
+        grant=self.home/(self.who+".grant")
+        need(grant.exists(),"closed")
+        return {"Authorization":"Bearer "+key,"X-SwarmTrail-Grant":read(grant)}
 
     def ours(self,headers,body,sent=None):
         """The one proof of origin, for good news and bad: this window, this request, nothing missing.

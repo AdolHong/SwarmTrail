@@ -308,6 +308,7 @@ HINTS={
     "ambiguous_id":"存在多个匹配项，请使用更长的编号。",
     "bad_id":"请提供至少 4 位消息编号。",
     "not_found":"没有找到这条记录。",
+    "letters_only":"这个窗口只收发留言，不能执行任务或委托。没有保存，也没有发出。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
     "bad_members":"请检查成员名单。私聊只可选择一位。",

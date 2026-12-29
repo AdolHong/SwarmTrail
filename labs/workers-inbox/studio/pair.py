@@ -14,12 +14,12 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,link,notice,provision
+from studio import host,issued,link,notice,provision
 from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
 
-FILES=[*provision.ARTIFACTS,"studio/provision.py","studio/pair.py"]
+FILES=[*provision.ARTIFACTS,"studio/provision.py","studio/pair.py","studio/issued.py"]
 PENDING=HOME/"pair-pending"
 FIELDS=("space","url","revision","end","local","paired","letters")
 WHEEL="websockets.whl"
@@ -65,13 +65,17 @@ def export(minutes,letters=False,three=False):
 
 def bundle(path,cfg,files,wheel_path):
     """Everything one device needs. It names the member, and holds no credential."""
+    return packed(path,{"pair.json":{k:cfg[k] for k in (*FIELDS,"self") if k in cfg}},files,wheel_path)
+
+
+def packed(path,facts,files,wheel_path):
     with path.open("xb") as f:
         os.fchmod(f.fileno(),0o600)
         with ZipFile(f,"w",compression=ZIP_DEFLATED) as archive:
             for key,blob in files.items():
                 archive.writestr(key,base64.b64decode(blob,validate=True))
             archive.write(wheel_path,WHEEL)
-            archive.writestr("pair.json",encoded({k:cfg[k] for k in (*FIELDS,"self") if k in cfg}))
+            for name,fact in facts.items(): archive.writestr(name,encoded(fact))
     return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
@@ -83,6 +87,7 @@ def ready_model(cfg):
 
 def manifest():
     """This device's window. On the Mac that holds end A it is the active one, without a bundle."""
+    if issued.bundled(): return issued.current()
     path=PACKAGE/"pair.json"
     if not path.exists() and sys.platform=="darwin" and (HOME/"active").exists() and settings().get("self"): return settings()
     need(sys.platform=="linux" or path.exists(),"linux_required")
@@ -111,8 +116,10 @@ def leave(cfg):
 
 
 def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
-    if op=="retire" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists(): raise Error("owner_stop")
-    if op=="start" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists():
+    owner=sys.platform=="darwin" and not (PACKAGE/"pair.json").exists() and not issued.bundled()
+    if op=="join" and issued.bundled(): return issued.join()
+    if op=="retire" and owner: raise Error("owner_stop")
+    if op=="start" and owner:
         return resume_owner(entry="start")
     cfg=manifest()
     if op=="join":
@@ -380,6 +387,7 @@ def resume_owner(expected=None,entry="resume"):
     try:
         cfg=settings()
         need(expected is None or expected==cfg,"wrong_window")
+        if cfg.get("issued"): return issued.resume(cfg,entry)
         result=finish(None,resume=True,original=cfg)
         if entry=="reconnect": return provision.snapshot(Link(cfg,"me"))
         if entry=="start": return host.request(cfg,"status")
@@ -390,6 +398,7 @@ def resume_owner(expected=None,entry="resume"):
         code="recovery_unavailable"
     except Error as exc:
         code=str(exc)
+    if code in ISSUED: raise Error(code)
     raise recovery_error(code)
 
 
@@ -517,6 +526,13 @@ def connect(yes=False):
     return dict(connected=[title(pair) for pair,_,_ in want])
 
 
+def two():
+    """Two receipts, one per line, in any order."""
+    if sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。")
+    try: return [json.loads(sys.stdin.readline(1024)) for _ in range(2)]
+    except (ValueError,RecursionError): raise Error("invalid_pair") from None
+
+
 def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
@@ -531,6 +547,11 @@ def run():
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
+    sub.add_parser("install",help="安装一次专用服务。目前线上安装仍被拒绝，只能隔离演练")
+    sub.add_parser("bundle",help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
+    sub.add_parser("approve",help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
+    sub.add_parser("accept",help="在 B 或 C 上从标准输入读取本端的一行凭证并上线")
+    sub.add_parser("seal",help="永久停用专用服务的开窗能力，用于签发密钥疑似外泄")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
     sub.add_parser("inbox",help="查看本机已收到的留言")
@@ -556,6 +577,13 @@ def run():
             result=gateway.cleanup()
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
         elif args.op=="resume": result=resume_owner()
+        elif args.op=="install": result=issued.install()
+        elif args.op=="bundle": result=issued.bundles()
+        elif args.op=="approve": result=issued.approve(args.minutes,two)
+        elif args.op=="accept":
+            if sys.stdin.isatty(): provision.trace("请粘贴 A 交给本端的一行凭证。")
+            result=issued.accept(sys.stdin.readline(1300).strip())
+        elif args.op=="seal": result=issued.retire()
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
             response=None
@@ -573,6 +601,32 @@ def run():
             result=connect(args.yes)
         else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to","reply")))
     print(result if isinstance(result,str) else encoded(result))
+
+
+# Codes of windows issued on the owner's machine. They mean the same wherever they come up.
+ISSUED={
+    "service_missing":"这台设备还没有专用服务。先执行 ./trail pair install。",
+    "service_unfinished":"专用服务还没有装完。执行 ./trail pair install 继续。",
+    "service_retired":"这个服务已永久停用，不能再开窗。需要另装新服务。",
+    "wrong_service":"答复或凭证不属于这个服务，已停止。请核对程序包和凭证是否来自同一台 A。",
+    "issuer_missing":"读不到签发密钥，或它与登记不符，没有签发。不要补造。当前窗口仍可用到关闭或到期，之后需要另装新服务。",
+    "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
+    "round_open":"上一轮还没有确认结束，没有开新一轮。先执行 ./trail stop，看到「窗口已关闭」再试。",
+    "round_over":"服务上的这一轮已经结束，不能恢复。请重新收集两份回执并开启新一轮。",
+    "unfinished_round":"上次批准的一轮还没有开完。执行 ./trail pair resume 继续，或执行 ./trail stop 放弃。",
+    "clock_off":"本机时钟与服务相差超过一分钟，没有签发。请校准时间后重试。",
+    "key_used":"有一端交来了用过的密钥，没有开窗。请 B 和 C 重新执行 join，换新的回执。",
+    "wrong_round":"轮次与服务的登记不符，没有开窗。请重新收集两份回执再批准。",
+    "round_used":"这一轮已被另一份批准占用，没有开窗。请重新批准。",
+    "bad_opening":"服务没有接受这次开窗，没有开窗。请核对三端是否为同一版本。",
+    "invalid_grant":"没有读到完整的凭证。请粘贴 A 给本端的一整行。",
+    "grant_not_mine":"这份凭证不是给本端本轮密钥的，没有使用。请核对是否与另一端互换，或 join 之后又换过回执。",
+    "not_open":"服务上没有这一轮，凭证没有使用。请 A 先确认已开启。",
+    "wrong_grant":"凭证与服务登记的本轮成员不符，已拒绝。",
+    "bad_grant":"凭证内容不符合要求，已拒绝。请向 A 重新索取。",
+    "not_yet_valid":"凭证还没有生效。请核对 A 的时钟。",
+    "book_unconfirmed":"窗口已关闭，但轮次登记还没有确认。请再执行一次 ./trail stop。",
+}
 
 
 RECOVERY_HINTS={
@@ -701,7 +755,7 @@ def main():
         raise Error("本机程序没有在运行，或缺少文件。先执行 trail pair start。（not_running）") from None
     except Error as exc:
         code=str(exc)
-        hint=HINTS.get(code)
+        hint=ISSUED.get(code) or HINTS.get(code)
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
         if not hint and code.startswith("http_"):

@@ -489,6 +489,11 @@ def retire(cfg,deployed=True):
         # Accepted is not yet over for everyone, and a lost answer may have been a yes. Only the old grants can tell.
         seen=verify(cfg)
         if not proven(seen): failures.append("gateway")
+        elif cfg.get("issued"):
+            from studio import issued
+            if not issued.over(cfg):
+                trace("窗口已拒绝旧授权，但服务的轮次登记还没有确认关闭。")
+                failures.append("gateway")
     if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
         try: control(cfg,"unknownpc","stop" if failures else "retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
