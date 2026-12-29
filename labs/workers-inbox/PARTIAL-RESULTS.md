@@ -81,13 +81,21 @@ python3 -I -B test/test_partial.py -v
 python3 -I -B test/local_partial.py -v
 ```
 
-前两行包含在 `npm test` 和 `unittest discover` 中。最后一项约 15 秒，准备要求同 `local_handoff.py`，自行清理临时目录。其中「断开」是停止并重启网关，不是真实断网。工作台检查运行原始 `desk.js`，页面是替身，只核对生成的内容。
+前两行包含在 `npm test` 和 `unittest discover` 中。最后一项约 40 秒，自行清理临时目录。它需要：
+
+- `node`，以及在本目录执行过 `npm ci --ignore-scripts`。
+- `agents/requirements.txt` 固定的 `websockets`。
+- `flock` 命令，只有 `test_documented_commands_hold_each_stage` 用它占住运行锁。Linux 由 util-linux 提供，macOS 不自带，可执行 `brew install flock`。只跑其他项时不需要。
+
+缺少任何一样都会在开头列出并以失败退出，不运行也不跳过。锁由占用命令自己报告取得，再用非阻塞加锁核对，10 秒内没有取得就报错。
+
+其中「断开」是停止并重启网关，不是真实断网。工作台检查运行原始 `desk.js`，页面是替身，只核对生成的内容。
 
 网关与客户端需用同一提交。旧网关不返回 `progress`，此时只保留结果未知的核对提示。
 
 ## 需要真机或真实网络的检查
 
-以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、窗口编号、原委托编号、子任务编号和两端执行库中该子任务的启动次数和启动时间。启动 1 且有启动时间或执行结果，才是实际启动。只有启动 1 时不能确定。网关的领取和获准启动都不是启动。查询方法见上文「从原编号找到子任务和设备记录」。
+以下均未执行。各项使用同一提交，只用虚构资料，记录提交号、窗口比对码、原委托编号、子任务编号和两端执行库中该子任务的启动次数和启动时间。启动 1 且有启动时间或执行结果，才是实际启动。只有启动 1 时不能确定。网关的领取和获准启动都不是启动。查询方法见上文「从原编号找到子任务和设备记录」。
 
 ### 停在指定阶段
 
@@ -150,13 +158,13 @@ print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
    - **真机，重放一次已收的完成包**　在专用的空闲配对窗口，于 Mac 运行 `python3 -I -B test/live_pair.py --isolated`。它会短暂停止 Mac 成员、暂停并恢复一个测试成员，要求见 [M2-RECOVERY.md](M2-RECOVERY.md)。通过条件：输出 `PASS reverse`，其中 `iris_starts` 为 1，`replay_duplicate` 为 `True`。它重放的是自己刚完成的那条 Iris 分支，由测试程序直接提交，不经过设备进程。
    - **真机，重开后再重放：不可测**　没有现成的安全命令能在两端重开后重发指定的旧完成包。不要手工拼装请求，也不要改执行库来触发。真机只做重开，在第 1 项之后、同一窗口里做：退出并重开工作台和两端进程，再次查询第 1 项的原编号。通过条件：`trace` 和两端启动次数前后一致。这不能证明重放。
    - **本机隔离重放**　`python3 -I -B test/local_partial.py -k test_reverse_replies -v`，使用临时目录、回环网关和虚构成员，不接触真实窗口。它重开网关和两端进程，把 Atlas 执行库里已收的完成包原样再交一次。通过条件：返回重复和原回信编号，启动各 1 次，`trace` 不变。
-4. **真实浏览器**　打开一条部分完成的委托，先加载更早记录，再等迟到回信。通过条件：原委托汇总随之更新，每条回信只出现一次，刷新后相同。
+4. **真实浏览器**　打开一条部分完成的委托，先加载更早记录，再等迟到回信。通过条件：原委托汇总随之更新，每条回信只出现一次，刷新后相同。网关已有回信、本页还没取到时，该分支显示「同步中」，不计入「已回复」。任何时刻「已回复」的数目都不超过页面上已有的回信。「同步中」应随下一次更新消失，长时间不消失记失败。
 5. **真实 ChatGPT，五个阶段**　在网页窗口里做，成员是 unknownpc 上的 Atlas。五个阶段各用一条新委托和新标签，**一次只做一个**，查完并恢复后再做下一个。每次先制造阶段，再在 ChatGPT 提交，记下原请求号，然后让它用 `research_status` 按原请求号查一次。
 
    | 阶段 | 怎样停住 | 应看到的 `last_evidence.step` | 怎样结束 |
    |---|---|---|---|
    | 设备离线 | 提交前 `kill -STOP $P`，等 `./trail research status` 显示设备离线 | `stored` | `kill -CONT $P` |
-   | 已签收，未领取 | 提交前在另一终端运行 `flock "$D/$M.run.lock" sleep 90` | `delivered` | 等它结束。设备约 10 秒内自动领取 |
+   | 已签收，未领取 | 提交前在另一终端运行 `flock "$D/$M.run.lock" sh -c 'echo 已占用; sleep 90'`，看到「已占用」再提交 | `delivered` | 等它结束。设备约 10 秒内自动领取 |
    | 已领取，启动未确认 | `claimed` 冻结 | `claimed` | 租约内 `kill -CONT $P` |
    | 已获准启动 | `action` 冻结 | `cleared` | 查完就 `kill -CONT $P` |
    | 结果未知 | 另发一条，再用 `action` 冻结，从获准时间起等满 120 秒 | `cleared`，`status` 为 `unknown` | `kill -CONT $P` |
@@ -168,9 +176,26 @@ print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
    - **成员访问，配对窗口**　建 Atlas、Iris 两人群，保持 Iris 在线，执行 `./trail remove 会话 iris`。移出一位成员会同时取消这个群里所有在途分支，包括留下的 Atlas 那一支，所以移出前的委托不能用来判断。移出后**另发一条新委托**，只点名 Atlas，记下新的原编号，等它答复。通过条件：新委托已回复。`./trail --json trace 新编号` 的 `delivery` 里没有 `iris`。在 Mac 只读查询 Iris 的收件库，`python3 -I -c 'import sqlite3,sys;print(sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True).execute("SELECT count(*) FROM inbox WHERE instr(packet,?)",sys.argv[2:]).fetchone()[0])' "$D/iris.sqlite3" 新编号` 输出 0。
    - **网页授权，网页窗口**　隔离单位是授权，不是对话。按 [SESSION-ISOLATION.md](SESSION-ISOLATION.md) 撤权和新授权两个实验执行。通过条件：撤权后查原号要求重新连接，新授权查旧请求号返回 `not_found`，两处都看不到答案。重新登录后 ChatGPT 不再持有旧令牌，**被取代的旧令牌在网页上不可测**，只有本机检查 `relogin ends every read and submission of the old grant…`。
 7. **Cloudflare 重部署，回到同一版本**　在配对窗口做，Mac 成员须全部在线，所以待签收的一支放在 unknownpc。
-   1. 两人群并行点名 Atlas 和 Iris。提交前在 unknownpc 上 `kill -STOP $P`。等 Iris 已回复、Atlas 待签收，保存 `./trail --json trace 原编号` 和提交号。有效期用 `--ttl 1800`，以免部署时过期。
-   2. 在 Mac 执行 `./trail pair deploy --again`。它把同一窗口的同一内容再部署一次，覆盖本次网关的 Worker 和 Pages 线上版本，窗口、成员和记录都保留。写入前会重新核对账户、项目、线上版本和数据存储，对不上就停下。它不发送任何删除请求。再执行 `./trail status` 确认仍是原窗口编号和到期时间。
+   1. 先执行 `./trail status`，记下窗口比对码和到期时间。两人群并行点名 Atlas 和 Iris。提交前在 unknownpc 上 `kill -STOP $P`。等 Iris 已回复、Atlas 待签收，保存 `./trail --json trace 原编号` 和提交号。有效期用 `--ttl 1800`，以免部署时过期。
+   2. 在 Mac 执行 `./trail pair deploy --again`。它把同一窗口的同一内容再部署一次，覆盖本次网关的 Worker 和 Pages 线上版本，窗口、成员和记录都保留。写入前会重新核对账户、项目、线上版本和数据存储，对不上就停下。它不发送任何删除请求。再执行 `./trail status`，比对码和到期时间应与部署前相同，见下文「确认是同一个窗口」。
    3. 再取一次 `trace` 对比，然后 `kill -CONT $P`，等 Atlas 完成。
    4. 需要连做第二次时，仍用同一条命令。**不要**切换提交、改动文件，也不要在控制台或用 wrangler 回滚。换了版本会被拒绝并停在 `expired_or_changed`，绕过它部署会停在 `gateway_changed`。显示 `deploy_unknown` 时不要马上再执行，先在 Cloudflare 控制台看这两项的部署记录，确认没有生效再执行。退回旧版本不在本项范围，需要另开窗口。
 
    通过条件：部署前后两支的状态、时间、子任务编号和回信编号不变，Iris 启动仍为 1。Atlas 随后只启动 1 次。
+
+## 确认是同一个窗口
+
+`./trail status` 和工作台底部都显示「窗口比对码」，形如 `0A1B-2C3D-4E5F`。对照两处是否相同即可，不用抄写窗口编号、网址或成员编号。
+
+比对码由窗口编号和所有者本机的密钥算出，取 HMAC-SHA256 的前 48 位。两处都是先收到本窗口网关的有效答复，才显示它。没有沿用答复里的窗口标记（`X-SwarmTrail-Window`），因为那个值就是来源证明，抄出来会帮助别人伪造来源。
+
+| 能证明 | 不能证明 |
+|---|---|
+| 两处用的是同一个窗口、同一份所有者密钥 | 两处的内容一样新，或网关是同一次部署。部署前后本来就应相同 |
+| 比对码不同，就不是同一个窗口或同一份所有者密钥 | 运行的是哪个提交，提交号仍要单独记录 |
+| 重新部署后窗口没有被换掉 | 任务状态没有变化，仍要对照 `trace` |
+
+- **只在所有者的 Mac 上有。** 成员设备没有所有者密钥，算不出来，也不会收到。unknownpc 是否在同一窗口，要看原编号的签收和 `trace`，不能靠比对码。
+- 它不能反推出窗口编号或密钥，也不能用来登录、查询或操作。网关不认识它。
+- 每个窗口都不同。48 位的偶然相同概率约为 281 万亿分之一。
+- 只在记录中对照用。截图是旧的、页面显示断线时，比对码只说明上一次取回记录时的窗口。

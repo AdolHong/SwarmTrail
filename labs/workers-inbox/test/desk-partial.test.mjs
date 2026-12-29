@@ -84,7 +84,7 @@ test('a refused branch reads as refused everywhere, never as an answer or a conc
 })
 
 test('an answer without a result and a delivered branch do not count as answered',async()=>{
-  const x=await desk(()=>page([message(1,'request')],[
+  const x=await desk(()=>page([message(1,'request'),message(2,'answer',{who:'atlas',parent:hex(1),root:hex(1)})],[
     job(901,'atlas','done',{last:'replied',confirmed:true,answered:false,next:'read_reason'},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)}),
     job(902,'iris','queued',{last:'delivered',next:'await_start'})]))
   assert.match(article(x.$('messages').innerHTML,1),/0 \/ 2 已回复 · 1 已答复，没有结论 · 1 已入队/)
@@ -115,6 +115,38 @@ test('a late reply updates an original request that sits on an older loaded page
   assert.equal(html.split('<article').length-1,64)
 })
 
+test('a finished branch counts only once its answer is on this page',async()=>{
+  // The newest page is read before the answers exist, the older page with the request after both are stored.
+  // The next reads bring the answers one at a time. Nothing depends on timing.
+  let later=[],arrived=0
+  const branch=(n,bot,seq,answered=true)=>job(n,bot,'done',{last:'replied',confirmed:true,answered,next:answered?null:'read_reason'},
+    {claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(seq)})
+  const x=await desk(({before})=>{
+    const list=[message(1,'request'),...Array.from({length:62},(_,i)=>message(i+2)),...later.slice(0,arrived)]
+      .filter(m=>m.seq<(before??1e9)),shown=list.slice(-60)
+    return page(shown,shown.some(m=>m.seq===1)&&later.length?[branch(901,'atlas',64),branch(902,'iris',65)]:[],list.length>60?shown[0].seq:null)
+  })
+  await x.click('older')
+  later=[message(64,'answer',{who:'atlas',parent:hex(1),root:hex(1)}),message(65,'answer',{who:'iris',parent:hex(1),root:hex(1)})]
+  const seen=[]
+  let parts
+  for(arrived of [0,1,2]){
+    await x.refresh()
+    const html=x.$('messages').innerHTML
+    seen.push([article(html,1).match(/<span class="meta">(\d[^<]*)<\/span>\s*<\/div><\/div>$/)?.[1],later.filter(m=>html.includes('id="msg-'+m.id)).length])
+    if(arrived===1) {
+      await x.click('trace',hex(1))
+      parts=[x.$('detail').innerHTML,x.$('fields').innerHTML]
+    }
+  }
+  assert.deepEqual(seen,[['0 / 2 已回复 · 2 同步中',0],['1 / 2 已回复 · 1 同步中',1],['2 / 2 已回复',2]])
+  for(const part of parts) {
+    assert.match(part,/iris · 复核[^]*同步中[^]*回信已存网关，正在取回/)
+    assert.equal(part.split('同步中').length,2)
+  }
+  assert.doesNotMatch(parts[0],new RegExp('data-do="jump" data-id="'+hex(65)))
+})
+
 test('the detail lists the timeline as inert text in the given order',async()=>{
   const x=await desk(()=>page([message(1,'note',{history:['2026-12-29 10:00:00 +0800  网关时间  网关已保存','未记录  <b>推送</b>']})],[]))
   await x.click('trace',hex(1))
@@ -123,7 +155,7 @@ test('the detail lists the timeline as inert text in the given order',async()=>{
 
 test('receipts and answers of one group request are counted separately',async()=>{
   const receipt={state:'partial',acked:2,total:3,reasons:['removed']}
-  const x=await desk(()=>page([message(1,'request',{receipt})],[
+  const x=await desk(()=>page([message(1,'request',{receipt}),message(2,'answer',{who:'atlas',parent:hex(1),root:hex(1)})],[
     job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)}),
     job(902,'iris','cancelled',{confirmed:true,next:'not_run'})]))
   assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 已取消 · 2\/3 已签收/)

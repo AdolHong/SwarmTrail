@@ -58,7 +58,10 @@ const byId=id=>data?.people.find(p=>p.id===id)
 // The gateway judges whether a reply is an answer, as it does for receipts.
 // A refusal is final, but it is neither an answer nor a conclusion.
 const refused=j=>j.progress?.last==='refused'
-const outcome=j=>refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
+// Pages of one refresh are read one after another, so a request can be newer than the answers beside it.
+// Count an answer only when it is here. Its own change event brings it with the next refresh.
+const syncing=j=>!!j.reply&&!findMsg(j.reply)
+const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
   j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
@@ -70,7 +73,7 @@ function progress(j){
   // A window opened before this version sends no progress. Keep the warning either way.
   if(!p) return j.state==='unknown'||(j.state==='cancelled'&&(j.claimed||j.started)&&!['none','unused'].includes(j.start))?nextStep.check_device:''
   return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
-    (p.next?`<br>下一步 ${nextStep[p.next]}`:'')
+    (syncing(j)?'<br>回信已存网关，正在取回。':p.next?`<br>下一步 ${nextStep[p.next]}`:'')
 }
 const name=id=>id==='me'?'我':byId(id)?.name||id
 const badge=id=>`<span aria-hidden="true" class="badge ${esc(id)}">${esc(Array.from(name(id))[0])}</span>`
@@ -222,7 +225,7 @@ function detail(){
    (latest?`<section><div class="row"><h3>最近的委托</h3><button class="link" data-do="jump" data-id="${latest.id}">定位</button></div>
     <p class="hint">${esc(latest.body.slice(0,95))}</p>
     <ol class="track">${steps.map(j=>`<li class="${j.state}"><i>${outcome(j)===phase.done?svg('check'):''}</i><div class="row">
-      ${j.reply?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
+      ${j.reply&&!syncing(j)?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
         `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
       <span>${outcome(j)}</span></div>
       <div class="meta">${(j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
@@ -286,7 +289,7 @@ function render(fresh=false){
     draft.rev=room.rev
   }
   if(fresh) $('body').value=draft.body
-  $('ttl').textContent='仅限虚构资料 · '+short(data.until)+' 到期'
+  $('ttl').textContent='仅限虚构资料 · '+short(data.until)+' 到期'+(data.window_check?' · 窗口比对码 '+data.window_check:'')
   detail()
   drawMessages(fresh)
   composer()

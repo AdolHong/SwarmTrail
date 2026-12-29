@@ -1,6 +1,8 @@
 """Owner-facing API. A durable outbox preserves the exact operation across uncertain responses."""
 from contextlib import closing
 from datetime import datetime
+import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -71,6 +73,14 @@ class Owner:
         self.db=self.link.home/"outbox.sqlite3"
         with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+
+    def window_check(self):
+        """A short code to compare two owner screens without copying the window number, address or members.
+        Keyed with the owner's own token, so nobody else can work it out or test a guess. It opens nothing.
+        Show it only next to an answer that this window's gateway has just given."""
+        text=hmac.digest(self.link.headers()["Authorization"].encode(),
+                         ("SwarmTrail window check\n"+self.cfg["space"]).encode(),"sha256").hex()[:12].upper()
+        return "-".join(text[i:i+4] for i in (0,4,8))
 
     def write(self,m):
         key=m.get("key")
