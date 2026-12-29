@@ -305,7 +305,10 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | `record_damaged` | 执行 `./trail pair setup`，它会另存坏掉的记录并新建网关。原网关留在云端，不会被动到 |
 | `deploy_pending`、`release_not_ready` | 等几分钟，用同一份回执重试 deploy |
 | `deploy_failed` | 这次部署没有生效，线上仍是原来的版本。用同一份回执重试 |
-| `deploy_unknown` | 结果未知，没有重发。等几分钟，用同一份回执重试，它只查询。仍然未知时，在控制台查看这个 Worker 和 Pages 项目的部署记录，确认没有再执行 `./trail pair deploy --again`，它会再覆盖一次这两项的线上版本 |
+| `deploy_unknown`、`create_unknown` | 上一次写入的结果未知，没有重发。等几分钟原样重试，它只查询。仍然未知时，在控制台查看这个 Worker 和 Pages 项目的部署记录，确认没有生效，再执行 `./trail pair setup` 并按提示输入完整名称，之后才允许再发送一次 |
+| `identity_missing` | 网关登记缺少归属证据，没有写入。执行 `./trail pair setup`，逐项核对后由你确认补全。补全后可以开窗，但 `pair cleanup` 不会列出它 |
+| `approval_changed` | 目标网关或部署内容与上次批准的不同。没有写入。执行 `./trail stop` 后重新导出并批准 |
+| `cleanup_unknown` | 暂时不能确认网关的状态，没有列出内容，也没有改动记录。稍后再执行 `./trail pair cleanup` |
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
 | `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
 | `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
@@ -353,7 +356,7 @@ python3 -I -B trail pair retire
 ./trail pair cleanup
 ```
 
-**这条命令自己不删除云端的任何内容。** 它核对账户、线上版本、数据存储和依赖，确认后告诉你下一项要在 Cloudflare 控制台手动删除什么。共两项，先 Pages 项目，后 Worker。每删完一项再执行一次，直到结果里出现 `removed`。
+**这条命令自己不删除云端的任何内容。** 它核对账户、线上版本、数据存储和依赖，确认后告诉你下一项要在 Cloudflare 控制台手动删除什么。共两项，先 Pages 项目，后 Worker。每删完一项再执行一次，两项都删完后会显示 `unconfirmed`：查不到不等于已经删除，记录会保留。十分钟后再执行一次，仍然都查不到，才显示 `removed`。
 
 - 手动删除 Worker 时，它的数据存储会一起永久删除。
 - 名称、项目编号或版本与屏幕显示的不同，就不要删。
