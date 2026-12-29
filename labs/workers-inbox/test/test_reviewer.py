@@ -1,4 +1,4 @@
-"""What the receiver allows, copies and accepts back. No session is opened."""
+"""What the receiver allows, works out beforehand and accepts back. No session is opened."""
 import contextlib
 import io
 import os
@@ -15,6 +15,7 @@ from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
 from studio.link import Error,gen,now
 from studio.brain import COSTS,READS,declare
+from studio import delegate
 from studio.delegate import Asker
 from studio.runner import Runner,Unopened,counts,verdict
 
@@ -29,46 +30,34 @@ class Case(unittest.TestCase):
         for p in (patch.object(link,"BASE",base),patch.object(link,"HOME",base/"studio"),patch.object(Path,"home",lambda: self.tmp/"home")):
             p.start()
             self.addCleanup(p.stop)
-        self.docs=self.tmp/"docs"
-        self.docs.mkdir()
-        (self.docs/"a.md").write_text("one\ntwo\n")
-    def plan(self,seconds=75):
-        p=reviewer.Plan(dict(claude="/none",folder=str(self.docs),seconds=seconds,usd=.5))
+    def plan(self,body="问题",seconds=75,tokens=reviewer.TOKENS):
+        p=reviewer.Plan(dict(claude="/none",seconds=seconds,tokens=tokens,epoch="0"*32),body)
         self.addCleanup(p.close)
         return p
 
 
-class Folder(Case):
-    def test_only_plain_visible_text_is_copied_read_only(self):
-        (self.tmp/"secret").write_text("S")
-        (self.docs/"link").symlink_to(self.tmp/"secret")
-        (self.docs/"linked").symlink_to(self.tmp)
-        (self.docs/".git").mkdir()
-        (self.docs/".env").write_text("S")
-        (self.docs/"image").write_bytes(b"\xff\x00")
-        os.mkfifo(self.docs/"pipe")
-        (self.docs/"sub").mkdir()
-        (self.docs/"sub/b.md").write_text("b")
+class Largest(Case):
+    def test_the_largest_use_is_known_and_refused_before_anything_exists(self):
+        """Counted from the bytes that will be sent. Refused means no folder, no supervisor and no session."""
+        text=encoded(dict(request="问题"))
+        exact=len(reviewer.SYSTEM.encode())+len(text.encode())+reviewer.EXTRA+reviewer.OUTPUT
+        self.assertEqual((reviewer.worst(text),self.plan(tokens=exact).text),(exact,text))
+        before=set(Path(tempfile.gettempdir()).glob("swarmtrail-review-*"))
+        with patch.object(reviewer.subprocess,"Popen") as opened:
+            with self.assertRaisesRegex(Error,"review_large"): self.plan(tokens=exact-1)
+            opened.assert_not_called()
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("swarmtrail-review-*")),before)
+        # The longest text the gateway lets through always fits the default.
+        for longest in ("字"*1200,"😀"*600,'"'*1200,"x\n"*600): self.plan(longest)
+
+    def test_the_session_gets_an_empty_place_and_no_way_to_name_another(self):
         p=self.plan()
-        self.assertEqual((sorted(p.files),p.skipped),(["a.md","sub/b.md"],6))
-        self.assertEqual({(q.stat().st_mode&0o777) for q in p.copy.rglob("*")},{0o400,0o500})
-        (self.docs/"a.md").write_text("changed")
-        self.assertEqual((p.copy/"a.md").read_text(),"one\ntwo\n")
+        self.assertEqual((list(p.place.iterdir()),p.place.stat().st_mode&0o777),([],0o500))
         p.close()
-        self.assertFalse(p.copy.exists())
-
-    def test_too_much_is_refused_and_not_cut(self):
-        for n in range(40): (self.docs/f"f{n}").write_text("x")
-        with self.assertRaisesRegex(Error,"review_folder_large"): self.plan()
-        for n in range(40): (self.docs/f"f{n}").unlink()
-        (self.docs/"big").write_text("x"*reviewer.BYTES)
-        with self.assertRaisesRegex(Error,"review_folder_large"): self.plan()
-
-    def test_private_places_are_refused(self):
-        for path in ("docs",self.tmp,self.tmp/"home",link.BASE,self.tmp/"none",self.docs/"a.md"):
-            with self.subTest(path=str(path)), self.assertRaisesRegex(Error,"review_folder"): reviewer.readable(path)
-        (self.tmp/"alias").symlink_to(self.tmp/"home")
-        with self.assertRaisesRegex(Error,"review_folder"): reviewer.readable(self.tmp/"alias")
+        self.assertFalse(p.place.exists())
+        self.assertEqual(reviewer.FLAGS[reviewer.FLAGS.index("--tools")+1],"")
+        for word in ("--allowedTools","--add-dir","--mcp-config","--resume","--continue"): self.assertNotIn(word,reviewer.FLAGS)
+        self.assertFalse(any(hasattr(reviewer,x) for x in ("readable","collect","TOOLS")))
 
 
 class Consent(Case):
@@ -77,36 +66,88 @@ class Consent(Case):
         self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+60000)
         link.prepare(self.cfg,["iris"])
         self.fake=stand_in.install(self.tmp/"a")
+        self.asked,self.fault=[],None
+        def api(link_,m,**kw):
+            self.asked.append(m)
+            if self.fault: raise self.fault
+            return dict(epoch=m["epoch"],closed=2)
+        p=patch.object(link.Link,"api",api)
+        p.start()
+        self.addCleanup(p.stop)
         if not os.access(self.fake,os.X_OK): self.skipTest("the temporary directory does not allow programs")
     def run_(self,*args,typed=""):
         out,err=io.StringIO(),io.StringIO()
         with patch.object(sys,"argv",["trail",*args,"--window",self.cfg["space"]]),patch.object(sys,"stdin",io.StringIO(typed)), \
                 contextlib.redirect_stdout(out),contextlib.redirect_stderr(err): reviewer.main()
         return out.getvalue(),err.getvalue()
-    def on(self,**kw): return self.run_("on","iris","--claude",str(self.fake),"--folder",str(self.docs),typed=kw.get("typed",""))
+    def on(self,*more,typed="yes\n"): return self.run_("on","iris","--claude",str(self.fake),*more,typed=typed)
+    def saved(self): return link.read(reviewer.consent(self.cfg,"iris"))
+    def question(self,epoch): return dict(body="问题",data=dict(mode="delegate",epoch=epoch))
 
     def test_off_until_a_person_says_yes(self):
         r=reviewer.Reviewer(self.cfg,"iris")
-        with self.assertRaisesRegex(Error,"review_off"): r.prepare()
+        with self.assertRaisesRegex(Error,"review_off"): r.prepare(self.question(None))
         for typed in ("","y\n","no\n"):
             with self.assertRaisesRegex(Error,"not_confirmed"): self.on(typed=typed)
+        self.assertEqual(self.asked,[])
         self.assertIn("未启用",self.run_("status","iris")[0])
-        _,shown=self.on(typed="yes\n")
-        for words in (str(self.docs),"a.md","最多 8 次","可能多用一次额度","消耗这个账号的额度"): self.assertIn(words,shown)
-        r.prepare().close()
-        self.run_("off","iris")
-        with self.assertRaisesRegex(Error,"review_off"): r.prepare()
+        _,shown=self.on()
+        for words in ("没有工具","最坏 9000 token","最多 8 次","72000","可能多用一次额度","消耗这个账号的额度","以前的不补跑"): self.assertIn(words,shown)
+        r.prepare(self.question(self.saved()["epoch"])).close()
+        self.assertIn("2 条",self.run_("off","iris")[0])
+        self.assertEqual([m["epoch"] is None for m in self.asked],[False,True])
+        with self.assertRaisesRegex(Error,"review_off"): r.prepare(self.question(None))
         self.assertFalse((self.tmp/"a/starts.log").exists())
+
+    def test_every_time_it_is_turned_on_only_later_requests_count(self):
+        r=reviewer.Reviewer(self.cfg,"iris")
+        self.on()
+        first=self.saved()["epoch"]
+        self.on()
+        second=self.saved()["epoch"]
+        self.assertNotEqual(first,second)
+        for old in (first,None,"0"*32):
+            with self.assertRaisesRegex(Error,"review_older"): r.prepare(self.question(old))
+        # A device clock that is wrong in either direction changes nothing.
+        for wrong in (-10**10,10**10):
+            with patch.object(link,"now",lambda: now()+wrong),patch.object(reviewer,"now",lambda: now()+wrong):
+                with self.assertRaisesRegex(Error,"review_older"): r.prepare(self.question(first))
+                r.prepare(self.question(second)).close()
+
+    def test_without_the_gateways_word_it_stays_off(self):
+        self.on()
+        self.fault=Error("network",503)
+        with self.assertRaisesRegex(Error,"没有启用"): self.on()
+        self.assertFalse(reviewer.consent(self.cfg,"iris").exists())
+        self.fault=None
+        self.on()
+        self.fault=Error("network",503)
+        self.assertIn("本机已关闭",self.run_("off","iris")[0])
+        self.assertFalse(reviewer.consent(self.cfg,"iris").exists())
+        # What an older version saved allowed a folder. It does not carry over.
+        link.save(reviewer.consent(self.cfg,"iris"),dict(claude=str(self.fake),folder=str(self.tmp),seconds=75,usd=.5))
+        with self.assertRaisesRegex(Error,"review_off"): reviewer.Reviewer(self.cfg,"iris").prepare(self.question(None))
+
+    def test_the_receiver_can_only_lower_the_largest_use(self):
+        for wrong in ("9001","4000"):
+            with self.assertRaisesRegex(Error,"review_limits"): self.on("--tokens",wrong)
+        self.on("--tokens","6000")
+        room=self.asked[-1]["bytes"]
+        epoch=self.saved()["epoch"]
+        fits="x"*(room-2)
+        make=lambda body: reviewer.Reviewer(self.cfg,"iris").prepare(dict(body=body,data=dict(epoch=epoch)))
+        make(fits).close()
+        with self.assertRaisesRegex(Error,"review_large"): make(fits+"x")
 
     def test_a_program_without_every_restriction_is_refused(self):
         full=self.fake.parent/"help.txt"
-        for missing in ("--restricted","--safe-mode","--session-id","--tools"):
+        for missing in ("--restricted","--safe-mode","--session-id","--tools","--max-budget-usd"):
             full.write_text(" ".join(x for x in reviewer.NEEDED if x!=missing))
-            with self.subTest(missing=missing), self.assertRaisesRegex(Error,"claude_outdated"): self.on(typed="yes\n")
+            with self.subTest(missing=missing), self.assertRaisesRegex(Error,"claude_outdated"): self.on()
 
     def test_another_member_or_device_cannot_turn_it_on(self):
         with self.assertRaisesRegex(Error,"not_local"):
-            self.run_("on","quill","--claude",str(self.fake),"--folder",str(self.docs),"--yes")
+            self.run_("on","quill","--claude",str(self.fake),"--yes")
 
 
 class Limit(Case):
@@ -116,7 +157,7 @@ class Limit(Case):
         link.prepare(cfg,["iris"])
         events,calls=[],[]
         class Ready(reviewer.Reviewer):
-            def prepare(self): calls.append("prepared"); raise Error("review_off")
+            def prepare(self,question): calls.append("prepared"); raise Error("review_off")
         r=Runner(link.Link(cfg,"iris"),None,lambda e,**kw: events.append(kw.get("reason")),reviewer=Ready(cfg,"iris"))
         self.addCleanup(r.db.close)
         r.link.api=lambda m,**kw: calls.append(m["op"])
@@ -148,7 +189,7 @@ class Start(Case):
         plan=Plan()
         plan.go=go
         maker=reviewer.Reviewer(self.cfg,"iris")
-        maker.prepare=lambda: plan
+        maker.prepare=lambda question: plan
         told,sent=[],[]
         r=Runner(link.Link(self.cfg,"iris"),do,lambda e,**kw: told.append((e,kw.get("reason"))),reviewer=maker)
         self.addCleanup(r.db.close)
@@ -214,12 +255,22 @@ class Start(Case):
 
 
 class Asking(Case):
-    """The asking side keeps its number, words and first time before it looks at anything."""
+    """The asking side keeps its words and first time before it looks at anything, but never the number."""
+    A,B="11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"
+    def setUp(self):
+        super().setUp()
+        self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
+        link.prepare(self.cfg,["atlas"])
+        self.asker=Asker(link.Link(self.cfg,"atlas"))
+        self.within(CLAUDE_CODE_SESSION_ID=self.A)
+    def within(self,**env):
+        p=patch.dict(os.environ,{x:env.get(x,"") for x in delegate.ASSISTANTS})
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_an_unproven_first_read_loses_nothing_and_a_refusal_leaves_nothing(self):
-        cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
-        link.prepare(cfg,["atlas"])
-        asker=Asker(link.Link(cfg,"atlas"))
-        key,room,sent=gen(),gen(),[]
+        asker=self.asker
+        room,sent=gen(),[]
         self.fault=Error("http_200",200)
         members=dict(atlas=dict(delegate=True),iris={})
         def api(m):
@@ -230,53 +281,81 @@ class Asking(Case):
             else: return dict(status="unknown")
         asker.link.api=api
         before=now()
-        with self.assertRaisesRegex(Error,"http_200"): asker.ask("iris","上限是 30 吗？",key)
+        number=asker.keep("iris","上限是 30 吗？")
+        with self.assertRaisesRegex(Error,"http_200"): asker.send(number)
         after=now()
-        (intent,packet,first),=asker.rows("SELECT intent,packet,first FROM asked WHERE id=?",key)
+        (intent,packet,first),=asker.rows("SELECT intent,packet,first FROM asks")
         self.assertIn("上限是 30 吗？",intent)
-        self.assertEqual((packet,asker.submitted(key),before<=first<=after),(None,False,True))
-        with self.assertRaisesRegex(Error,"key_conflict"): asker.ask("iris","别的问题",key)
+        self.assertEqual((packet,asker.submitted(number),before<=first<=after),(None,False,True))
+        with self.assertRaisesRegex(Error,"key_conflict"): asker.keep("iris","别的问题",number=number)
         self.fault=None
         time.sleep(.01)
-        for _ in range(2): self.assertEqual(asker.ask("iris","上限是 30 吗？",key)["state"],"queued")
+        for _ in range(2): self.assertEqual(asker.send(asker.keep("iris","上限是 30 吗？",number=number))["state"],"queued")
         self.assertEqual([m["sent"] for m in sent],[first])
-        self.assertTrue(asker.submitted(key))
+        self.assertTrue(asker.submitted(number))
+        # Neither the number nor what opens the answer is left on this device. The gateway got only the lock.
+        kept=asker.path.read_bytes()
+        opener=delegate.keys(number)[1]
+        for secret in (number,opener,self.A): self.assertNotIn(secret.encode(),kept)
+        self.assertEqual(sent[0]["lock"],link.proof(opener))
+        self.assertNotIn(opener,encoded(sent[0]))
         # Refused by this window's gateway before anything was sent: nothing is left behind.
-        other=gen()
         self.fault=Error("inactive",403)
-        with self.assertRaisesRegex(Error,"inactive"): asker.ask("iris","x",other)
-        self.assertEqual(asker.rows("SELECT 1 FROM asked WHERE id=?",other),[])
+        other=asker.keep("iris","x")
+        with self.assertRaisesRegex(Error,"inactive"): asker.send(other)
+        self.assertEqual(len(asker.rows("SELECT 1 FROM asks")),1)
+
+    def test_a_number_belongs_to_the_conversation_that_got_it(self):
+        number=self.asker.keep("iris","x")
+        mine=delegate.keys(number)
+        self.assertEqual(delegate.keys(number),mine)
+        for env in (dict(CLAUDE_CODE_SESSION_ID=self.B),dict(CODEX_THREAD_ID=self.A),dict(CLAUDE_CODE_SESSION_ID=self.A,CODEX_THREAD_ID=self.B)):
+            self.within(**env)
+            with self.subTest(env=env):
+                self.assertFalse(set(delegate.keys(number))&set(mine))
+                # Retrying with a number seen elsewhere must not become a second request.
+                with self.assertRaisesRegex(Error,"not_yours"): self.asker.keep("iris","x",number=number)
+        self.assertEqual(len(self.asker.rows("SELECT 1 FROM asks")),1)
+
+    def test_no_reliable_conversation_means_no_request(self):
+        for env in ({},dict(CLAUDE_CODE_SESSION_ID="my chat"),dict(CLAUDE_CODE_SESSION_ID=self.A,CODEX_THREAD_ID="x")):
+            self.within(**env)
+            with self.subTest(env=env),patch.object(link.Link,"api") as api,patch.object(sys,"stdin",io.StringIO("x")), \
+                    patch.object(sys,"argv",["trail","delegate","atlas","iris","--stdin","--window",self.cfg["space"]]):
+                with self.assertRaisesRegex(Error,"认不出是哪个助手对话。没有发出请求"): delegate.main()
+                api.assert_not_called()
+        self.assertFalse(self.asker.path.exists())
 
 
 class Answer(Case):
-    def judge(self,findings,**kw):
+    def judge(self,text,**kw):
         import json
-        said=dict(verdict="supported",summary="摘要",findings=findings)
-        row=dict(type="result",subtype="success",is_error=False,session_id="s",structured_output=said,**kw)
-        return self.plan().judge(dict(code=0,timeout=False,large=False,out=json.dumps(row)),"s",lambda *a,**k: None,"j")
+        rows=[dict(type="assistant",message=dict(content=[dict(type="text",text=text)])),
+              dict(dict(type="result",subtype="error_max_budget_usd",is_error=True,session_id="s",stop_reason="end_turn"),**kw)]
+        return self.plan().judge(dict(code=1,timeout=False,large=False,out="\n".join(map(json.dumps,rows))),"s",lambda *a,**k: None,"j")
 
-    def test_the_answer_always_fits_and_never_cuts_a_quote(self):
-        (self.docs/"a.md").write_text("😀"*80+"\n")
-        got=self.judge([dict(file="a.md",line=1,quote="😀"*80,reason="原因"*200)]*5)
-        self.assertLessEqual(len(got["body"].encode("utf-16-le"))//2,1400)
-        self.assertLessEqual(len(encoded(got["data"])),2400)
-        self.assertIn("「"+"😀"*80+"」",got["body"])
-        self.assertIn("只列出位置",got["body"])
-        self.assertEqual(len(got["data"]["findings"]),5)
+    def test_the_answer_always_fits_and_always_says_what_it_rests_on(self):
+        for text in ("😀"*1500,"字"*3000,"我已打开并核对了 rule.md 第 2 行。"):
+            got=self.judge(text)
+            self.assertLessEqual(len(got["body"].encode("utf-16-le"))//2,1400)
+            self.assertTrue(got["body"].startswith(reviewer.BEFORE) and got["body"].endswith(reviewer.AFTER))
+        self.assertIn("没有看过任何文件",reviewer.AFTER)
+        self.assertEqual(got["data"]["basis"],"text")
 
     def test_control_characters_do_not_reach_the_gateway(self):
-        (self.docs/"a.md").write_text("x\ty\u202ez\n")
-        body=self.judge([dict(file="a.md",line=1,quote="x\ty\u202ez",reason="a\x1b[2J\nb")])["body"]
+        body=self.judge("x\ty\u202ez\n\n a\x1b[2J b")["body"]
         self.assertFalse(set("\t\u202e\x1b")&set(body))
+        self.assertIn("x y z\na [2J b",body)
 
-    def test_no_evidence_is_not_a_conclusion(self):
-        got=self.judge([])
-        self.assertEqual(got["data"]["type"],"missing")
-        self.assertNotIn("摘要",got["body"])
+    def test_half_an_answer_or_an_error_is_none(self):
+        for why,kw in dict(review_cut=dict(stop_reason="max_tokens"),review_failed=dict(subtype="success"),review_session=dict(session_id="t")).items():
+            with self.subTest(why=why),self.assertRaisesRegex(Error,why): self.judge("x",**kw)
+        with self.assertRaisesRegex(Error,"review_cut"): self.judge("x",stop_reason="tool_use")
+        with self.assertRaisesRegex(Error,"review_output"): self.judge(" \n ")
 
     def test_too_little_lease_opens_nothing(self):
         with self.assertRaisesRegex(Error,"lease_ending") as e:
-            self.plan().ready(dict(id="j",lease=now()+15000,question=dict(body="x")),gen())
+            self.plan("x").ready(dict(id="j",lease=now()+15000,question=dict(body="x")),gen())
         self.assertEqual(e.exception.status,409)
 
 

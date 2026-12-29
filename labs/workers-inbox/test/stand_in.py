@@ -30,8 +30,8 @@ def install(folder,python=sys.executable):
 def main():
     if "--help" in sys.argv:
         print((HERE/"help.txt").read_text() if (HERE/"help.txt").exists() else
-              "--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-chrome --tools --allowedTools "
-              "--permission-mode --permission-prompts --output-format --session-id --max-budget-usd --json-schema --system-prompt")
+              "--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-chrome --tools --verbose "
+              "--permission-mode --permission-prompts --output-format --session-id --max-budget-usd --system-prompt")
         return
     arg=lambda name: sys.argv[sys.argv.index(name)+1]
     session=arg("--session-id")
@@ -40,6 +40,9 @@ def main():
         with (HERE/"starts.log").open("a") as f: f.write(json.dumps(row)+"\n")
     write(begin)
     text=sys.stdin.read()
+    # The real program without words asks nothing, and with them it needs longer than this before it asks the model.
+    if not text: return
+    time.sleep(.05)
     files={str(p):p.read_text() for p in sorted(Path(".").rglob("*")) if p.is_file()}
     try:
         Path("written").write_text("x")
@@ -56,10 +59,12 @@ def main():
     while (HERE/"hold").exists(): time.sleep(.03)
     if plan.get("flood"):
         for _ in range(40): print("x"*16384,flush=True)
-    answer=plan.get("answer") or dict(verdict="not_supported",summary="阈值写反了。",
-        findings=[dict(file="rule.md",line=2,quote="limit is 40",reason="请求里写的是 30。")])
-    print(json.dumps(dict(type="result",subtype=plan.get("subtype","success"),is_error=False,result="",
-                          session_id=plan.get("session",session),total_cost_usd=0,structured_output=answer)))
+    said=plan.get("say","只看正文，无法判断。原话是："+json.loads(text)["request"])
+    rows=[dict(type="system",subtype="init",session_id=session),
+          dict(type="assistant",message=dict(content=[dict(type="text",text=said)])),
+          dict(type="result",subtype=plan.get("subtype","error_max_budget_usd"),is_error=True,
+               session_id=plan.get("session",session),stop_reason=plan.get("stop","end_turn"))]
+    print("\n".join(map(json.dumps,rows)))
     write(dict(event="end",session=session))
 
 

@@ -22,7 +22,7 @@ const phase={queued:'已入队',waiting:'等上一步',done:'已回复',failed:'
 const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分签收',cancelled:'已取消',expired:'已过期',
   none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
-  archived:'会话归档',removed:'成员移出',policy:'权限变化'}
+  archived:'会话归档',removed:'成员移出',policy:'权限变化',reopened:'接收方关闭或重新启用了复核'}
 const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信',refused:'已收到拒绝说明'}
 // check_device has its own warning, which names the step to check.
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',

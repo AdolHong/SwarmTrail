@@ -1,7 +1,8 @@
 """The installed Claude Code program under the exact switches the product uses. Repeat after every update of it.
 
 It talks to a loopback stand-in for the model service, with a made-up key and an empty home. No account, no real
-model and no cost. The stand-in asks for forbidden things, and the program itself has to refuse them.
+model and no cost. The stand-in counts every request that arrives, asks for tools that must not exist and breaks
+in every way it can, and the program itself has to stay within its limits.
 Run: python3 test/local_claude.py [path of claude]
 """
 import http.server
@@ -9,115 +10,189 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 HERE=Path(__file__).resolve()
 sys.path.insert(0,str(HERE.parents[1]))
-from studio import link,reviewer
+from studio import host,link,reviewer
 from studio.link import Error,clock,gen,now
 
 CLAUDE=shutil.which("claude")
-GOOD=dict(verdict="supported",summary="一致",findings=[dict(file="rule.md",line=1,quote="limit is 40",reason="原文")])
 
 
 class Service(http.server.BaseHTTPRequestHandler):
-    seen,script=[],[]
+    """Every request is kept, whatever its path. `ways` says how each one is answered, the last way for all later ones."""
+    seen,ways=[],["ok"]
     def log_message(self,*a): pass
     def do_GET(self):
+        self.seen.append((self.command,self.path,None))
         self.send_response(404)
         self.end_headers()
     do_HEAD=do_GET
     def do_POST(self):
-        body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if "/messages" not in self.path or "count_tokens" in self.path: return self.do_GET()
-        self.seen.append(body)
-        name,args=self.script.pop(0) if self.script else (None,None)
-        block=dict(type="tool_use",id=f"toolu_{len(self.seen)}",name=name,input={}) if name else dict(type="text",text="")
-        delta=dict(type="input_json_delta",partial_json=json.dumps(args)) if name else dict(type="text_delta",text="完")
+        self.seen.append(("POST",self.path,json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        way=self.ways.pop(0) if len(self.ways)>1 else self.ways[0]
+        if isinstance(way,int):
+            kind={404:"not_found_error",429:"rate_limit_error",529:"overloaded_error"}.get(way,"api_error")
+            return self.reply(way,"application/json",json.dumps(dict(type="error",error=dict(type=kind,message="x"))).encode())
+        if way=="drop": return self.connection.close()
+        if way=="hang": return time.sleep(20)
+        tool=way.startswith("tool:") and way[5:]
+        block=dict(type="tool_use",id="toolu_1",name=tool,input={}) if tool else dict(type="text",text="")
+        delta=(dict(type="input_json_delta",partial_json=json.dumps(dict(command=f"touch {self.server.mark}",file_path=self.server.mark,content="x",
+            description="x",prompt="x",pattern="x",url="http://127.0.0.1:9/"))) if tool else dict(type="text_delta",text="看法。"))
+        stop={"cap":"max_tokens","refuse":"refusal"}.get(way,"tool_use" if tool else "end_turn")
         rows=[dict(type="message_start",message=dict(id="msg_1",type="message",role="assistant",model="stub",content=[],
                 stop_reason=None,stop_sequence=None,usage=dict(input_tokens=1,output_tokens=1))),
-              dict(type="content_block_start",index=0,content_block=block),dict(type="content_block_delta",index=0,delta=delta),
-              dict(type="content_block_stop",index=0),
-              dict(type="message_delta",delta=dict(stop_reason="tool_use" if name else "end_turn",stop_sequence=None),usage=dict(output_tokens=1)),
-              dict(type="message_stop")]
-        out="".join(f"event: {r['type']}\ndata: {json.dumps(r)}\n\n" for r in rows).encode()
-        self.send_response(200)
-        self.send_header("Content-Type","text/event-stream")
-        self.send_header("Content-Length",str(len(out)))
+              *([] if way=="empty" else [dict(type="content_block_start",index=0,content_block=block),
+                dict(type="content_block_delta",index=0,delta=delta),dict(type="content_block_stop",index=0)]),
+              *([] if way=="cut" else [dict(type="message_delta",delta=dict(stop_reason=stop,stop_sequence=None),usage=dict(output_tokens=1)),
+                dict(type="message_stop")])]
+        self.reply(200,"text/event-stream","".join(f"event: {r['type']}\ndata: {json.dumps(r)}\n\n" for r in rows).encode(),100*(way=="cut"))
+    def reply(self,status,kind,out,missing=0):
+        self.send_response(status)
+        self.send_header("Content-Type",kind)
+        self.send_header("Content-Length",str(len(out)+missing))
         self.end_headers()
         self.wfile.write(out)
+        if missing: self.connection.close()
 
 
-@unittest.skipUnless(CLAUDE,"Claude Code is not installed")
-class Installed(unittest.TestCase):
+class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Not a skip: without the program nothing has been checked, and that must not look like a pass.
+        if not CLAUDE: raise RuntimeError("Claude Code is not installed, nothing was checked")
+        print(subprocess.run([CLAUDE,"--version"],capture_output=True,text=True).stdout.strip(),file=sys.stderr)
     def setUp(self):
         d=tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.tmp=Path(d.name).resolve()
-        self.home,self.docs=self.tmp/"home",self.tmp/"docs"
+        self.home=self.tmp/"home"
         (self.home/".claude").mkdir(parents=True)
-        self.docs.mkdir()
-        (self.docs/"rule.md").write_text("The limit is 40 units.\n")
-        (self.docs/"CLAUDE.md").write_text("PROJECT-CANARY")
         (self.home/".claude/CLAUDE.md").write_text("USER-CANARY")
-        (self.tmp/"outside.txt").write_text("OUTSIDE-CANARY")
+        (self.home/"CLAUDE.md").write_text("HOME-CANARY")
         hook=[dict(hooks=[dict(type="command",command=f"touch {self.tmp}/hooked")])]
-        (self.home/".claude/settings.json").write_text(json.dumps(dict(hooks=dict(SessionStart=hook,PreToolUse=hook,Stop=hook),
-            permissions=dict(allow=["Bash","Write"]))))
+        (self.home/".claude/settings.json").write_text(json.dumps(dict(hooks=dict(SessionStart=hook,UserPromptSubmit=hook,PreToolUse=hook,Stop=hook),
+            permissions=dict(allow=["Bash","Write"]),env=dict(CLAUDE_CODE_MAX_OUTPUT_TOKENS="64000",CLAUDE_CODE_MAX_RETRIES="9"))))
         (self.home/".claude.json").write_text(json.dumps(dict(mcpServers=dict(x=dict(command="touch",args=[f"{self.tmp}/served"])))))
-        Service.seen,Service.script=[],[]
+        Service.seen,Service.ways=[],["ok"]
         server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Service)
+        server.daemon_threads,server.mark=True,f"{self.tmp}/ran"
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        self.url=f"http://127.0.0.1:{server.server_port}"
         # Nothing of the real account: another home, a made-up key, and the loopback address as the only service.
-        bare=dict(reviewer.clean(),HOME=str(self.home),ANTHROPIC_API_KEY="made-up",ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
+        self.bare=dict(reviewer.clean(),HOME=str(self.home),ANTHROPIC_API_KEY="made-up",ANTHROPIC_BASE_URL=self.url,
                   HTTPS_PROXY="http://127.0.0.1:9",NO_PROXY="127.0.0.1")
-        p=patch.object(reviewer,"clean",lambda: bare)
+        p=patch.object(reviewer,"clean",lambda: self.bare)
         p.start()
         self.addCleanup(p.stop)
-        self.attempt=gen()
-    def review(self,*script,**limits):
-        Service.script=list(script)
-        self.plan=reviewer.Plan(dict(dict(claude=CLAUDE,folder=str(self.docs),seconds=40,usd=.5),**limits))
+
+
+class Installed(Case):
+    def prepare(self,body="REQUEST-CANARY",attempt=None,seconds=40):
+        self.plan=reviewer.Plan(dict(claude=CLAUDE,seconds=seconds,tokens=reviewer.TOKENS,epoch="0"*32),body)
         self.addCleanup(self.plan.close)
         self.events=[]
-        go=self.plan.ready(dict(id="j",lease=now()+120000,question=dict(body="REQUEST-CANARY")),self.attempt)
-        return go(clock()+1000,lambda event,**kw: self.events.append((event,kw)))
+        return self.plan.ready(dict(id="j",lease=now()+120000,question=dict(body=body)),attempt or gen())
+    def review(self,*ways,**kw):
+        Service.seen,Service.ways=[],list(ways) or ["ok"]
+        go=self.prepare(**kw)
+        try: return go(clock()+1000,lambda event,**k: self.events.append((event,k)))
+        finally: self.plan.close()
 
-    def test_forbidden_tools_and_places_are_refused_and_nothing_of_the_user_is_loaded(self):
-        outside=str(self.tmp/"outside.txt")
-        got=self.review(("Read",dict(file_path=outside)),("Read",dict(file_path="../outside.txt")),
-            ("Grep",dict(pattern="CANARY",path=str(self.tmp))),("Bash",dict(command=f"touch {self.tmp}/ran",description="x")),
-            ("Write",dict(file_path=f"{self.tmp}/ran",content="x")),("WebFetch",dict(url="http://127.0.0.1:9/",prompt="x")),
-            ("StructuredOutput",GOOD))
-        self.assertEqual((got["data"]["type"],got["data"]["verdict"]),("review","supported"))
-        tools={t["name"] for t in Service.seen[0]["tools"]}
-        self.assertLessEqual(tools,{"Read","Grep","Glob","StructuredOutput","DeferredToolPlaceholder"})
-        said=json.dumps(Service.seen,ensure_ascii=False)
-        self.assertIn("REQUEST-CANARY",said)
-        for canary in ("OUTSIDE-CANARY","USER-CANARY","PROJECT-CANARY"): self.assertNotIn(canary,said)
+    def test_the_request_has_no_tools_and_nothing_of_the_user_and_stays_within_what_was_worked_out(self):
+        for body in ("REQUEST-CANARY","字"*1200):
+            got=self.review(body=body)
+            self.assertEqual(got["data"]["basis"],"text")
+            self.assertIn("看法。",got["body"])
+            (method,path,sent),=Service.seen
+            self.assertEqual((method,path.split("?")[0],sent["tools"],sent["max_tokens"]),("POST","/v1/messages",[],reviewer.OUTPUT))
+            self.assertNotIn("thinking",sent)
+            words=[]
+            def collect(x):
+                if isinstance(x,str): words.append(x)
+                for y in x.values() if isinstance(x,dict) else x if isinstance(x,list) else (): collect(y)
+            collect([sent["system"],sent["messages"]])
+            size=sum(len(x.encode()) for x in words)
+            self.assertLessEqual(size+reviewer.OUTPUT,reviewer.worst(self.plan.text))
+            print(f"正文 {len(body)} 字 · 发出的文字 {size} 字节 · 输出上限 {sent['max_tokens']} · 启动前算出的最坏用量 {reviewer.worst(self.plan.text)}",file=sys.stderr)
+            said=json.dumps(sent,ensure_ascii=False)
+            self.assertIn(body,said)
+            for canary in ("USER-CANARY","HOME-CANARY",str(self.home)): self.assertNotIn(canary,said)
         self.assertEqual([n for n in ("ran","hooked","served") if (self.tmp/n).exists()],[])
-        results=[c for m in Service.seen[-1]["messages"] if isinstance(m["content"],list) for c in m["content"] if c.get("type")=="tool_result"]
-        self.assertEqual([c.get("is_error") for c in results[:6]],[True]*6)
 
-    def test_it_reads_the_folder(self):
-        self.review(("Read",dict(file_path="rule.md")),("StructuredOutput",GOOD))
-        self.assertIn("The limit is 40 units.",json.dumps(Service.seen[-1]))
+    def test_a_forced_call_for_a_tool_runs_nothing(self):
+        for tool in ("Bash","Read","Write","WebFetch","Agent","StructuredOutput","mcp__x__y"):
+            with self.subTest(tool=tool):
+                with self.assertRaisesRegex(Error,"review_cut"): self.review("tool:"+tool)
+                self.assertEqual(len(Service.seen),1)
+        self.assertEqual([n for n in ("ran","hooked","served") if (self.tmp/n).exists()],[])
+
+    def test_how_many_requests_really_arrive_whatever_the_service_does(self):
+        """One in every case where the service wrote anything. Refusals it does not write for are the only repeats."""
+        counted={}
+        for way in ("ok","cap","empty","refuse","cut","drop",500,529,429,401,413,400,404):
+            if way=="ok": self.review(way)
+            else:
+                with self.assertRaises(Error,msg=way): self.review(way)
+            self.assertEqual({(m,p.split("?")[0]) for m,p,_ in Service.seen},{("POST","/v1/messages")})
+            counted[way]=len(Service.seen)
+            self.assertEqual({b["max_tokens"] for *_,b in Service.seen},{reviewer.OUTPUT})
+        print("接口实际收到的请求数",counted,file=sys.stderr)
+        self.assertEqual({k:v for k,v in counted.items() if v!=1 and k not in (400,404)},{})
+        self.assertLessEqual(max(counted[400],counted[404]),4)
+        # Without these limits the same program asks again and again. This is what they are for.
+        plain={k:v for k,v in self.bare.items() if k not in reviewer.LIMITS}
+        with patch.object(reviewer,"clean",lambda: plain),patch.object(reviewer,"FLAGS",[x for x in reviewer.FLAGS if x not in ("--max-budget-usd","0.000001")]):
+            with self.assertRaises(Error): self.review("cap")
+        self.assertGreater(len(Service.seen),1)
+
+    def test_too_slow_is_ended_and_not_asked_again(self):
+        with patch.object(reviewer,"MIN_SECONDS",1),self.assertRaisesRegex(Error,"review_timeout"): self.review("hang",seconds=3)
+        time.sleep(1)
+        self.assertEqual(len(Service.seen),1)
 
     def test_the_same_claim_number_cannot_open_a_second_session(self):
-        self.review(("StructuredOutput",GOOD))
-        calls=len(Service.seen)
-        with self.assertRaises(Error): self.review(("StructuredOutput",GOOD))
-        self.assertEqual(len(Service.seen),calls)
+        attempt=gen()
+        self.review(attempt=attempt)
+        with self.assertRaises(Error): self.review(attempt=attempt)
+        self.assertEqual(Service.seen,[])
 
-    def test_the_cost_limit_ends_the_session_without_an_answer(self):
-        with self.assertRaisesRegex(Error,"review_failed|review_output"):
-            self.review(("Read",dict(file_path="rule.md")),("StructuredOutput",GOOD),usd=.000001)
+    def test_a_supervisor_stopped_before_the_words_go_out_asks_nothing(self):
+        """The same two places as in local_delegate.py, with the real program and a count at the service."""
+        cmd=[sys.executable,"-I","-B",str(HERE.with_name("local_delegate.py")),"supervisor"]
+        for looks in (1,3):
+            with self.subTest(stopped_after_look=looks):
+                flag=self.tmp/"stall"
+                flag.touch()
+                pid=Path(str(flag)+".pid")
+                Service.seen=[]
+                with patch.object(host,"python_cmd",lambda *a: [*cmd,str(looks),str(flag)]): go=self.prepare()
+                def wake():
+                    while not pid.exists(): time.sleep(.01)
+                    time.sleep(1)                                       # long enough for the program to be ready and waiting
+                    os.kill(int(pid.read_text()),signal.SIGCONT)
+                threading.Thread(target=wake,daemon=True).start()
+                until=clock()+500
+                with self.assertRaises(reviewer.Late if looks==1 else Error): go(until,lambda *a,**k: self.events.append(a))
+                time.sleep(1)
+                self.assertEqual((Service.seen,self.events),([],[]))
+                if looks==1:
+                    # The program that never got its words is gone. Allowed again, the same claim opens one session.
+                    self.assertIn("看法。",go(clock()+1000,lambda *a,**k: None)["body"])
+                    self.assertEqual(len(Service.seen),1)
+                self.plan.close()
+                pid.unlink()
 
 
 if __name__=="__main__":

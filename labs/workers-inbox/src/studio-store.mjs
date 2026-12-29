@@ -25,7 +25,7 @@ const UNSTARTED = `(id IN (SELECT job FROM clearance WHERE cleared IS NULL) OR
   id IN (SELECT job FROM refusals WHERE acted='no'))`
 // A yes carried across the lease end is worthless. Below this there is not enough left to act and report.
 const MIN_LEFT_MS = 2000
-// All members together, per window. A delegated review spends the receiver's own allowance.
+// All members together, per window, whatever became of them. A delegated review spends the receiver's own allowance.
 const MAX_DELEGATIONS = 8
 // jobs.started keeps its old column name but only ever meant the claim. It is never shown as a start.
 // A claim without a clearance row comes from before this check, so its start was not recorded.
@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS events (
   seq INTEGER PRIMARY KEY, at INTEGER, kind TEXT, msg TEXT, room TEXT, bot TEXT, device TEXT,
   old TEXT, new TEXT, by TEXT);
+CREATE TABLE IF NOT EXISTS openings (bot TEXT PRIMARY KEY, epoch TEXT, bytes INTEGER);
+CREATE TABLE IF NOT EXISTS origins (root TEXT PRIMARY KEY, lock TEXT, epoch TEXT, returned INTEGER);
 CREATE INDEX IF NOT EXISTS note_events ON events(msg);
 CREATE INDEX IF NOT EXISTS sender_events ON events(bot,msg);
 `
@@ -328,14 +330,14 @@ export class Studio {
       AND EXISTS (SELECT 1 FROM delivery d WHERE d.msg=n.msg AND d.acked IS NULL)`)
     return Math.min(this.end,row.t ?? this.end,note.t ?? this.end)
   }
-  insert(r,{id,who,role,kind,body,data=null,parent=null,root},now) {
+  insert(r,{id,who,role,kind,body,data=null,parent=null,root},now,deliver=true) {
     const seq=this.next()
     check(seq<=1000,429,'window_full')
     this.sql.exec(`INSERT INTO messages(seq,${columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       seq,id,r.id,who,role,kind,body,data===null?null:pack(data),parent,root,now)
     this.record('stored',now,{msg:id,bot:who})
     let total=0
-    for(const bot of keys(r.members)) {
+    if(deliver) for(const bot of keys(r.members)) {
       if(bot===who || this.person(bot).status!=='active') continue
       this.sql.exec('INSERT INTO delivery VALUES(?,?,NULL)',id,bot)
       total++
@@ -546,10 +548,24 @@ export class Studio {
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
   }
+  reviews(who,m,now) {
+    // The device says from when on it takes delegated reviews. A new number each time, so no clock has to agree.
+    // Work let in under an earlier number ends here, unless it was already told to start.
+    check(exact(m,['op','epoch','bytes']) && (m.epoch===null ? m.bytes===null :
+      isID(m.epoch) && Number.isInteger(m.bytes) && m.bytes>0 && m.bytes<=8192),400,'bad_opening')
+    check(this.person(who).caps.includes('review'),403,'capability')
+    const old=this.all(`SELECT root FROM jobs JOIN origins USING(root) WHERE bot=? AND epoch IS NOT ?
+      AND (state='queued' OR (state='running' AND ${UNSTARTED}))`,who,m.epoch)
+    for(const {root} of old) this.closeWork(root,'reopened',now)
+    this.sql.exec('DELETE FROM openings WHERE bot=?',who)
+    if(m.epoch) this.sql.exec('INSERT INTO openings VALUES(?,?,?)',who,m.epoch,m.bytes)
+    return {epoch:m.epoch,closed:old.length}
+  }
   delegate(who,m,digest,now) {
-    // One member names one other for one read-only review. No plan, role, path or command comes from here.
-    check(exact(m,['op','key','room','rev','to','body','ttl','sent']) && isID(m.key) && content(m.body,1200) &&
-      typeof m.to==='string' && Number.isSafeInteger(m.sent) && m.sent>0 &&
+    // One member names one other for one review of these words. No plan, role, path or command comes from here.
+    // `lock` belongs to the conversation that asks. Only its opposite, never stored here, can look the answer up.
+    check(exact(m,['op','key','room','rev','to','body','ttl','sent','lock']) && isID(m.key) && content(m.body,1200) &&
+      typeof m.to==='string' && Number.isSafeInteger(m.sent) && m.sent>0 && isSecret(m.lock) &&
       Number.isInteger(m.ttl) && m.ttl>=5 && m.ttl<=3600,400,'bad_delegation')
     const key='delegate:'+who+':'+m.key
     const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',key)
@@ -561,13 +577,14 @@ export class Studio {
     const member=r.members[who]
     check(!r.archived && member.delegate===true && member.role!=='listen',403,'delegate_denied')
     check(r.rev===m.rev,409,'room_changed')
-    // Every message reaches the whole room, so a third member would receive the request and the answer.
+    // Every message reaches the whole room, so a third member would receive the request.
     check(keys(r.members).length===2,409,'pair_only')
-    // Unknown, elsewhere, paused or not open for work: the asker must not be able to tell which.
+    // Unknown, elsewhere, paused, not open for work or not turned on: the asker must not be able to tell which.
     const other=keys(r.members).find(id=>id!==who), target=r.members[other], p=this.person(other)
+    const opening=this.one('SELECT epoch,bytes FROM openings WHERE bot=?',other)
     check(m.to===other && target.wake && target.role==='review' && p.status==='active' &&
-      p.caps.includes('review'),403,'target_unavailable')
-    check(!this.one(`SELECT 1 FROM jobs j JOIN messages m ON m.id=j.root WHERE m.who=? AND j.state IN ${ACTIVE}`,who),429,'delegation_open')
+      p.caps.includes('review') && opening,403,'target_unavailable')
+    check(new TextEncoder().encode(pack(m.body)).length<=opening.bytes,413,'delegation_large')
     check(this.one("SELECT count(*) AS n FROM messages WHERE who<>'me' AND kind='request'").n<MAX_DELEGATIONS,429,'delegation_limit')
     check(this.one('SELECT count(*) AS n FROM journal').n<1800,429,'window_full')
     check(this.one(`SELECT count(*) AS n FROM jobs WHERE state IN ${ACTIVE}`).n<32,429,'busy')
@@ -575,22 +592,32 @@ export class Studio {
     check(until-now>=3000,410,'closing')
     this.sql.exec(`INSERT INTO jobs(id,root,room,position,bot,role,depends,state,until)
       VALUES(?,?,?,0,?,'review',NULL,'queued',?)`,nowId(),id,r.id,other,until)
+    this.sql.exec('INSERT INTO origins VALUES(?,?,?,NULL)',id,m.lock,opening.epoch)
     this.record('sent',m.sent,{msg:id,bot:who})
-    this.insert(r,{id,who,role:member.role,kind:'request',body:m.body,data:{mode:'delegate',until},root:id},now)
+    this.insert(r,{id,who,role:member.role,kind:'request',body:m.body,data:{mode:'delegate',until,epoch:opening.epoch},root:id},now)
     const result={room:r.id,id}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
   }
-  delegation(who,m) {
-    // The asker's own request by its original number. Creates nothing and tells no reason or other right.
-    check(exact(m,['op','key']) && isID(m.key),400,'need_key')
+  delegation(who,m,opened,now) {
+    // For the asking conversation alone, by its own number. Any other gets the same answer as for no such number.
+    // `opened` is the digest of m.open. Creates no work and tells no reason or other right.
+    check(exact(m,['op','key','open']) && isID(m.key) && isSecret(m.open),400,'need_key')
     const prior=this.one('SELECT room,reply FROM journal WHERE id=?','delegate:'+who+':'+m.key)
-    if(!prior) return {status:'unknown'}
-    const r=this.room(prior.room,who), {id}=parse(prior.reply)
-    const j=this.one('SELECT bot,state,until,reply FROM jobs WHERE root=?',id)
-    const a=j.reply&&this.one('SELECT * FROM messages WHERE id=?',j.reply)
-    return {status:'stored',id,room:r.id,to:j.bot,state:j.state,until:j.until,
-      answer:a&&this.canReference(r,a,who)?{id:a.id,body:a.body,data:parse(a.data)}:null}
+    const id=prior&&parse(prior.reply).id
+    const origin=id&&this.one('SELECT lock,returned FROM origins WHERE root=?',id)
+    if(origin?.lock!==opened) return {status:'unknown'}
+    const r=this.room(prior.room,who)
+    const j=this.one(`SELECT bot,state,until,reply,${START} FROM jobs LEFT JOIN clearance c ON c.job=jobs.id
+      LEFT JOIN refusals f ON f.job=jobs.id WHERE root=?`,id)
+    const a=j.reply&&this.one('SELECT * FROM messages WHERE id=? AND seq>=?',j.reply,r.members[who].since)
+    if(a&&!origin.returned) {
+      this.sql.exec('UPDATE origins SET returned=? WHERE root=?',now,id)
+      this.record('returned',now,{msg:id,bot:who})
+    }
+    // `returned` is the earlier time, null when this is the first answer to go back.
+    return {status:'stored',id,room:r.id,to:j.bot,state:j.state,until:j.until,ran:j.acted??'no',returned:origin.returned,
+      answer:a?{id:a.id,body:a.body,data:parse(a.data)}:null}
   }
   write(m,digest,now) {
     check(writable.has(m.op) && isID(m.key),400,'need_key')
@@ -628,8 +655,10 @@ export class Studio {
       }
     }
     if(!room) return out
-    const visible=mine?'':' AND seq>=? AND (who=? OR EXISTS (SELECT 1 FROM delivery WHERE bot=? AND msg=messages.id AND acked IS NOT NULL))'
-    const params=mine?[]:[room.members[who].since,who,who]
+    const visible=mine?'':' AND seq>=? AND (who=? OR EXISTS (SELECT 1 FROM delivery WHERE bot=? AND msg=messages.id AND acked IS NOT NULL))'+
+      // A member's own requests are delegations. They belong to one conversation, not to everyone who holds this credential.
+      " AND NOT (who=? AND kind='request')"
+    const params=mine?[]:[room.members[who].since,who,who,who]
     const msgs=this.all(`SELECT * FROM messages WHERE room=? AND seq<? ${visible} ORDER BY seq DESC LIMIT 61`,
       room.id,m.before??Number.MAX_SAFE_INTEGER,...params)
     if(msgs.length>60) {
@@ -717,7 +746,7 @@ export class Studio {
     check((finish?exact(m,[...base,'outcome','result'])||
         (exact(m,[...base,'outcome','result','began']) && Number.isSafeInteger(m.began) && m.began>0):
       exact(m,base)||(m.op==='claim' && m.guarded===true && (exact(m,[...base,'guarded'])||
-        (exact(m,[...base,'guarded','session']) && m.session===true)))) &&
+        (exact(m,[...base,'guarded','session']) && (m.session===true || isID(m.session)))))) &&
       isID(m.job) && isID(m.attempt))
     const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
     check(j,403,'not_assigned')
@@ -741,7 +770,11 @@ export class Studio {
     const guard=this.one('SELECT cleared FROM clearance WHERE job=?',j.id)
     if(parse(q.data).mode==='delegate') {
       // Only a device that opens a separate session may take it. An older one would answer from its sample.
-      check(m.op!=='claim' || m.session===true,409,'session_required')
+      check(m.op!=='claim' || isID(m.session),409,'session_required')
+      // Only under the number it was let in with. Work that was already told to start may still be asked about.
+      const epoch=this.one('SELECT epoch FROM origins WHERE root=?',j.root)?.epoch
+      check(finish || m.op==='claim' && guard?.cleared || epoch && (m.op==='start' || m.session===epoch) &&
+        this.one('SELECT epoch FROM openings WHERE bot=?',who)?.epoch===epoch,409,'review_closed')
       // Every change of rights already ends the work. Ask again anyway at the two moments that count.
       check(finish || r.members[q.who]?.delegate===true && this.person(q.who).status==='active',403,'policy')
     } else check(m.session===undefined,409,'not_delegated')
@@ -788,7 +821,7 @@ export class Studio {
       const parent=j.depends && j.depends!=='all'?this.one("SELECT reply FROM jobs WHERE id=? AND state='done'",j.depends)?.reply:j.root
       check(parent,409,'missing_parent')
       this.insert(r,{id:reply,who,role:j.role,kind:'answer',body:m.result.body,
-        data:m.result.data,parent,root:j.root},now)
+        data:m.result.data,parent,root:j.root},now,parse(q.data).mode!=='delegate')
     } else check(m.result===null)
     this.sql.exec('UPDATE jobs SET state=?,finished=?,reply=?,resultHash=? WHERE id=?',
       m.outcome,now,reply,hash,j.id)
@@ -861,7 +894,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','clearance','refusals','events']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','clearance','refusals','events','openings','origins']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}
@@ -869,7 +902,8 @@ export class Studio {
       return this.write(m,hash,now)
     }
     if(m.op==='delegate') return this.delegate(who,m,hash,now)
-    if(m.op==='delegation') return this.delegation(who,m)
+    if(m.op==='delegation') return this.delegation(who,m,hash,now)
+    if(m.op==='reviews') return this.reviews(who,m,now)
     if(m.op==='notice') return this.notice(who,m,hash,now)
     if(m.op==='ack') return this.ack(who,m,now)
     if(m.op==='receipt' && !Object.hasOwn(m,'digest') && !Object.hasOwn(m,'bot')) return this.mine(who,m)

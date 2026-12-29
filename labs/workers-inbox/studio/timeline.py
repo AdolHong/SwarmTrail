@@ -6,7 +6,8 @@ from studio import owner
 CLOCK={"gateway":"网关时间","device":"设备时间","owner":"本机时间"}
 REASON={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
         "owner":"发起人取消","expired":"等待过期","timeout":"等待到期","previous_failed":"上一步没有完成",
-        "previous_unknown":"上一步结果未知","no_evidence":"上一步没有有效依据"}
+        "previous_unknown":"上一步结果未知","no_evidence":"上一步没有有效依据",
+        "reopened":"接收方关闭或重新启用了复核"}
 LOST={"publish":"撤销主动留言权","status":"暂停或撤销身份"}
 ROLE={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 END={"cancelled":"已取消","expired":"已过期","unknown":"结果未知","skipped":"已跳过"}
@@ -68,6 +69,7 @@ def describe(e):
         return f"{who}的任务{END[e['state']]}"+(" · "+REASON.get(e["reason"],e["reason"]) if e.get("reason") else "")+during(e)
     if kind=="role": return f"{by}把 {who}的角色由{ROLE[e['from']]}改为{ROLE[e['to']]}"+during(e)
     if kind=="member": return by+("把 "+who+"加入会话" if e["on"] else "把 "+who+"移出会话")+during(e)
+    if kind=="returned": return f"答复已交回 {who}发起委托的那个对话"
     if kind=="kept": return f"{by}重新保存 {who}的权限，内容未变"
     if kind in ("publish","wake","delegate"):
         return by+("恢复 " if e["on"] else "撤销 ")+who+{"publish":"的主动留言权","wake":"的执行权","delegate":"的委托权"}[kind]+("，随移出会话一并撤销" if e.get("left") else "")+during(e)
