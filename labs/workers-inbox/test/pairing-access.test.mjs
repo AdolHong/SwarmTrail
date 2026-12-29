@@ -252,6 +252,12 @@ test('a sender learns the fate of its own notes only, never why one stopped or t
   await mine('atlas','short',400)
   await api(tokens.iris,{op:'ack',ids:[id]})
   assert.deepEqual(await mine('atlas',m.key),{status:'stored',id,delivery:'delivered'})
+  const verify={id,delivery:'delivered',original:digest(JSON.stringify(m)),parent:null}
+  const check={op:'receipt',key:m.key,verify}
+  assert.deepEqual(await api(tokens.atlas,check),{status:'verified'})
+  for(const changed of [{id:uid()},{delivery:'waiting'},{original:digest(JSON.stringify(n))},{parent:second.id}])
+    assert.deepEqual(await api(tokens.atlas,{...check,verify:{...verify,...changed}},409),{error:'incomplete_receipt'})
+  for(const who of ['iris','quill','pico']) assert.deepEqual(await api(tokens[who],check),unknown)
   // Paused, revoked: the same answer, and a delivered note stays delivered.
   await api(tokens.me,actor('quill','Quill','paused'))
   const stopped={status:'stored',id:second.id,delivery:'stopped'}
@@ -264,6 +270,7 @@ test('a sender learns the fate of its own notes only, never why one stopped or t
   const latest=(await api(tokens.me,view())).rooms.find(x=>x.id===r.room)
   await api(tokens.me,{op:'member',key:uid(),room:r.room,rev:latest.rev,bot:'atlas',role:null,wake:false})
   assert.deepEqual(await mine('atlas',m.key),unknown)
+  assert.deepEqual(await api(tokens.atlas,check),unknown)
 })
 
 const kept=(state,r)=>state.messages.filter(m=>m.room===r.room)

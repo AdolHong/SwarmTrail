@@ -415,6 +415,8 @@ class Origin(unittest.TestCase):
         for name,part in self.broken(full):
             with self.subTest(answer=name):
                 key=gen()
+                full["id"]=gen()
+                if name.startswith("room"): part["id"]=full["id"]
                 self.fault=dict(view=view,notice=lambda q:self.ok(q,part),receipt=lambda q:self.ok(q,dict(status="stored",delivery="waiting",**{k:v for k,v in part.items() if k=="id"})))
                 with self.cut("notice"),self.assertRaises(KeyboardInterrupt): send(key)
                 self.assertEqual((self.sent("notice",key),listed(key)["state"],listed(key)["submitted"]),(0,"saved",False))
@@ -427,11 +429,15 @@ class Origin(unittest.TestCase):
                     # Repeated while the lookup is just as incomplete: still open, and nothing is sent again.
                     with self.assertRaises(Error): send(key)
                     self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"unsure"))
-                self.fault["receipt"]=lambda q:self.ok(q,dict(status="stored",delivery="waiting",id=full["id"]))
+                def confirmed(q):
+                    if "verify" in q and q["verify"]["id"]==full["id"]: return self.ok(q,dict(status="verified"))
+                    return self.ok(q,dict(status="stored",delivery="waiting",id=full["id"]))
+                self.fault["receipt"]=confirmed
                 self.assertEqual(send(key)["id"],full["id"])
                 self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
         # The read-only lookup alone repairs the record too. The greeting of the Mac keeps its number the same way.
         key=gen()
+        full["id"]=gen()
         self.fault["notice"]=lambda q:self.ok(q,dict(room=room))
         with self.assertRaises(Error): send(key)
         with patch.object(pair,"actor",return_value="iris"): self.assertIn(full["id"],pair.receipt(self.cfg,key))
@@ -441,6 +447,7 @@ class Origin(unittest.TestCase):
             with self.assertRaises(Error): mac.note(self.cfg)
             path=link.folder(self.cfg["space"])/"greeting"
             key=link.read(path)["key"]
+            full["id"]=gen()
             self.assertEqual((mac.note(self.cfg)["id"],path.exists(),self.sent("notice",key)),(full["id"],False,1))
 
     @patch.dict("os.environ",CLAUDE_CODE_SESSION_ID="00000000-0000-0000-0000-000000000001",CODEX_THREAD_ID="")

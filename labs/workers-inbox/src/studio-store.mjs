@@ -48,6 +48,9 @@ CREATE INDEX IF NOT EXISTS conversation ON messages(room,seq);
 CREATE TABLE IF NOT EXISTS delivery (
   msg TEXT, bot TEXT, acked INTEGER, PRIMARY KEY(msg,bot));
 CREATE INDEX IF NOT EXISTS unread ON delivery(bot,acked);
+CREATE TABLE IF NOT EXISTS recipients (msg TEXT PRIMARY KEY, bots TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notice_origin (
+  operation TEXT PRIMARY KEY, msg TEXT UNIQUE, digest TEXT, original TEXT, snapshot TEXT);
 CREATE TABLE IF NOT EXISTS audience (msg TEXT PRIMARY KEY, total INTEGER);
 CREATE TABLE IF NOT EXISTS stopped (
   msg TEXT, bot TEXT, reason TEXT, at INTEGER, PRIMARY KEY(msg,bot));
@@ -343,20 +346,31 @@ export class Studio {
     this.sql.exec(`INSERT INTO messages(seq,${columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       seq,id,r.id,who,role,kind,body,data===null?null:pack(data),parent,root,now)
     this.record('stored',now,{msg:id,bot:who})
-    let total=0
+    const targets=[]
     if(deliver) for(const bot of keys(r.members)) {
       if(bot===who || this.person(bot).status!=='active') continue
       this.sql.exec('INSERT INTO delivery VALUES(?,?,NULL)',id,bot)
-      total++
+      targets.push(bot)
     }
-    this.sql.exec('INSERT INTO audience VALUES(?,?)',id,total)
+    this.sql.exec('INSERT INTO recipients VALUES(?,?)',id,pack(targets.sort()))
+    this.sql.exec('INSERT INTO audience VALUES(?,?)',id,targets.length)
     this.sql.exec('UPDATE rooms SET touched=? WHERE id=?',now,r.id)
   }
-  receipt(id,note,delivery,stopped) {
+  consistent(id,delivery,stopped,events) {
+    const targets=this.one('SELECT bots FROM recipients WHERE msg=?',id)
+    const actual=[...delivery,...stopped].map(x=>x.bot)
+    if(!targets || new Set(actual).size!==actual.length || pack(actual.sort())!==targets.bots) return false
+    const facts=events.filter(e=>e.kind==='ack'||e.kind==='stop')
+    const signed=delivery.filter(d=>d.acked!==null)
+    return facts.length===signed.length+stopped.length &&
+      signed.every(d=>Number.isSafeInteger(d.acked)&&d.acked>0&&facts.some(e=>e.kind==='ack'&&e.bot===d.bot&&e.at===d.acked)) &&
+      stopped.every(d=>facts.some(e=>e.kind==='stop'&&e.bot===d.bot&&e.at===d.at&&e.new===d.reason))
+  }
+  receipt(id,note,delivery,stopped,events) {
     // Judge against the recipients at send time. Later stops must not shrink the total.
     const acked=delivery.filter(d=>d.acked!==null).length, waiting=delivery.length-acked
     const saved=this.one('SELECT total FROM audience WHERE msg=?',id)?.total
-    const total=saved===delivery.length+stopped.length?saved:null
+    const total=saved===delivery.length+stopped.length&&this.consistent(id,delivery,stopped,events)?saved:null
     let reasons=[...new Set(stopped.map(x=>x.reason))], state
     if(waiting) state='waiting'
     else if(total===null) {
@@ -527,7 +541,7 @@ export class Studio {
     this.save(r,now)
     return {room:r.id,rev:r.rev+1}
   }
-  notice(who,m,digest,now) {
+  notice(who,m,digest,now,original=digest) {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
     check(isID(m.key),400,'need_key')
     // `sent` is the device's own clock. Older devices leave it out.
@@ -549,7 +563,7 @@ export class Studio {
     const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',key)
     if(prior) {
       check(prior.digest===digest,409,'key_conflict')
-      return {...parse(prior.reply),duplicate:true}
+      return {...this.noteEvidence(who,m.key).answer,duplicate:true}
     }
     // After the replay lookup. A stored note must stay traceable when the room moves on.
     check(r.rev===m.rev,409,'room_changed')
@@ -564,6 +578,7 @@ export class Studio {
     this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,parent:m.parent??null,root:id},now)
     // Legitimate, the owner may be the only reader, but it must never look like a delivery.
     // Say only that much. A count would tell the device which other members are paused.
+    this.sql.exec('INSERT INTO notice_origin VALUES(?,?,?,?,?)',key,id,digest,original,this.noteSnapshot(id))
     const nobody=this.one('SELECT total FROM audience WHERE msg=?',id).total===0
     const result={room:r.id,id,...(nobody?{no_recipient:true}:{})}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
@@ -718,7 +733,7 @@ export class Studio {
         for(const m of out.messages) if(m.kind!=='answer') m.timeline=this.timeline(m,{events:of(events,m),rights,jobs:out.jobs.filter(j=>j.root===m.id),
           delivery:of(out.delivery,m),stopped:of(out.stopped,m),note:noteStates.get(m.id),since})
         for(const m of out.messages) m.receipt=this.receipt(m.id,noteStates.get(m.id),
-          out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id))
+          out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id),of(events,m))
       }
     }
     return out
@@ -871,17 +886,46 @@ export class Studio {
     }
     return {id:reply,state:m.outcome}
   }
+  noteSnapshot(id) {
+    const row=this.one('SELECT * FROM messages WHERE id=?',id)
+    return row && pack([row.seq,row.room,row.who,row.kind,row.role,row.body,row.data,row.parent,row.root,row.created])
+  }
+  noteEvidence(who,key,owner=false) {
+    const operation='note:'+who+':'+key
+    const prior=this.one('SELECT * FROM journal WHERE id=?',operation)
+    const origin=this.one('SELECT * FROM notice_origin WHERE operation=?',operation)
+    if(!prior && !origin) return null
+    if(prior && !owner && !Object.hasOwn(this.room(prior.room).members,who)) return null
+    const answer=prior&&parse(prior.reply)
+    const id=answer?.id
+    check(origin && prior?.op==='notice' && isID(id) && origin.msg===id && prior.digest===origin.digest &&
+      answer.room===prior.room && origin.snapshot===this.noteSnapshot(id) &&
+      this.one("SELECT 1 FROM messages WHERE id=? AND room=? AND who=? AND kind='note' AND root=? AND created=?",
+        id,prior.room,who,id,prior.at),409,'incomplete_receipt')
+    const delivery=this.all('SELECT bot,acked FROM delivery WHERE msg=?',id)
+    const stopped=this.all('SELECT bot,reason,at FROM stopped WHERE msg=?',id)
+    const events=this.all('SELECT * FROM events WHERE msg=?',id)
+    const receipt=this.receipt(id,null,delivery,stopped,events)
+    check(receipt.total!==null && (receipt.total===0?answer.no_recipient===true:!Object.hasOwn(answer,'no_recipient')),
+      409,'incomplete_receipt')
+    return {answer,digest:origin.original,state:receipt.state}
+  }
   mine(who,m) {
-    // A sender asks for its own note by the original number. Whatever is not exactly that looks unknown.
-    check(exact(m,['op','key']) && isID(m.key))
-    const prior=this.one('SELECT room,reply FROM journal WHERE id=?','note:'+who+':'+m.key)
-    if(!prior || !Object.hasOwn(this.room(prior.room).members,who)) return {status:'unknown'}
-    const {id}=parse(prior.reply)
-    const {state}=this.receipt(id,null,this.all('SELECT acked FROM delivery WHERE msg=?',id),
-      this.all('SELECT reason FROM stopped WHERE msg=?',id))
-    // Why a delivery stopped would tell the sender that another member was paused, removed or revoked.
-    const {parent}=this.shown(this.room(prior.room),this.one('SELECT * FROM messages WHERE id=?',id),who)
-    return {status:'stored',id,delivery:{waiting:'waiting',all:'delivered'}[state]??'stopped',...(parent?{parent}:{})}
+    const verify=Object.hasOwn(m,'verify')
+    check(exact(m,verify?['op','key','verify']:['op','key']) && isID(m.key))
+    const evidence=this.noteEvidence(who,m.key)
+    if(!evidence) return {status:'unknown'}
+    const {answer:{id,room},state,digest}=evidence
+    // No recipient list, count, stop reason or original digest leaves the gateway.
+    const delivery={waiting:'waiting',all:'delivered'}[state]??'stopped'
+    const {parent}=this.shown(this.room(room),this.one('SELECT * FROM messages WHERE id=?',id),who)
+    if(verify) {
+      const v=m.verify
+      check(isObject(v)&&isSecret(v.original)&&exact(v,['id','delivery','original','parent'])&&v.id===id&&v.delivery===delivery&&
+        v.original===digest&&v.parent===(parent??null),409,'incomplete_receipt')
+      return {status:'verified'}
+    }
+    return {status:'stored',id,delivery,...(parent?{parent}:{})}
   }
   refused(who,m,reason,now) {
     // A refused result does not mean that nothing ran. A device that asks to start has not acted yet.
@@ -903,7 +947,7 @@ export class Studio {
     }
     return true
   }
-  handle(who,m,hash,now,online) {
+  handle(who,m,hash,now,online,original) {
     this.authenticate(who)
     check(isObject(m) && typeof m.op==='string')
     if(m.op==='view') return this.view(who,m,online)
@@ -912,8 +956,8 @@ export class Studio {
         // A device note by its original number. Exact match, owner only, no body and no write.
         check(isID(m.key),400,'need_key')
         check(exact(m,['op','key','bot']))
-        const prior=this.one('SELECT reply FROM journal WHERE id=?','note:'+this.person(m.bot).id+':'+m.key)
-        return prior?{status:'stored',answer:parse(prior.reply)}:{status:'unknown'}
+        const evidence=this.noteEvidence(this.person(m.bot).id,m.key,true)
+        return evidence?{status:'stored',answer:evidence.answer}:{status:'unknown'}
       }
       if(m.op==='receipt') {
         check(exact(m,['op','key','digest']) && isID(m.key) && isSecret(m.digest))
@@ -924,7 +968,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','clearance','refusals','events','openings','origins']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','audience','recipients','notice_origin','rooms','jobs','people','journal','note_state','clearance','refusals','events','openings','origins']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}
@@ -934,7 +978,7 @@ export class Studio {
     if(m.op==='delegate') return this.delegate(who,m,hash,now)
     if(m.op==='delegation') return this.delegation(who,m,hash,now)
     if(m.op==='reviews') return this.reviews(who,m,now)
-    if(m.op==='notice') return this.notice(who,m,hash,now)
+    if(m.op==='notice') return this.notice(who,m,hash,now,original)
     if(m.op==='ack') return this.ack(who,m,now)
     if(m.op==='receipt' && !Object.hasOwn(m,'digest') && !Object.hasOwn(m,'bot')) return this.mine(who,m)
     check(['claim','start','finish'].includes(m.op),403,'owner_only')

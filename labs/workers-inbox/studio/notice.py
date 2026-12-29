@@ -9,7 +9,7 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,settings,submit,view,wants
+from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,settings,submit,view,wants
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -62,8 +62,14 @@ def sending(link,key):
 def found(link,key,ident):
     """The gateway holds this note. Finish the record here, also when only a later lookup said so."""
     with closing(book(link)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        bound=db.execute("SELECT key FROM sent WHERE id=?",(ident,)).fetchone()
+        need(not bound or bound==(key,),"incomplete_receipt")
+        # A pre-upgrade lookup could have left multiple answers for this key.
+        # Only the verified operation can replace its own mappings.
+        db.execute("DELETE FROM sent WHERE key=? AND id<>?",(key,ident))
         db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
-        db.execute("UPDATE firsts SET last=NULL,done=1,tried=1 WHERE id=?",(key,))
+        db.execute("UPDATE firsts SET last=NULL,done=1,tried=1 WHERE id=? AND done=0",(key,))
 
 
 def pending(link):
@@ -133,13 +139,24 @@ DELIVERY={"waiting":"已存网关，等待对方签收。","delivered":"对方�
 
 def stored(link,key):
     """What the gateway holds under this device's own number, or None. Only a complete answer closes the record here."""
-    try: result=link.api(dict(op="receipt",key=key))
-    except Error as e:
-        if str(e)=="owner_only": return None        # An older gateway does not answer a device. The same bytes may follow.
-        raise
-    if result=={"status":"unknown"}: return None
+    result=link.api(dict(op="receipt",key=key))
+    with closing(book(link)) as db:
+        if result=={"status":"unknown"}:
+            need(not db.execute("SELECT 1 FROM sent WHERE key=?",(key,)).fetchone(),"incomplete_receipt")
+            return None
+        saved=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
     delivery=wants(result,"id",status="stored").get("delivery")
     need(isinstance(delivery,str) and delivery in DELIVERY,"incomplete_receipt")
+    need(saved and isinstance(saved[0],str),"incomplete_receipt")
+    try: packet=json.loads(saved[0])
+    except (ValueError,RecursionError): raise Error("incomplete_receipt",200) from None
+    parent=result.get("parent")
+    need(isinstance(packet,dict) and packet.get("op")=="notice" and packet.get("key")==key and
+         (parent is None or parent==packet.get("parent")),"incomplete_receipt")
+    # Confirmation is read-only and bound to the saved operation, number and
+    # displayed status. A changed delivery between reads needs a fresh lookup.
+    verify=dict(id=result["id"],delivery=delivery,parent=parent,original=proof(saved[0]))
+    need(link.api(dict(op="receipt",key=key,verify=verify))=={"status":"verified"},"incomplete_receipt")
     found(link,key,result["id"])
     return result
 

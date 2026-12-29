@@ -116,11 +116,16 @@ class Timeline(unittest.TestCase):
                 if m["op"]=="view": return dict(rooms=[room])
                 if m["op"]=="receipt": return dict(status="unknown")
                 sent.append(json.dumps(m,sort_keys=True))
+                if len(sent)==1: raise link.Error("http_502",502)
                 return dict(id=gen(),room=m["room"])
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
             key=gen()
-            for _ in range(2): publish(device,room["id"],1,key,text="虚构留言")
+            with self.assertRaises(link.Unsure): publish(device,room["id"],1,key,text="虚构留言")
+            publish(device,room["id"],1,key,text="虚构留言")
+            # Unknown now conflicts with the confirmed local mapping.
+            with self.assertRaises(link.Unsure): publish(device,room["id"],1,key,text="虚构留言")
+            self.assertEqual(len(sent),2)
             self.assertEqual(sent[0],sent[1])
             self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
 

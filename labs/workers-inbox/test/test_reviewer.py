@@ -167,6 +167,21 @@ class Consent(Case):
             link.save(r.path,dict(original,**fields))
             with self.assertRaisesRegex(Error,"review_off"): r.prepare(self.question(original["epoch"]))
 
+    def test_direct_switch_warning_follows_handoff_and_precedes_consent(self):
+        warning="已经交付的正文仍可能被读取"
+        self.on()
+        for mode in ((),("--yes",)):
+            self.assertNotIn(warning,"".join(self.on(*mode)))
+        path=reviewer.consent(self.cfg,"iris")
+        link.save(path.with_suffix(".handoff"),True)
+        before=self.saved()
+        with self.assertRaisesRegex(Error,"not_confirmed"): self.on(typed="no\n")
+        self.assertEqual(self.saved(),before)
+        result,prompt=self.on()
+        self.assertLess(prompt.index(warning),prompt.index("输入 yes"))
+        self.assertIn(warning,result)
+        self.assertIn(warning,self.on("--yes")[0])
+
     def test_the_receiver_can_only_lower_the_largest_use(self):
         for wrong in ("9001","4000"):
             with self.assertRaisesRegex(Error,"review_limits"): self.on("--tokens",wrong)

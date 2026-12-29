@@ -99,7 +99,11 @@ export class AgentMailbox extends DurableObject {
         new Set(Object.values(auth)).size===Object.keys(auth).length,401,'unauthorized')
       who=Object.keys(auth).find(id=>equal(auth[id],token))
       check(who,401,'unauthorized')
-      m=path==='/v1'?await input(req):null
+      // Retain the exact wire digest for local receipt verification. Parsing and
+      // re-encoding a numeric report can otherwise change its representation.
+      const copy=path==='/v1'?req.clone():null
+      m=copy?await input(req):null
+      const original=m?.op==='notice'?await digest(await copy.text()):undefined
       const fingerprint=await digest(m?.op==='delegation' && isSecret(m.open)?m.open:JSON.stringify(m))
       const now=Date.now()
       check(now<Number(this.env.END),410,'expired')
@@ -119,7 +123,7 @@ export class AgentMailbox extends DurableObject {
         if(who!=='me') this.notify([who,'me'])
         return new Response(null,{status:101,webSocket:client})
       }
-      const result=this.ctx.storage.transactionSync(()=>db.handle(who,m,fingerprint,now,this.online()))
+      const result=this.ctx.storage.transactionSync(()=>db.handle(who,m,fingerprint,now,this.online(),original))
       this.schedule()
       if(m.op==='close') {
         for(const ws of this.sockets()) safeClose(ws)

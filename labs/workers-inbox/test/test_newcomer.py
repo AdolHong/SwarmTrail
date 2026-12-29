@@ -132,7 +132,13 @@ class Device(Case):
                 dict(id="iris",name="Iris",device="Mac",online=False)]    # As the gateway shows it to Atlas.
         def api(_,m):
             if m["op"]=="view": return dict(until=cfg["end"],rooms=rooms,people=people)
-            if m["op"]=="receipt": return dict(status="stored",id="f"*32,delivery="waiting") if m["key"] in self.stored else dict(status="unknown")
+            if m["op"]=="receipt":
+                if m["key"] not in self.stored: return dict(status="unknown")
+                ident="f"*32 if m["key"]=="c"*32 else "e"*32
+                if "verify" in m:
+                    self.assertEqual(m["verify"]["id"],ident)
+                    return dict(status="verified")
+                return dict(status="stored",id=ident,delivery="waiting")
             if m["op"]=="ack":
                 self.signed.append(m["ids"])
                 return dict(acked=1,more=False)
@@ -229,33 +235,46 @@ class Device(Case):
             with self.gateway(cfg,[dict(room,rev=9)],sent):
                 self.assertEqual(self.say(cfg,"再来一句",key,yes=True)[0],"room_changed")
                 self.stored=(key,)
-                self.assertEqual(recover(),"f"*32)
+                self.assertEqual(recover(),"f"*32 if key=="c"*32 else "e"*32)
             self.assertEqual(notice.pending(me),[])
             self.stored=()
         self.assertEqual(len(sent),2)
-        # An older gateway answers no device. Then the same packet goes out again, as before.
+        # A refusal cannot authorize a resend. An explicit unknown can.
         with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"第三句","d"*32)
         with self.gateway(cfg,[room],sent):
             api=link.Link.api
             def older(l,m):
                 if m["op"]=="receipt": raise link.Error("owner_only",403)
                 return api(l,m)
-            with patch.object(link.Link,"api",older): self.assertEqual(self.say(cfg,"第三句","d"*32)[0]["id"],"a"*32)
+            with patch.object(link.Link,"api",older):
+                self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"owner_only")
+                self.assertEqual(len(sent),3)
+            self.assertEqual(self.say(cfg,"第三句","d"*32)[0]["id"],"a"*32)
         self.assertEqual(sent[-1],sent[-2])
 
     def test_lookup_and_retry_require_the_same_complete_receipt(self):
         cfg=self.window()
         me=link.Link(cfg,"atlas")
         for retry in (True,False):
-            for field,value in (("id",None),("id",""),("delivery",None),("delivery","")):
+            for field,value in (("id",None),("id",""),("delivery",None),("delivery",""),("id",link.gen()),("delivery","delivered")):
                 with self.subTest(retry=retry,field=field,value=value):
                     key,room,sent=link.gen(),self.room(),[]
                     with self.gateway(cfg,[room],sent,refuse="http_502"):
                         self.assertIn("http_502",self.say(cfg,"虚构",key,yes=True)[0])
+                    unrelated,other=link.gen(),link.gen()
+                    with contextlib.closing(notice.book(me)) as db,db:
+                        db.execute("INSERT INTO sent VALUES(?,?)",(unrelated,other))
+                        db.executescript("""
+                            CREATE TABLE IF NOT EXISTS completions(key TEXT);
+                            CREATE TRIGGER IF NOT EXISTS completed AFTER UPDATE OF done ON firsts
+                            WHEN NEW.done=1 BEGIN INSERT INTO completions VALUES(NEW.id); END;
+                        """)
                     def counts():
                         with contextlib.closing(notice.book(me)) as db:
                             done,=db.execute("SELECT done FROM firsts WHERE id=?",(key,)).fetchone()
                             mappings,=db.execute("SELECT count(*) FROM sent WHERE key=?",(key,)).fetchone()
+                            self.assertEqual(db.execute("SELECT key FROM sent WHERE id=?",(unrelated,)).fetchone(),(other,))
+                            self.assertEqual(db.execute("SELECT count(*) FROM completions WHERE key=?",(key,)).fetchone(),(done,))
                         return len(notice.pending(me)),done,mappings,len(sent)-1
                     self.assertEqual(counts(),(1,0,0,0))
                     good=dict(status="stored",id=link.gen(),delivery="waiting")
@@ -266,13 +285,25 @@ class Device(Case):
                         api=link.Link.api
                         def recover():
                             return pair.say(cfg,"虚构",key,yes=True)["id"] if retry else pair.receipt(cfg,key)
-                        with patch.object(link.Link,"api",lambda l,m: answer if m["op"]=="receipt" else api(l,m)):
+                        def check(l,m):
+                            if m["op"]!="receipt": return api(l,m)
+                            if "verify" not in m: return answer
+                            expected=dict(id=good["id"],delivery="waiting",parent=None,original=link.proof(link.encoded(sent[0])))
+                            if m["verify"]!=expected: raise link.Error("incomplete_receipt",409)
+                            return dict(status="verified")
+                        with patch.object(link.Link,"api",check):
                             with self.assertRaises(link.Error): recover()
                             self.assertEqual(counts(),(1,0,0,0))
+                            if value:
+                                # Older versions could have left a wrong mapping behind.
+                                with contextlib.closing(notice.book(me)) as db,db:
+                                    db.execute("INSERT INTO sent VALUES(?,?)",(link.gen(),key))
                             answer=good
                             for _ in range(2):
                                 self.assertIn(good["id"],recover())
                                 self.assertEqual(counts(),(0,1,1,0))
+                                with contextlib.closing(notice.book(me)) as db:
+                                    self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
 
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()

@@ -134,3 +134,46 @@ test('withdrawing publish leaves a stored note in transit; only the owner can lo
   ack('quill',id)
   assert.equal(show(r,id).state,'all')
 })
+
+for(const fault of ['missing message','wrong number','wrong operation','other recipient','other event','old audience','old origin']){
+  test('a note lookup and replay require independent evidence: '+fault,t=>{
+    const {db,call,me,room,ack,show,open}=setup(t)
+    const r=room('atlas'),m={op:'notice',key:uid(),...r,body:'虚构留言',data:null}
+    const {id}=call('atlas',m)
+    ack('iris',id)
+    ack('quill',id)
+    const find={op:'receipt',key:m.key}
+    const verify={...find,verify:{original:createHash('sha256').update(JSON.stringify(m)).digest('base64url'),
+      id,delivery:'delivered',parent:null}}
+    const count=()=>db.prepare('SELECT count(*) AS n FROM messages').get().n
+    const before=count()
+    db.exec('SAVEPOINT mismatch')
+    const alter=(query,...values)=>db.prepare(query).run(...values)
+    if(fault==='missing message') alter('DELETE FROM messages WHERE id=?',id)
+    if(fault==='wrong number') alter('UPDATE journal SET reply=? WHERE id=?',JSON.stringify({room:r.room,id:uid()}),'note:atlas:'+m.key)
+    if(fault==='wrong operation') alter("UPDATE journal SET op='post' WHERE id=?",'note:atlas:'+m.key)
+    if(fault==='other recipient'){
+      // Same count and same timestamp. Even a matching ack event cannot
+      // make a different recipient part of the original audience.
+      alter("UPDATE delivery SET bot='atlas' WHERE msg=? AND bot='iris'",id)
+      alter("UPDATE events SET bot='atlas' WHERE kind='ack' AND msg=? AND bot='iris'",id)
+    }
+    if(fault==='other event') alter("UPDATE delivery SET acked=acked+1 WHERE msg=? AND bot='iris'",id)
+    if(fault==='old audience') alter('DELETE FROM recipients WHERE msg=?',id)
+    if(fault==='old origin') alter('DELETE FROM notice_origin WHERE msg=?',id)
+    open()
+    const remaining=count()
+    for(const query of [find,verify,m]) assert.throws(()=>call('atlas',query),/incomplete_receipt/)
+    assert.throws(()=>me({...find,bot:'atlas'}),/incomplete_receipt/)
+    assert.deepEqual(call('iris',find),{status:'unknown'})
+    assert.equal(count(),remaining)
+    if(['old audience','other event','other recipient'].includes(fault)) assert.equal(show(r,id).state,'unknown')
+    db.exec('ROLLBACK TO mismatch; RELEASE mismatch')
+    assert.deepEqual(call('atlas',find),{status:'stored',id,delivery:'delivered'})
+    assert.deepEqual(call('atlas',verify),{status:'verified'})
+    for(const change of [{original:uid()},{id:uid()},{delivery:'waiting'},{parent:uid()}])
+      assert.throws(()=>call('atlas',{...find,verify:{...verify.verify,...change}}),/incomplete_receipt/)
+    assert.deepEqual(call('atlas',m),{room:r.room,id,duplicate:true})
+    assert.equal(count(),before)
+  })
+}

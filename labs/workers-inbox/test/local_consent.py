@@ -52,7 +52,7 @@ class Switch(local_delegate.Pair):
         sent=self.tmp/"delivered"
         return len(self.starts()),sent.stat().st_size if sent.exists() else 0,len(self.starts("read"))
 
-    def exercise(self,where,reopen=False):
+    def exercise(self,where,reopen=False,direct=False,interactive=False):
         with self.gateway():
             self.enable("iris")
             path=self.place("iris")/"reviewer-iris"
@@ -77,18 +77,23 @@ class Switch(local_delegate.Pair):
             task=threading.Thread(target=run)
             task.start()
             off=lambda code=0:self.trail("iris","reviewer","off","iris",code=code)
+            def switch(code=0):
+                if not direct: return off(code)
+                args=[] if interactive else ["--yes"]
+                return self.trail("iris","reviewer","on","iris","--claude",str(self.fake),*args,text="yes\n",code=code)
             try:
                 if where!="sent": self.until((self.tmp/"paused").exists)
                 if where=="writing":
                     self.until(lambda:self.counts()==(1,0,0))
-                    self.assertIn("不能确认停用",off(1))
+                    self.assertIn("不能确认停用",switch(1))
                     self.assertEqual(self.counts(),(1,0,0))
                     (self.tmp/"resume").touch()
                 sent=where in ("writing","sent")
                 expected=(1,1,0) if sent else (0,0,0)
                 if sent: self.until(lambda:self.counts()==expected)
-                feedback=off()
-                self.assertIn("已关闭",feedback)
+                feedback=switch()
+                self.assertIn("已启用" if direct else "已关闭",feedback)
+                if direct: self.assertNotEqual(record["epoch"],link.read(path)["epoch"])
                 stopped=self.counts()
                 if reopen: self.enable("iris")
             finally:
@@ -100,7 +105,16 @@ class Switch(local_delegate.Pair):
             self.assertEqual(stopped,expected)
             self.assertEqual(self.counts(),(1,1,1) if sent else (0,0,0))
             self.assertEqual(outcome,["text" if sent else Unopened])
-            self.assertIn("已经交付的正文仍可能被读取",feedback)
+            self.assertEqual("已经交付的正文仍可能被读取" in feedback,sent or not direct)
+
+    def test_direct_runner_interactive(self): self.exercise("runner",direct=True,interactive=True)
+    def test_direct_queued_interactive(self): self.exercise("queued",direct=True,interactive=True)
+    def test_direct_writing_interactive(self): self.exercise("writing",direct=True,interactive=True)
+    def test_direct_sent_interactive(self): self.exercise("sent",direct=True,interactive=True)
+    def test_direct_runner_script(self): self.exercise("runner",direct=True,interactive=False)
+    def test_direct_queued_script(self): self.exercise("queued",direct=True,interactive=False)
+    def test_direct_writing_script(self): self.exercise("writing",direct=True,interactive=False)
+    def test_direct_sent_script(self): self.exercise("sent",direct=True,interactive=False)
 
     def test_stop_between_local_read_and_send(self): self.exercise("runner")
     def test_reopen_does_not_release_old_request(self): self.exercise("runner",True)
