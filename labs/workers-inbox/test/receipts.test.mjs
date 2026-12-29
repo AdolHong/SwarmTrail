@@ -105,7 +105,9 @@ test('a database without the original recipients never claims that all received'
   me({op:'cancel',key:uid(),...r,id:cancelled})
   db.exec(`DELETE FROM delivery WHERE msg='${lost}' AND bot='quill'`)
   db.exec(`UPDATE note_state SET state='delivered' WHERE msg='${lost}'`)
-  db.exec('DROP TABLE stopped; DROP TABLE audience')
+  db.exec(`DROP TABLE window_format; DROP TABLE recipients; DROP TABLE notice_origin; DROP TABLE openings;
+    DROP TABLE origins; DROP TABLE refusals; DROP TABLE events; DELETE FROM flags WHERE id='events_since';
+    DROP TABLE clearance; DROP TABLE stopped; DROP TABLE audience`)
   open()
   assert.deepEqual(show(r,lost),{state:'unknown',acked:1,total:null,reasons:[]})
   assert.equal(list(r,lost),'只留言 · 收件人记录不全 · 1 人已签收')

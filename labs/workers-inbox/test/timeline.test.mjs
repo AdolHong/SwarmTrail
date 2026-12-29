@@ -124,7 +124,9 @@ test('an upgraded database shows kept times and marks the rest as not recorded',
   const x=lab(t)
   x.now=2000;const id=x.note()
   x.push('iris',id);x.now=3000;x.ack('iris',id);x.member('atlas',false)
-  x.db.exec("DROP TABLE events; DELETE FROM flags WHERE id='events_since'")
+  x.db.exec(`DROP TABLE window_format; DROP TABLE recipients; DROP TABLE notice_origin; DROP TABLE openings;
+    DROP TABLE origins; DROP TABLE refusals; DROP TABLE clearance;
+    DROP TABLE events; DELETE FROM flags WHERE id='events_since'`)
   const before=Date.now()
   x.open()
   const line=x.line(id)

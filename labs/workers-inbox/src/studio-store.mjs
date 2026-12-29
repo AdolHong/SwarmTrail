@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS note_state (
 CREATE TABLE IF NOT EXISTS journal (
   id TEXT PRIMARY KEY, digest TEXT, op TEXT, room TEXT, reply TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS window_format (version TEXT PRIMARY KEY, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   seq INTEGER PRIMARY KEY, at INTEGER, kind TEXT, msg TEXT, room TEXT, bot TEXT, device TEXT,
   old TEXT, new TEXT, by TEXT);
@@ -97,16 +98,59 @@ function progress(j,{sent,acked,answer}) {
     answered:j.state==='done'&&!unanswered.has(answer),next}
 }
 
+// Inspect before DDL, expiry or any other write. Only the known unmarked
+// window schema can enter the additive migration path, never offline restore.
+const compact=q=>q.replace(' IF NOT EXISTS ',' ').replace(/\s+/g,' ').trim()
+const schema=new Map(tables.trim().split(/;\s*/).filter(Boolean).map(q=>[q.match(/^CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)/)[1],compact(q)]))
+// The optional groups appeared on separate development lines before merging.
+const base=['people','rooms','messages','conversation','delivery','unread','jobs','assigned','journal','flags']
+const notes=[...base,'note_state']
+const stopped=[...notes,'stopped']
+const audience=[...stopped,'audience']
+const recorded=[...audience,'events','note_events','sender_events']
+const cleared=[...recorded,'clearance']
+const refusals=[...cleared,'refusals']
+const delegation=[...refusals,'openings','origins']
+const legacy=[base,notes,stopped,[...stopped,'clearance'],audience,recorded,cleared,refusals,
+  delegation,[...delegation,'recipients','notice_origin']]
+export function inspectWindow(sql,reader='M2',initialize=false) {
+  const requireState=ok=>check(ok,409,'incompatible_state')
+  const objects=[...sql.exec(`SELECT name,sql FROM sqlite_master
+    WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'`)]
+  if(!objects.length && initialize && reader==='M2') return null
+  const names=new Set(objects.map(o=>o.name))
+  requireState(base.every(n=>names.has(n)))
+  for(const o of objects) requireState(schema.has(o.name) && schema.get(o.name)===compact(o.sql))
+  const flags=new Map([...sql.exec('SELECT id,value FROM flags')].map(r=>[r.id,r.value]))
+  for(const name of flags.keys()) requireState(['space','events_since','mac_web','closed'].includes(name))
+  requireState(isID(flags.get('space')) && reader==='M2')
+  if(names.has('window_format')) {
+    const rows=[...sql.exec('SELECT version,until FROM window_format')]
+    requireState(rows.length===1 && rows[0].version===reader && names.size===schema.size &&
+      flags.has('events_since') && Number.isSafeInteger(rows[0].until) && rows[0].until>0)
+    flags.set('window_end',rows[0].until)
+  } else {
+    requireState(initialize && names.has('events')===flags.has('events_since') &&
+      legacy.some(shape=>shape.length===names.size && shape.every(n=>names.has(n))))
+  }
+  return flags
+}
+
 export class Studio {
   constructor(sql, space, end, people) {
     this.sql = sql
     this.end = end
+    check(isID(space) && Number.isSafeInteger(end) && end>0,409,'incompatible_state')
+    const flag=inspectWindow(sql,'M2',true)
+    if(flag) {
+      check(flag.get('space')===space,403)
+      check(!flag.has('window_end') || flag.get('window_end')===end,409,'incompatible_state')
+    }
     this.sql.exec(tables)
-    const flag = this.one("SELECT value FROM flags WHERE id='space'")
+    if(!flag?.has('window_end')) sql.exec("INSERT INTO window_format VALUES('M2',?)",end)
     // Earlier events of an existing window were never recorded. Remember where the record starts.
     sql.exec("INSERT OR IGNORE INTO flags VALUES('events_since',?)",String(flag?Date.now():0))
     if (flag) {
-      check(flag.value === space, 403)
       // Retire the old shared delegation room before any device can reconnect.
       // Keep owner history and existing receipts, never replay its pending data.
       const web=this.one("SELECT value FROM flags WHERE id='mac_web'")
