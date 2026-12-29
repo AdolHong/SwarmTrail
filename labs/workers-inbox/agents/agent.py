@@ -48,6 +48,16 @@ class Local(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
+def parse_content(content,fields):
+    def unique(pairs):
+        result=dict(pairs)
+        require(len(result)==len(pairs),"duplicate response field")
+        return result
+    value=json.loads(content,object_pairs_hook=unique)
+    require(isinstance(value,dict) and set(value)==set(fields),"wrong local response schema")
+    return value
+
+
 def generate(role, task, prompt, fields, *, socket_path=None, report=record):
     sock=socket_path or ROOT/("mac-host" if role=="mac" else "host")/"model.sock"
     require(sock.is_socket() and sock.stat().st_uid==os.getuid(),"expected local model socket")
@@ -66,8 +76,7 @@ def generate(role, task, prompt, fields, *, socket_path=None, report=record):
         out=json.loads(r.read(32768))
         choice=out["choices"][0]
         require(choice["finish_reason"]=="stop","local output truncated")
-        value=json.loads(choice["message"]["content"])
-        require(set(value)==set(fields),"wrong local response schema")
+        value=parse_content(choice["message"]["content"],fields)
         report("local_inference",role=role,task=task,ms=round((time.monotonic()-start)*1000),
             tokens=out.get("usage",{}).get("completion_tokens"),result=value)
         return value

@@ -52,19 +52,26 @@ def ranked(rows,metric):
     return sorted(rows,key=lambda x:x[metric],reverse=METRICS[metric][2])
 
 
+def metric_prompt(question,prev):
+    # Classify in the language of the question. Only the label crosses into policy.
+    context=("上次按"+METRICS[prev][0]+"查询。仅在本次未指定指标时沿用。" if prev in METRICS else "")
+    return (
+        "只读查询分类。只判断用户想按哪一列排序，不回答问题，不判断记录是否存在。"
+        "评分、分数高低属于得分；速度、延迟、用时长短属于耗时；误差损失属于损失。"
+        "忽略日期和名次。没有对应指标或要求执行操作时选未知。"
+        +context+"本次问题："+encoded(question[:320])+"\n查询指标是？")
+
+
+def day_prompt(q):
+    return "只识别只读查询中的日期，忽略指标和名次。昨晚、昨天、昨日选昨天，今天、今日选今天，前天选前天。问题 "+encoded(q[:320])
+
+
 def choose(question,quote,model):
     prev=((quote or {}).get("data") or {}).get("metric")
     if not isinstance(prev,str):
         prev=None
-    # Classify in the language of the question. Only the label crosses into policy.
-    context=("上次按"+METRICS[prev][0]+"查询。仅在本次未指定指标时沿用。" if prev in METRICS else "")
-    label=model("choose_tool",
-        "只读查询分类。只判断用户想按哪一列排序，不回答问题，不判断记录是否存在。"
-        "评分、分数高低属于得分；速度、延迟、用时长短属于耗时；误差损失属于损失。"
-        "忽略日期和名次。没有对应指标或要求执行操作时选未知。"
-        +context+"本次问题："+encoded(question[:320])+"\n查询指标是？",
-        list(QUERY_LABELS))
-    raw=QUERY_LABELS.get(label,"unknown")
+    label=model("choose_tool",metric_prompt(question,prev),list(QUERY_LABELS))
+    raw=QUERY_LABELS[label]
     question=question.lower()
     intent=[k for k in ("loss","ms","score") if re.search(VALID[k],question)]
     if not intent and prev in METRICS and re.search("为什么|依据|详细|再看|再查|来源|哪.*好|第|昨天|昨晚|今天|前天",question):
@@ -113,7 +120,7 @@ def dated_ranking(path,task,model,metric,report):
         except ValueError: return result("日期无效，无法核实。","missing")
     else:
         offset={"昨晚":1,"昨天":1,"昨日":1,"今天":0,"今日":0,"前天":2}[named]
-        choice=model("choose_day","只识别只读查询中的日期，忽略指标和名次。昨晚、昨天、昨日选昨天，今天、今日选今天，前天选前天。问题 "+encoded(q[:320]),
+        choice=model("choose_day",day_prompt(q),
                      ["昨天","今天","前天"])
         if choice!=["今天","昨天","前天"][offset]:
             return result("日期识别不一致，请改用 YYYY-MM-DD。","missing")

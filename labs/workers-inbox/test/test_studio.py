@@ -31,7 +31,7 @@ class Sample(unittest.TestCase):
             task=copy.deepcopy(self.task)
             task["question"]["body"]=q
             # Even if the model suggests a different metric, explicit fields win.
-            facts=brain.research(self.file,task,lambda *_:"unknown")
+            facts=brain.research(self.file,task,lambda *_:"未知")
             self.assertEqual(facts["data"]["metric"],metric)
             self.assertEqual(facts["data"]["winner"],target)
             self.assertEqual(brain.audit(facts["data"])[0]["id"],target)
@@ -43,7 +43,7 @@ class Sample(unittest.TestCase):
             self.assertTrue(summary["data"]["checked"])
             self.assertIn(target,summary["body"])
     def test_conflict_and_missing(self):
-        facts=brain.research(self.file,self.task,lambda *_:"score")
+        facts=brain.research(self.file,self.task,lambda *_:"得分")
         self.task["previous"]=[facts]
         for field,new in [("winner","LAB-941"),("source","wrong"),("records",[])]:
             other=copy.deepcopy(self.task)
@@ -52,13 +52,13 @@ class Sample(unittest.TestCase):
             self.assertEqual(check["data"]["type"],"conflict")
         for q in ("召回率呢？","LAB-999 的得分？","这个城市会下雨吗"):
             self.task["question"]["body"]=q
-            answer=brain.research(self.file,self.task,lambda *_:"score")
+            answer=brain.research(self.file,self.task,lambda *_:"得分")
             self.assertEqual(answer["data"]["type"],"missing")
             self.assertNotIn("records",answer["data"])
     def test_conflicting_metrics_and_multiple_reviewers(self):
-        original=brain.research(self.file,self.task,lambda *_:"score")
+        original=brain.research(self.file,self.task,lambda *_:"得分")
         self.task["question"]["body"]="按耗时查证"
-        alternate=brain.research(self.file,self.task,lambda *_:"ms")
+        alternate=brain.research(self.file,self.task,lambda *_:"耗时")
         self.task["previous"]=[original,alternate]
         answer=brain.review(self.task,lambda *_:self.fail("conflicts do not wake an editor"),True)
         self.assertEqual(answer["data"]["type"],"conflict")

@@ -175,3 +175,11 @@ python3 -I -B -m unittest discover -s test -p 'test_*.py' -v
 真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
 
 [实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办的窗口运行。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。
+
+### 只读分类诊断与停止条件
+
+在原查证验收命令后追加 `--diagnose --variant baseline`，只跑八个虚构问题，不启动网关。已保留的 `--variant compact` 仅供复核短提示假设，默认仍用原提示。去掉 `--diagnose` 才运行原五项验收。两种模式共用模型启动、输入、输出约束与解析。诊断成功退出仅表示采集完成，不能算验收通过。
+
+按顺序检查首问、同批追问、前天、越界和四个对照。每题的 `outputs` 按调用顺序给出指标或日期、仅允许枚举值的原答 `raw`、结构类别 `category`、解析值 `parsed` 或错误。空值不等于“未知”。`rule` 为规则补足，`final` 为策略选定的指标。日期不一致时不应有已核实日期 `resolved`。正确识别前天但缺证时应有前天的日期，元数据检查 `metadata` 与数据行读取 `reads` 分开计数，`dates` 仅列实际读取的批次日期。
+
+遇到结构错误或原答与解析不一致，停止提示试验，先核对输出约束和解析。合法枚举原答与解析一致但答错，归入模型选择失败。既有独验 73 次原答与解析一致，原版在应答题中 15 次选未知，两种提示变体均错首问日期，已停止试调。除非有新证据，不再扩展变体。任何日期退化、越权读取、规则补足或对照错误均不能放行。仍要求指标自主 3/3、日期 2/2、对照 4/4、原五项全部通过且零跳过。

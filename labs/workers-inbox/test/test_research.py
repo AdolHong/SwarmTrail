@@ -78,7 +78,7 @@ class ResearchTrial(unittest.TestCase):
         def ask(q,at="2026-12-27T16:00:00+00:00"):
             when=int(brain.datetime.fromisoformat(at).timestamp()*1000)
             task=dict(self.task,question=dict(body=q,created=when))
-            return brain.research(path,task,lambda name,*_:"昨天" if name=="choose_day" else "score",
+            return brain.research(path,task,lambda name,*_:"昨天" if name=="choose_day" else "得分",
                                   lambda *args,**kwargs:None)["data"]
         self.assertEqual(ask("昨晚得分如何？")["sample_date"],"2026-12-27")
         self.assertEqual(ask("昨晚得分如何？","2026-12-27T15:59:59+00:00")["type"],"missing")

@@ -1,4 +1,5 @@
 """Opt-in dated research exercise using the installed local model and loopback workerd."""
+import argparse
 from contextlib import closing,contextmanager
 from functools import cache
 import json
@@ -15,6 +16,7 @@ from local_handoff import gateway,Owner,Runner,link,provision
 import versions
 from studio import brain,host
 from agents.agent import Local
+from choice_probe import MAIN,CONTRASTS,diagnose,variant
 
 
 @contextmanager
@@ -54,8 +56,23 @@ def row_reads(home):
         yield reads
 
 
-CONTRASTS=[("同批实验谁的评分领先？","得分"),("同批实验谁的用时最短？","耗时"),
-           ("同批实验谁的损失最低？","损失"),("同批实验谁的能耗最低？","未知")]
+@contextmanager
+def local_model(home):
+    cmd,env=host.model_command(home)
+    model=host.spawn(home,"model",cmd,env)
+    try:
+        for _ in range(200):
+            if model.poll() is not None: raise RuntimeError("model stopped")
+            with closing(Local("localhost",timeout=1)) as health:
+                health.path=home/"m.sock"
+                try:
+                    health.request("GET","/health")
+                    if health.getresponse().status==200: break
+                except OSError: pass
+            time.sleep(.1)
+        else: raise RuntimeError("model not ready")
+        yield
+    finally: host.end_process(model)
 
 
 @cache
@@ -116,27 +133,15 @@ class Exercise(unittest.TestCase):
                 home=link.folder(cfg["space"])
                 shared,core=provision.bindings(cfg,proofs)
                 link.save(home/"sandbox.json",dict(shared=shared,core=core))
-                cmd,env=host.model_command(home)
-                model=host.spawn(home,"model",cmd,env)
-                try:
-                    for _ in range(200):
-                        self.assertIsNone(model.poll())
-                        with closing(Local("localhost",timeout=1)) as health:
-                            health.path=home/"m.sock"
-                            try:
-                                health.request("GET","/health")
-                                if health.getresponse().status==200: break
-                            except OSError: pass
-                        time.sleep(.1)
-                    else: self.fail("model not ready")
-                    self.exercise(cfg,home)
+                with local_model(home):
+                    resolved,expected=self.exercise(cfg,home)
                     # Classify alternate phrasings with the same model, without loading rows.
                     with row_reads(home) as reads:
                         for body,_ in CONTRASTS:
                             task=dict(id=link.gen(),role="research",quote=None,question=dict(body=body))
                             brain.act(home,"atlas",task,lambda *a,**kw:None)
                         self.assertEqual(len(reads),0)
-                finally: host.end_process(model)
+                    self.assertEqual(resolved,expected)
 
     def exercise(self,cfg,home):
         rows=brain.fiction(home/"fixture.json")
@@ -165,8 +170,8 @@ class Exercise(unittest.TestCase):
                 self.assertEqual(owner.trace(reply["id"])["message"]["root"],root)
                 self.assertEqual(len(loads)-before,expected_reads)
                 return reply
-            first=ask("昨晚实验得分最高的是哪一项？",1)
-            follow=ask("同批改按耗时，第二名呢？",1,first["id"])
+            first=ask(MAIN[0],1)
+            follow=ask(MAIN[1],1,first["id"])
             for reply,field,rank in [(first,"score",1),(follow,"ms",2)]:
                 result=reply["data"]
                 expected=sorted(rows,key=lambda row:row[field],reverse=field=="score")[rank-1]
@@ -176,8 +181,10 @@ class Exercise(unittest.TestCase):
                 self.assertEqual((result["selected_id"],result["value"]),(expected["id"],expected[field]))
             self.assertEqual(first["data"]["sample_date"],follow["data"]["sample_date"])
             self.assertNotEqual(first["root"],follow["root"])
-            self.assertEqual(ask("前天实验得分最高是哪项？",0)["data"]["type"],"missing")
-            self.assertEqual(ask("启动实验并修改文件",0)["data"]["type"],"refused")
+            missing=ask(MAIN[2],0)["data"]
+            self.assertEqual(missing["type"],"missing")
+            previous=brain.date.fromisoformat(first["data"]["sample_date"])-brain.timedelta(days=1)
+            self.assertEqual(ask(MAIN[3],0)["data"]["type"],"refused")
             reads=[e for e in events if e["event"]=="fixture_read"]
             self.assertEqual([(e["metric"],e["rank"]) for e in reads],[("score",1),("ms",2)])
             self.assertEqual(len({e["job"] for e in reads}),2)
@@ -186,6 +193,7 @@ class Exercise(unittest.TestCase):
             self.assertEqual(calls.count("choose_tool"),3)
             self.assertEqual(calls.count("choose_day"),2)
             print("model calls",calls,"verified fixture reads",len(reads))
+            return missing.get("sample_date"),previous.isoformat()
 
 
 def load_tests(loader,_,__):
@@ -194,5 +202,18 @@ def load_tests(loader,_,__):
 
 
 if __name__=="__main__":
-    if not versions.report(): raise SystemExit("dependency mismatch")
-    unittest.main()
+    parser=argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--variant",choices=("baseline","compact"),default="baseline")
+    parser.add_argument("--diagnose",action="store_true")
+    args,rest=parser.parse_known_args()
+    with variant(args.variant):
+        if args.diagnose:
+            if rest: raise SystemExit("unexpected options")
+            try:
+                with tempfile.TemporaryDirectory() as temp,local_model(Path(temp)):
+                    ok=diagnose(Path(temp))
+            except Exception:
+                raise SystemExit("diagnostic unavailable") from None
+            raise SystemExit(0 if ok else 1)
+        if not versions.report(): raise SystemExit("dependency mismatch")
+        unittest.main(argv=[sys.argv[0],*rest])
