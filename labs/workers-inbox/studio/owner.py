@@ -35,7 +35,7 @@ def enabled(room):
 
 def silent(e):
     # Raised before the gateway looks up the operation. Says nothing about an earlier attempt.
-    return str(e) in ("expired","closed","unauthorized","wrong_key") or str(e).startswith("http_")
+    return str(e) in ("expired","closed","unauthorized","wrong_key")
 
 
 class Owner:
@@ -61,7 +61,9 @@ class Owner:
         try:
             result=self.link.api(m)
         except Error as e:
-            if not (retrying and silent(e)) and (400<=e.status<500 and e.status not in (408,429) or
+            # A page from outside the gateway judged nothing. An early refusal says nothing about a prior send.
+            unresolved=e.outside or retrying and silent(e)
+            if not unresolved and (400<=e.status<500 and e.status not in (408,429) or
                     str(e) in ("busy","window_full","room_limit")):
                 with closing(sqlite3.connect(self.db)) as s, s:
                     s.execute("DELETE FROM outbox WHERE id=? AND answer IS NULL",(key,))

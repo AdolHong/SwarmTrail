@@ -85,7 +85,7 @@ def trace_lines(data):
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
-        if job["state"]=="unknown":
+        if job["state"]=="unknown" or (job["state"]=="cancelled" and job.get("started")):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])

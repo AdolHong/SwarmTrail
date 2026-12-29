@@ -425,7 +425,7 @@ function trace(id){
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>
-      ${j.state==='unknown'?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
+      ${j.state==='unknown'||(j.state==='cancelled'&&j.started)?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
 function suggest(index){

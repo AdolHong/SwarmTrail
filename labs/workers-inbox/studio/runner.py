@@ -151,6 +151,9 @@ class Runner:
         except Error as exc:
             if str(exc)=="ack_required":
                 return
+            if exc.outside:
+                # Nobody judged this attempt. Keep it for the next connection.
+                raise Error(str(exc),503) from exc
             if exc.status not in (403,404,409):
                 raise
             self.mark(jid,"stopped",result)

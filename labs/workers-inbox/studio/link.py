@@ -52,6 +52,11 @@ class Error(Exception):
         super().__init__(message)
         self.status = status
 
+    @property
+    def outside(self):
+        """No gateway verdict. An edge, proxy or half-deployed page answered instead."""
+        return str(self).startswith("http_")
+
 
 def need(value, error):
     if not value:
