@@ -20,7 +20,7 @@ async function desk(view) {
     document:{getElementById:$,querySelectorAll:()=>[],querySelector:()=>null,body:element(),activeElement:null,
       addEventListener:(name,fn)=>{events[name]=fn}},
     fetch:async(path,o)=>path==='/changes'?new Promise(()=>{}):
-      {ok:true,status:200,json:async()=>structuredClone(view(JSON.parse(o.body)))}})
+      {ok:true,status:200,json:async()=>structuredClone(await view(JSON.parse(o.body)))}})
   vm.runInContext(script,context)
   const idle=()=>new Promise(r=>setTimeout(r,20))
   await idle()
@@ -145,6 +145,80 @@ test('a finished branch counts only once its answer is on this page',async()=>{
     assert.equal(part.split('同步中').length,2)
   }
   assert.doesNotMatch(parts[0],new RegExp('data-do="jump" data-id="'+hex(65)))
+})
+
+// 62 records with the request on the older page. Both branches end, their answers arrive one at a time.
+const both=[job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(63)}),
+  job(902,'iris','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(64)})]
+const late=(count,arrived)=>[message(1,'request'),...Array.from({length:count-1},(_,i)=>message(i+2)),
+  ...[message(63,'answer',{who:'atlas',parent:hex(1),root:hex(1)}),message(64,'answer',{who:'iris',parent:hex(1),root:hex(1)})].slice(0,arrived)]
+const cut=(list,before)=>{
+  const older=list.filter(m=>m.seq<(before??1e9)),shown=older.slice(-60)
+  return page(shown,shown.some(m=>m.seq===1)?both:[],older.length>60?shown[0].seq:null)
+}
+const counts=x=>[article(x.$('messages').innerHTML,1),x.$('fields').innerHTML].map(h=>h.split('同步中').length-1)
+
+test('an open detail follows the list when the late answer arrives, and only reads',async()=>{
+  let arrived=1
+  const ops=[]
+  const x=await desk(m=>{ops.push(m.op);return cut(late(62,arrived),m.before)})
+  await x.click('older')
+  await x.click('trace',hex(1))
+  assert.deepEqual(counts(x),[1,1])
+  arrived=2
+  await x.refresh()
+  assert.deepEqual(counts(x),[0,0])
+  assert.match(article(x.$('messages').innerHTML,1),/2 \/ 2 已回复/)
+  assert.match(x.$('fields').innerHTML,new RegExp('<dt>消息编号</dt><dd>'+hex(1)))
+  assert.equal(x.$('dialog').open,true)
+  assert.deepEqual([...new Set(ops)],['view'])
+})
+
+test('an older state that arrives late changes neither the list nor the open detail, and is read again',async()=>{
+  let arrived=1,hold,release,reads=0
+  const x=await desk(({before})=>{
+    reads++
+    const answer=cut(late(62,arrived),before)       // Judged when asked, delivered when released.
+    if(!hold) return answer
+    hold=false
+    return new Promise(done=>{release=()=>done(answer)})
+  })
+  await x.click('older')
+  hold=true
+  void x.refresh()                                  // This read saw one answer and is still on its way.
+  await new Promise(r=>setTimeout(r,40))
+  arrived=2
+  await x.click('select',ROOM)                      // A second read overtakes it.
+  await x.click('trace',hex(1))
+  const before=counts(x),asked=reads
+  release()
+  await new Promise(r=>setTimeout(r,40))
+  assert.deepEqual([before[0]===before[1],counts(x)],[true,[0,0]])
+  assert.ok(reads>asked,'the overtaken read was not repeated')
+})
+
+test('new records do not push the message of an open detail off the only page',async()=>{
+  let count=60,arrived=0
+  const x=await desk(({before})=>{
+    const list=late(count,arrived)
+    return cut(list,before)
+  })
+  await x.click('trace',hex(1))
+  assert.deepEqual(counts(x),[1,2])
+  count=62;arrived=2
+  await x.refresh()
+  assert.deepEqual(counts(x),[0,0])
+})
+
+test('a refresh leaves a dialog with input alone',async()=>{
+  let arrived=0
+  const x=await desk(({before})=>cut(late(40,arrived),before))
+  await x.click('trace',hex(1))
+  await x.click('rename')
+  x.$('fields').innerHTML+='<!-- typed -->'
+  arrived=2
+  await x.refresh()
+  assert.match(x.$('fields').innerHTML,/会话名称.*<!-- typed -->$/s)
 })
 
 test('the detail lists the timeline as inert text in the given order',async()=>{

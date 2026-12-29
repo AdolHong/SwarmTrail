@@ -83,6 +83,8 @@ const allowed=r=>visibleMembers(r).filter(x=>r.members[x].wake&&byId(x)?.status=
 const findMsg=id=>data?.messages.find(m=>m.id===id)
 const describe=err=>errors[err.message]||'连接未确认。请刷新记录或核对当前窗口。'
 let data,room,active=null,serial=0,draft,dialogSubmit,busy=false,hub='connecting',ended=false,reloading=false,deferred=false
+// paging: older records are being read. viewing: the message whose detail is open, shown: its last markup.
+let paging=false,viewing=null,shown
 const drafts=new Map()
 // Keep an ambiguous write visible even when Mac received the receipt but the browser lost it.
 const unconfirmed=new Map()
@@ -187,11 +189,17 @@ function message(m){
 function drawMessages(fresh){
   const stream=$('stream')
   const bottom=fresh||stream.scrollHeight-stream.clientHeight-stream.scrollTop<90
-  const opened=Array.from(document.querySelectorAll('details[open]')).map(e=>e.dataset.msg)
+  const opened=Array.from(document.querySelectorAll('#messages details[open]')).map(e=>e.dataset.msg)
+  // Records can come in above or drop off the top. Hold on to the first message in view.
+  const held=bottom?null:[...document.querySelectorAll('#messages .message')]
+    .find(e=>e.getBoundingClientRect().bottom>stream.getBoundingClientRect().top)
+  const place=held?.getBoundingClientRect().top
   const content=data.messages.length?data.messages.map(message).join(''):welcome()
   $('messages').innerHTML=(data.next?'<button class="link" data-do="older">查看更早记录</button>':'')+content
-  for(const d of document.querySelectorAll('details')) if(opened.includes(d.dataset.msg)) d.open=true
+  for(const d of document.querySelectorAll('#messages details')) if(opened.includes(d.dataset.msg)) d.open=true
+  const now=held&&$(held.id)
   if(bottom) stream.scrollTop=stream.scrollHeight
+  else if(now) stream.scrollTop+=now.getBoundingClientRect().top-place
 }
 function welcome(){
   if(room.archived) return '<div class="empty"><h2>会话已归档</h2><p>恢复会话后可以继续讨论。</p></div>'
@@ -267,6 +275,7 @@ function composer(){
 }
 function render(fresh=false){
   if(ended) return
+  const focused=document.activeElement,box=focused?.closest?.('#rooms,#messages,#detail')
   connection()
   drawRooms()
   if(!room){
@@ -292,25 +301,35 @@ function render(fresh=false){
   $('ttl').textContent='仅限虚构资料 · '+short(data.until)+' 到期'+(data.window_check?' · 窗口比对码 '+data.window_check:'')
   detail()
   drawMessages(fresh)
+  const place=$('stream').scrollTop
   composer()
+  if(!fresh) $('stream').scrollTop=place
+  if(box&&!focused.isConnected){
+    const {do:act,id}=focused.dataset
+    box.querySelector(act?`[data-do="${act}"]`+(id?`[data-id="${id}"]`:''):`[data-msg="${focused.parentElement?.dataset.msg}"]>summary`)?.focus({preventScroll:true})
+  }
+  follow()
 }
 async function refresh(id=active,older=false){
   if(ended) return
   const n=++serial
   const state=await api({op:'view',room:id,before:older?data.next:null})
-  if(n!==serial||ended) return
+  if(n!==serial){deferred=true;return}
+  if(ended) return
   state.stopped??=[]
   const fresh=state.room!==active
   const stream=$('stream')
   const offset=stream.scrollHeight-stream.scrollTop
   if(older){
     for(const k of ['messages','delivery','stopped','jobs']) state[k]=state[k].concat(data[k])
-  } else if(!fresh && data?.messages.length>60) {
+  } else if(!fresh && (data?.messages.length>60||$('dialog').open&&findMsg(viewing))) {
     // Reread the older pages on screen. A late reply also changes the request it belongs to.
-    const oldest=data.messages[0].seq
+    // New records must not push the message of an open detail off the only page either.
+    const oldest=(data.messages.length>60?data.messages[0]:findMsg(viewing)).seq
     while(state.next && state.messages[0].seq>oldest){
       const page=await api({op:'view',room:state.room,before:state.next})
-      if(n!==serial||ended) return
+      if(n!==serial){deferred=true;return}
+      if(ended) return
       page.stopped??=[]
       for(const k of ['messages','delivery','stopped','jobs']) state[k]=page[k].concat(state[k])
       state.next=page.next
@@ -324,12 +343,12 @@ async function refresh(id=active,older=false){
 }
 async function schedule(){
   if(ended) return
-  if(busy||reloading){deferred=true;return}
+  if(busy||reloading||paging){deferred=true;return}
   reloading=true
   try{ await refresh() } catch(e){ if(!ended) toast(describe(e)) }
   finally{
     reloading=false
-    if(deferred&&!busy){deferred=false; void schedule()}
+    if(deferred&&!busy&&!paging){deferred=false; void schedule()}
   }
 }
 async function watch(){
@@ -373,6 +392,7 @@ function dismiss(){
 }
 function dialog(title,fields,action,callback,danger=false){
   dismiss()
+  viewing=null
   $('dialog-title').textContent=title
   $('fields').innerHTML=fields
   $('apply').hidden=!action
@@ -445,12 +465,12 @@ function editBot(id){
       <button class="destructive" type="button" data-do="disable" data-id="${id}">撤销本次身份</button>`),
     disabled?null:'保存',()=>({op:'actor',key:uid(),bot:id,previous:p.status,name:$('botName').value.trim(),status:$('actor-state').value}))
 }
-function trace(id){
+function inspect(id){
   const m=findMsg(id)||data.highlight
   if(!m||m.id!==id) return
   const deliveries=data.delivery.filter(x=>x.msg===id)
   const jobs=data.jobs.filter(j=>j.root===m.root && (!m.parent||m.kind==='request'||j.reply===m.id))
-  dialog('消息详情',`<p class="prose">${esc(m.body)}</p>${evidence(m)}
+  return `<p class="prose">${esc(m.body)}</p>${evidence(m)}
     <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
@@ -462,7 +482,35 @@ function trace(id){
       <p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>${refused(j)?'拒绝说明':'回信'}</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
-    <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
+    <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`
+}
+function trace(id){
+  const html=inspect(id)
+  if(!html) return
+  dialog('消息详情',html)
+  viewing=id
+  shown=html
+}
+// An open detail reads the same records as the list. Other dialogs hold input and are never redrawn.
+function follow(){
+  if(!viewing||!$('dialog').open) return
+  const html=inspect(viewing)
+  if(!html||html===shown) return
+  const box=$('dialog'),place=box.scrollTop,old=$('fields').querySelector('details')
+  const open=old?.open,focused=!!old&&old.contains(document.activeElement)
+  $('fields').innerHTML=shown=html
+  const now=$('fields').querySelector('details')
+  if(now&&open) now.open=true
+  if(focused) now?.querySelector('summary').focus({preventScroll:true})
+  box.scrollTop=place
+}
+$('dialog').onclose=()=>{
+  if($('dialog').open) return
+  // The button that opened the detail may have been redrawn meanwhile.
+  const at=document.activeElement
+  if(viewing&&(at===document.body||$('dialog').contains(at)))
+    document.querySelector(`#messages [data-do="trace"][data-id="${viewing}"]`)?.focus({preventScroll:true})
+  viewing=null
 }
 function suggest(index){
   const list=allowed(room)
@@ -640,7 +688,14 @@ document.addEventListener('click',async e=>{
         if(pending().some(x=>x.op==='new')) return toast('上次创建的回执尚未确认，请先按原号核对。')
         createRoom();break
       case 'preset':preset(id);break
-      case 'older':await refresh(active,true);break
+      case 'older':
+        if(paging) break
+        paging=true
+        try{await refresh(active,true)} finally {
+          paging=false
+          if(deferred&&!busy&&!reloading){deferred=false;void schedule()}
+        }
+        break
       case 'minutes':{
         const id=active
         btn.disabled=true
