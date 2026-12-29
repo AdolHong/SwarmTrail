@@ -7,7 +7,7 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Link,need,settings,view
+from studio.link import DEFAULT,ID,Link,need,now,settings,view
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -44,7 +44,7 @@ def publish(link,room,rev,key,*,text=None,sample=None,run=act):
                     task=dict(id=key,role="research",question={"body":SAMPLES[sample]},quote=None,previous=[])
                     result=run(link.home,link.who,task,report=lambda *a,**kw:None)
                     need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
-                packet=dict(op="notice",room=room,rev=rev,key=key,**result)
+                packet=dict(op="notice",room=room,rev=rev,key=key,sent=now(),**result)
                 db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
         return link.api(packet)
     finally:

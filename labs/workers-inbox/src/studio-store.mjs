@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS note_state (
 CREATE TABLE IF NOT EXISTS journal (
   id TEXT PRIMARY KEY, digest TEXT, op TEXT, room TEXT, reply TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY, at INTEGER, kind TEXT, msg TEXT, room TEXT, bot TEXT, device TEXT,
+  old TEXT, new TEXT, by TEXT);
+CREATE INDEX IF NOT EXISTS note_events ON events(msg);
+CREATE INDEX IF NOT EXISTS sender_events ON events(bot,msg);
 `
 
 /** Last fact on record for one branch, when it happened, and what to do next.
@@ -67,6 +72,8 @@ export class Studio {
     this.end = end
     this.sql.exec(tables)
     const flag = this.one("SELECT value FROM flags WHERE id='space'")
+    // Earlier events of an existing window were never recorded. Remember where the record starts.
+    sql.exec("INSERT OR IGNORE INTO flags VALUES('events_since',?)",String(flag?Date.now():0))
     if (flag) {
       check(flag.value === space, 403)
       // Retire the old shared delegation room before any device can reconnect.
@@ -124,10 +131,72 @@ export class Studio {
     this.sql.exec('UPDATE rooms SET title=?,archived=?,rev=rev+1,members=?,touched=?,pinned=? WHERE id=?',
       r.title,+r.archived,pack(r.members),now,r.pinned,r.id)
   }
+  record(kind,now,{msg=null,room=null,bot=null,old=null,to=null,by=null}) {
+    // Owner-only and append-only. The sequence keeps the true order inside one millisecond.
+    this.sql.exec(`INSERT INTO events(at,kind,msg,room,bot,device,old,new,by)
+      VALUES(?,?,?,?,?,(SELECT device FROM people WHERE id=?),?,?,?)`,now,kind,msg,room,bot,bot,old,to,by)
+  }
+  pushed(bot,ids,now) {
+    // Written to an open connection, which is not proof of receipt. Keep the first and the last attempt.
+    for(const msg of ids) {
+      const prior=this.all("SELECT seq,new FROM events WHERE msg=? AND bot=? AND kind='push' ORDER BY seq",msg,bot)
+      if(prior.length>1) this.sql.exec('DELETE FROM events WHERE seq=?',prior[1].seq)
+      this.record('push',now,{msg,bot,to:String(Number(prior.at(-1)?.new??0)+1)})
+    }
+  }
+  timeline(m,{events,rights,delivery,stopped,note,since}) {
+    const seen=(kind,bot)=>events.some(e=>e.kind===kind&&(!bot||e.bot===bot))
+    const device=id=>this.one('SELECT device FROM people WHERE id=?',id)?.device??null
+    const base=(at,kind,bot,rest={})=>({at,clock:'gateway',kind,who:bot,device:device(bot),...rest})
+    const sent=events.find(e=>e.kind==='sent')
+    const rows=[], unknown=[]
+    // Times kept by an older version. They carry no sequence, so they come first inside one instant.
+    if(!seen('stored')) rows.push([m.created,-2,base(m.created,'stored',m.who)])
+    for(const d of delivery) if(d.acked&&!seen('ack',d.bot)) rows.push([d.acked,-1,base(d.acked,'ack',d.bot)])
+    for(const d of stopped) if(!seen('stop',d.bot)) rows.push([d.at,-1,base(d.at,'stop',d.bot,{reason:d.reason})])
+    for(const e of [...events,...rights.filter(e=>e.bot===m.who&&e.at>=Math.min(m.created,sent?.at??m.created))]) {
+      if(e.kind==='sent') continue
+      const row={at:e.at,clock:'gateway',kind:e.kind,who:e.bot??'gateway',device:e.device}
+      if(e.kind==='push') row.nth=Number(e.new)
+      if(e.kind==='stop') row.reason=e.new
+      if(e.kind==='status') Object.assign(row,{from:e.old,to:e.new,by:e.by})
+      if(e.kind==='rights') {
+        const [old,now]=[e.old,e.new].map(x=>!!parse(x)?.publish)
+        if(old===now) continue
+        Object.assign(row,{kind:'publish',on:now,left:parse(e.new)===null,by:e.by})
+      }
+      if(e.kind==='cancelled') Object.assign(row,{who:e.by,by:e.by})
+      rows.push([e.at,e.seq,row])
+    }
+    const out=rows.sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2])
+    const lost={}
+    for(const e of out) {
+      if(e.kind==='publish') e.on?delete lost.publish:lost.publish??=e.at
+      if(e.kind==='status') e.to==='active'?delete lost.status:lost.status??=e.at
+      const [first]=Object.entries(lost).sort((a,b)=>a[1]-b[1])
+      if(e.kind==='ack'&&first) e.after={right:first[0],ms:e.at-first[1]}
+    }
+    // Every note repeats later rights changes. Cut a long list openly to keep one page small.
+    const changes=out.filter(e=>['publish','status'].includes(e.kind)).slice(40)
+    for(const e of changes) out.splice(out.indexOf(e),1)
+    // Another machine's clock is shown, never sorted against ours.
+    const own={kind:'sent',who:m.who,device:sent?.device??device(m.who),clock:m.who==='me'?'owner':'device'}
+    if(sent) out.unshift({at:sent.at,...own})
+    else unknown.push({at:null,...own})
+    for(const d of [...delivery,...stopped]) if(!seen('push',d.bot)&&(d.acked||m.created<since))
+      unknown.push(base(null,'push',d.bot))
+    if(['cancelled','expired'].includes(note?.state)&&!seen(note.state)&&!stopped.length) unknown.push(base(null,note.state,'gateway'))
+    if(m.created<since) unknown.push({at:null,clock:'gateway',kind:'gap',until:since})
+    if(changes.length) unknown.push({at:null,clock:'gateway',kind:'more',count:changes.length})
+    return [...out,...unknown]
+  }
   stopDelivery(reason,now,where,...args) {
     // Never drop a waiting copy without a trace. Each recipient keeps its own reason.
     this.sql.exec(`INSERT OR REPLACE INTO stopped SELECT msg,bot,?,? FROM delivery
       WHERE acked IS NULL AND ${where}`,reason,now,...args)
+    this.sql.exec(`INSERT INTO events(at,kind,msg,bot,device,new)
+      SELECT ?,'stop',msg,bot,(SELECT device FROM people WHERE id=bot),? FROM delivery
+      WHERE acked IS NULL AND ${where} ORDER BY delivery.rowid`,now,reason,...args)
     this.sql.exec(`DELETE FROM delivery WHERE acked IS NULL AND ${where}`,...args)
   }
   closeWork(root,reason,now) {
@@ -170,6 +239,7 @@ export class Studio {
       AND EXISTS (SELECT 1 FROM delivery d WHERE d.msg=n.msg AND d.acked IS NULL)`,now)
     for(const row of notes) {
       this.sql.exec("UPDATE note_state SET state='expired',reason='expired' WHERE msg=?",row.msg)
+      this.record('expired',now,{msg:row.msg})
       this.stopDelivery('expired',now,'msg=?',row.msg)
     }
     return expired.length+notes.length
@@ -185,6 +255,7 @@ export class Studio {
     check(seq<=1000,429,'window_full')
     this.sql.exec(`INSERT INTO messages(seq,${columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       seq,id,r.id,who,role,kind,body,data===null?null:pack(data),parent,root,now)
+    this.record('stored',now,{msg:id,bot:who})
     let total=0
     for(const bot of keys(r.members)) {
       if(bot===who || this.person(bot).status!=='active') continue
@@ -282,8 +353,10 @@ export class Studio {
       check(m.previous===p.status && p.status!=='revoked',409,'actor_changed')
       check(!this.one('SELECT 1 FROM people WHERE name=? AND id<>?',m.name,m.bot),409,'name_in_use')
       if(m.status!==p.status) {
+        this.record('status',now,{bot:p.id,old:p.status,to:m.status,by:'me'})
         for(const r of this.all('SELECT * FROM rooms').map(roomRow)) {
           if(!Object.hasOwn(r.members,p.id)) continue
+          if(m.status==='revoked') this.record('rights',now,{room:r.id,bot:p.id,old:pack(r.members[p.id]),to:'null',by:'me'})
           // Pausing the runner leaves the identity in place, but blocks delivery
           // and invalidates the current chain. A revoked ID cannot be reactivated.
           this.stopRoom(r,now,'policy',p.id)
@@ -311,15 +384,19 @@ export class Studio {
         check(typeof publish==='boolean'&&(!publish||(m.role!==null&&m.role!=='listen')),400,'publish_denied')
         const bot=this.person(m.bot)
         const prev=r.members[bot.id]
+        const log=to=>this.record('rights',now,{room:r.id,bot:bot.id,old:pack(prev??null),to:pack(to),by:'me'})
         if (m.role===null) {
           check(prev && r.kind==='group' && m.wake===false,400,'fixed_dm')
+          log(null)
           this.stopRoom(r,now,'removed',bot.id)
           delete r.members[bot.id]
         } else {
           check(prev || (r.kind==='group' && keys(r.members).length<8),400,'fixed_dm')
           this.allowed(bot,m.role,m.wake)
+          const next={role:m.role,wake:m.wake,publish,since:prev?.since??this.next()}
+          log(next)
           this.stopRoom(r,now,'policy')
-          r.members[bot.id]={role:m.role,wake:m.wake,publish,since:prev?.since??this.next()}
+          r.members[bot.id]=next
         }
       } else if(m.op==='pin') {
         check(exact(m,['op','key','room','rev','id']) && (m.id===null || isID(m.id)),400,'bad_pin')
@@ -340,6 +417,7 @@ export class Studio {
         const meta=this.one('SELECT state FROM note_state WHERE msg=?',m.id)
         check(meta&&meta.state==='queued',409,'already_final')
         this.sql.exec("UPDATE note_state SET state='cancelled',reason='cancelled' WHERE msg=?",m.id)
+        this.record('cancelled',now,{msg:m.id,by:'me'})
         this.stopDelivery('cancelled',now,'msg=?',m.id)
         return {room:r.id,id:m.id,state:'cancelled'}
       }
@@ -350,7 +428,10 @@ export class Studio {
   notice(who,m,digest,now) {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
     check(isID(m.key),400,'need_key')
-    check(exact(m,['op','key','room','rev','body','data']) && content(m.body,1200))
+    // `sent` is the device's own clock. Older devices leave it out.
+    const fields=['op','key','room','rev','body','data'], timed=Object.hasOwn(m,'sent')
+    check(exact(m,timed?[...fields,'sent']:fields) && content(m.body,1200) &&
+      (!timed || Number.isSafeInteger(m.sent) && m.sent>0))
     const r=this.room(m.room,who)
     const member=r.members[who]
     check(!r.archived && member.publish===true && member.role!=='listen',403,'publish_denied')
@@ -371,6 +452,7 @@ export class Studio {
     check(r.rev===m.rev,409,'room_changed')
     check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
     const id=nowId()
+    if(timed) this.record('sent',m.sent,{msg:id,bot:who})
     this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
     const result={room:r.id,id}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
@@ -397,6 +479,7 @@ export class Studio {
     const inScope=new Set(rooms.flatMap(r=>keys(r.members)))
     const people=this.all('SELECT * FROM people ORDER BY rowid').filter(p=>mine || inScope.has(p.id))
       .map(p=>({...p,caps:parse(p.caps),online:p.status==='active' && online.includes(p.id)}))
+    if(!mine) for(const p of people) if(p.id!==who) delete p.status
     const room=m.room===null?rooms[0]:rooms.find(r=>r.id===m.room)
     check(m.room===null || room,404,'room_unavailable')
     const out={who,rooms,people,room:room?.id??null,messages:[],jobs:[],delivery:[],next:null,until:this.end}
@@ -404,10 +487,10 @@ export class Studio {
       out.pending=this.all(`SELECT room,root,bot,state,until FROM jobs WHERE state IN ${ACTIVE}
         ORDER BY rowid`)
     } else {
-      // Private pins and earlier membership boundaries never leak on rejoin.
+      // Private pins, earlier membership boundaries and the rights of others never leak.
       for (const r of rooms) {
         r.pinned=null
-        for(const [id,b] of Object.entries(r.members)) if(id!==who) delete b.since
+        for(const [id,b] of Object.entries(r.members)) if(id!==who) r.members[id]={role:b.role}
       }
     }
     if(!room) return out
@@ -441,6 +524,12 @@ export class Studio {
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
+        const events=this.all(`SELECT * FROM events WHERE msg IN (${vars}) ORDER BY seq`,...ids)
+        const rights=this.all(`SELECT * FROM events WHERE msg IS NULL AND (room=? OR kind='status') ORDER BY seq`,room.id)
+        const since=Number(this.one("SELECT value FROM flags WHERE id='events_since'").value)
+        const of=(rows,m)=>rows.filter(x=>x.msg===m.id)
+        for(const m of out.messages) if(m.kind==='note') m.timeline=this.timeline(m,{events:of(events,m),rights,
+          delivery:of(out.delivery,m),stopped:of(out.stopped,m),note:noteStates.get(m.id),since})
         for(const m of out.messages) m.receipt=this.receipt(m.id,noteStates.get(m.id),
           out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id))
       }
@@ -471,6 +560,7 @@ export class Studio {
       check(d,403,'not_deliverable')
       if(d.acked===null) {
         this.sql.exec('UPDATE delivery SET acked=? WHERE msg=? AND bot=?',now,id,who)
+        this.record('ack',now,{msg:id,bot:who})
         this.sql.exec(`UPDATE note_state SET state='delivered',reason=NULL
           WHERE msg=? AND state='queued'
           AND NOT EXISTS (SELECT 1 FROM delivery WHERE msg=? AND acked IS NULL)`,id,id)
@@ -562,7 +652,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','events']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}

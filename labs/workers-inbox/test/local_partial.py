@@ -8,11 +8,14 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+import time
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
 from local_lease import Error,Link,Owner,desk
+from studio.link import gen,now
+from studio.notice import publish
 
 
 class Partial(local_lease.Lab):
@@ -108,6 +111,32 @@ class Partial(local_lease.Lab):
             record=self.cli("minutes",room["id"])
             self.assertIn("已签收 1/2。",record)
             self.assertIn("@atlas 查证 已回复 / @iris 复核 已取消",record)
+
+    def test_note_timeline_across_a_revocation_and_a_gateway_restart(self):
+        with self.gateway():
+            owner=Owner(self.cfg)
+            room=self.group("atlas","iris")
+            owner.member(room,"atlas","research",False,True)
+            room=owner.room(room["id"])
+            begun=now()
+            note=publish(Link(self.cfg,"atlas"),room["id"],room["rev"],gen(),text="虚构留言")["id"]
+            time.sleep(1.1)
+            owner.member(room,"atlas","research",False)
+        with self.gateway():
+            time.sleep(1.1)
+            self.start("iris")
+            self.until(lambda: self.trace(note)["message"]["receipt"]["state"]=="all")
+            text=self.cli("trace",note)
+            rows=text.split("时间线\n")[1].splitlines()
+            self.assertEqual(len(rows),5)
+            for row,part in zip(rows,("设备时间  atlas（","网关已保存","我撤销 atlas（","推送到 iris（","秒后送达")): self.assertIn(part,row)
+            line=self.trace(note)["message"]["timeline"]
+            self.assertTrue(begun<=line[0]["at"]<=line[1]["at"]<line[2]["at"]<line[3]["at"]<=line[4]["at"]<=now())
+            with desk(self.cfg) as view:
+                self.assertEqual(["  "+x for x in view(room["id"])["messages"][-1]["history"]],rows)
+            for who in ("atlas","iris"):
+                seen=json.dumps(Link(self.cfg,who).api(local_lease.link.view(room["id"])))
+                for hidden in ("timeline","receipt","history"): self.assertNotIn(hidden,seen)
 
     def test_open_connection_gets_no_result_after_its_member_is_removed(self):
         with self.gateway():

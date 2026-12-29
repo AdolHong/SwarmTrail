@@ -5,7 +5,7 @@ import json
 
 from studio.link import DEFAULT,Error,need,settings,gen
 from studio.owner import Owner,LABEL,outcome,roles
-from studio import provision
+from studio import provision,timeline
 
 
 def clock(t):
@@ -122,6 +122,8 @@ def trace_lines(data):
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
     if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")
+    history=timeline.lines(msg)
+    if history: lines.extend(["时间线",*["  "+x for x in history]])
     return lines
 
 

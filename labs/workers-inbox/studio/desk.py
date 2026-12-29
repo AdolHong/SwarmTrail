@@ -12,7 +12,7 @@ from agents.agent import encoded
 from studio.link import Error,PACKAGE,need,now,folder
 from studio.owner import Owner,WRITES
 from studio.minutes import minutes
-from studio import provision
+from studio import provision,timeline
 
 ASSETS={"/":("index.html","text/html"),"/desk.css":("desk.css","text/css"),
         "/desk.js":("desk.js","text/javascript"),"/mark.svg":("mark.svg","image/svg+xml")}
@@ -140,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             if op=="view":
                 data=owner.snapshot(body.get("room"),body.get("before"))
                 data.update(local=owner.cfg["local"],uncertain=owner.pending())
+                for m in data["messages"]:
+                    if m.get("timeline"): m["history"]=timeline.lines(m)
             elif op=="minutes":
                 need(isinstance(body.get("room"),str),"invalid_request")
                 data={"minutes":minutes(owner,body["room"])}

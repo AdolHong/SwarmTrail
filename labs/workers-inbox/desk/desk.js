@@ -451,6 +451,7 @@ function trace(id){
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${outcome(j)}${j.started?' · '+short(j.started)+' 领取':''}</p>
       <p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
+    ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
 function suggest(index){

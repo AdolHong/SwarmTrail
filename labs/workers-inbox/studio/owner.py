@@ -111,7 +111,21 @@ class Owner:
         return self.link.api(dict(op="receipt",key=key,bot=bot))
 
     def snapshot(self,room=None,before=None):
-        return self.link.api(view(room,before))
+        data=self.link.api(view(room,before))
+        self.local_times(data["messages"])
+        return data
+
+    def local_times(self,messages):
+        """When this machine saved the owner's own notes. Another machine leaves them unrecorded."""
+        rows=[(m,e) for m in messages for e in m.get("timeline") or [] if e["clock"]=="owner" and e["at"] is None]
+        if not rows: return
+        with closing(sqlite3.connect(self.db)) as s, s:
+            saved={json.loads(answer).get("id"):at for answer,at in
+                   s.execute("SELECT answer,at FROM outbox WHERE answer IS NOT NULL")}
+        for m,e in rows:
+            if m["id"] not in saved: continue
+            m["timeline"].remove(e)
+            m["timeline"].insert(0,dict(e,at=saved[m["id"]]))
 
     def room(self,needle=None):
         state=self.snapshot()

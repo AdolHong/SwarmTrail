@@ -124,6 +124,7 @@ aside{border-left:1px solid var(--line);background:#fafcfb;padding-inline:22px;o
 .person strong,.person .meta{display:block;overflow-wrap:anywhere}
 .person strong{font-size:.87rem;font-weight:600}.person .meta{font-size:.75rem}
 .person span:nth-child(2){flex:1}.person svg{width:15px;color:var(--muted)}
+.history{padding-left:1.2rem;margin:4px 0}
 .hint{font-size:.82rem;line-height:1.7;color:var(--muted);overflow-wrap:anywhere}
 ol.track{position:relative;list-style:none;padding-left:0;margin:13px 0 0}
 .track li{position:relative;padding:0 0 18px 26px;font-size:.84rem}

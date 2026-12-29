@@ -89,6 +89,12 @@ test('a late reply updates an original request that sits on an older loaded page
   assert.equal(html.split('<article').length-1,64)
 })
 
+test('the detail lists the timeline as inert text in the given order',async()=>{
+  const x=await desk(()=>page([message(1,'note',{history:['2026-12-29 10:00:00 +0800  网关时间  网关已保存','未记录  <b>推送</b>']})],[]))
+  await x.click('trace',hex(1))
+  assert.match(x.$('fields').innerHTML,/时间线<\/h3>.*\+0800  网关时间  网关已保存<\/li>.*未记录  &lt;b&gt;推送/)
+})
+
 test('receipts and answers of one group request are counted separately',async()=>{
   const receipt={state:'partial',acked:2,total:3,reasons:['removed']}
   const x=await desk(()=>page([message(1,'request',{receipt})],[

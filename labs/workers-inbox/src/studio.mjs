@@ -27,7 +27,7 @@ function safeClose(ws,code=1000) {
   try { ws.close(code,'closed') } catch {}
 }
 function send(ws,body) {
-  try { ws.send(JSON.stringify(body)) } catch { safeClose(ws,1011) }
+  try { ws.send(JSON.stringify(body)); return true } catch { safeClose(ws,1011); return false }
 }
 
 // Keep the existing SQLite class and deployment. A fresh space name isolates each trial.
@@ -69,7 +69,8 @@ export class AgentMailbox extends DurableObject {
         if(who==='me') send(ws,{event:'change'})
         else {
           const pending=db.pending(who)
-          if(pending.messages.length || pending.jobs.length) send(ws,pending)
+          if((pending.messages.length || pending.jobs.length) && send(ws,pending))
+            db.pushed(who,pending.messages.map(m=>m.id),Date.now())
         }
       } catch { safeClose(ws,1008) }
     }

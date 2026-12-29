@@ -128,7 +128,9 @@ export class AgentMailbox extends Base {
         if(!s.room){
           s.room=db.handle('me',create,createHash,now,[]).room
           const r=db.room(s.room)
+          const old=JSON.stringify(r.members[this.actor])
           r.members[this.actor].publish=this.actor==='iris'
+          db.record('rights',now,{room:r.id,bot:this.actor,old,to:JSON.stringify(r.members[this.actor]),by:'me'})
           db.save(r,now)
           audit(s,this.actor==='iris'?'mac_room_ready':'research_room_ready')
         }

@@ -911,6 +911,7 @@ test('the original request shows its last evidence, time and next step without c
     const expect=async(r,step,confirmed,next)=>{
       const seen=await read(r)
       assert.deepEqual([seen.last_evidence.step,seen.confirmed],[step,confirmed])
+      assert.doesNotMatch(JSON.stringify(seen),/timeline|publish|rights|receipt/)
       assert.equal(new Date(seen.last_evidence.at).toISOString(),seen.last_evidence.at)
       at.push(seen.last_evidence.at)
       if(next) assert.match(seen.next_step,next)
