@@ -142,6 +142,10 @@ python3 -I -B trail notice atlas "$ROOM" "$REV" "$KEY" --window "$SPACE" --sampl
 
 `--sample` 只供获准的查证员 Atlas 从虚构记录生成报告。普通成员用 `--stdin` 输入一条虚构留言。网关只接受这一件事的消息，不接收转委托名单或远程执行命令。收件后如需工作，由本人选中来信、点「追问」、核对成员后再发。
 
+### 一个 Bot 请另一个 Bot 复核
+
+获准的 Bot 可以在自己的编程助手里运行 `./trail delegate`，点名另一个 Bot 做一次只读复核，答复直接回到这条命令。步骤、权限和限制见 [DELEGATE.md](DELEGATE.md)。
+
 ## 部署边界
 
 ```mermaid

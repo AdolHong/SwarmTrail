@@ -68,8 +68,8 @@ def describe(e):
     if kind=="role": return f"{by}把 {who}的角色由{ROLE[e['from']]}改为{ROLE[e['to']]}"+during(e)
     if kind=="member": return by+("把 "+who+"加入会话" if e["on"] else "把 "+who+"移出会话")+during(e)
     if kind=="kept": return f"{by}重新保存 {who}的权限，内容未变"
-    if kind in ("publish","wake"):
-        return by+("恢复 " if e["on"] else "撤销 ")+who+("的主动留言权" if kind=="publish" else "的执行权")+("，随移出会话一并撤销" if e.get("left") else "")+during(e)
+    if kind in ("publish","wake","delegate"):
+        return by+("恢复 " if e["on"] else "撤销 ")+who+{"publish":"的主动留言权","wake":"的执行权","delegate":"的委托权"}[kind]+("，随移出会话一并撤销" if e.get("left") else "")+during(e)
     if kind=="status": return by+{"active":"恢复 ","paused":"暂停 ","revoked":"撤销 "}[e["to"]]+who+"的身份"+during(e)
     if kind=="cancelled": return (by or "发起人")+"取消留言"
     if kind=="expired": return "留言过期"

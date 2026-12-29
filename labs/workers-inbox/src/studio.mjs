@@ -125,7 +125,7 @@ export class AgentMailbox extends DurableObject {
         for(const ws of this.sockets()) safeClose(ws)
       } else if(m.op==='ack') this.notify(result.more?[who,'me']:['me'])
       else if(m.op==='claim' || m.op==='start') this.notify(['me'])
-      else if(m.op!=='view' && m.op!=='receipt' && !result.duplicate) this.notify()
+      else if(!['view','receipt','delegation'].includes(m.op) && !result.duplicate) this.notify()
       return json(result)
     } catch(e) {
       // The refusal rolled everything back. Keep only that it happened and what the device's record says.

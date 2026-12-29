@@ -56,10 +56,16 @@ HOLD_MS=50
 WAIT_MS=1000
 
 
+class Late(Exception):
+    """The process that would act received the go too late and did not act."""
+
+
 class Runner:
-    def __init__(self,link,run=act,report=log):
+    def __init__(self,link,run=act,report=log,reviewer=None):
         self.link=link
         self.do=run
+        # Opens a separate session for a delegated review. Its own local consent decides, never a message.
+        self.reviewer=reviewer
         self.report=report
         self.outdated=False
         self.db=sqlite3.connect(link.home/(link.who+".sqlite3"))
@@ -73,6 +79,7 @@ class Runner:
         CREATE TABLE IF NOT EXISTS settlements (job TEXT PRIMARY KEY, state TEXT NOT NULL, reply TEXT);
         CREATE TABLE IF NOT EXISTS moments (job TEXT PRIMARY KEY, claimed INTEGER NOT NULL, lease INTEGER,
           began INTEGER, submitted INTEGER);
+        CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
 
@@ -128,7 +135,8 @@ class Runner:
 
     def claim(self,jid,attempt,timing=None):
         try:
-            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True),timing=timing)
+            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True,
+                                    **({"session":True} if self.delegated(jid) else {})),timing=timing)
         except Error as e:
             if e.status!=400: raise
             # A gateway that cannot check again before the start does not know this field.
@@ -140,18 +148,32 @@ class Runner:
             self.db.execute("INSERT OR IGNORE INTO moments(job,claimed,lease) VALUES(?,?,?)",(jid,now(),task.get("lease")))
         return task
 
+    def delegated(self,jid):
+        return bool(self.db.execute("SELECT 1 FROM delegated WHERE job=?",(jid,)).fetchone())
+
+    def reviews(self):
+        """Sessions this device may have opened in this window, the uncertain ones included."""
+        return self.db.execute("SELECT count(*) FROM delegated JOIN attempts ON id=job WHERE started>0").fetchone()[0]
+
+    def asks_review(self,job):
+        """Judged from the stored original, before anything is claimed."""
+        row=self.db.execute("SELECT packet FROM inbox WHERE id=?",(job["root"],)).fetchone()
+        data=json.loads(row[0]).get("data") if row else None
+        return isinstance(data,dict) and data.get("mode")=="delegate"
+
     def fresh(self,timing,left,limit):
         """The last look before the action. A pause anywhere since the question was sent shows up here."""
         t=clock()
         return t-timing["heard"]<HOLD_MS and timing["heard"]-timing["sent"]<limit and t<timing["sent"]+left
 
-    def perform(self,job,attempt,task,waited):
+    def perform(self,job,attempt,task,waited,go=None):
         """Save the marker, ask, look at the clock, act. Nothing blocks between the yes and the action."""
         jid=job["id"]
         if type(task.get("lease")) is not int or task["lease"]<=now(): raise Error("stale_lease",409)
         self.note("starting",job=jid,root=job["root"],role=task["role"])
         self.mark(jid,"started",started=1)
-        go=partial(self.do,self.link.home,self.link.who,task,self.report)
+        # A separate process gets the time after which the go is void. It can refuse even if this one was stopped.
+        plain=None if go else partial(self.do,self.link.home,self.link.who,task,self.report)
         limit=min(WAIT_MS,max(100,2*waited))
         while True:
             timing={}
@@ -164,7 +186,8 @@ class Runner:
                 raise
             began=now()
             if self.fresh(timing,yes["left"],limit):
-                try: data,outcome=go(),"done"
+                try: data,outcome=go(min(timing["heard"]+2*HOLD_MS,timing["sent"]+yes["left"])) if go else plain(),"done"
+                except Late: continue
                 except Exception as e:
                     self.note("model_error",job=jid,kind=type(e).__name__)
                     data,outcome=None,"failed"
@@ -200,6 +223,25 @@ class Runner:
 
     def _process(self,job):
         jid=job["id"]
+        plan=None
+        if "root" in job and self.asks_review(job):
+            known=self.db.execute("SELECT phase FROM attempts WHERE id=?",(jid,)).fetchone()
+            if known is None or known[0]=="pending":
+                # Consent, the local count and the folder come first. Without them the job is never claimed.
+                try:
+                    need(self.reviewer is not None,"review_off")
+                    need(self.reviews()<self.reviewer.most,"review_limit")
+                    plan=self.reviewer.prepare()
+                except (Error,OSError) as e:
+                    self.note("job_skipped",reason=str(e) if isinstance(e,Error) else "review_folder")
+                    return
+            with self.db: self.db.execute("INSERT OR IGNORE INTO delegated VALUES(?)",(jid,))
+        try: self._attempt(job,plan)
+        finally:
+            if plan: plan.close()
+
+    def _attempt(self,job,plan):
+        jid=job["id"]
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO attempts(id,attempt,phase) VALUES(?,?,'pending')",(jid,gen()))
             attempt,phase,result=self.db.execute(
@@ -219,7 +261,13 @@ class Runner:
                 if "root" not in job: return # Still granted. The feed that follows carries it.
                 need(task["id"]==jid and task["room"]==job["room"] and
                      task["question"]["id"]==job["root"],"wrong_thread")
-                outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0))
+                go=None
+                if self.delegated(jid):
+                    # The marker may have been taken back in this same pass, without a prepared plan. Wait for the feed.
+                    if plan is None: return
+                    need((task["question"].get("data") or {}).get("mode")=="delegate" and task["role"]=="review","wrong_thread")
+                    go=plan.ready(task,attempt,self.report)
+                outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0),go)
                 result=self.packet(jid,attempt,outcome,data,began)
                 self.mark(jid,"ready",result,began=began)
             elif phase=="started":
@@ -258,7 +306,7 @@ class Runner:
             if not wellformed(job,"id","room","root") or job["root"] in refused:
                 self.note("job_skipped",reason="bad_format" if not wellformed(job,"id","room","root") else "original_rejected")
                 continue
-            if self.do is None:
+            if self.do is None and not self.asks_review(job):
                 # A letters-only device never claims. The job stays unstarted until it expires or is cancelled.
                 self.note("job_skipped",reason="letters_only")
                 continue
@@ -307,7 +355,8 @@ def main():
     if cfg.get("ubuntu"):
         from studio.ubuntu_device import answer
         action=answer
-    runner=Runner(Link(cfg,a.who),action)
+    from studio.reviewer import Reviewer
+    runner=Runner(Link(cfg,a.who),action,reviewer=Reviewer(cfg,a.who))
     try:
         runner.serve()
     finally:

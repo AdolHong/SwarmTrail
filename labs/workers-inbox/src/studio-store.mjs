@@ -25,6 +25,8 @@ const UNSTARTED = `(id IN (SELECT job FROM clearance WHERE cleared IS NULL) OR
   id IN (SELECT job FROM refusals WHERE acted='no'))`
 // A yes carried across the lease end is worthless. Below this there is not enough left to act and report.
 const MIN_LEFT_MS = 2000
+// All members together, per window. A delegated review spends the receiver's own allowance.
+const MAX_DELEGATIONS = 8
 // jobs.started keeps its old column name but only ever meant the claim. It is never shown as a start.
 // A claim without a clearance row comes from before this check, so its start was not recorded.
 export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS NULL THEN NULL
@@ -182,7 +184,7 @@ export class Studio {
       flip('wake')
       if(old&&now&&old.role!==now.role) out.push({...row,kind:'role',from:old.role,to:now.role})
       if(!out.length&&!old!==!now) out.push({...row,kind:'member',on:!!now})
-      if(!out.length&&cause) {flip('publish');if(!out.length) out.push({...row,kind:'kept'})}
+      if(!out.length&&cause) {flip('delegate');flip('publish');if(!out.length) out.push({...row,kind:'kept'})}
     }
     return out
   }
@@ -228,7 +230,7 @@ export class Studio {
       const j=jobs.find(j=>j.bot===e.who)
       if(e.kind==='submit') Object.assign(e,{answered:j?.progress.answered,refused:j?.progress.last==='refused'})
       if(['claim','clear'].includes(e.kind)) open[e.who]={step:e.kind,at:e.at}
-      const loss=['wake','role','member'].includes(e.kind)&&!e.on||e.kind==='status'&&e.to!=='active'
+      const loss=['wake','delegate','role','member'].includes(e.kind)&&!e.on||e.kind==='status'&&e.to!=='active'
       if(open[e.who]&&(loss||e.kind==='end')) {
         const {step,at}=open[e.who]
         e.during={step,ms:e.at-at,start:j.start}
@@ -241,7 +243,7 @@ export class Studio {
       if(e.kind==='ack'&&first) e.after={right:first[0],ms:e.at-first[1]}
     }
     // Every message repeats later rights changes. Cut a long list openly to keep one page small.
-    const changes=out.filter(e=>['publish','status','wake','role','member','kept'].includes(e.kind)&&!e.during).slice(40)
+    const changes=out.filter(e=>['publish','status','wake','delegate','role','member','kept'].includes(e.kind)&&!e.during).slice(40)
     for(const e of changes) out.splice(out.indexOf(e),1)
     // Another machine's clock is shown, never sorted against ours.
     const own={kind:'sent',who:m.who,device:sent?.device??device(m.who),clock:m.who==='me'?'owner':'device'}
@@ -455,8 +457,9 @@ export class Studio {
       if(m.op==='post') return this.post(r,m,now)
       if(m.op==='member') {
         const fields=['op','key','room','rev','bot','role','wake']
-        check(exact(m,fields)||exact(m,[...fields,'publish']))
-        const publish=m.publish??false
+        check(exact(m,fields)||exact(m,[...fields,'publish'])||exact(m,[...fields,'publish','delegate']))
+        const publish=m.publish??false, delegate=m.delegate??false
+        check(typeof delegate==='boolean'&&(!delegate||(m.role!==null&&m.role!=='listen')),400,'delegate_denied')
         check(typeof publish==='boolean'&&(!publish||(m.role!==null&&m.role!=='listen')),400,'publish_denied')
         const bot=this.person(m.bot)
         const prev=r.members[bot.id]
@@ -469,7 +472,7 @@ export class Studio {
         } else {
           check(prev || (r.kind==='group' && keys(r.members).length<8),400,'fixed_dm')
           this.allowed(bot,m.role,m.wake)
-          const next={role:m.role,wake:m.wake,publish,since:prev?.since??this.next()}
+          const next={role:m.role,wake:m.wake,publish,...(delegate?{delegate}:{}),since:prev?.since??this.next()}
           log(next)
           this.stopRoom(r,now,'policy')
           r.members[bot.id]=next
@@ -536,6 +539,52 @@ export class Studio {
     const result={room:r.id,id,...(nobody?{no_recipient:true}:{})}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
+  }
+  delegate(who,m,digest,now) {
+    // One member names one other for one read-only review. No plan, role, path or command comes from here.
+    check(exact(m,['op','key','room','rev','to','body','ttl','sent']) && isID(m.key) && content(m.body,1200) &&
+      typeof m.to==='string' && Number.isSafeInteger(m.sent) && m.sent>0 &&
+      Number.isInteger(m.ttl) && m.ttl>=5 && m.ttl<=3600,400,'bad_delegation')
+    const key='delegate:'+who+':'+m.key
+    const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',key)
+    if(prior) {
+      check(prior.digest===digest,409,'key_conflict')
+      return {...parse(prior.reply),duplicate:true}
+    }
+    const r=this.room(m.room,who)
+    const member=r.members[who]
+    check(!r.archived && member.delegate===true && member.role!=='listen',403,'delegate_denied')
+    check(r.rev===m.rev,409,'room_changed')
+    // Every message reaches the whole room, so a third member would receive the request and the answer.
+    check(keys(r.members).length===2,409,'pair_only')
+    // Unknown, elsewhere, paused or not open for work: the asker must not be able to tell which.
+    const other=keys(r.members).find(id=>id!==who), target=r.members[other], p=this.person(other)
+    check(m.to===other && target.wake && target.role==='review' && p.status==='active' &&
+      p.caps.includes('review'),403,'target_unavailable')
+    check(!this.one(`SELECT 1 FROM jobs j JOIN messages m ON m.id=j.root WHERE m.who=? AND j.state IN ${ACTIVE}`,who),429,'delegation_open')
+    check(this.one("SELECT count(*) AS n FROM messages WHERE who<>'me' AND kind='request'").n<MAX_DELEGATIONS,429,'delegation_limit')
+    check(this.one('SELECT count(*) AS n FROM journal').n<1800,429,'window_full')
+    check(this.one(`SELECT count(*) AS n FROM jobs WHERE state IN ${ACTIVE}`).n<32,429,'busy')
+    const id=nowId(), until=Math.min(this.end,now+m.ttl*1000)
+    check(until-now>=3000,410,'closing')
+    this.sql.exec(`INSERT INTO jobs(id,root,room,position,bot,role,depends,state,until)
+      VALUES(?,?,?,0,?,'review',NULL,'queued',?)`,nowId(),id,r.id,other,until)
+    this.record('sent',m.sent,{msg:id,bot:who})
+    this.insert(r,{id,who,role:member.role,kind:'request',body:m.body,data:{mode:'delegate',until},root:id},now)
+    const result={room:r.id,id}
+    this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
+    return result
+  }
+  delegation(who,m) {
+    // The asker's own request by its original number. Creates nothing and tells no reason or other right.
+    check(exact(m,['op','key']) && isID(m.key),400,'need_key')
+    const prior=this.one('SELECT room,reply FROM journal WHERE id=?','delegate:'+who+':'+m.key)
+    if(!prior) return {status:'unknown'}
+    const r=this.room(prior.room,who), {id}=parse(prior.reply)
+    const j=this.one('SELECT bot,state,until,reply FROM jobs WHERE root=?',id)
+    const a=j.reply&&this.one('SELECT * FROM messages WHERE id=?',j.reply)
+    return {status:'stored',id,room:r.id,to:j.bot,state:j.state,until:j.until,
+      answer:a&&this.canReference(r,a,who)?{id:a.id,body:a.body,data:parse(a.data)}:null}
   }
   write(m,digest,now) {
     check(writable.has(m.op) && isID(m.key),400,'need_key')
@@ -661,7 +710,8 @@ export class Studio {
     const finish=m.op==='finish', base=['op','job','attempt']
     check((finish?exact(m,[...base,'outcome','result'])||
         (exact(m,[...base,'outcome','result','began']) && Number.isSafeInteger(m.began) && m.began>0):
-      exact(m,base)||(m.op==='claim' && exact(m,[...base,'guarded']) && m.guarded===true)) &&
+      exact(m,base)||(m.op==='claim' && m.guarded===true && (exact(m,[...base,'guarded'])||
+        (exact(m,[...base,'guarded','session']) && m.session===true)))) &&
       isID(m.job) && isID(m.attempt))
     const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
     check(j,403,'not_assigned')
@@ -683,6 +733,12 @@ export class Studio {
     check(q.seq>=member.since && this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=? AND acked IS NOT NULL',j.root,who),
       409,'ack_required')
     const guard=this.one('SELECT cleared FROM clearance WHERE job=?',j.id)
+    if(parse(q.data).mode==='delegate') {
+      // Only a device that opens a separate session may take it. An older one would answer from its sample.
+      check(m.op!=='claim' || m.session===true,409,'session_required')
+      // Every change of rights already ends the work. Ask again anyway at the two moments that count.
+      check(finish || r.members[q.who]?.delegate===true && this.person(q.who).status==='active',403,'policy')
+    } else check(m.session===undefined,409,'not_delegated')
     if(m.op==='start') {
       // The right was checked again above, for this claim. The lease is neither renewed nor extended.
       check(guard && j.state==='running' && j.attempt===m.attempt,409,'unavailable')
@@ -786,6 +842,8 @@ export class Studio {
       }
       return this.write(m,hash,now)
     }
+    if(m.op==='delegate') return this.delegate(who,m,hash,now)
+    if(m.op==='delegation') return this.delegation(who,m)
     if(m.op==='notice') return this.notice(who,m,hash,now)
     if(m.op==='ack') return this.ack(who,m,now)
     check(['claim','start','finish'].includes(m.op),403,'owner_only')
