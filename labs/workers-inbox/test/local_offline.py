@@ -199,7 +199,7 @@ class Offline(unittest.TestCase):
             ("after attempt commit",None,("claim","before"),1,"done"),
             ("claim stored, reply lost",None,("claim","after"),1,"done"),
             ("clearance not asked",None,("start","before"),1,"done"),
-            ("clearance stored, reply lost",None,("start","after"),1,"done"),
+            ("clearance stored, reply lost",None,("start","after"),0,"unknown"),
             ("before start marker commit","UPDATE attempts SET phase='started'",None,1,"done"),
             ("after start marker commit",None,"action",0,"unknown"),
             ("before result commit","UPDATE attempts SET phase='ready'",None,1,"unknown"),

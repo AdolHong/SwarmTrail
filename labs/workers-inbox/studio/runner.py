@@ -1,6 +1,7 @@
 """A push consumer. The local inbox, attempt ID and result survive process restarts."""
 import argparse
 import fcntl
+from functools import partial
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,ended,folder,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings
 
 
 def wellformed(x,*ids):
@@ -26,8 +27,10 @@ def storable(m):
     return True
 
 
-# A clearance older than this is asked for again. It bounds the gap before a start, it cannot close it.
-FRESH_MS=3000
+# How long a yes may be held before the action, and the longest wait for one that is accepted at all.
+# They keep the gap before the action small. They cannot close it.
+HOLD_MS=50
+WAIT_MS=1000
 
 
 class Runner:
@@ -94,15 +97,15 @@ class Runner:
                 for item in ids:
                     self.acknowledge([item])
 
-    def mark(self,jid,phase,value=None,started=0):
+    def mark(self,jid,phase,value=None,started=0,began=None):
         with self.db:
             self.db.execute("UPDATE attempts SET phase=?,result=?,started=started+? WHERE id=?",
                             (phase,value,started,jid))
-            if started: self.db.execute("UPDATE moments SET began=? WHERE job=?",(now() if started>0 else None,jid))
+            if began: self.db.execute("UPDATE moments SET began=? WHERE job=?",(began,jid))
 
-    def claim(self,jid,attempt):
+    def claim(self,jid,attempt,timing=None):
         try:
-            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True))
+            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True),timing=timing)
         except Error as e:
             if e.status!=400: raise
             # A gateway that cannot check again before the start does not know this field.
@@ -114,16 +117,37 @@ class Runner:
             self.db.execute("INSERT OR IGNORE INTO moments(job,claimed,lease) VALUES(?,?,?)",(jid,now(),task.get("lease")))
         return task
 
-    def begin(self,jid,attempt,lease):
-        """Return only with a fresh yes from the gateway and the start marker saved. Otherwise nothing starts."""
+    def fresh(self,timing,left,limit):
+        """The last look before the action. A pause anywhere since the question was sent shows up here."""
+        t=clock()
+        return t-timing["heard"]<HOLD_MS and timing["heard"]-timing["sent"]<limit and t<timing["sent"]+left
+
+    def perform(self,job,attempt,task,waited):
+        """Save the marker, ask, look at the clock, act. Nothing blocks between the yes and the action."""
+        jid=job["id"]
+        if type(task.get("lease")) is not int or task["lease"]<=now(): raise Error("stale_lease",409)
+        self.note("starting",job=jid,root=job["root"],role=task["role"])
+        self.mark(jid,"started",started=1)
+        go=partial(self.do,self.link.home,self.link.who,task,self.report)
+        limit=min(WAIT_MS,max(100,2*waited))
         while True:
-            wall,mono=now(),time.monotonic()
-            if type(lease) is not int or lease<=wall: raise Error("stale_lease",409)
-            need(self.link.api(dict(op="start",job=jid,attempt=attempt)).get("id")==jid,"wrong_receipt")
-            self.mark(jid,"started",started=1)
-            # Frozen or asleep since asking? The action has not been entered, so the marker can be taken back.
-            if max(now()-wall,(time.monotonic()-mono)*1000)<FRESH_MS: return
-            self.mark(jid,"pending",started=-1)
+            timing={}
+            try:
+                yes=self.link.api(dict(op="start",job=jid,attempt=attempt),timing=timing)
+                need(yes.get("id")==jid and type(yes.get("left")) is int,"wrong_receipt")
+            except Error:
+                # This process knows that it has not acted, so the marker can be taken back.
+                self.mark(jid,"pending",started=-1)
+                raise
+            began=now()
+            if self.fresh(timing,yes["left"],limit):
+                try: data,outcome=go(),"done"
+                except Exception as e:
+                    self.note("model_error",job=jid,kind=type(e).__name__)
+                    data,outcome=None,"failed"
+                self.note("started",job=jid,root=job["root"],role=task["role"],began=began)
+                return outcome,data,began
+            limit=min(WAIT_MS,2*limit)
 
     def lapse(self,every=False):
         """Close claims whose lease ended before a start, even when no gateway answers."""
@@ -132,8 +156,7 @@ class Runner:
             self.mark(jid,"stopped")
             self.note("not_started_or_stale",job=jid,reason="lease_ended")
 
-    def packet(self,jid,attempt,outcome,data=None):
-        began,=self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,)
+    def packet(self,jid,attempt,outcome,data=None,began=None):
         return encoded(dict(op="finish",job=jid,attempt=attempt,outcome=outcome,result=data,
                             **({"began":began} if began else {})))
 
@@ -161,21 +184,21 @@ class Runner:
         if phase in ("done","stopped"):
             return
         try:
-            if phase=="pending":
+            if phase=="started":
+                # Killed between the marker and a saved result. Only the gateway can prove that no yes was given.
                 task=self.claim(jid,attempt)
+                if "cleared" in task and task["cleared"] is None:
+                    self.mark(jid,"pending",started=-1)
+                    phase="pending"
+            if phase=="pending":
+                timing={}
+                task=self.claim(jid,attempt,timing)
                 if "root" not in job: return # Still granted. The feed that follows carries it.
                 need(task["id"]==jid and task["room"]==job["room"] and
                      task["question"]["id"]==job["root"],"wrong_thread")
-                self.begin(jid,attempt,task.get("lease"))
-                self.note("started",job=jid,root=job["root"],role=task["role"])
-                try:
-                    data=self.do(self.link.home,self.link.who,task,self.report)
-                    outcome="done"
-                except Exception as e:
-                    self.note("model_error",job=jid,kind=type(e).__name__)
-                    data,outcome=None,"failed"
-                result=self.packet(jid,attempt,outcome,data)
-                self.mark(jid,"ready",result)
+                outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0))
+                result=self.packet(jid,attempt,outcome,data,began)
+                self.mark(jid,"ready",result,began=began)
             elif phase=="started":
                 # An interruption after the durable marker is ambiguous. Never relaunch.
                 result=self.packet(jid,attempt,"unknown")
@@ -200,7 +223,7 @@ class Runner:
             # Without a verdict from the gateway, keep this attempt for the next connection.
             if exc.outside or exc.status not in (403,404,409):
                 raise
-            self.mark(jid,"stopped",result)
+            self.mark(jid,"stopped",result,started=-1 if phase=="started" and str(exc)=="never_cleared" else 0)
             self.note("not_started_or_stale",job=jid,reason=str(exc))
 
     def batch(self,data):
@@ -235,7 +258,9 @@ class Runner:
                                 delay=backoff
                                 raise
             except Error as e:
-                self.note("link",reason=str(e)[:48],status=e.status)
+                self.note("link",reason=str(e)[:48],status=e.status,**(
+                    {"hint":"答复没有本窗口网关的完整标记，不能据此结案。原号和结果已保留，会自动重试。若一直如此，请先更新网关。"}
+                    if e.status in (101,200) else {}))
                 if ended(e): return self.lapse(True)
             # Connection recovery only, never an inbox poll.
             time.sleep(delay+random.uniform(0,.6))

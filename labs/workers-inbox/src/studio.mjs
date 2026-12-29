@@ -88,17 +88,18 @@ export class AgentMailbox extends DurableObject {
     if(this.ctx.storage.transactionSync(()=>db.expire(Date.now()))) this.notify()
     this.schedule()
   }
-  async fetch(req) { return stamped(await this.answer(req),this.env.SPACE) }
+  async fetch(req) { return stamped(req,this.env.SPACE,r=>this.answer(r)) }
   async answer(req) {
+    let who,m
     try {
       const path=route(req,this.env)
       const token=await bearer(req)
       const auth=JSON.parse(this.env.ACCESS)
       check(isSecret(token) && Object.values(auth).every(isSecret) &&
         new Set(Object.values(auth)).size===Object.keys(auth).length,401,'unauthorized')
-      const who=Object.keys(auth).find(id=>equal(auth[id],token))
+      who=Object.keys(auth).find(id=>equal(auth[id],token))
       check(who,401,'unauthorized')
-      const m=path==='/v1'?await input(req):null
+      m=path==='/v1'?await input(req):null
       const fingerprint=await digest(JSON.stringify(m))
       const now=Date.now()
       check(now<Number(this.env.END),410,'expired')
@@ -126,7 +127,12 @@ export class AgentMailbox extends DurableObject {
       else if(m.op==='claim' || m.op==='start') this.notify(['me'])
       else if(m.op!=='view' && m.op!=='receipt' && !result.duplicate) this.notify()
       return json(result)
-    } catch(e) { return error(e) }
+    } catch(e) {
+      // The refusal rolled everything back. Keep only that it happened and what the device's record says.
+      if(e instanceof Denied && ['start','finish'].includes(m?.op) &&
+        this.ctx.storage.transactionSync(()=>this.db().refused(who,m,e.message,Date.now()))) this.notify(['me'])
+      return error(e)
+    }
   }
   // Only a negotiated heartbeat may refresh presence. It cannot renew a job or grant.
   webSocketMessage(ws,body) {

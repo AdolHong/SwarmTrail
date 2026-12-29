@@ -31,6 +31,7 @@ DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
 IDS = {"me",*DEFAULT}
 ID = r"[0-9a-f]{32}"
 STAMP = "X-SwarmTrail-Window"
+REQUEST = "X-SwarmTrail-Request"
 MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
 MAX_MINUTES = 1500
@@ -39,6 +40,11 @@ MAX_WINDOW_MS = MAX_MINUTES * 60000
 
 def now():
     return time.time_ns() // 1000000
+
+
+def clock():
+    """Milliseconds that keep counting while the process is stopped and while the machine sleeps."""
+    return time.clock_gettime(getattr(time,"CLOCK_BOOTTIME",time.CLOCK_MONOTONIC))*1000
 
 
 def gen():
@@ -184,17 +190,23 @@ class Link:
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
         return {"Authorization":"Bearer "+key}
 
-    def refusal(self,status,headers,body):
-        """Trust the reason only when this window's gateway stamped it and it can be read in full.
+    def ours(self,headers,body,sent=None):
+        """The one proof of origin, for good news and bad: this window, this request, nothing missing.
         An edge page, another window or a gateway older than the stamp all count as origin unknown."""
-        error=None
-        if headers.get(STAMP)==proof(self.cfg["space"]) and len(body or b"")<=MAX_REPLY:
-            try: error=json.loads(body)["error"]
-            except (ValueError,TypeError,KeyError,RecursionError): pass
+        size=headers.get("Content-Length")
+        if (headers.get(STAMP)!=proof(self.cfg["space"]) or len(body or b"")>MAX_REPLY or
+                sent is not None and headers.get(REQUEST)!=proof(sent) or
+                size is not None and size!=str(len(body or b""))): return None
+        try: data=json.loads(body)
+        except (ValueError,TypeError,RecursionError): return None
+        return data if isinstance(data,dict) else None
+
+    def refusal(self,status,headers,body,sent=None):
+        error=(self.ours(headers,body,sent) or {}).get("error")
         return Error(error if isinstance(error,str) and re.fullmatch("[a-z_]{1,64}",error) else
                      "http_"+str(status),status)
 
-    def api(self,data,*,path='/v1'):
+    def api(self,data,*,path='/v1',timing=None):
         if self.cfg.get('ubuntu'):
             need(path=='/v1' or (path=='/control' and self.who=='me') or
                  (path in ('/signal','/letter') and self.who=='atlas'),'not_allowed')
@@ -202,19 +214,22 @@ class Link:
         else:
             need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
         # Body bytes are stable across retries, including retries after reboot.
-        raw=encoded(data).encode()
+        text=encoded(data)
+        raw=text.encode()
         need(len(raw)<=16384,"too_large")
+        headers={**self.headers(),"Content-Type":"application/json","User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"}
         con=(http.client.HTTPConnection(self.parts.hostname,self.port,timeout=12) if self.local else
              http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
         try:
-            con.request("POST",path,raw,{**self.headers(),"Content-Type":"application/json",
-                "User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"})
+            con.connect()
+            sent=clock()
+            con.request("POST",path,raw,headers)
             resp=con.getresponse()
             body=resp.read(MAX_REPLY+1)
-            if resp.status!=200: raise self.refusal(resp.status,resp.headers,body)
-            try: result=json.loads(body)
-            except (ValueError,RecursionError): result=None
-            if len(body)>MAX_REPLY or not isinstance(result,dict): raise Error("http_200",200)
+            if timing is not None: timing.update(sent=sent,heard=clock())
+            if resp.status!=200: raise self.refusal(resp.status,resp.headers,body,text)
+            result=self.ours(resp.headers,body,text)
+            if result is None: raise Error("http_200",200)
             return result
         except (OSError,http.client.HTTPException) as exc:
             raise Error("network",503) from exc
@@ -234,8 +249,9 @@ class Link:
                          additional_headers=headers,open_timeout=12,close_timeout=3,max_size=700000,
                          ping_interval=10,ping_timeout=8,user_agent_header="SwarmTrail-Studio/0.3") as ws:
                     ready=json.loads(ws.recv(timeout=12))
-                    need(ready.get("event")=="ready" and ready.get("who")==self.who and
-                        ready.get("space")==self.cfg["space"],"wrong_window")
+                    # Naming the window is the proof of origin here. Without it nobody we know has answered.
+                    if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
+                            ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
                     if self.who=="me" or ready.get("heartbeat")!=8000:
                         yield ws
                         return

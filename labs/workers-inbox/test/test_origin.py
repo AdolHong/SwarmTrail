@@ -38,7 +38,9 @@ class Page(socketserver.StreamRequestHandler):
         self.server.seen.append(m)
         status,body,stamp,cut=self.server.reply(m)
         out=f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)+cut}\r\nConnection: close\r\n"
-        if stamp: out+="X-SwarmTrail-Window: "+stamp+"\r\n"
+        window,sent=stamp if isinstance(stamp,tuple) else (stamp,link.proof(link.encoded(m)))
+        if window: out+="X-SwarmTrail-Window: "+window+"\r\n"
+        if sent: out+="X-SwarmTrail-Request: "+sent+"\r\n"
         try: self.wfile.write(out.encode()+b"\r\n"+body)
         except OSError: pass
 
@@ -79,22 +81,30 @@ class Origin(unittest.TestCase):
         self.job=dict(id=gen(),root=self.msg["id"],room=self.msg["room"])
 
     def reply(self,m):
-        if m["op"] in self.fault: return self.fault[m["op"]]
-        ok=lambda x:(200,json.dumps(x).encode(),None,0)
+        if m["op"] in self.fault:
+            page=self.fault[m["op"]]
+            return page(m) if callable(page) else page
+        return self.answer(m)
+
+    def answer(self,m):
+        ok=lambda x:(200,json.dumps(x).encode(),(link.proof(self.cfg["space"]),link.proof(link.encoded(m))),0)
+        if m["op"]=="close": return ok(dict(closed=True))
         if m["op"]=="claim": return ok(dict(id=m["job"],role="review",room=self.job["room"],
             question=dict(id=self.job["root"]),lease=link.now()+60000))
-        if m["op"]=="start": return ok(dict(id=m["job"]))
+        if m["op"]=="start": return ok(dict(id=m["job"],lease=link.now()+60000,left=60000))
         if m["op"]=="finish": return ok(dict(id=gen(),state=m["outcome"]))
         if m["op"]=="receipt": return ok(dict(status="stored",answer=dict(id=self.kept,room=self.msg["room"])))
         return ok(dict(id=gen(),room=self.msg["room"]))
 
-    def pages(self):
+    def pages(self,request=True):
         for status in STATUS:
             for name,body in BODIES.items():
                 yield (status,name),(status,body,None,50 if name=="truncated" else 0)
         # A gateway that still serves another window has no say in this one.
         yield "other window",(410,b'{"error":"closed"}',link.proof(gen()),0)
         # The stamp is there but the verdict cannot be read.
+        yield "stamped, complete verdict, length does not match",(410,b'{"error":"closed"}',link.proof(self.cfg["space"]),40)
+        if request: yield "stamped, another request",(410,b'{"error":"closed"}',(link.proof(self.cfg["space"]),link.proof("x")),0)
         yield "stamped, cut short",(403,b'{"error":"room_ch',link.proof(self.cfg["space"]),40)
 
     def verdict(self,status,error):
@@ -126,7 +136,7 @@ class Origin(unittest.TestCase):
         return None
 
     def test_device_keeps_connecting_with_backoff(self):
-        for name,page in self.pages():
+        for name,page in self.pages(request=False):
             with self.subTest(page=name):
                 self.fault={"stream":page}
                 self.assertEqual(self.serve(self.runner()),[1,2,4])
@@ -156,6 +166,60 @@ class Origin(unittest.TestCase):
                     sent={m["attempt"] for m in self.net.seen if m.get("job")==self.job["id"]}
                     self.assertEqual(len(sent),1)
                     r.db.close()
+
+    def test_success_from_elsewhere_settles_nothing(self):
+        """The body is exactly what the gateway would say. Only its proof of origin is missing or wrong."""
+        space=self.cfg["space"]
+        def copies(m):
+            status,body,_,cut=self.answer(m)
+            sent=link.proof(link.encoded(m))
+            yield "no marker",(status,body,None,cut)
+            yield "older gateway, no digest",(status,body,(link.proof(space),None),cut)
+            yield "cut short after a complete body",(status,body,(link.proof(space),sent),30)
+            yield "other window",(status,body,(link.proof(gen()),sent),cut)
+            yield "other request",(status,body,(link.proof(space),link.proof("x")),cut)
+        for which in range(5):
+            for op,phase,starts in (("ack",None,0),("claim","pending",0),("start","pending",0),("finish","ready",1)):
+                with self.subTest(op=op,copy=which):
+                    self.fresh()
+                    self.starts=0
+                    self.fault={op:lambda m: list(copies(m))[which][1]}
+                    frame=dict(event="inbox",messages=[self.msg],jobs=[self.job])
+                    r=self.runner()
+                    told=[]
+                    r.report=lambda event,**kw: told.append(kw.get("hint",""))
+                    self.serve(r,2,[frame])
+                    row=r.db.execute("SELECT phase FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
+                    self.assertEqual((row and row[0],self.starts),(phase,starts))
+                    self.assertIn("请先更新网关","".join(told))
+                    self.fault={}
+                    self.serve(r,1,[frame])
+                    self.assertEqual(r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
+                                                  (self.job["id"],)).fetchone(),("done",1))
+                    self.assertEqual(self.starts,1)
+                    r.db.close()
+            with self.subTest(op="owner",copy=which):
+                self.kept=gen()
+                cmd=self.post()
+                foreign=lambda m: list(copies(m))[which][1]
+                self.fault=dict(post=foreign,receipt=foreign,view=foreign,close=foreign)
+                for call in (lambda: Owner(self.cfg).write(cmd),lambda: Owner(self.cfg).retry(cmd["key"]),
+                             lambda: Owner(self.cfg).receipt(cmd["key"]),lambda: Owner(self.cfg).snapshot()):
+                    with self.assertRaisesRegex(Error,"http_200"): call()
+                    self.assertIn(cmd["key"],self.pending())
+                with patch.object(provision.host,"stop"),patch.object(provision,"end_emulator"),patch.object(provision,"trace"):
+                    self.assertIn("gateway",provision.retire(self.cfg))
+                self.fault={}
+                Owner(self.cfg).receipt(cmd["key"])
+                self.assertEqual(self.pending(),[])
+
+    def test_stream_from_another_window_is_retried_and_ends_nothing(self):
+        class Wire:
+            def __enter__(self): return self
+            def __exit__(self,*_): pass
+            def recv(self,**_): return json.dumps(dict(event="ready",who="iris",space=gen()))
+        with patch.object(link,"wheel",lambda: lambda *a,**kw: Wire()):
+            self.assertEqual(self.serve(self.runner()),[1,2,4])
 
     def test_stamped_refusal_settles_a_task(self):
         for op,starts in (("claim",0),("start",0),("finish",1)):
@@ -235,7 +299,7 @@ class Origin(unittest.TestCase):
         return waits
 
     def test_desk_reconnects_and_reports_an_unknown_origin_as_temporary(self):
-        for name,page in self.pages():
+        for name,page in self.pages(request=False):
             with self.subTest(page=name):
                 self.fault={"stream":page,"view":page}
                 self.assertEqual(self.hub(),[1,2,4])

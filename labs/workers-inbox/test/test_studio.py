@@ -116,15 +116,16 @@ class MockLink:
         self.root={"id":self.id,"room":self.room,"body":"test","kind":"request"}
         self.sent=[]
         self.disconnected_at=None
-    def api(self,m):
+    def api(self,m,timing=None):
         self.sent.append(m)
+        if timing is not None: timing.update(sent=link.clock(),heard=link.clock())
         if self.disconnected_at==m['op']:
             self.disconnected_at=None
             raise Error('network',503)
         if m["op"]=="claim":
             return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root,
                     "lease":link.now()+10000}
-        if m["op"]=="start": return {"id":m["job"]}
+        if m["op"]=="start": return {"id":m["job"],"left":10000}
         if m["op"]=="finish": return {"id":"reply" if m["outcome"]=="done" else None,"state":m["outcome"]}
         if m["op"]=="post": return {"id":self.id}
         return {}

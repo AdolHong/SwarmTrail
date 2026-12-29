@@ -275,6 +275,8 @@ def main():
         hint=HINTS.get(code)
         if code.startswith("cloudflare_"):
             hint="原 Cloudflare 测试项目未就绪。没有新建项目，仍可尝试 ./trail start --local。"
+        if exc.status in (101,200) and exc.outside:
+            hint="答复没有本窗口网关的完整标记，结果未知。原操作编号已保留，用 ./trail receipt 原编号 核对。若一直如此，请先更新网关。"
         if not hint and exc.outside:
             hint="答复不能确认来自本窗口的网关，结果未知。原操作编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if hint:

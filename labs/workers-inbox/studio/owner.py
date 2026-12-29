@@ -40,11 +40,11 @@ def outcome(job):
     if empty: return "已答复，没有结论"
     if job["state"]!="running": return STATES[job["state"]]
     # A claim is not a start, so work is never called in progress on a claim alone.
-    return {"none":"已领取，启动未确认","cleared":"已获准启动"}.get(job.get("start"),"已领取，启动未记录")
+    return {"none":"已领取，启动未确认","unused":"已领取，启动未确认","cleared":"已获准启动"}.get(job.get("start"),"已领取，启动未记录")
 
 
 def may_have_run(job):
-    return bool(job.get("claimed") or job.get("started")) and job.get("start")!="none"
+    return bool(job.get("claimed") or job.get("started")) and job.get("start") not in ("none","unused")
 
 
 def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):
@@ -52,8 +52,10 @@ def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H
     if not (job.get("claimed") or job.get("started")): return "未领取"
     start=job.get("start")
     if start=="none": return "已领取，"+("启动未确认" if job.get("state")=="running" else "未启动")
-    if start=="began": return "已领取 · 启动 "+fmt(job["began"])+"（设备时间）"
-    if start=="cleared": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，实际启动未上报"
+    refused=" · 结果被拒 "+fmt(job["refused"]) if job.get("refused") else ""
+    if start=="unused": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，设备没有执行"
+    if start=="began": return "已领取 · 启动 "+fmt(job["began"])+"（设备时间）"+refused
+    if start=="cleared": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，"+("设备也不能确定是否执行" if refused else "实际启动未上报")+refused
     return "已领取 · 启动未记录"
 
 

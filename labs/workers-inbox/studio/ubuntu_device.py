@@ -89,11 +89,11 @@ def evidence(cfg):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settlements'").fetchone() else {}
         for jid,starts,phase,packet in db.execute("SELECT id,started,phase,result FROM attempts ORDER BY rowid"):
             events=[e for e in logs if e.get("job")==jid]
-            begin=next((e for e in events if e.get("event")=="started"),{})
+            begin=next((e for e in events if e.get("event") in ("started","starting")),{})
             end=next((e for e in events if e.get("event")=="settled"),{})
             model=next((e for e in events if e.get("event")=="model"),{})
             msg=incoming.get(begin.get("root"))
-            if not msg: continue
+            if not msg or not starts: continue
             match=re.fullmatch(QUESTION,msg["body"])
             if not match: continue
             row=dict(request=msg["id"],reply=settled.get(jid,end.get("id")),tag=match[1],starts=starts,phase=phase,

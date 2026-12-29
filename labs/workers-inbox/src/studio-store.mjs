@@ -20,12 +20,19 @@ const msgRow = m => ({...m, data: m.data ? parse(m.data) : null})
 const unanswered = new Set(['missing','refused','conflict'])
 const writable = new Set(['new','edit','member','actor','post','cancel','pin'])
 // The claiming device promised to ask again before it starts, and was never told yes. Nothing ran.
-const UNSTARTED = 'id IN (SELECT job FROM clearance WHERE cleared IS NULL)'
+// The same holds when it asked again, because a device only asks while it has not acted.
+const UNSTARTED = `(id IN (SELECT job FROM clearance WHERE cleared IS NULL) OR
+  id IN (SELECT job FROM refusals WHERE acted='no'))`
+// A yes carried across the lease end is worthless. Below this there is not enough left to act and report.
+const MIN_LEFT_MS = 2000
 // jobs.started keeps its old column name but only ever meant the claim. It is never shown as a start.
 // A claim without a clearance row comes from before this check, so its start was not recorded.
 export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS NULL THEN NULL
-  WHEN c.began IS NOT NULL THEN 'began' WHEN c.cleared IS NOT NULL THEN 'cleared'
-  WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start`
+  WHEN c.began IS NOT NULL THEN 'began' WHEN f.acted='no' THEN 'unused' WHEN c.cleared IS NOT NULL THEN 'cleared'
+  WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start,
+  CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,
+  CASE WHEN started IS NULL THEN NULL WHEN c.began IS NOT NULL OR state='done' THEN 'yes'
+  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted`
 const columns = 'id,room,who,role,kind,body,data,parent,root,created'
 const tables = `
 CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, device TEXT, caps TEXT, status TEXT);
@@ -49,6 +56,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS assigned ON jobs(bot,state);
 CREATE TABLE IF NOT EXISTS clearance (
   job TEXT PRIMARY KEY, cleared INTEGER, began INTEGER);
+CREATE TABLE IF NOT EXISTS refusals (
+  job TEXT PRIMARY KEY, at INTEGER, cause TEXT, acted TEXT);
 CREATE TABLE IF NOT EXISTS note_state (
   msg TEXT PRIMARY KEY, until INTEGER, state TEXT, reason TEXT);
 CREATE TABLE IF NOT EXISTS journal (
@@ -67,7 +76,7 @@ CREATE INDEX IF NOT EXISTS sender_events ON events(bot,msg);
 function progress(j,{sent,acked,answer}) {
   const [last,at]=j.reply?['replied',j.finished]:j.resultHash?['reported',j.finished]:
     j.cleared?['cleared',j.cleared]:j.claimed?['claimed',j.claimed]:acked?['delivered',acked]:['stored',sent]
-  const uncertain=j.state==='unknown'||(j.state==='cancelled'&&!!j.claimed&&j.start!=='none')
+  const uncertain=j.state==='unknown'||(j.state==='cancelled'&&!!j.claimed&&!['none','unused'].includes(j.start))
   const next=uncertain?'check_device':({waiting:'await_previous',queued:acked?'await_start':'await_device',
     running:{none:'await_clearance',unrecorded:'start_unrecorded'}[j.start]??'await_reply',failed:'review_failure',skipped:'see_previous',expired:'not_run',cancelled:'not_run',
     done:unanswered.has(answer)?'read_reason':null})[j.state]
@@ -242,7 +251,7 @@ export class Studio {
       const start={at:j.start==='began'?j.began:null,clock:'device',kind:'began',who:j.bot,device:device(j.bot),start:j.start}
       if(j.start==='began') out.splice(out.findLastIndex(e=>e.kind==='clear'&&e.who===j.bot)+1,0,start)
       // Still running without a clearance: nothing is missing yet, and nothing is ruled out.
-      else if(j.state!=='running'||j.start!=='none') {
+      else if(j.state!=='running'||!['none','unused'].includes(j.start)) {
         if(j.start==='unrecorded') unknown.push(base(null,'clear',j.bot))
         unknown.push(start)
       }
@@ -590,8 +599,8 @@ export class Studio {
       const vars=ids.map(()=>'?').join(',')
       // A member learns that another one took the work, not when it was cleared or began.
       out.jobs=mine?this.branches(`j.root IN (${vars})`,...ids):this.all(`SELECT id,root,position,bot,role,state,until,lease,finished,reply,reason,${START}
-        FROM jobs LEFT JOIN clearance c ON c.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
-        .map(({cleared,began,start,...j})=>j.bot===who?{...j,cleared,began,start}:j)
+        FROM jobs LEFT JOIN clearance c ON c.job=jobs.id LEFT JOIN refusals f ON f.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
+        .map(({cleared,began,start,refused,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,acted}:j)
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
@@ -611,7 +620,7 @@ export class Studio {
     return this.all(`SELECT j.id,j.root,j.position,j.bot,j.role,j.state,j.until,j.lease,j.finished,
       j.reply,j.reason,j.resultHash,${START},q.created AS sent,d.acked,json_extract(a.data,'$.type') AS answer
       FROM jobs j JOIN messages q ON q.id=j.root LEFT JOIN delivery d ON d.msg=j.root AND d.bot=j.bot
-      LEFT JOIN clearance c ON c.job=j.id LEFT JOIN messages a ON a.id=j.reply WHERE ${where} ORDER BY j.rowid`,...args)
+      LEFT JOIN clearance c ON c.job=j.id LEFT JOIN refusals f ON f.job=j.id LEFT JOIN messages a ON a.id=j.reply WHERE ${where} ORDER BY j.rowid`,...args)
       .map(({sent,acked,answer,...j})=>{
         const {resultHash,...job}=j
         return {...job,progress:progress(j,{sent,acked,answer})}
@@ -648,6 +657,9 @@ export class Studio {
       isID(m.job) && isID(m.attempt))
     const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
     check(j,403,'not_assigned')
+    // Proof for a device killed around its question: this claim is over and was never told yes.
+    check(m.op!=='claim' || j.attempt!==m.attempt || ['queued','running'].includes(j.state) ||
+      !this.one('SELECT 1 FROM clearance WHERE job=? AND cleared IS NULL',j.id),409,'never_cleared')
     const r=this.room(j.room,who)
     const member=r.members[who]
     check(!r.archived && member.wake && member.role===j.role,403,'policy')
@@ -666,17 +678,21 @@ export class Studio {
     if(m.op==='start') {
       // The right was checked again above, for this claim. The lease is neither renewed nor extended.
       check(guard && j.state==='running' && j.attempt===m.attempt,409,'unavailable')
+      const left=j.lease-now
+      check(left>=MIN_LEFT_MS,409,'lease_ending')
+      this.sql.exec('DELETE FROM refusals WHERE job=?',j.id)
       if(guard.cleared===null) {
         this.sql.exec('UPDATE clearance SET cleared=? WHERE job=?',now,j.id)
         this.record('clear',now,{msg:j.root,bot:who})
       }
-      return {id:j.id,lease:j.lease}
+      return {id:j.id,lease:j.lease,left}
     }
     // Once promised, no start may skip the question.
     check(!guard || (finish?guard.cleared!==null:m.guarded),409,'start_required')
     if(!finish) {
-      if(m.guarded) this.sql.exec('INSERT OR IGNORE INTO clearance VALUES(?,NULL,NULL)',j.id)
       if(j.state==='queued') {
+        // Only with the claim itself. Work claimed by an older device may already have run.
+        if(m.guarded) this.sql.exec('INSERT OR IGNORE INTO clearance VALUES(?,NULL,NULL)',j.id)
         this.sql.exec("UPDATE jobs SET state='running',attempt=?,started=?,lease=? WHERE id=?",
           m.attempt,now,Math.min(j.until,now+120000),j.id)
         this.record('claim',now,{msg:j.root,bot:who})
@@ -689,7 +705,8 @@ export class Studio {
         AND (?=0 OR j.id=?) ORDER BY j.position`,j.root,j.position,member.since,+paired,j.depends)
       const quote=q.parent?this.one('SELECT * FROM messages WHERE id=? AND room=? AND seq>=?',q.parent,r.id,member.since):null
       return {id:j.id,role:j.role,room:j.room,question:msgRow(q),quote:this.canReference(r,quote,who)?msgRow(quote):null,
-        previous:j.depends?before.map(msgRow):[],lease:j.lease??Math.min(j.until,now+120000)}
+        previous:j.depends?before.map(msgRow):[],lease:j.lease??Math.min(j.until,now+120000),
+        ...(guard?{cleared:guard.cleared}:{})}
     }
     check(j.state==='running' && j.lease>now,409,'unavailable')
     check(['done','failed','unknown'].includes(m.outcome))
@@ -721,6 +738,18 @@ export class Studio {
     }
     return {id:reply,state:m.outcome}
   }
+  refused(who,m,reason,now) {
+    // A refused result does not mean that nothing ran. A device that asks to start has not acted yet.
+    if(!isID(m.job) || !isID(m.attempt)) return false
+    const j=this.one(`SELECT c.cleared FROM jobs JOIN clearance c ON c.job=jobs.id
+      WHERE id=? AND bot=? AND attempt=? AND resultHash IS NULL`,m.job,who,m.attempt)
+    if(!j || j.cleared===null || ['ack_required','invalid_request'].includes(reason)) return false
+    const began=m.op==='finish' && Number.isSafeInteger(m.began) && m.began>0
+    if(began) this.sql.exec('UPDATE clearance SET began=coalesce(began,?) WHERE job=?',m.began,m.job)
+    this.sql.exec('INSERT OR IGNORE INTO refusals VALUES(?,?,?,?)',m.job,now,reason,
+      m.op==='start'?'no':began?'yes':'unknown')
+    return true
+  }
   handle(who,m,hash,now,online) {
     this.authenticate(who)
     check(isObject(m) && typeof m.op==='string')
@@ -742,7 +771,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','clearance','events']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state','clearance','refusals','events']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}
