@@ -1,0 +1,321 @@
+"""Three separate ends in one window: A on the owner's Mac, B on Linux, C on a second Mac. One machine, loopback only.
+
+Three HOMEs, three unpacked folders, three processes, and only the commands a person would type. Two things are
+substituted: the gateway runs in local workerd instead of a deployment, and sys.platform is set for each end.
+No credential is copied between HOMEs, except in the last test, which shows what a copied HOME can do.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from zipfile import ZipFile
+
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from studio import link
+
+LAB=link.PACKAGE
+STATE=".local/share/swarmtrail/workers-lab/studio"
+SYSTEM=dict(a="darwin",b="linux",c="darwin")
+# The standard library is imported first, so only this project's own checks see the changed platform.
+START=("import argparse,asyncio,http.client,json,shutil,signal,socket,sqlite3,ssl,subprocess,sys,tempfile,urllib.request,zipfile;"
+       "from pathlib import Path;sys.platform=sys.argv[1];port=sys.argv[2];sys.argv=sys.argv[3:];"
+       "sys.path.insert(0,str(Path(sys.argv[0]).parent));from studio import link,pair,provision\n")
+OWNER=START+"""
+provision.existing_project=lambda:("swarmtrail-lab-1234567890","https://x.invalid","https://swarmtrail-lab-1234567890.pages.dev")
+def deploy(cfg,proofs,dry=False,again=False):
+    provision.begin(cfg)
+    cfg.update(local=True,url="http://127.0.0.1:"+port)
+    link.save(link.folder(cfg["space"])/"config",{k:v for k,v in cfg.items() if k!="systems"})
+    provision.emulator(cfg,proofs)
+provision.deploy=deploy
+"""
+DEVICE=START+"""
+real=pair.manifest
+def manifest():
+    cfg=real()
+    home=link.folder(cfg["space"])/"config"
+    return link.read(home) if home.exists() else cfg
+pair.manifest=manifest
+"""
+RUN="import runpy;runpy.run_path(sys.argv[0],run_name='__main__')"
+RAW=START+"""link.wheel()
+try: print(json.dumps(link.Link(link.settings(sys.argv[1]),sys.argv[2]).api(json.loads(sys.argv[3]))))
+except link.Error as e: print(json.dumps(dict(refused=str(e))))
+"""
+
+
+class Three(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source=link.BASE/"websockets.whl"
+        if not source.is_file(): raise unittest.SkipTest("place the pinned wheel at "+str(source))
+        temp=tempfile.TemporaryDirectory(prefix="st-",dir="/tmp")
+        cls.addClassCleanup(temp.cleanup)
+        cls.root=Path(temp.name)
+        cls.home={x:cls.root/x for x in "abc"}
+        cls.code=dict(a=LAB,b=cls.root/"xb",c=cls.root/"xc")
+        for x in (*cls.home.values(),cls.code["b"],cls.code["c"]): x.mkdir(mode=0o700)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1",0))
+            cls.port=str(s.getsockname()[1])
+        base=cls.home["a"]/".local/share/swarmtrail/workers-lab"
+        base.mkdir(mode=0o700,parents=True)
+        shutil.copy(source,base/"websockets.whl")
+        cls.addClassCleanup(cls.end)
+        made=json.loads(cls.run_("a","pair","export","--three","--minutes","30"))
+        cls.receipts=[]
+        cls.marks=[]
+        for x,bundle in zip("bc",made["bundles"]):
+            with ZipFile(bundle["file"]) as z: z.extractall(cls.code[x])
+            done=cls.call(x,"pair","join")
+            assert done.returncode==0,done.stderr
+            cls.receipts.append(done.stdout.strip())
+            cls.marks.append(re.search("指纹 (.{9})",done.stderr)[1])
+        cls.space=json.loads(cls.receipts[0])["space"]
+        done=cls.call("a","pair","deploy",stdin="\n".join([*reversed(cls.receipts),"yes",""]))
+        assert done.returncode==0,done.stderr
+        cls.approval=done.stderr
+        local=json.loads((cls.at("a")/"config").read_text())
+        for x in "bc":
+            # The single substitution on a device: the loopback address of the gateway.
+            path=cls.at(x)/"config"
+            path.write_text(json.dumps({**json.loads(path.read_text()),"local":True,"url":local["url"]}))
+            cls.run_(x,"pair","start")
+        cls.until(lambda:cls.online()=={"bot-a","bot-b","bot-c"})
+        cls.run_("a","pair","connect",stdin="yes\n")
+
+    gateway=None
+
+    @classmethod
+    def end(cls):
+        for x in "bc": cls.call(x,"pair","stop")
+        cls.call("a","stop")
+        for pid in cls.root.glob("*/"+STATE+"/*/emulator.pid"):
+            try: os.kill(int(pid.read_text()),15)
+            except ProcessLookupError: pass
+        if cls.gateway: cls.gateway.wait(timeout=15)
+
+    @classmethod
+    def at(cls,x,home=None): return (home or cls.home[x])/STATE/cls.space
+
+    @classmethod
+    def call(cls,x,*args,stdin="",home=None):
+        program=(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
+        return subprocess.run([sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],input=stdin,
+            text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1"})
+
+    @classmethod
+    def run_(cls,x,*args,**options):
+        done=cls.call(x,*args,**options)
+        assert done.returncode==0,(x,args,done.stderr)
+        return done.stdout
+
+    def refuses(self,code,x,*args,**options):
+        done=self.call(x,*args,**options)
+        self.assertEqual(done.returncode,1,(args,done.stdout))
+        self.assertNotIn("Traceback",done.stderr)
+        self.assertIn(code,done.stderr)
+
+    def raw(self,x,message):
+        """What somebody with this end's own credential gets when they skip the commands."""
+        return json.loads(subprocess.check_output([sys.executable,"-I","-B","-c",RAW,SYSTEM[x],self.port,str(self.code[x]/"trail"),
+            self.space,"bot-"+x,json.dumps(message)],text=True,env={"PATH":os.environ["PATH"],"HOME":str(self.home[x])}))
+
+    @staticmethod
+    def until(check,timeout=20):
+        deadline=time.monotonic()+timeout
+        while not (value:=check()):
+            if time.monotonic()>deadline: raise AssertionError("timed out")
+            time.sleep(.1)
+        return value
+
+    @classmethod
+    def online(cls): return set(json.loads(cls.run_("a","--json","status"))["online"])
+
+    def rows(self,x,query,home=None):
+        db=sqlite3.connect(self.at(x,home)/("bot-"+x+".sqlite3"))
+        try: return db.execute(query).fetchall()
+        finally: db.close()
+
+    def inbox(self,x,text=None,home=None):
+        found=[(m["who"],m["body"]) for m in (json.loads(r[0]) for r in self.rows(x,"SELECT packet FROM inbox ORDER BY rowid",home))]
+        return found if text is None else [f for f in found if f[1]==text]
+
+    def say(self,x,to,text,*more): return json.loads(self.run_(x,"pair","say",text,"--to","bot-"+to,"--yes",*more))
+
+    def status(self,x,key): return self.run_(x,"pair","receipt",key)
+
+    def delivered(self,x,key): return self.until(lambda:"即已送达" in self.status(x,key))
+
+    @staticmethod
+    def gone(pid):
+        """Exited, or waiting for its host to collect it."""
+        state=subprocess.run(["ps","-o","stat=","-p",str(pid)],text=True,capture_output=True).stdout.strip()
+        return not state or state.startswith("Z")
+
+    def tearDown(self):
+        for x in "abc": self.assertEqual(self.rows(x,"SELECT count(*) FROM attempts"),[(0,)])
+
+    def test_1_each_end_has_exactly_its_own_credential_and_was_approved_by_name(self):
+        held={x:{p.stem for p in self.home[x].rglob("*.token")} for x in "abc"}
+        self.assertEqual(held,dict(a={"me","bot-a"},b={"bot-b"},c={"bot-c"}))
+        keys=[p.read_text() for x in "abc" for p in self.home[x].rglob("*.token")]
+        self.assertEqual(len(set(keys)),4)
+        for receipt in self.receipts:
+            for key in keys: self.assertNotIn(json.loads(key),receipt)
+        for text in ("bot-b","bot-c","Linux","macOS",*self.marks): self.assertIn(text,self.approval)
+        shown=self.run_("a","status")
+        for text in ("A · A 端 · macOS · 在线","B · B 端 · Linux · 在线","C · C 端 · macOS · 在线"): self.assertIn(text,shown)
+        self.assertEqual(json.loads(self.run_("a","pair","connect")),dict(connected=[]))
+        self.assertEqual(len(json.loads(self.run_("a","--json","rooms"))),3)
+
+    def test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt(self):
+        sent={}
+        for x in "abc":
+            for to in "abc":
+                if x!=to: sent[x,to]=self.say(x,to,f"方向 {x}{to}")
+        for (x,to),note in sent.items():
+            self.delivered(x,note["key"])
+            self.assertIn(note["id"],self.status(x,note["key"]))
+            self.assertEqual({y:len(self.inbox(y,f"方向 {x}{to}")) for y in "abc"},{y:int(y==to) for y in "abc"})
+            self.assertEqual(self.inbox(to,f"方向 {x}{to}"),[("bot-"+x,f"方向 {x}{to}")])
+        self.assertIn("方向 cb",self.run_("b","pair","inbox"))
+        done=self.call("b","pair","say","先看看","--to","bot-c",stdin="\n")
+        self.assertIn("not_sent",done.stderr)
+        for text in ("1 位：C（C 端 · macOS）","先看看"): self.assertIn(text,done.stderr)
+        self.assertNotIn("A",done.stderr.split("收件")[1].split("内容")[0])
+
+    def test_3_replay_restart_and_a_new_gateway_process_create_nothing_twice(self):
+        note=self.say("b","c","只有一份")
+        self.delivered("b",note["key"])
+        self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
+        self.refuses("key_conflict","b","pair","say","换了内容","--to","bot-c","--yes","--key",note["key"])
+        for x in "bc":
+            self.run_(x,"pair","stop")
+            self.run_(x,"pair","start")
+        pid=self.at("a")/"emulator.pid"
+        os.kill(int(pid.read_text()),15)
+        time.sleep(1)
+        log=(self.at("a")/"emulator.log").open("a")
+        type(self).gateway=subprocess.Popen(["node",str(LAB/"studio/emulator.mjs"),str(self.at("a"))],stdout=log,stderr=log,start_new_session=True)
+        log.close()
+        pid.write_text(str(self.gateway.pid)+"\n")
+        self.until(lambda:self.call("a","status").returncode==0 and self.online()=={"bot-a","bot-b","bot-c"},40)
+        self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
+        time.sleep(1)
+        self.assertEqual(len(self.inbox("c","只有一份")),1)
+        self.assertIn("即已送达",self.status("b",note["key"]))
+
+    def test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse(self):
+        self.run_("b","pair","stop")
+        self.until(lambda:"bot-b" not in self.online())
+        first=self.say("a","b","先发后收")
+        second=self.say("a","c","后发先收")
+        self.delivered("a",second["key"])
+        self.assertIn("等待对方签收",self.status("a",first["key"]))
+        self.delivered("c",self.say("c","a","照常")["key"])
+        self.run_("b","pair","start")
+        self.delivered("a",first["key"])
+        self.assertIn("所有启用的成员均已连接",self.run_("a","reconnect"))
+        self.assertEqual((len(self.inbox("b","先发后收")),len(self.inbox("c","后发先收"))),(1,1))
+
+    def test_5_a_third_end_learns_nothing_about_the_other_two(self):
+        note=self.say("a","b","只给 B")
+        self.delivered("a",note["key"])
+        room=next(r for r in json.loads(self.run_("a","--json","rooms")) if set(r["members"])=={"bot-a","bot-b"})
+        nowhere=dict(status="unknown")
+        for key in (note["key"],note["id"],link.gen()): self.assertEqual(self.raw("c",dict(op="receipt",key=key)),nowhere)
+        self.assertEqual(self.status("c",note["key"]),self.status("c",link.gen()))
+        # The recipient did not send it either.
+        self.assertEqual(self.raw("b",dict(op="receipt",key=note["key"])),nowhere)
+        for bad in (link.view(room["id"]),dict(op="notice",room=room["id"],rev=room["rev"],key=link.gen(),body="x",data=None)):
+            self.assertEqual(self.raw("c",bad),self.raw("c",{**bad,"room":link.gen()}))
+        self.assertEqual({p["id"] for r in self.raw("c",link.view())["rooms"] for p in [dict(id=i) for i in r["members"]]},{"bot-a","bot-b","bot-c"})
+        self.refuses("choose_room","c","pair","say","x","-r",room["id"],"--yes")
+        for op in ("receipt","actor","close"): self.assertEqual(self.raw("c",dict(op=op,key=note["key"],bot="bot-a")),dict(refused="owner_only"))
+
+    def test_6_a_bundle_joins_only_as_the_end_it_names_and_only_once_per_home(self):
+        for name in ("bot-a","bot-c"):
+            other=self.root/("wrong-"+name)
+            shutil.copytree(self.code["b"],other)
+            path=other/"pair.json"
+            path.write_text(json.dumps({**json.loads(path.read_text()),"self":name}))
+            done=subprocess.run([sys.executable,"-I","-B","-c",START+RUN,"linux",self.port,str(other/"trail"),"pair","join"],text=True,
+                capture_output=True,env={"PATH":os.environ["PATH"],"HOME":str(self.home["b"])})
+            self.assertEqual(done.returncode,1)
+            self.assertRegex(done.stderr,"window_exists|wrong_window")
+        self.assertEqual({p.stem for p in self.home["b"].rglob("*.token")},{"bot-b"})
+
+    def test_7_what_a_copied_home_can_do(self):
+        """The only copy of a credential in this file. The gateway can tell connections apart, not copies."""
+        copied=self.root/"copy"
+        shutil.copytree(self.home["b"],copied,ignore=lambda d,names:[n for n in names if n in ("ctl","m.sock","lock")])
+        try:
+            self.run_("b","pair","status")
+            self.run_("b","pair","start",home=copied)
+            self.until(lambda:"already_connected" in (self.at("b",copied)/"bot-b.log").read_text())
+            note=self.say("a","b","原件在线")
+            self.delivered("a",note["key"])
+            self.assertEqual((len(self.inbox("b","原件在线")),len(self.inbox("b","原件在线",copied))),(1,0))
+            self.run_("b","pair","stop")
+            taken=self.say("a","b","原件停止")
+            self.delivered("a",taken["key"])
+            self.assertEqual((len(self.inbox("b","原件停止")),len(self.inbox("b","原件停止",copied))),(0,1))
+        finally:
+            self.call("b","pair","stop",home=copied)
+            self.run_("b","pair","start")
+            self.until(lambda:"bot-b" in self.online())
+
+    def test_8_revoking_one_end_stops_it_for_good_and_leaves_the_others(self):
+        # C is connected, but frozen: the gateway holds a note that C has not acknowledged.
+        frozen=int(subprocess.check_output(["pgrep","-f","_bot "+self.space+" bot-c"],text=True).split()[0])
+        os.kill(frozen,signal.SIGSTOP)
+        self.addCleanup(lambda:self.gone(frozen) or os.kill(frozen,signal.SIGCONT))
+        waiting=self.say("a","c","还没签收")
+        before=self.run_("a","--json","people")
+        self.refuses("not_revoked","a","bot","bot-c","--state","revoked",stdin="\n")
+        self.assertEqual(self.run_("a","--json","people"),before)
+        done=self.call("a","bot","bot-c","--state","revoked",stdin="yes\n")
+        self.assertEqual(done.returncode,0,done.stderr)
+        for text in ("停止","保留","不能以同一身份恢复"): self.assertIn(text,done.stderr)
+        # Stopped, without a word about why.
+        self.assertIn("不再投递",self.status("a",waiting["key"]))
+        self.assertNotRegex(self.status("a",waiting["key"]),"撤销|暂停|移出")
+        os.kill(frozen,signal.SIGCONT)
+        self.until(lambda:self.gone(frozen))
+        self.assertIn("不再投递",self.status("a",waiting["key"]))
+        for args in (("start",),("say","还在吗","--to","bot-a","--yes")): self.refuses("inactive","c","pair",*args)
+        self.refuses("choose_room","a","pair","say","给 C","--to","bot-c","--yes")
+        for state in ("active","paused"): self.refuses("actor_changed","a","bot","bot-c","--state",state)
+        self.assertEqual(json.loads(self.run_("a","pair","connect","--yes")),dict(connected=[]))
+        self.assertIn("C · C 端 · macOS · 已撤销",self.run_("a","status"))
+        for x,to in ("ab","ba"): self.delivered(x,self.say(x,to,f"撤销之后 {x}{to}")["key"])
+        self.assertEqual(json.loads(self.receipts[1])["self"],"bot-c")
+        self.refuses("changed_device","a","pair","deploy",stdin="\n".join([self.receipts[0],
+            json.dumps({**json.loads(self.receipts[1]),"proofs":{"bot-c":link.proof("another device")}}),"yes",""]))
+
+    def test_9_stop_ends_all_three_and_each_end_is_asked_itself(self):
+        # A local window stops its gateway too. Hide it, so that the gateway itself still answers each end.
+        pid=self.at("a")/"emulator.pid"
+        pid.rename(pid.with_suffix(".kept"))
+        self.assertIn("B、C 两端",self.run_("a","stop"))
+        for x in "bc":
+            for args in (("say","关闭之后","--to","bot-a","--yes"),("start",)): self.refuses("closed",x,"pair",*args)
+            self.run_(x,"pair","retire")
+        self.assertEqual({p.stem for x in "abc" for p in self.home[x].rglob("*.token")},set())
+        pid.with_suffix(".kept").rename(pid)
+
+
+if __name__=="__main__":
+    import versions
+    versions.report()
+    unittest.main()

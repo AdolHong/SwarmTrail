@@ -2,6 +2,7 @@
 import argparse
 import datetime
 import json
+import sys
 
 from studio.link import DEFAULT,Error,need,settings,gen
 from studio.owner import Owner,LABEL,execution,may_have_run,roles
@@ -59,10 +60,11 @@ def parser():
         if action in ("pin","cancel","wait"): a.add_argument("id")
         if action=="history": a.add_argument("--before",type=int)
     s.add_parser("trace",help="按原号查询留言或委托的存储、签收和执行状态").add_argument("id")
-    a=s.add_parser("bot",help="设置名字、暂停或恢复一位 Bot")
+    a=s.add_parser("bot",help="设置名字、暂停、恢复或永久撤销一位 Bot")
     a.add_argument("bot",choices=DEFAULT)
     a.add_argument("--name")
-    a.add_argument("--state",choices=["active","paused"])
+    a.add_argument("--state",choices=["active","paused","revoked"])
+    a.add_argument("--yes",action="store_true",help="供脚本使用，跳过撤销前的确认")
     a=s.add_parser("receipt",help="只核对原操作的网关回执，不重发")
     a.add_argument("key")
     a.add_argument("--from",dest="device",choices=DEFAULT,help="按设备主动留言的完整原操作编号查询")
@@ -133,6 +135,12 @@ def trace_lines(data):
     return lines
 
 
+REVOKE="""将永久撤销 {}。
+停止  它立刻不能再读取和发送。还没签收的留言不再投递，未完成的任务关闭
+保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
+它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
+
+
 def run():
     p=parser()
     a=p.parse_args()
@@ -160,7 +168,7 @@ def run():
     if cmd=="stop":
         with provision.exclusive():
             need(not provision.retire(cfg),"stop_incomplete")
-        return show({"closed":True},"窗口已关闭。"+(" 再到 Ubuntu 的解压目录执行 python3 -I -B trail pair retire，清除那台设备的凭据。" if cfg.get("paired") else ""))
+        return show({"closed":True},"窗口已关闭。"+(" 再到 "+("B、C 两端" if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，清除那台设备的凭据。" if cfg.get("paired") else ""))
     if cmd in ("start","desk"):
         from studio.desk import serve
         return serve(cfg)
@@ -192,7 +200,11 @@ def run():
     if cmd in ("status","up","rooms","people","bot"):
         state=owner.snapshot()
         if cmd=="bot":
-            bot=next(x for x in state["people"] if x["id"]==a.bot)
+            bot=next((x for x in state["people"] if x["id"]==a.bot),None)
+            need(bot,"not_found")
+            if a.state=="revoked" and not a.yes:
+                provision.trace(REVOKE.format(bot["name"]+"（"+bot["device"]+"）"))
+                need(sys.stdin.readline(16).strip()=="yes","not_revoked")
             res=owner.actor(bot,a.state or bot["status"],a.name)
             return show(res,"已更新 "+a.bot)
         if cmd=="rooms":
@@ -201,10 +213,12 @@ def run():
             return show(state["people"],*[f"@{x['id']}  {x['name']} · {x['device']}  "+"/".join(LABEL[r] for r in x["caps"]) for x in state["people"]])
         live=[x["id"] for x in state["people"] if x["online"]]
         closing=(owner.link.home/"closing").exists()
-        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 双机"
+        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 三端" if cfg.get("self") else "Cloudflare 双机"
         hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
         return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"])),
                     f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),
+                    *[f"{x['name']} · {x['device']} · "+("已撤销" if x["status"]=="revoked" else "已暂停" if x["status"]=="paused" else "在线" if x["online"] else "离线")
+                      for x in state["people"] if cfg.get("self")],
                     "曾要求关闭但没有得到确认，窗口可能仍开着。请执行 ./trail stop。" if closing else hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     r=owner.room(a.room)
@@ -252,6 +266,8 @@ HINTS={
     "ambiguous_id":"存在多个匹配项，请使用更长的编号。",
     "bad_id":"请提供至少 4 位消息编号。",
     "not_found":"没有找到这条记录。",
+    "not_revoked":"已返回，没有撤销。",
+    "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
     "bad_members":"请检查成员名单。私聊只可选择一位。",
     "private_reference":"这次引用超出收件人的会话范围。",
     "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名。",

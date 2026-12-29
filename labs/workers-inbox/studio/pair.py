@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
+from itertools import combinations
 import sys
 import time
 from zipfile import ZipFile,ZIP_DEFLATED
@@ -29,7 +30,12 @@ def available(own=None):
         need(old["space"]==own or old["end"]<=now() or (folder(old["space"])/"retired").exists(),"another_window")
 
 
-def export(minutes,letters=False):
+def actor(cfg):
+    """The member this device speaks as."""
+    return cfg.get("self","atlas")
+
+
+def export(minutes,letters=False,three=False):
     need(sys.platform=="darwin","mac_required")
     need(5<=minutes<=120,"pair_duration")
     available()
@@ -37,23 +43,31 @@ def export(minutes,letters=False):
     need(wheel_path.is_file(),"wheel_missing")
     link.check_wheel(wheel_path)
     need(letters in (False,True,"ubuntu"),"pair_duration")
+    letters=letters or three
     if not letters: host.model_command(link.BASE)
     revision,files=provision.release(FILES)
     name,origin,url=provision.existing_project()
     cfg=dict(space=gen(),name=name,origin=origin,url=url,revision=revision,
              end=now()+minutes*60000,local=False,paired=True,letters=letters)
+    if three: cfg["self"]="bot-a"
     directory=folder(cfg["space"])
     save(directory/"config",cfg)
-    path=directory/"studio-device.zip"
+    made=[bundle(directory/name,{**cfg,**role},files,wheel_path) for name,role in
+          ([(who+".zip",{"self":who}) for who in ("bot-b","bot-c")] if three else [("studio-device.zip",{})])]
+    save(PENDING,cfg["space"])
+    return dict(bundles=made,end=cfg["end"]) if three else dict(made[0],end=cfg["end"])
+
+
+def bundle(path,cfg,files,wheel_path):
+    """Everything one device needs. It names the member, and holds no credential."""
     with path.open("xb") as f:
         os.fchmod(f.fileno(),0o600)
         with ZipFile(f,"w",compression=ZIP_DEFLATED) as archive:
             for key,blob in files.items():
                 archive.writestr(key,base64.b64decode(blob,validate=True))
             archive.write(wheel_path,WHEEL)
-            archive.writestr("pair.json",encoded({k:cfg[k] for k in FIELDS}))
-    save(PENDING,cfg["space"])
-    return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),end=cfg["end"])
+            archive.writestr("pair.json",encoded({k:cfg[k] for k in (*FIELDS,"self") if k in cfg}))
+    return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def ready_model(cfg):
@@ -62,45 +76,83 @@ def ready_model(cfg):
     return True
 
 
-def device(op,text=None,key=None,room=None,yes=False):
-    need(sys.platform=="linux","linux_required")
-    manifest=PACKAGE/"pair.json"
-    need(manifest.is_file() and not manifest.is_symlink(),"missing_manifest")
-    cfg=json.loads(manifest.read_text())
-    need(set(cfg)==set(FIELDS) and cfg["local"] is False and cfg["paired"] is True and
+def manifest():
+    """This device's window. On the Mac that holds end A it is the active one, without a bundle."""
+    path=PACKAGE/"pair.json"
+    if not path.exists() and sys.platform=="darwin" and (HOME/"active").exists() and settings().get("self"): return settings()
+    need(sys.platform=="linux" or path.exists(),"linux_required")
+    need(path.is_file() and not path.is_symlink(),"missing_manifest")
+    cfg=json.loads(path.read_text())
+    three="self" in cfg
+    need(three or sys.platform=="linux","linux_required")
+    need(set(cfg)=={*FIELDS,*(["self"] if three else [])} and cfg["local"] is False and cfg["paired"] is True and
+         (not three or cfg["self"] in ("bot-b","bot-c") and cfg["letters"] is True) and
          type(cfg["end"]) is int and cfg["revision"]==provision.release(FILES)[0],"wrong_window")
+    return cfg
+
+
+def device(op,text=None,key=None,room=None,yes=False,to=None):
+    cfg=manifest()
     if op=="join":
+        need((PACKAGE/"pair.json").exists(),"missing_manifest")
         if (PACKAGE/WHEEL).is_file(): link.install_wheel(PACKAGE/WHEEL)
         wheel()
         ready_model(cfg)
-        return dict(space=cfg["space"],revision=cfg["revision"],proofs=prepare(cfg,host.actors(cfg)))
+        if not cfg.get("self"): return dict(space=cfg["space"],revision=cfg["revision"],proofs=prepare(cfg,host.actors(cfg)))
+        # Local sockets have a short path limit, and a Mac home starts with a longer one.
+        need(len(os.fsencode(folder(cfg["space"])/"m.sock"))<104,"socket_path")
+        proofs=prepare(cfg,host.actors(cfg))
+        provision.trace("本机是 "+cfg["self"]+"，指纹 "+mark(proofs[cfg["self"]])+"。请和 Mac 批准时显示的核对。")
+        return dict(space=cfg["space"],revision=cfg["revision"],self=cfg["self"],system=system(),proofs=proofs)
     need((folder(cfg["space"])/"config").exists(),"join_first")
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
-    if op=="say": return say(cfg,text,key,room,yes)
+    if op=="say": return say(cfg,text,key,room,yes,to)
+    if op=="receipt": return receipt(cfg,key)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
-        state=provision.snapshot(Link(cfg,"atlas"))
+        state=provision.snapshot(Link(cfg,actor(cfg)))
         need(state["until"]==cfg["end"],"wrong_window")
         if not ready_model(cfg) and cfg["letters"]=="ubuntu":
             provision.trace("还没有装模型，这次只收发留言。")
     return host.command([op,cfg["space"]])
 
 
+def system(): return "macOS" if sys.platform=="darwin" else "Linux"
+
+
+def mark(proof):
+    """Short enough to read out. The proof itself is already a digest of the key."""
+    return proof[:4]+" "+proof[4:8]
+
+
+def receipt(cfg,key):
+    """What became of a note this device sent, by its original number. Sends nothing again."""
+    need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
+    result=Link(cfg,actor(cfg)).api(dict(op="receipt",key=key))
+    if result.get("status")=="unknown": return "没有找到本机用这个编号发出的留言。没有重发。"
+    text={"waiting":"已存网关，等待对方签收。","delivered":"对方已签收，即已送达。",
+          "stopped":"已存网关，但不再投递，没有全部送达。"}.get(result.get("delivery"))
+    if result.get("status")!="stored" or not isinstance(result.get("id"),str) or not text: raise Error("http_200",200)
+    return text+" 留言编号 "+result["id"]
+
+
 def saved_note(cfg,key):
-    path=folder(cfg["space"])/"atlas-notes.sqlite3"
+    path=folder(cfg["space"])/(actor(cfg)+"-notes.sqlite3")
     if not path.exists(): return None
     with closing(sqlite3.connect(path)) as db:
         row=db.execute("SELECT intent FROM notes WHERE id=?",(key,)).fetchone()
     return json.loads(row[0]) if row else None
 
 
-def say(cfg,text,key=None,room=None,yes=False):
-    """A person posts one note as Atlas. Until they confirm recipients and text, nothing is saved or sent."""
-    me=Link(cfg,"atlas")
+def say(cfg,text,key=None,room=None,yes=False,to=None):
+    """A person posts one note as this device's member. Until they confirm recipients and text, nothing is saved or sent."""
+    who=actor(cfg)
+    me=Link(cfg,who)
     state=provision.snapshot(me)
     need(key is None or re.fullmatch(ID,key),"need_key")
-    named=lambda r:room is None or r["title"]==room or r["id"].startswith(room)
+    named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
+                    (to is None or set(r["members"])=={who,to}))
     before=saved_note(cfg,key) if key else None
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
@@ -109,13 +161,13 @@ def say(cfg,text,key=None,room=None,yes=False):
         need(rooms,"room_changed")
         need(named(rooms[0]),"key_conflict")
     else:
-        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"]["atlas"].get("publish") and named(r)]
-        need(rooms or room,"publish_denied")
+        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"][who].get("publish") and named(r)]
+        need(rooms or room or to,"publish_denied")
         need(len(rooms)==1,"choose_room")
     target=rooms[0]
     # A device is never told whether another member is paused. The gateway reports if nobody was left.
     names=[p["name"]+"（"+p["device"]+("" if p["online"] else "，离线")+"）" for p in state["people"]
-           if p["id"] in target["members"] and p["id"]!="atlas"]
+           if p["id"] in target["members"] and p["id"]!=who]
     need(names,"no_recipient")
     if not yes:
         provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+"\n内容  "+text+
@@ -131,7 +183,7 @@ def say(cfg,text,key=None,room=None,yes=False):
 
 def inbox(cfg):
     """Read what this device has already saved. Does not contact the gateway."""
-    path=folder(cfg["space"])/"atlas.sqlite3"
+    path=folder(cfg["space"])/(actor(cfg)+".sqlite3")
     rows=[]
     refused=[]
     if path.exists():
@@ -179,14 +231,28 @@ def finish(response,again=False):
         # Same window, same devices, same content. Only an already approved device can be deployed again.
         need((home/"enrolled").exists() and (HOME/"active").exists() and read(HOME/"active")==cfg["space"],"prepare_first")
         response=read(home/"enrolled")
-    need(isinstance(response,dict) and set(response)=={"space","revision","proofs"} and
-         response["space"]==cfg["space"] and response["revision"]==cfg["revision"] and
-         isinstance(response["proofs"],dict) and set(response["proofs"])=={"atlas","quill"} and
-         all(isinstance(x,str) for x in response["proofs"].values()),"enrollment_failed")
-    if (home/"enrolled").exists():
-        need(read(home/"enrolled")==response,"changed_device")
-    proofs={**provision.control(cfg,"Mac","prepare"),**response["proofs"]}
+    remote=[response]
+    if cfg.get("self"):
+        need(isinstance(response,list) and len(response)==2 and all(isinstance(x,dict) for x in response) and
+             {str(x.get("self")) for x in response}=={"bot-b","bot-c"},"three_receipts")
+        remote=response=sorted(response,key=lambda x:x["self"])
+    for x in remote:
+        three=cfg.get("self") is not None
+        need(isinstance(x,dict) and set(x)=={"space","revision","proofs",*(["self","system"] if three else [])} and
+             x["space"]==cfg["space"] and x["revision"]==cfg["revision"] and isinstance(x["proofs"],dict) and
+             set(x["proofs"])==({x["self"]} if three else {"atlas","quill"}) and
+             (not three or x["system"] in ("Linux","macOS")) and
+             all(isinstance(v,str) for v in x["proofs"].values()),"enrollment_failed")
+    approved=(home/"enrolled").exists()
+    if approved: need(read(home/"enrolled")==response,"changed_device")
+    proofs=dict(provision.control(cfg,"Mac","prepare"))
+    for x in remote: proofs.update(x["proofs"])
+    if cfg.get("self"): cfg=dict(cfg,systems={"bot-a":system(),**{x["self"]:x["system"] for x in remote}})
     provision.bindings(cfg,proofs)
+    if cfg.get("self") and not approved:
+        provision.trace("将批准这两端，并开启窗口：\n"+"\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+mark(x["proofs"][x["self"]])
+            for x in remote)+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
+        need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     save(home/"enrolled",response)
     provision.deploy(cfg,proofs,again=again)
     me=Link(cfg,"me")
@@ -201,8 +267,36 @@ def finish(response,again=False):
     return start_mac(cfg,me)
 
 
+def connect(yes=False):
+    """One conversation per pair of ends, where both may write to the other. Nobody may start work."""
+    cfg=settings()
+    need(cfg.get("self"),"three_only")
+    from studio.owner import Owner
+    owner=Owner(cfg)
+    state=owner.snapshot()
+    name={p["id"]:p["name"] for p in state["people"] if p["status"]=="active"}
+    want=[]
+    for pair in combinations(sorted(name),2):
+        found=[r for r in state["rooms"] if not r["archived"] and r["kind"]=="group" and set(r["members"])==set(pair)]
+        need(len(found)<2,"choose_room")
+        room=found[0] if found else None
+        missing=[who for who in pair if not room or not room["members"][who].get("publish")]
+        if missing: want.append((pair,room,missing))
+    if not want: return dict(connected=[])
+    if not yes:
+        provision.trace("将建立或补全这些两人会话，双方可以互相留言，不能让对方执行任务：\n"+
+            "\n".join("  "+name[a]+"–"+name[b] for (a,b),_,_ in want)+"\n输入 yes 继续，直接回车返回。")
+        need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
+    for (a,b),room,missing in want:
+        if not room:
+            made=owner.create(name[a]+"–"+name[b],[(a,"listen"),(b,"listen")])
+            room=dict(id=made["room"],rev=made["rev"])
+        for who in missing: room=dict(room,rev=owner.member(room,who,"advice",False,True)["rev"])
+    return dict(connected=[name[a]+"–"+name[b] for (a,b),_,_ in want])
+
+
 def run():
-    parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，Ubuntu 自主联网。")
+    parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("setup",help="首次使用，在自己的 Cloudflare 账户建立网关")
     sub.add_parser("cleanup",help="核对本机记录的网关，逐项说明要手动删除什么")
@@ -211,14 +305,18 @@ def run():
     kind=out.add_mutually_exclusive_group()
     kind.add_argument("--letters",action="store_true",help="只收发留言，两端都不需要模型")
     kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
-    sent=sub.add_parser("deploy",help="从标准输入读取 Ubuntu 配对回执")
+    kind.add_argument("--three",action="store_true",help="三端各一个成员，只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
+    sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
     for op in ("join","start","status","stop","retire"):
-        sub.add_parser(op,help="在 Ubuntu 解包目录中运行")
-    sub.add_parser("inbox",help="在 Ubuntu 查看本机已收到的留言")
-    note=sub.add_parser("say",help="在 Ubuntu 向获准的会话发一条留言")
+        sub.add_parser(op,help="在设备的解包目录中运行")
+    sub.add_parser("inbox",help="查看本机已收到的留言")
+    sub.add_parser("receipt",help="按原编号查本机发出的留言是否送达，不重发").add_argument("key")
+    sub.add_parser("connect",help="在 Mac 上为三端建立两两会话").add_argument("--yes",action="store_true",help="供脚本使用，跳过确认")
+    note=sub.add_parser("say",help="向获准的会话发一条留言")
     note.add_argument("text")
     note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
+    note.add_argument("--to",choices=[p["id"] for p in link.ENDS],help="三端窗口中的收件人，选用你们的两人会话")
     note.add_argument("--key",help="重发同一条留言时沿用的编号，内容必须相同")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
@@ -231,21 +329,33 @@ def run():
             need(sys.platform=="darwin","mac_required")
             from studio import gateway
             result=gateway.cleanup()
-        elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters)
+        elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
             response=None
-            if not args.again and sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行。按回车后立即部署并开启窗口。\n想放弃，现在按 Ctrl+C，此时还没有部署。")
+            three=PENDING.exists() and settings(read(PENDING)).get("self")
+            if three and not args.again and sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。")
+            elif not args.again and sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行。按回车后立即部署并开启窗口。\n想放弃，现在按 Ctrl+C，此时还没有部署。")
             if not args.again:
-                try: response=json.loads(sys.stdin.readline(1024))
+                try:
+                    response=json.loads(sys.stdin.readline(1024))
+                    if three: response=[response,json.loads(sys.stdin.readline(1024))]
                 except (ValueError,RecursionError): raise Error("invalid_pair") from None
             result=finish(response,args.again)
-        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes")))
+        elif args.op=="connect":
+            need(sys.platform=="darwin","mac_required")
+            result=connect(args.yes)
+        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to")))
     print(result if isinstance(result,str) else encoded(result))
 
 
 HINTS={
     "mac_required":"这一步在 Mac 上执行。",
+    "three_only":"这条命令只用于三端窗口。先用 ./trail pair export --three 导出。",
+    "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
+    "socket_path":"主目录的路径太长，本机程序无法启动。请换一个名称较短的系统用户。",
+    "not_started":"还没有开启的窗口。先完成 ./trail pair deploy。",
+    "need_key":"请提供发送时显示的完整操作编号。",
     "linux_required":"这一步在 Ubuntu 的解包目录中执行。",
     "npm_ci_needed":"缺少部署工具。先在本目录执行 npm ci --ignore-scripts --no-fund --no-audit。",
     "not_logged_in":"没有读到 Cloudflare 登录。先执行 node_modules/.bin/wrangler login，并确认网络可用。",

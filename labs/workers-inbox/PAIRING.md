@@ -1,6 +1,6 @@
 # 两台电脑第一次互发留言
 
-**指南版本 4**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
+**指南版本 5**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
 
 全程复制命令，不用写代码，也不用懂协议。Mac 和 Ubuntu 会通过**你自己的 Cloudflare 账户**联系，分两段完成：
 
@@ -18,7 +18,7 @@
 | 一个 Cloudflare 账户 | 邮箱已验证。在控制台打开过一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) |
 | 传一个小文件的办法 | U 盘或你信得过的传输方式。两台电脑不必在同一网络，也不需要 SSH |
 
-**下载源码**　固定下载地址是 [pairing-4.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-4.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
+**下载源码**　固定下载地址是 [pairing-5.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-5.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
 
 只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。**网关、Mac 和 Ubuntu 三部分必须用同一版本，并且先更新网关。** 按本指南操作时顺序是对的：Mac 用这份源码导出配对包，第 4 步先更新网关，Ubuntu 再上线。
 
@@ -209,6 +209,70 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 
 窗口到期前关掉终端也没关系，两边都不用重新配对。Mac 掉线用 `./trail reconnect`，Ubuntu 掉线重做第 5 步。到期后从第 2 步开始，不用再建网关。
 
+## 三台设备互发留言
+
+适合三台各自独立的设备，每台一个成员：**A** 在这台 Mac，**B** 和 **C** 可以是 Linux，也可以是另一台 Mac。只收发留言，不装模型，也不会启动任何任务。三端在同一个窗口里，消息直接经你的网关送达，不用人转发。它和上面的两台设备做法二选一，换用前先执行 `./trail stop`。
+
+网关没有建过的，先完成「连接两台电脑」第 1 步。
+
+**1. A · 导出**
+
+```sh
+./trail pair export --three --minutes 60
+```
+
+得到 `bot-b.zip` 和 `bot-c.zip`。一个包只给一台设备，不要互换。
+
+**2. B 和 C · 各自登记**　把自己的包放进一个新建的空目录，在该目录执行。下面以 B 为例，C 把 `bot-b` 换成 `bot-c`：
+
+```sh
+umask 077
+shasum -a 256 bot-b.zip
+python3 -I -m zipfile -e bot-b.zip .
+python3 -I -B trail pair join
+```
+
+第二条的结果要和 A 上对应的 `sha256` 一致。最后一条显示本机指纹，并输出一行回执。密钥在本机生成，不会离开这台设备。把回执发回 A，再用另一种方式（例如电话）报出指纹。
+
+**3. A · 批准并开启**
+
+```sh
+./trail pair deploy
+```
+
+粘贴两行回执，先后不限。核对列出的两个指纹后输入 `yes`。**这一步会覆盖网关的 Worker 和 Pages 项目的线上版本。** 缺一份、重复或指纹不符时不要继续，直接回车就不会部署。
+
+**4. B 和 C · 上线**，各自执行 `python3 -I -B trail pair start`。
+
+**5. A · 核对并建立会话**
+
+```sh
+./trail status
+./trail pair connect
+```
+
+第一条逐行列出三个成员、设备和是否在线。第二条列出 A–B、A–C、B–C 三个两人会话，输入 `yes` 建立。第三方看不到别人的会话。
+
+**6. 任意一端 · 发信、收信、查签收**　A 用 `./trail`，B 和 C 用 `python3 -I -B trail`。例如 B 发给 C：
+
+```sh
+python3 -I -B trail pair say "你好，这里是 B" --to bot-c
+python3 -I -B trail pair inbox
+python3 -I -B trail pair receipt 操作编号
+```
+
+核对收件人和原文后输入 `yes`。操作编号在发送前显示。最后一条只查询，不重发：「等待对方签收」表示对方还没收到，「即已送达」表示对方设备已保存，「不再投递」表示不会送达，不说明原因。别人的编号和不存在的编号显示相同。没看到结果时，用原文加 `--key 操作编号` 重发，不会重复。
+
+| 情况 | 会怎样 |
+| --- | --- |
+| 一端离线 | 留言存在网关，等它回来签收一次。另两端照常收发 |
+| 一端重启 | 重新执行 `pair start`，不用重新配对 |
+| 撤销一端 | 在 A 上执行 `./trail bot bot-c --state revoked`，看清说明后输入 `yes`。它立刻不能读取和发送，没签收的不再投递。已收到的内容收不回，其他两端不受影响。**不能以同一身份恢复** |
+| 更换一台设备 | 先撤销旧的，另两端可以继续用。新设备要等下一个窗口，三端重新配对 |
+| 结束 | A 执行 `./trail stop`，看到「窗口已关闭」后，B 和 C 各执行 `python3 -I -B trail pair retire` |
+
+不要复制任何一端的用户目录。网关不会让两份同时在线，但原来那台停下后，副本就能用它的身份收信。设备或目录可能被别人拿到时，撤销这一端。
+
 ## 遇到问题
 
 出错时会用中文说明下一步，括号里是便于求助的代号。求助时只给代号，不要发截图里的回执、网址或密钥。
@@ -232,6 +296,7 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
 | `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
 | `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
+| `three_receipts` | 需要 B 和 C 各一份回执。没有部署，重新执行 deploy 并粘贴两行 |
 | `no_recipient` | 会话里没有其他能收信的成员。在 Mac 用 `./trail member 首次留言 iris listen` 加入后再发 |
 | `model_missing`、`model_mismatch` | 模型没有装完整。重做「拿到第一份查证结果」的第 1、2 步 |
 | `network` | 先确认浏览器能上网。Mac 上的 Python 若来自 python.org，再运行一次「应用程序」中 Python 文件夹里的 Install Certificates |
@@ -310,6 +375,7 @@ python3 -I -B trail pair retire
 
 ## 还没确认的事
 
+- 三台设备的做法只在一台 Linux 机器上用三个独立目录和进程走通过，Mac 部分是模拟的。
 - 上面的流程在一台 Linux 机器上用本地网关和真实模型走通过。**新建和删除网关还没有在真实 Cloudflare 账户和 Mac 上跑过**。模型部分用的是同一版本的 arm64 程序，x86-64 版只核对了官方摘要，没有运行。
 - Cloudflare 真实接口的答复是否与本机模拟的一致，还没有核对。不一致时程序会停下。
 - 删除 Worker 后，Cloudflare 何时清除底层数据，以控制台和官方说明为准。

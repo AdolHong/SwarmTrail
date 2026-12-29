@@ -182,6 +182,30 @@ class Ownership(Case):
                 cfg=research.create()
                 self.sends(WORKER+PAGES,research.deploy,cfg,link.proof("device"),"full",code="http_404")
 
+    def test_three_ends_open_with_one_deploy_and_only_after_both_are_approved(self):
+        self.ready()
+        with patch.object(pair,"system",return_value="macOS"): made=pair.export(30,three=True)
+        self.assertEqual([Path(b["file"]).name for b in made["bundles"]],["bot-b.zip","bot-c.zip"])
+        cfg=link.settings(link.read(pair.PENDING))
+        one=lambda who,key,**k:{**dict(space=cfg["space"],revision=cfg["revision"],self=who,system="Linux",proofs={who:link.proof(key)}),**k}
+        b,c=one("bot-b","b"),one("bot-c","c")
+        def deploy(response,answer="yes\n"):
+            self.receipt=response
+            with patch.object(sys,"stdin",io.StringIO(answer)): return self.finish(cfg)
+        for bad in (b,[b],[b,b],[b,b,c],[b,dict(b,self="bot-c")],[b,one("me","x")],[b,None]):
+            self.sends([],deploy,bad,code="three_receipts|enrollment_failed")
+        for bad in (one("bot-c","b"),dict(c,space=link.gen()),dict(c,revision="1"*24),dict(c,system="x"*40),
+                    dict(c,proofs={**c["proofs"],"me":link.proof("x")}),dict(c,extra=1)):
+            self.sends([],deploy,[b,bad],code="enrollment_failed")
+        for answer in ("","no\n"): self.sends([],deploy,[b,c],answer,code="not_confirmed")
+        self.assertFalse((link.HOME/"active").exists())
+        self.sends(WORKER+PAGES,deploy,[c,b])
+        served={b["name"]:b.get("text") for b in self.worker()["versions"][-1]["resources"]["bindings"]}
+        self.assertEqual([(p["id"],p["device"].split(" · ")[1]) for p in json.loads(served["PEOPLE"])][1:],[("bot-b","Linux"),("bot-c","Linux")])
+        # The same two again need no second approval. Another key for an approved end is refused.
+        self.sends([],deploy,[b,c],"")
+        self.sends([],deploy,[b,one("bot-c","other")],code="changed_device")
+
     def test_every_way_to_open_a_window_writes_nothing_when_the_store_was_swapped(self):
         cfg=self.window()
         self.worker()["versions"][-1]["resources"]["bindings"][-1]["namespace_id"]="e"*32

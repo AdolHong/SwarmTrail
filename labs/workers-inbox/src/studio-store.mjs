@@ -746,6 +746,17 @@ export class Studio {
     }
     return {id:reply,state:m.outcome}
   }
+  mine(who,m) {
+    // A sender asks for its own note by the original number. Whatever is not exactly that looks unknown.
+    check(exact(m,['op','key']) && isID(m.key))
+    const prior=this.one('SELECT room,reply FROM journal WHERE id=?','note:'+who+':'+m.key)
+    if(!prior || !Object.hasOwn(this.room(prior.room).members,who)) return {status:'unknown'}
+    const {id}=parse(prior.reply)
+    const {state}=this.receipt(id,null,this.all('SELECT acked FROM delivery WHERE msg=?',id),
+      this.all('SELECT reason FROM stopped WHERE msg=?',id))
+    // Why a delivery stopped would tell the sender that another member was paused, removed or revoked.
+    return {status:'stored',id,delivery:{waiting:'waiting',all:'delivered'}[state]??'stopped'}
+  }
   refused(who,m,reason,now) {
     // A refused result does not mean that nothing ran. A device that asks to start has not acted yet.
     if(!isID(m.job) || !isID(m.attempt)) return false
@@ -788,6 +799,7 @@ export class Studio {
     }
     if(m.op==='notice') return this.notice(who,m,hash,now)
     if(m.op==='ack') return this.ack(who,m,now)
+    if(m.op==='receipt' && !Object.hasOwn(m,'digest') && !Object.hasOwn(m,'bot')) return this.mine(who,m)
     check(['claim','start','finish'].includes(m.op),403,'owner_only')
     return this.run(who,m,hash,now)
   }

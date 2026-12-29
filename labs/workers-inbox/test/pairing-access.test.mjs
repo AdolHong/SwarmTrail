@@ -234,3 +234,34 @@ test('a stored note says when nobody will get it, on replay too, and never how m
   assert.equal((await api(tokens.me,post(await latest()),403)).error,'inactive')
   await untouched(api,tokens.me,alone.room,1)
 })
+
+test('a sender learns the fate of its own notes only, never why one stopped or that others exist',async t=>{
+  const {open,api}=await gateway(t)
+  const {tokens}=await open()
+  const allow=(r,bot,publish=true)=>api(tokens.me,{op:'member',key:uid(),...r,bot,role:'advice',wake:false,publish})
+  const pair=async(a,b)=>allow(await allow(await api(tokens.me,{...room(a,'listen',false),title:a+b,kind:'group',
+    members:[a,b].map(id=>({id,role:'listen',wake:false}))}),a),b)
+  const mine=(who,key,status)=>api(tokens[who],{op:'receipt',key},status)
+  const unknown={status:'unknown'}
+  const r=await pair('atlas','iris'), other=await pair('atlas','quill')
+  const m=notice(r), n=notice(other)
+  const {id}=await api(tokens.atlas,m), second=await api(tokens.atlas,n)
+  assert.deepEqual(await mine('atlas',m.key),{status:'stored',id,delivery:'waiting'})
+  for(const who of ['iris','quill','pico']) assert.deepEqual(await mine(who,m.key),unknown)
+  for(const key of [uid(),id]) assert.deepEqual(await mine('atlas',key),unknown)
+  await mine('atlas','short',400)
+  await api(tokens.iris,{op:'ack',ids:[id]})
+  assert.deepEqual(await mine('atlas',m.key),{status:'stored',id,delivery:'delivered'})
+  // Paused, revoked: the same answer, and a delivered note stays delivered.
+  await api(tokens.me,actor('quill','Quill','paused'))
+  const stopped={status:'stored',id:second.id,delivery:'stopped'}
+  assert.deepEqual(await mine('atlas',n.key),stopped)
+  await api(tokens.me,actor('quill','Quill','revoked','paused'))
+  assert.deepEqual(await mine('atlas',n.key),stopped)
+  assert.equal((await mine('quill',n.key,403)).error,'inactive')
+  assert.equal((await api(tokens.me,actor('quill','Quill','active','revoked'),409)).error,'actor_changed')
+  // Out of the conversation, even its own old note is no longer its business.
+  const latest=(await api(tokens.me,view())).rooms.find(x=>x.id===r.room)
+  await api(tokens.me,{op:'member',key:uid(),room:r.room,rev:latest.rev,bot:'atlas',role:null,wake:false})
+  assert.deepEqual(await mine('atlas',m.key),unknown)
+})

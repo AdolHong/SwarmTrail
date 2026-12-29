@@ -27,8 +27,10 @@ ACTORS = [
     dict(id="quill", name="Quill", device="unknownpc", caps=["editor","review","advice","listen"]),
     dict(id="pico", name="Pico", device="Mac", caps=["advice","review","listen"]),
 ]
-DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
-IDS = {"me",*DEFAULT}
+# Three separate ends, one member each. Which one a machine is comes from its bundle, never from its system.
+ENDS = [dict(id="bot-"+x, name=x.upper(), device=x.upper()+" 端", caps=["advice","listen"]) for x in "abc"]
+DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS+ENDS}
+IDS = {"me",*(x["id"] for x in ACTORS)}
 ID = r"[0-9a-f]{32}"
 STAMP = "X-SwarmTrail-Window"
 REQUEST = "X-SwarmTrail-Request"
@@ -36,6 +38,15 @@ MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
 MAX_MINUTES = 1500
 MAX_WINDOW_MS = MAX_MINUTES * 60000
+
+
+def people(cfg):
+    if not cfg.get("self"): return ACTORS
+    return [dict(p,device=" · ".join([p["device"],*filter(None,[cfg.get("systems",{}).get(p["id"])])])) for p in ENDS]
+
+
+def ids(cfg):
+    return {"me",*(p["id"] for p in people(cfg))}
 
 
 def now():
@@ -120,7 +131,7 @@ def log(name,**info):
     print(encoded(dict(at=now(),event=name,**info)),flush=True)
 
 
-def prepare(cfg,ids):
+def prepare(cfg,members):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
     d=folder(cfg["space"])
     need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
@@ -130,8 +141,8 @@ def prepare(cfg,ids):
         need(read(d/"config")==cfg and not (d/"retired").exists(),"window_exists")
     save(d/"config",cfg)
     result={}
-    for who in ids:
-        need(who in IDS,"who")
+    for who in members:
+        need(who in ids(cfg),"who")
         path=d/(who+".token")
         if not path.exists():
             save(path,secrets.token_urlsafe(32))
@@ -142,7 +153,7 @@ def prepare(cfg,ids):
 def remove_tokens(cfg):
     d=folder(cfg["space"])
     save(d/"retired",now())
-    for who in IDS:
+    for who in ids(cfg):
         (d/(who+".token")).unlink(missing_ok=True)
 
 
@@ -171,7 +182,7 @@ def wheel():
 class Link:
     """Direct TLS. Never follow an HTTP redirect or use an application proxy."""
     def __init__(self,cfg,who):
-        need(who in IDS,"who")
+        need(who in ids(cfg),"who")
         self.cfg=cfg
         self.who=who
         self.home=folder(cfg["space"])

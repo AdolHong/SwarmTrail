@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 from agents.agent import WHEEL,encoded
 from studio import host
-from studio.link import (ACTORS, BASE, HOME, IDS, PACKAGE, Error, Link, closed, gen, need, now, secure,
+from studio.link import (BASE, HOME, PACKAGE, Error, Link, closed, gen, ids, need, now, people, secure,
                          folder,message,prepare,save,read,settings,remove_tokens,room_spec,view)
 
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
@@ -95,7 +95,7 @@ print(json.dumps(True))
 
 def control(cfg,device,op,who=""):
     need(op in {"prepare","start","stop","retire","online","offline","status"},"unknown_control")
-    need(who=="" or who in IDS-{"me"},"bad_actor")
+    need(who=="" or who in ids(cfg)-{"me"},"bad_actor")
     if device=="Mac" or cfg["local"]:
         if op=="prepare": return prepare(cfg,["me",*host.actors(cfg)])
         return host.command([op,cfg["space"],who])
@@ -206,15 +206,15 @@ def deploy(cfg,proofs,dry=False,again=False):
 
 
 def bindings(cfg,proofs):
-    ids={"me","iris"} if cfg.get("web") else IDS
-    need(set(proofs)==ids and len(set(proofs.values()))==len(ids) and
+    who={"me","iris"} if cfg.get("web") else ids(cfg)
+    need(set(proofs)==who and len(set(proofs.values()))==len(who) and
          all(re.fullmatch("[a-zA-Z0-9_-]{43}",x) for x in proofs.values()),"enrollment_failed")
-    people=ACTORS
+    members=people(cfg)
     shared=dict(END=str(cfg["end"]),SPACE=cfg["space"],PAGES=cfg["url"])
     if cfg.get("web"):
-        people=[dict(id="iris",name="Iris",device="Mac",caps=["research","listen"])]
+        members=[dict(id="iris",name="Iris",device="Mac",caps=["research","listen"])]
         shared["MAC_WEB"]="1"
-    return shared,dict(ACCESS=encoded(proofs),PEOPLE=encoded(people))
+    return shared,dict(ACCESS=encoded(proofs),PEOPLE=encoded(members))
 
 
 def emulator(cfg,proofs):
@@ -246,7 +246,7 @@ def reconnect(cfg):
     with me.stream() as ws:
         for device in (["Mac"] if cfg["local"] or cfg.get("web") or cfg.get("paired") else ["Mac","unknownpc"]):
             profiles=[p for p in state["people"] if p["status"]=="active" and
-                      (cfg["local"] or p["device"]==device)]
+                      (p["id"]==cfg["self"] if cfg.get("self") else cfg["local"] or p["device"]==device)]
             if not profiles:
                 continue
             host_state=control(cfg,device,"start")
@@ -334,7 +334,7 @@ def launch(local=False,minutes=120,service=False):
 
 def refused(cfg):
     """Every identity still held here, devices included, may neither read nor send in this window any more."""
-    held=[who for who in sorted(IDS) if (folder(cfg["space"])/(who+".token")).exists()]
+    held=[who for who in sorted(ids(cfg)) if (folder(cfg["space"])/(who+".token")).exists()]
     for who in held:
         # No such room, so nothing can be stored even if the window is still open.
         nowhere=dict(id=gen(),rev=1)
