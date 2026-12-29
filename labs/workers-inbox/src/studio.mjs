@@ -1,6 +1,6 @@
 import {DurableObject} from 'cloudflare:workers'
-import {check,bearer,isSecret,equal,json,input,digest,stamped,Denied} from './shared.mjs'
-import {Studio} from './studio-store.mjs'
+import {isID,check,bearer,isSecret,equal,json,input,digest,stamped,Denied} from './shared.mjs'
+import {Studio,inspectWindow} from './studio-store.mjs'
 
 const HEARTBEAT_MS=8000
 const QUIET_MS=3*HEARTBEAT_MS
@@ -58,6 +58,7 @@ export class AgentMailbox extends DurableObject {
   }
   notify(targets=null) {
     const db=this.db()
+    if(db.draining) return
     for(const ws of this.sockets()) {
       const {who}=ws.deserializeAttachment()
       if(targets && !targets.includes(who)) continue
@@ -85,6 +86,7 @@ export class AgentMailbox extends DurableObject {
       return
     }
     const db=this.db()
+    if(db.draining) return
     if(this.ctx.storage.transactionSync(()=>db.expire(Date.now()))) this.notify()
     this.schedule()
   }
@@ -109,6 +111,23 @@ export class AgentMailbox extends DurableObject {
       check(now<Number(this.env.END),410,'expired')
       const db=this.db()
       db.authenticate(who)
+      if(m?.op==='quiesce') {
+        check(this.env.LOCAL==='1' && who==='me' && m.space===this.env.SPACE && isID(m.nonce),403)
+        if(!db.draining) {
+          this.ctx.storage.transactionSync(()=>{
+            inspectWindow(db.sql)
+            db.sql.exec("INSERT INTO flags VALUES('draining',?)",m.nonce)
+          })
+          db.draining=m.nonce
+        }
+        // Keep accepting the reports of prior claims. Never turn a timeout into proof of completion.
+        const busy=!!db.one("SELECT 1 FROM jobs WHERE state='running' OR (state='cancelled' AND lease>?) LIMIT 1",now)
+        return json({nonce:db.draining,busy})
+      }
+      if(db.draining && m?.op!=='close' && !(m?.op==='finish' && isID(m.job) &&
+         db.one("SELECT 1 FROM jobs WHERE id=? AND bot=? AND state='running'",m.job,who))) {
+        return json({error:'draining'},409)
+      }
       if(this.ctx.storage.transactionSync(()=>db.expire(now))) this.notify()
       this.schedule()
       if(path==='/stream') {

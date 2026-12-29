@@ -123,15 +123,38 @@ test('cold restore retains four original requests, grants, two receipts and one 
   assert.deepEqual(readFileSync(x.target),bytes)
   const b=x.open(x.target)
   s=b.boot()
-  for(let round=0;round<2;round++) {
+  for(let round=0;round<3;round++) {
     assert.deepEqual(facts(),before)
     for(const id of ['atlas','iris','pico']) s.authenticate(id)
     assert.throws(()=>s.authenticate('quill'),/inactive/)
     assert.equal(s.one('SELECT count(*) n FROM delivery WHERE acked IS NOT NULL').n,2)
     assert.equal(s.one("SELECT count(*) n FROM messages WHERE kind='answer'").n,1)
     assert.equal(s.one('SELECT count(*) n FROM messages').n,5)
-    if(!round) for(const [who,m] of packets) call(who,m)
+    if(round<2) for(const [who,m] of packets) call(who,m)
   }
   b.db.close()
   for(const file of [x.copy,x.current]) assert.deepEqual(readFileSync(file),bytes)
+})
+
+for(const [name,mutation] of Object.entries({
+  job:"INSERT INTO jobs(id,state) VALUES ('first','unknown'),('second','future')",
+  absent:"INSERT INTO jobs(id,state) VALUES ('bad',NULL)",
+  note:"INSERT INTO note_state(msg,state) VALUES ('bad','future')",
+  member:"UPDATE people SET status='future' WHERE id='iris'",
+  room:"INSERT INTO rooms(id,kind,archived) VALUES ('bad','dm',2)",
+  message:"INSERT INTO messages(id,kind) VALUES ('bad','future')",
+  event:"INSERT INTO events(kind) VALUES ('future')",
+  stop:"INSERT INTO stopped(msg,bot,reason) VALUES ('bad','iris','future')",
+  receipt:"INSERT INTO delivery(msg,bot,acked) VALUES ('bad','iris','future')",
+  journal:"INSERT INTO journal(id,op) VALUES ('bad','future')",
+  refusal:"INSERT INTO refusals(job,acted) VALUES ('bad','future')"
+})) test('unknown row stops initialization, check and restore: '+name,t=>{
+  const x=lab(t),a=x.open(x.current)
+  a.db.exec(mutation)
+  copyFileSync(x.current,x.copy)
+  x.unchanged(()=>a.boot())
+  assert.equal(a.writes(),0)
+  a.db.close()
+  x.unchanged(()=>windowState(['check','M2',x.copy]))
+  x.unchanged(()=>x.restore())
 })

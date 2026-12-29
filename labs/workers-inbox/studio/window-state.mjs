@@ -27,7 +27,7 @@ function inspect(file,reader) {
     const flags=inspectWindow({exec:q=>db.prepare(q).all()},reader)
     const rows=db.prepare('PRAGMA integrity_check').all()
     requireSafe(rows.length===1 && rows[0].integrity_check==='ok')
-    requireSafe(!flags.has('closed'))
+    requireSafe(!flags.has('closed') && !flags.has('draining'))
     return {bytes,end:Number(flags.get('window_end')),info}
   } finally { db.close() }
 }
@@ -57,7 +57,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     windowState(process.argv.slice(2))
     console.log('M2 · 离线核验通过，未启动服务。')
   } catch {
-    console.error('未通过离线核验。请核对版本、期限、最新副本和空目标。')
+    console.error('未通过离线核验。业务状态或结构无法识别时请保留原件和伴随日志，用原写入版本核对，勿重建或重发。请核对版本、期限、最新副本和空目标。')
     process.exitCode=1
   }
 }

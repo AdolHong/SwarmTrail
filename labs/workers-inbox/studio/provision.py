@@ -237,6 +237,7 @@ def bindings(cfg,proofs):
 def emulator(cfg,proofs):
     shared,core=bindings(cfg,proofs)
     home=folder(cfg["space"])
+    need(not any(os.path.lexists(home/n) for n in ("freeze-request","frozen")),"window_frozen")
     save(home/"sandbox.json",dict(shared=shared,core=core))
     node=shutil.which("node")
     need(node and WRANGLER.exists(),"npm_ci_needed")

@@ -208,6 +208,7 @@ def retire_window(cfg):
 
 def require_live_window(cfg):
     home=folder(cfg["space"])
+    need(not any(os.path.lexists(home/n) for n in ("freeze-request","frozen")),"window_frozen")
     if now()>=cfg["end"] or (home/"retired").exists():
         retire_window(cfg)
         raise Error("expired")
@@ -280,6 +281,7 @@ def serve(cfg):
     home=require_live_window(cfg)
     lock=(home/"lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    require_live_window(cfg)  # A freeze may have completed before we acquired the lock.
     children={}
     ids=actors(cfg)
     listener=socket.socket(socket.AF_UNIX)

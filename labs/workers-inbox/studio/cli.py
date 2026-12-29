@@ -281,6 +281,10 @@ def run():
     return show(owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target)))
 
 HINTS={
+    "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
+    "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
+    "draining":"已停收，请等待在途工作结束后再执行保全，勿重发。",
+    "window_frozen":"已进入停写保全流程。保留原件和伴随日志，用离线检查核对，勿重发。",
     "not_started":"还没有会话。用 ./trail start 启动双机工作台，或 ./trail start --local 仅在本机体验。",
     "closed":"这个试用窗口已结束。执行 ./trail start 新开一个窗口。",
     "expired":"试用已到期。执行 ./trail start 新开窗口。",

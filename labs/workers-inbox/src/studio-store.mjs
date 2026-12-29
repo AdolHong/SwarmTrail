@@ -122,7 +122,8 @@ export function inspectWindow(sql,reader='M2',initialize=false) {
   requireState(base.every(n=>names.has(n)))
   for(const o of objects) requireState(schema.has(o.name) && schema.get(o.name)===compact(o.sql))
   const flags=new Map([...sql.exec('SELECT id,value FROM flags')].map(r=>[r.id,r.value]))
-  for(const name of flags.keys()) requireState(['space','events_since','mac_web','closed'].includes(name))
+  for(const name of flags.keys()) requireState(['space','events_since','mac_web','closed','draining'].includes(name)
+    && (name!=='draining' || isID(flags.get(name))))
   requireState(isID(flags.get('space')) && reader==='M2')
   if(names.has('window_format')) {
     const rows=[...sql.exec('SELECT version,until FROM window_format')]
@@ -133,6 +134,23 @@ export function inspectWindow(sql,reader='M2',initialize=false) {
     requireState(initialize && names.has('events')===flags.has('events_since') &&
       legacy.some(shape=>shape.length===names.size && shape.every(n=>names.has(n))))
   }
+  // Structural compatibility alone does not establish that we understand
+  // every stored state. 'unknown' is a valid terminal outcome.
+  for(const [table,column,values] of [
+    ['jobs','state',"'waiting','queued','running','done','failed','unknown','skipped','cancelled','expired'"],
+    ['people','status',"'active','paused','revoked'"],
+    ['rooms','kind',"'dm','group'"],['rooms','archived','0,1'],
+    ['messages','kind',"'request','note','answer'"],
+    ['note_state','state',"'queued','delivered','cancelled','expired'"],
+    ['refusals','acted',"'no','yes','unknown'"],
+    ['stopped','reason',"'expired','cancelled','policy','removed','archived','owner','reopened'"],
+    ['events','kind',"'stored','push','sent','ack','claim','clear','submit','end','stop','status','rights','expired','cancelled','returned'"],
+    ['journal','op',"'new','edit','member','actor','post','cancel','pin','notice','delegate'"]
+  ]) if(names.has(table)) check(![...sql.exec(
+    `SELECT 1 FROM ${table} WHERE ${column} IS NULL OR ${column} NOT IN (${values}) LIMIT 1`
+  )].length,409,'unknown_state')
+  check(![...sql.exec("SELECT 1 FROM delivery WHERE acked IS NOT NULL AND (typeof(acked)<>'integer' OR acked<=0) LIMIT 1")].length,
+    409,'unknown_state')
   return flags
 }
 
@@ -143,6 +161,7 @@ export class Studio {
     check(isID(space) && Number.isSafeInteger(end) && end>0,409,'incompatible_state')
     const flag=inspectWindow(sql,'M2',true)
     if(flag) {
+      this.draining=flag.get('draining')
       check(flag.get('space')===space,403)
       check(!flag.has('window_end') || flag.get('window_end')===end,409,'incompatible_state')
     }
