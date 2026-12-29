@@ -551,6 +551,7 @@ def run():
     sub.add_parser("bundle",help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
     sub.add_parser("approve",help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
     sub.add_parser("accept",help="在 B 或 C 上从标准输入读取本端的一行凭证并上线")
+    sub.add_parser("inspect",help="只查看本机隔离服务的轮次和停用状态")
     sub.add_parser("seal",help="永久停用专用服务的开窗能力，用于签发密钥疑似外泄")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
@@ -583,6 +584,7 @@ def run():
         elif args.op=="accept":
             if sys.stdin.isatty(): provision.trace("请粘贴 A 交给本端的一行凭证。")
             result=issued.accept(sys.stdin.readline(1300).strip())
+        elif args.op=="inspect": result=issued.inspect()
         elif args.op=="seal": result=issued.retire()
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
@@ -605,6 +607,8 @@ def run():
 
 # Codes of windows issued on the owner's machine. They mean the same wherever they come up.
 ISSUED={
+    "opening_unknown":"开窗结果未确认。保留原批准，用 pair inspect 查看，再用 pair resume 核验原窗。不要重新批准。",
+    "retire_unknown":"永久停用尚未确认。请保留材料，用 pair inspect 查看。确认停用后再执行 stop 关闭原窗。",
     "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
     "service_missing":"这台设备还没有专用服务。先执行 ./trail pair install。",
     "service_unfinished":"专用服务还没有装完。执行 ./trail pair install 继续。",
@@ -614,7 +618,7 @@ ISSUED={
     "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
     "round_open":"上一轮还没有确认结束，没有开新一轮。先执行 ./trail stop，看到「窗口已关闭」再试。",
     "round_over":"服务上的这一轮已经结束，不能恢复。请重新收集两份回执并开启新一轮。",
-    "unfinished_round":"上次批准的一轮还没有开完。执行 ./trail pair resume 继续，或执行 ./trail stop 放弃。",
+    "unfinished_round":"上次批准的一轮还没有开完。请保留证据，用 ./trail pair resume 核验原批准，缺失时不能补造。",
     "clock_off":"本机时钟与服务相差超过一分钟，没有签发。请校准时间后重试。",
     "key_used":"有一端交来了用过的密钥，没有开窗。请 B 和 C 重新执行 join，换新的回执。",
     "wrong_round":"轮次与服务的登记不符，没有开窗。请重新收集两份回执再批准。",

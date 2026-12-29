@@ -458,7 +458,7 @@ def stopped(cfg):
         seen=proof["seen"]
         if (proof["space"]==cfg["space"] and proof["end"]==cfg["end"] and type(proof["at"]) is int
                 and proof["at"]>0 and isinstance(seen,dict) and set(seen)<=set(members(cfg))
-                and (proven(seen) or cfg["local"] and not seen)): return seen
+                and (proven(seen) or cfg["local"] and not cfg.get("issued") and not seen)): return seen
     except (Error,KeyError,TypeError,ValueError,OSError): pass
     return None
 
@@ -499,7 +499,7 @@ def retire(cfg,deployed=True):
         except (Error,OSError,ValueError): failures.append("unknownpc")
     try: host.stop(cfg)
     except (Error,OSError): failures.append("Mac")
-    if cfg["local"] and not (cfg.get("paired") and failures) and end_emulator(cfg) is True and "gateway" in failures:
+    if cfg["local"] and not cfg.get("issued") and not (cfg.get("paired") and failures) and end_emulator(cfg) is True and "gateway" in failures:
         # The whole gateway was one process on this machine, and it is gone.
         failures.remove("gateway")
         seen={}
