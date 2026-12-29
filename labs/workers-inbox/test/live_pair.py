@@ -128,7 +128,8 @@ def run(cfg):
             record("note",root=mid[:12],status=expected,reason=snap["message"]["reason"],copies=len(rows),jobs=0)
     finally:
         host.start(cfg)
-        for who in ("iris","pico"): host.request(cfg,"online",who)
+        try: host.request(cfg,"online","iris")
+        finally: host.request(cfg,"online","pico")
 
 
 def policy(cfg):
@@ -145,9 +146,9 @@ def policy(cfg):
     def change(status):
         profile=next(p for p in owner.snapshot(room["id"])["people"] if p["id"]=="pico")
         owner.actor(profile,status)
-    host.request(cfg,"offline","pico")
     paused=False
     try:
+        host.request(cfg,"offline","pico")
         until(owner,room,lambda s:not online(s))
         task=owner.ask(room,"已收未执行，撤回唤醒权",["pico"])["id"]
         runner=Runner(bot,report=lambda *a,**kw:None)
@@ -181,8 +182,9 @@ def policy(cfg):
         assert send(packet)["duplicate"]
         until(owner,room,lambda s:any(m["id"]==expired and m["state"]=="expired" for m in s["messages"]))
     finally:
-        if paused: change("active")
-        host.request(cfg,"online","pico")
+        try:
+            if paused: change("active")
+        finally: host.request(cfg,"online","pico")
     state=until(owner,room,lambda s:online(s) and any(d["msg"]==valid and d["acked"] for d in s["delivery"]))
     assert [(j["root"],j["state"],j["started"]) for j in state["jobs"]]==[(task,"cancelled",None)]
     assert {d["msg"] for d in state["delivery"] if d["acked"]}=={valid,task}
@@ -200,7 +202,7 @@ def policy(cfg):
 if __name__=="__main__":
     os.umask(0o077)
     if sys.argv[1:]!=["--isolated"] or not __debug__:
-        raise SystemExit("Use --isolated only in a dedicated paired trial, with assertions enabled.")
+        raise SystemExit("--isolated does not create a window. Open a paired trial that is idle and used by nobody else, then pass it to confirm.")
     cfg=settings()
     run(cfg)
     policy(cfg)
