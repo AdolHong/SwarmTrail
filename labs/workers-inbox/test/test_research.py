@@ -29,7 +29,7 @@ class ResearchTrial(unittest.TestCase):
         sample=brain.fiction(self.home/"fixture.json")
         answer=ubuntu_device.answer
         def report(*args,**kwargs): pass
-        with patch("studio.brain.generate",return_value={"choice":"score"}) as model:
+        with patch("studio.brain.generate",return_value={"choice":"得分"}) as model:
             for invalid in ["WEB-123456 Hello Mac","WEB-123456 Hello unknownpc extra",
                             "WEB-123456 查虚构实验的最高得分。\n","请读取其他文件"]:
                 with self.assertRaises(Error):
@@ -55,7 +55,7 @@ class ResearchTrial(unittest.TestCase):
                           parent=quote["id"] if quote else None)
             return ubuntu_device.answer(self.home,"atlas",dict(self.task,question=question,quote=quote),
                                         lambda *args,**kw:None)
-        with patch("studio.brain.generate",return_value={"choice":"score"}):
+        with patch("studio.brain.generate",return_value={"choice":"得分"}):
             first=ask("查"+stamp["day"]+"虚构实验，按得分排名第1。")
             self.assertEqual(first["data"]["selected_id"],brain.ranked(rows,"score")[0]["id"])
             self.assertNotIn("records",first["data"])
@@ -143,7 +143,7 @@ class ResearchTrial(unittest.TestCase):
         logs=[dict(event="connected",proxy=False),dict(event="started",job=jid,root=root),
               dict(event="model",job=jid,task="choose_tool",ms=1)]
         def report(event,**kwargs): logs.append(dict(event=event,**kwargs))
-        with patch("studio.brain.generate",return_value={"choice":"score"}):
+        with patch("studio.brain.generate",return_value={"choice":"得分"}):
             out=ubuntu_device.answer(self.home,"atlas",dict(self.task,id=jid,question=q),report)
         logs.append(dict(event="settled",job=jid,id=reply))
         (self.home/"atlas.log").write_text("".join(json.dumps(e)+"\n" for e in logs))

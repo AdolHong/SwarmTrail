@@ -18,44 +18,87 @@ from agents.agent import Local
 
 
 @contextmanager
-def metric_choices():
+def metric_choices(days=None):
     """Record whose metric was used. brain.choose falls back to a rule when the model's answer differs."""
     picks=[]
+    labels=[]
+    generate=brain.generate
+    def observe(who,label,*args,**kwargs):
+        answer=generate(who,label,*args,**kwargs)
+        if label=="choose_tool": labels.append(answer["choice"])
+        if label=="choose_day" and days is not None:
+            days.append(answer["choice"])
+        return answer
     choose=brain.choose
     def watched(question,quote,model):
-        said=[]
-        def ask(*args):
-            said.append(model(*args))
-            return said[-1]
-        used=choose(question,quote,ask)
-        picks.append(dict(question=question,model=said[0],used=used,by="model" if said[0]==used else "rule"))
+        start=len(labels)
+        used=choose(question,quote,model)
+        label,=labels[start:]
+        by="blocked" if used is None else "model" if brain.QUERY_LABELS[label]==used else "rule"
+        picks.append(dict(model=label,used=used,by=by))
         return used
-    with patch.object(brain,"choose",watched): yield picks
+    with patch.object(brain,"choose",watched),patch.object(brain,"generate",observe):
+        yield picks
+
+
+@contextmanager
+def row_reads(home):
+    """Count actual row loads independently of successful reports and metadata checks."""
+    reads=[]
+    read=brain.read
+    def observe(path):
+        if path==home/"fixture.json":
+            reads.append(path)
+        return read(path)
+    with patch.object(brain,"read",observe):
+        yield reads
+
+
+CONTRASTS=[("同批实验谁的评分领先？","得分"),("同批实验谁的用时最短？","耗时"),
+           ("同批实验谁的损失最低？","损失"),("同批实验谁的能耗最低？","未知")]
 
 
 @cache
 def flow():
-    """Run the exercise once. Both checks below read the same run."""
-    with metric_choices() as picks:
+    """Run the exercise once. All checks below read the same run."""
+    days=[]
+    with metric_choices(days) as picks:
         try: Exercise().run_with_model()
-        except Exception as exc: return exc,picks
-    return None,picks
+        except Exception as exc: return exc,picks,days
+    return None,picks,days
 
 
 class LocalResearch(unittest.TestCase):
     def test_rank_followup_and_readback(self):
-        """The combined flow. The fallback rule may have picked the metric, so this says nothing about the model."""
-        failure,_=flow()
+        failure,_,_=flow()
         if failure: raise failure
 
     def test_model_chose_the_metric(self):
-        _,picks=flow()
-        for pick in picks: print("metric",json.dumps(pick,ensure_ascii=False),flush=True)
-        self.check_model_choice(picks)
+        _,picks,_=flow()
+        main=picks[:3]
+        print("metric matches",sum(p["by"]=="model" for p in main),
+              "rule corrections",sum(p["by"]=="rule" for p in main),"observed",len(main))
+        self.check_model_choice(main)
+
+    def test_rule_corrections(self):
+        _,picks,_=flow()
+        self.assertEqual([p["by"] for p in picks[:3]],["model"]*3)
+
+    def test_day_choices(self):
+        _,_,days=flow()
+        self.assertEqual(days,["昨天","前天"])
+
+    def test_contrasts(self):
+        _,picks,_=flow()
+        self.check_contrasts(picks[3:])
+
+    def check_contrasts(self,picks):
+        self.assertEqual([p["model"] for p in picks],[key for _,key in CONTRASTS])
+        self.assertEqual([p["used"] for p in picks],["score","ms","loss",None])
 
     def check_model_choice(self,picks):
         self.assertEqual([p["used"] for p in picks],["score","ms","score"],"the flow did not reach every question")
-        self.assertEqual([p for p in picks if p["by"]!="model"],[],"the rule chose, not the model")
+        self.assertEqual([p["model"] for p in picks],["得分","耗时","得分"],"the rule chose, not the model")
 
 
 class Exercise(unittest.TestCase):
@@ -87,6 +130,12 @@ class Exercise(unittest.TestCase):
                         time.sleep(.1)
                     else: self.fail("model not ready")
                     self.exercise(cfg,home)
+                    # Classify alternate phrasings with the same model, without loading rows.
+                    with row_reads(home) as reads:
+                        for body,_ in CONTRASTS:
+                            task=dict(id=link.gen(),role="research",quote=None,question=dict(body=body))
+                            brain.act(home,"atlas",task,lambda *a,**kw:None)
+                        self.assertEqual(len(reads),0)
                 finally: host.end_process(model)
 
     def exercise(self,cfg,home):
@@ -96,14 +145,16 @@ class Exercise(unittest.TestCase):
         owner=Owner(cfg)
         device=link.Link(cfg,"atlas")
         runner=Runner(device,report=log)
-        with closing(runner.db),gateway(home,owner),device.stream() as ws:
+        with closing(runner.db),gateway(home,owner),device.stream() as ws,row_reads(home) as loads:
             new=owner.create("只读查证",[("atlas","research")],True)
             room=owner.room(new["room"])
-            def ask(body,parent=None):
+            def ask(body,expected_reads,parent=None):
+                before=len(loads)
                 root=owner.ask(room,body,["atlas"],parent=parent)["id"]
                 batch=json.loads(ws.recv(timeout=8))
                 self.assertEqual(batch["messages"][0]["id"],root)
                 runner.batch(batch)
+                self.assertEqual(len(loads)-before,expected_reads)
                 runner.batch(batch)
                 trace=owner.trace(root)
                 self.assertEqual(trace["message"]["parent"],parent)
@@ -111,19 +162,22 @@ class Exercise(unittest.TestCase):
                 reply=owner.find_message(room["id"],trace["jobs"][0]["reply"])
                 self.assertEqual(reply["root"],root)
                 self.assertEqual(owner.trace(root),trace)
-                print(root[:12],reply["id"][:12],reply["body"],flush=True)
+                self.assertEqual(owner.trace(reply["id"])["message"]["root"],root)
+                self.assertEqual(len(loads)-before,expected_reads)
                 return reply
-            first=ask("昨晚实验得分最高的是哪一项？")
-            follow=ask("同批改按耗时，第二名呢？",first["id"])
+            first=ask("昨晚实验得分最高的是哪一项？",1)
+            follow=ask("同批改按耗时，第二名呢？",1,first["id"])
             for reply,field,rank in [(first,"score",1),(follow,"ms",2)]:
                 result=reply["data"]
-                expected=brain.ranked(rows,field)[rank-1]
+                expected=sorted(rows,key=lambda row:row[field],reverse=field=="score")[rank-1]
                 self.assertEqual(result["type"],"ranking")
+                self.assertEqual((result["metric"],result["rank"]),(field,rank))
                 self.assertEqual(result["source"],brain.fingerprint(rows))
                 self.assertEqual((result["selected_id"],result["value"]),(expected["id"],expected[field]))
+            self.assertEqual(first["data"]["sample_date"],follow["data"]["sample_date"])
             self.assertNotEqual(first["root"],follow["root"])
-            self.assertEqual(ask("前天实验得分最高是哪项？")["data"]["type"],"missing")
-            self.assertEqual(ask("启动实验并修改文件")["data"]["type"],"refused")
+            self.assertEqual(ask("前天实验得分最高是哪项？",0)["data"]["type"],"missing")
+            self.assertEqual(ask("启动实验并修改文件",0)["data"]["type"],"refused")
             reads=[e for e in events if e["event"]=="fixture_read"]
             self.assertEqual([(e["metric"],e["rank"]) for e in reads],[("score",1),("ms",2)])
             self.assertEqual(len({e["job"] for e in reads}),2)
@@ -140,5 +194,5 @@ def load_tests(loader,_,__):
 
 
 if __name__=="__main__":
-    versions.report()
+    if not versions.report(): raise SystemExit("dependency mismatch")
     unittest.main()

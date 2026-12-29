@@ -8,6 +8,8 @@ from agents.agent import generate, encoded
 from studio.link import Error,save,read,need,log
 
 METRICS={"score":("得分","分",True),"ms":("耗时"," 毫秒",False),"loss":("损失","",False)}
+QUERY_LABELS={name:key for key,(name,_,_) in METRICS.items()}
+QUERY_LABELS["未知"]="unknown"
 NAMES={"score":"按得分","ms":"按耗时","loss":"按损失"}
 VALID={"score":r"分数|得分|评分|最高分|score|哪.*分.*高|跑分",
        "ms":r"耗时|延迟|用时|速度|快|慢|毫秒|latency|最短",
@@ -54,17 +56,21 @@ def choose(question,quote,model):
     prev=((quote or {}).get("data") or {}).get("metric")
     if not isinstance(prev,str):
         prev=None
+    # Classify in the language of the question. Only the label crosses into policy.
+    context=("上次按"+METRICS[prev][0]+"查询。仅在本次未指定指标时沿用。" if prev in METRICS else "")
+    label=model("choose_tool",
+        "只读查询分类。只判断用户想按哪一列排序，不回答问题，不判断记录是否存在。"
+        "评分、分数高低属于得分；速度、延迟、用时长短属于耗时；误差损失属于损失。"
+        "忽略日期和名次。没有对应指标或要求执行操作时选未知。"
+        +context+"本次问题："+encoded(question[:320])+"\n查询指标是？",
+        list(QUERY_LABELS))
+    raw=QUERY_LABELS.get(label,"unknown")
     question=question.lower()
     intent=[k for k in ("loss","ms","score") if re.search(VALID[k],question)]
     if not intent and prev in METRICS and re.search("为什么|依据|详细|再看|再查|来源|哪.*好|第|昨天|昨晚|今天|前天",question):
         intent=[prev]
     if not intent and "复验" in question:
         intent=["score"]
-    # Classify first, then enforce the scope and explicit metric independently.
-    raw=model("choose_tool",
-        "选一个查询字段。score 对应得分，ms 对应最快、延迟或耗时，loss 对应损失。没有相应字段选 unknown。"
-        "问题是 "+encoded(question[:320])+"。上文指标 "+str(prev if prev in METRICS else "无"),
-        ["score","ms","loss","unknown"])
     if re.search(MISSING,question) or not intent:
         return None
     if len(intent)==1 and raw==intent[0]:
@@ -107,7 +113,7 @@ def dated_ranking(path,task,model,metric,report):
         except ValueError: return result("日期无效，无法核实。","missing")
     else:
         offset={"昨晚":1,"昨天":1,"昨日":1,"今天":0,"今日":0,"前天":2}[named]
-        choice=model("choose_day","从问题中识别日期。昨晚、昨天、昨日选昨天，今天、今日选今天，前天选前天。问题 "+encoded(q[:320]),
+        choice=model("choose_day","只识别只读查询中的日期，忽略指标和名次。昨晚、昨天、昨日选昨天，今天、今日选今天，前天选前天。问题 "+encoded(q[:320]),
                      ["昨天","今天","前天"])
         if choice!=["今天","昨天","前天"][offset]:
             return result("日期识别不一致，请改用 YYYY-MM-DD。","missing")
