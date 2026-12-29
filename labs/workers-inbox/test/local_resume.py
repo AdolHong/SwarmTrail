@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.request
 from zipfile import ZipFile
@@ -48,6 +49,7 @@ if __name__=="__main__" and sys.argv[1:2]==["--trail"]:
 
 sys.path.insert(0,str(HERE.parent))
 import local_three as three
+import test_origin
 from cloud_api import Cloud,uuid
 from local_ownership import CREATE,FIRST,WORKER,PAGES
 from studio import link
@@ -169,7 +171,15 @@ class Resume(unittest.TestCase):
         self.assertEqual(c.writes(),WORKER+PAGES)
         self.assertEqual(self.counts(),(1,1,0))
         c.requests.clear()
-        for x in "bc": self.run_(x,"pair","start")
+        for x in "bc":
+            manifest=self.code[x]/"pair.json"
+            original=manifest.read_bytes()
+            manifest.write_text(json.dumps(dict(json.loads(original),revision="0"*24)))
+            self.denied(x,"pair","start",why="wrong_window")
+            manifest.write_bytes(original)
+            self.run_(x,"pair","start")
+            self.assertEqual({f.stem for f in self.home[x].rglob("*.token")},{"bot-"+x})
+        self.assertEqual(c.requests,[])
         self.denied("a","pair","connect",stdin="\n",why="not_confirmed")
         self.run_("a","pair","connect",stdin="yes\n")
         self.run_("a","pair","stop")
@@ -179,10 +189,12 @@ class Resume(unittest.TestCase):
                          ("config","me.token","bot-a.token","sent","approved","enrolled")}
         before=evidence()
         self.assertEqual(len(before),6)
+        self.recovery(home,evidence)
         def refuse(reason,**kw):
-            self.denied("a","pair","resume",why=reason,**kw)
-            self.assertEqual(evidence(),before)
-            self.assertFalse((home/"ctl").exists())
+            for args in self.entries:
+                self.denied("a",*args,why=reason,**kw)
+                self.assertEqual(evidence(),before)
+                self.assertFalse((home/"ctl").exists())
         refuse("not_logged_in|cloudflare_read|wrong_account",invalid=True)
         self.assertTrue(c.rejected)
         p=c.projects[name]
@@ -197,7 +209,7 @@ class Resume(unittest.TestCase):
         binding["namespace_id"]="f"*32
         refuse("gateway_changed")
         binding["namespace_id"]=store
-        c.fault("GET","/versions/","lost")
+        c.fault("GET","/versions/","lost",times=len(self.entries))
         refuse("cloudflare_read")
         rec=link.read(record)
         link.save(record,dict(rec,runs=[*rec["runs"],dict(rec["runs"][-1],state="open",version=None)]))
@@ -206,19 +218,30 @@ class Resume(unittest.TestCase):
         worker["deployments"][0]["versions"][0]["percentage"]=50
         refuse("live_unknown")
         worker["deployments"][0]["versions"][0]["percentage"]=100
-        (home/"approved").rename(home/"held")
-        self.denied("a","pair","resume",why="approval_changed")
-        (home/"held").rename(home/"approved")
-        approval=link.read(home/"approved")
-        link.save(home/"approved",dict(approval,digest="other"))
-        self.denied("a","pair","resume",why="approval_changed")
-        link.save(home/"approved",approval)
         self.denied("a","pair","deploy","--again",why="three_again")
         self.assertTrue(json.loads(self.run_("a","pair","resume"))["ready"])
         self.assertTrue(json.loads(self.run_("a","pair","deploy",stdin=both))["ready"])
         self.assertEqual(evidence(),before)
         self.assertTrue(c.reads())
         self.exchange(space)
+        # An unstamped "closed" is not a stop confirmation. A must remain stopped locally.
+        port=c.port
+        with test_origin.Server(("127.0.0.1",0),test_origin.Page) as edge:
+            edge.seen,edge.reply=[],lambda m:(410,b'{"error":"closed"}',None,0)
+            thread=threading.Thread(target=edge.serve_forever,daemon=True)
+            thread.start()
+            c.port=str(edge.server_address[1])
+            try:
+                self.denied("a","stop",why="stop_incomplete")
+                self.assertEqual(edge.seen[0]["op"],"close")
+            finally:
+                c.port=port
+                edge.shutdown()
+                thread.join()
+        for args in self.entries:
+            self.denied("a",*args,why="stop_incomplete")
+            self.assertFalse((home/"ctl").exists())
+            self.assertEqual(evidence(),before)
         self.assertIn("窗口已关闭",self.run_("a","stop"))
         for x in "bc": self.assertTrue(json.loads(self.run_(x,"pair","retire"))["verified"])
         self.denied("a","pair","resume",why="expired_or_changed|closed")
@@ -227,6 +250,52 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.counts(),(0,0,0))
         self.assertFalse(any(list(h.rglob("*.token")) for h in self.home.values()))
         self.assertEqual((c.writes(),c.unknown,c.leaks),([],[],[]))
+
+    entries=(("pair","resume"),("reconnect",),("pair","start"))
+
+    def recovery(self,home,evidence):
+        before=evidence()
+        cfg=link.read(home/"config")
+        for name,data,reason in [
+              ("approved",None,"approval_changed"),
+              ("approved",b"{}","approval_changed"),
+              ("approved",json.dumps(dict(link.read(home/"approved"),digest="other")).encode(),"approval_changed"),
+              ("enrolled",None,"approval_changed"),
+              ("enrolled",b"[]","three_receipts"),
+              ("bot-a.token",None,"identity_missing"),
+              ("me.token",b"null","identity_missing"),
+              ("sent",b"","invalid_sent"),
+              ("sent",None,"invalid_sent"),
+              ("sent",b"true","invalid_sent"),
+              ("sent",b"0","invalid_sent"),
+              ("sent",str(cfg["end"]).encode(),"invalid_sent"),
+              ("config",json.dumps(dict(cfg,revision="0"*24)).encode(),"expired_or_changed"),
+              ("config",b"","record_damaged"),
+              ("config",json.dumps(dict(cfg,end=1)).encode(),"expired"),
+              ("closing",b"1","stop_incomplete")]:
+            path=home/name
+            if data is None: path.unlink()
+            else: path.write_bytes(data)
+            changed=evidence()
+            try:
+                for args in self.entries:
+                    with self.subTest(evidence=name,entry=args):
+                        try:
+                            self.denied("a",*args,why=reason)
+                            self.assertFalse((home/"ctl").exists())
+                            self.assertEqual(evidence(),changed)
+                        finally:
+                            if (home/"ctl").exists(): self.run_("a","pair","stop")
+            finally:
+                if name in before: path.write_bytes(before[name])
+                else: path.unlink()
+        for args in self.entries:
+            command=("--json",*args) if args==("reconnect",) else args
+            result=json.loads(self.run_("a",*command))
+            self.assertIn("bot-a",result["live" if args==("pair","start") else "online"])
+            self.assertTrue((home/"ctl").is_socket())
+            self.run_("a","pair","stop")
+        self.assertEqual(evidence(),before)
 
     def exchange(self,space):
         def say(x,to,text,*extra):

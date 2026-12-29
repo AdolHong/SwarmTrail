@@ -34,13 +34,23 @@ START=("import argparse,asyncio,http.client,json,shutil,signal,socket,sqlite3,ss
 OWNER=START+"""
 provision.existing_project=lambda three:("swarmtrail-lab-1234567890","https://x.invalid","https://swarmtrail-lab-1234567890.pages.dev",{})
 def deploy(cfg,proofs,**options):
-    provision.begin(cfg)
     cfg.update(local=True,url="http://127.0.0.1:"+port)
+    shared,core=provision.bindings(cfg,proofs)
+    options["approve"](dict(account="local",name=cfg["name"],project="local",worker=dict(store="local")),
+                       link.proof(link.encoded(dict(shared=shared,core=core))),True)
+    provision.begin(cfg)
     link.save(link.folder(cfg["space"])/"config",{k:v for k,v in cfg.items() if k!="systems"})
     provision.emulator(cfg,proofs)
 provision.deploy=deploy
 """
 DEVICE=START+"""
+def resume(cfg,proofs,approve):
+    # The local emulator has no cloud account. Bind the original approval to its actual startup data.
+    shared,core=provision.bindings(cfg,proofs)
+    live=link.read(link.folder(cfg["space"])/"sandbox.json")
+    link.need(live==dict(shared=shared,core=core),"gateway_changed")
+    approve(dict(account="local",name=cfg["name"],project="local",worker=dict(store="local")),link.proof(link.encoded(live)))
+provision.resume_three=resume
 real=pair.manifest
 def manifest():
     cfg=real()
@@ -578,7 +588,9 @@ class Three(unittest.TestCase):
             self.assertIn("key_kept",done.stderr)
             self.assertIn("没有停用  bot-b",done.stderr)
         self.assertEqual(set(held("b")),{"bot-b"})
-        self.run_("a","pair","start")
+        self.refuses("stop_incomplete","a","pair","start")
+        self.refuses("stop_incomplete","a","reconnect")
+        self.assertEqual(held("a"),before)
 
     def test_9_stop_ends_all_three_and_each_end_is_asked_itself(self):
         # A local window stops its gateway too. Hide it, so that the gateway itself still answers each end.

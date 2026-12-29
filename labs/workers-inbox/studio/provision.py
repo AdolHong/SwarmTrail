@@ -229,6 +229,7 @@ def resume_three(cfg,proofs,approve):
     from studio import gateway
     import tempfile
     from pathlib import Path
+    need(cfg.get("local") is False and not any(cfg.get(k) for k in ("web","service","ubuntu")),"wrong_window")
     rec=gateway.load()
     need(rec["step"]=="ready","release_not_ready")
     gateway.proven(rec)
@@ -281,6 +282,9 @@ def end_emulator(cfg):
 
 def reconnect(cfg):
     # Explicit operator recovery only. No background watcher and no user-wide credentials.
+    if cfg.get("self") or "target" in cfg or (folder(cfg["space"])/"bot-a.token").exists():
+        from studio import pair
+        return pair.resume_owner(cfg,"reconnect")
     need(now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists(),"closed")
     me=Link(cfg,"me")
     state=snapshot(me)
@@ -427,6 +431,7 @@ def told(cfg,seen):
 def finished(cfg,seen):
     """Only a proven stop comes here. The proof stays, the credentials go."""
     save(folder(cfg["space"])/"closed",dict(at=now(),seen=seen))
+    if cfg.get("self"): (folder(cfg["space"])/"closing").unlink(missing_ok=True)
     remove_tokens(cfg)
 
 
@@ -453,6 +458,7 @@ def retire(cfg,deployed=True):
         remove_tokens(cfg)
         return []
     if deployed:
+        if cfg.get("self"): save(home/"closing",now())
         try:
             ask=Link(cfg,"me")
             ask.asking=True

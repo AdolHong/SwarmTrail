@@ -79,6 +79,21 @@ class Window(Case):
 
 
 class Stop(Window):
+    def test_interrupted_close_blocks_recovery_until_verified(self):
+        before=self.keys()
+        with patch.object(link.Link,"api",side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):
+            self.stop()
+        self.assertEqual(self.keys(),before)
+        self.assertTrue((self.home/"closing").is_file())
+        for command,args in ((cli.main,["reconnect"]),(pair.main,["start"]),(pair.main,["resume"])):
+            code,text=self.run_(command,*args)
+            self.assertIn("stop_incomplete",code)
+            self.assertIn("./trail stop",text)
+        self.assertFalse(self.net.seen)
+        self.assertIsNone(self.stop()[0])
+        self.assertEqual(self.keys(),{})
+        self.assertFalse((self.home/"closing").exists())
+
     def test_a_fast_clock_asks_the_gateway_and_never_concludes_by_itself(self):
         before=self.keys()
         self.later()

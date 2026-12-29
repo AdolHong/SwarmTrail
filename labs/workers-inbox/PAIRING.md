@@ -217,6 +217,8 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 
 **复用已有服务**　仅能恢复本版已批准、未到期且未停用的原窗口。在 A 执行 `./trail pair resume`，B 和 C 在各自原目录执行 `python3 -I -B trail pair start`。A 会重新核对管理权限、项目、存储、两侧发布版本、原批准和两个身份回执。成功后沿用原编号和截止时间，不发布，不重置权限。曾经申请停用的窗口请继续核实停用。
 
+A 的 `./trail reconnect` 和 `./trail pair start` 也做相同核对。B、C 只核对各自的原配对包、本机身份和网关答复，无需管理权限。若提示 `invalid_sent` 或原批准不完整，请保留记录并核对原设备、文件权限和开窗时的同版程序，不要补写时间、重新登记或重发部署。若提示 `stop_incomplete`，请在 A 用 `./trail stop` 继续核验，不能直接恢复。
+
 **需要换窗时**　当前页面固定转发到一个窗口，服务的身份和时限也在发布时固定。不能免发布换窗。若看到 `dedicated_required`、`approval_changed` 或结果未知，请保留原记录，停止写入并核对。不要强制重发、移除旧项目或改用其他模式覆盖。下文有关到期后直接覆盖旧版本的说明只适用于两端。
 
 **1. A · 导出**

@@ -364,6 +364,10 @@ def command(args):
         cfg=json.load(sys.stdin)
         return prepare(cfg,actors(cfg))
     cfg=settings(args[1])
+    if args[0] in ("start","online") and (cfg.get("self")=="bot-a" or "target" in cfg):
+        from studio import pair
+        if args[0]=="online": need(args[2]=="bot-a","not_local")
+        return pair.resume_owner(cfg,"start")
     if args[0]=="check": return check(cfg)
     if args[0]=="start": return start(cfg)
     if args[0]=="stop": return stop(cfg)

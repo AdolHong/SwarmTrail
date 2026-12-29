@@ -113,6 +113,8 @@ def leave(cfg):
 
 def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     if op=="retire" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists(): raise Error("owner_stop")
+    if op=="start" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists():
+        return resume_owner(entry="start")
     cfg=manifest()
     if op=="join":
         need((PACKAGE/"pair.json").exists(),"missing_manifest")
@@ -133,6 +135,7 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     if op=="retire": return leave(cfg)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
+        if cfg.get("self"): resumable(cfg)
         state=provision.snapshot(Link(cfg,actor(cfg)))
         need(state["until"]==cfg["end"],"wrong_window")
         if cfg.get("self"): need(state.get("who")==actor(cfg),"wrong_window")
@@ -326,21 +329,72 @@ def activate(cfg,keys,response,start):
         raise
 
 
-def finish(response,again=False,*,resume=False):
+def resumable(cfg):
+    """A local stop request outlives a lost reply, including an interrupted stop."""
+    home=folder(cfg["space"])
+    need(not any(os.path.lexists(home/k) for k in ("closed","retired")),"closed")
+    need(not os.path.lexists(home/"closing"),"stop_incomplete")
+    need(type(cfg.get("end")) is int and now()<cfg["end"],"expired")
+    need(cfg.get("revision")==provision.release(FILES)[0],"expired_or_changed")
+
+
+def original_evidence(cfg):
+    """Recovery has no authority to generate keys or recreate a missing approval."""
+    home=folder(cfg["space"])
+    try: sent=read(home/"sent")
+    except (Error,OSError,ValueError,RecursionError): raise Error("invalid_sent") from None
+    need(type(sent) is int and 0<sent<=now() and cfg["end"]-120*60000<=sent<cfg["end"],"invalid_sent")
+    try: scope=read(home/"approved")
+    except (Error,OSError,ValueError,RecursionError): raise Error("approval_changed") from None
+    need(isinstance(scope,dict) and bool(scope),"approval_changed")
+    keys={}
+    for who in ("me","bot-a"):
+        try: key=read(home/(who+".token"))
+        except (Error,OSError,ValueError,RecursionError): raise Error("identity_missing") from None
+        need(isinstance(key,str) and re.fullmatch("[A-Za-z0-9_-]{43}",key),"identity_missing")
+        keys[who]=key
+    return keys,scope,sent
+
+
+def resume_owner(expected=None,entry="resume"):
+    """All three owner commands run the same checks and start, differing only in their report."""
+    try:
+        cfg=settings()
+        need(expected is None or expected==cfg,"wrong_window")
+        result=finish(None,resume=True,original=cfg)
+        if entry=="reconnect": return provision.snapshot(Link(cfg,"me"))
+        if entry=="start": return host.request(cfg,"status")
+        return result
+    except (ValueError,RecursionError,KeyError,TypeError,AttributeError):
+        code="record_damaged"
+    except (OSError,ModuleNotFoundError):
+        code="recovery_unavailable"
+    except Error as exc:
+        code=str(exc)
+    raise recovery_error(code)
+
+
+def finish(response,again=False,*,resume=False,original=None):
     need(sys.platform=="darwin","mac_required")
-    if resume: cfg=settings()
+    if resume:
+        cfg=settings() if original is None else original
+        need(cfg.get("self")=="bot-a" and cfg.get("letters") is True and cfg.get("paired") is True,"three_only")
     else:
         need(PENDING.exists(),"prepare_first")
         cfg=settings(read(PENDING))
-    available(cfg["space"])
+        available(cfg["space"])
     home=folder(cfg["space"])
-    need(cfg.get("paired") and cfg["revision"]==provision.release(FILES)[0] and
-         cfg["end"]>now() and not (home/"retired").exists(),"expired_or_changed")
-    if resume: need(cfg.get("self")=="bot-a" and cfg.get("letters") is True and not cfg["local"],"three_only")
     if cfg.get("self"):
         need(not again,"three_again")
-        need(not any((home/k).exists() for k in ("closing","closed")),"closed")
-    if again or resume:
+        resumable(cfg)
+        need(cfg.get("paired") is True,"wrong_window")
+    else:
+        need(cfg.get("paired") and cfg["revision"]==provision.release(FILES)[0] and
+             cfg["end"]>now() and not (home/"retired").exists(),"expired_or_changed")
+    if resume:
+        need((home/"enrolled").is_file(),"approval_changed")
+        response=read(home/"enrolled")
+    elif again:
         # Same window, same devices, same content. Only an already approved device can be deployed again.
         need((home/"enrolled").exists() and (HOME/"active").exists() and read(HOME/"active")==cfg["space"],"prepare_first")
         response=read(home/"enrolled")
@@ -358,12 +412,15 @@ def finish(response,again=False,*,resume=False):
              all(isinstance(v,str) for v in x["proofs"].values()),"enrollment_failed")
     approved=(home/"enrolled").exists()
     if approved: need(read(home/"enrolled")==response,"changed_device")
-    if cfg.get("self") and (approved or (home/"sent").exists() or (home/"approved").exists()):
-        need(all((home/k).is_file() for k in ("me.token","bot-a.token","enrolled","approved","sent")),"approval_changed")
+    active=cfg.get("self") and (HOME/"active").exists() and read(HOME/"active")==cfg["space"]
+    retry=cfg.get("self") and (resume or active or approved or (home/"sent").exists() or (home/"approved").exists())
+    if retry:
+        need(approved and active,"approval_changed")
+        evidence=original_evidence(cfg)
     provision.control(cfg,"Mac","check")
     # In memory only. Receipts that do not fit, or a no, must leave no new key behind.
     own=cfg
-    keys=link.draft(cfg,["me",*host.actors(cfg)])
+    keys=evidence[0] if retry else link.draft(cfg,["me",*host.actors(cfg)])
     proofs={who:link.proof(key) for who,key in keys.items()}
     for x in remote: proofs.update(x["proofs"])
     if cfg.get("self"): cfg=dict(cfg,systems={"bot-a":system(),**{x["self"]:x["system"] for x in remote}})
@@ -383,6 +440,8 @@ def finish(response,again=False,*,resume=False):
         need(any(p["id"]=="bot-a" and p["status"]=="active" for p in state["people"]),"inactive")
         member=provision.snapshot(Link(cfg,"bot-a"))
         need(member.get("who")=="bot-a" and member["until"]==cfg["end"],"wrong_window")
+        need(settings()==own and read(home/"enrolled")==response and original_evidence(cfg)==evidence,"approval_changed")
+        resumable(cfg)
         return start_mac(cfg,me)
     def start():
         provision.deploy(cfg,proofs,again=again,approve=lambda *now:recover(cfg,ends+until if approved and not again else None,*now))
@@ -473,7 +532,7 @@ def run():
             from studio import gateway
             result=gateway.cleanup()
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
-        elif args.op=="resume": result=finish(None,resume=True)
+        elif args.op=="resume": result=resume_owner()
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
             response=None
@@ -493,7 +552,42 @@ def run():
     print(result if isinstance(result,str) else encoded(result))
 
 
+RECOVERY_HINTS={
+    "stop_incomplete":"停用请求尚未获网关确认。保留原密钥，在 A 执行 ./trail stop 重试核验，不要重新开窗。",
+    "invalid_sent":"没有有效的原发送时间记录。保留原文件，核对本次开窗记录，不要补写或重新部署。",
+    "approval_changed":"原批准记录缺失或不符。保留现有材料，核对原批准和双端回执，不要重新批准。",
+    "three_receipts":"原双端回执不完整。请保留记录，核对开窗时保存的两份回执，不要重新登记。",
+    "enrollment_failed":"原回执与窗口、版本或设备不符。请保留原记录并核对开窗时的程序和双端回执。",
+    "changed_device":"原设备回执已变更。请核对原设备和原批准记录，不要改用新身份。",
+    "identity_missing":"原身份或归属证据缺失。请在原设备核对本次登记和文件权限，不要生成替代身份。",
+    "record_damaged":"原记录损坏或不完整。请保留现场，核对原窗口记录和文件权限，不要改写。",
+    "expired_or_changed":"程序版本或期限与原窗口不符。请核对时间并使用开窗时的同版程序，切勿混用。",
+    "expired":"原窗口已到期。请核对时钟，保留原记录，不能延时或凭到期认定已停用。",
+    "closed":"原窗口已有停用记录或网关已拒绝恢复。请在 A 用 ./trail stop 核对停用结果。",
+    "gateway_changed":"项目、线上版本或存储与原记录不符。请核对原网关，勿按同名项目恢复。",
+    "project_missing":"缺少网关归属记录。请在原管理设备上核对记录，不要新建或替换项目。",
+    "record_missing":"缺少原网关的归属证明。请保留旧记录并核对原管理设备，不要按名称重建。",
+    "not_logged_in":"无法核实原管理授权。请检查原管理设备的授权状态，勿换用其他账户。",
+    "wrong_account":"当前管理授权不属于原账户。请核对原账户和网关归属。",
+    "live_unknown":"无法确认当前服务版本。请先核对线上版本，保留原记录，勿重发。",
+    "cloudflare_read":"未能读到原网关的完整状态。请核对管理授权和网络，稍后重试恢复。",
+    "release_not_ready":"未证实两侧原发布均已就绪。请保留原记录，核对发布结果，勿重发。",
+    "wrong_window":"原目标、身份或窗口不符。请核对当初的管理设备和原批准记录。",
+    "deploy_unknown":"原发布结果尚未确认。请保留原记录，稍后用 ./trail pair resume 只核对原发布并恢复。",
+    "three_only":"仅 A 能恢复已批准的三端窗口。普通成员请在原配对包中使用 pair start。",
+    "not_started":"找不到原活动窗口。请核对是否在开窗的管理设备和原用户下操作。",
+    "recovery_unavailable":"原文件或依赖不可用。请核对开窗时的目录、权限和依赖，不要重新部署。",
+}
+
+
+def recovery_error(code):
+    hint=RECOVERY_HINTS.get(code,"未能核实原窗口。请保留原记录，核对管理授权、网关和本机依赖后重试恢复。不要重新部署。")
+    return Error(hint+"（"+code+"）")
+
+
 HINTS={
+    "stop_incomplete":RECOVERY_HINTS["stop_incomplete"],
+    "invalid_sent":RECOVERY_HINTS["invalid_sent"],
     "dedicated_required":"仅支持首次使用的专用网关。已有发布不能换窗，未覆盖。原三端窗口仍有效时，请在 A 执行 ./trail pair resume。",
     "three_again":"三端不允许强制重发。原窗口仍有效时，在 A 执行 ./trail pair resume。",
     "mac_required":"这一步在 Mac 上执行。",
