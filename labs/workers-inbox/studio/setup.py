@@ -48,80 +48,100 @@ def confirm(text):
 
 
 def current():
-    """The saved record, or None. A damaged one is set aside, so it can be inspected but blocks nothing."""
-    try: return gateway.load()
+    """The saved record, or None. Also whether a damaged one is in the way. Nothing is moved here."""
+    try: return gateway.load(),False
     except Error as e:
-        if str(e)=="record_damaged":
-            aside=link.BASE/("gateway.damaged-"+gen()[:8]+".json")
-            os.replace(gateway.path(),aside)
-            trace("网关记录已损坏，已另存为 "+aside.name+"。它指向的云端项目不会被复用或删除，请在控制台核对。")
-        elif str(e) not in ("record_missing","project_missing"): raise
-        return None
+        if str(e) not in ("record_damaged","record_missing","project_missing"): raise
+        return None,str(e)=="record_damaged"
 
 
-def adopt(rec):
+def write(rec,damaged):
+    """First save of a new record, only after the person agreed. The one it replaces is kept for inspection."""
+    if damaged:
+        aside=link.BASE/("gateway.old-"+gen()[:8]+".json")
+        os.replace(gateway.path(),aside)
+        trace("原来的网关记录已另存为 "+aside.name+"。它指向的云端项目不会被复用或删除，请在控制台核对。")
+    save(gateway.path(),rec)
+
+
+def adopt(rec,damaged):
     """A project from before gateway.json. Its owner vouches for it once. It is never removed automatically."""
     name,origin,pages=gateway.legacy()
     rec.update(name=name,origin=origin,pages=pages,adopted=True,step="ready")
-    need(gateway.domain(name)==pages,"wrong_project")
-    seen={kind:gateway.newest(kind,name) for kind in gateway.KINDS}
+    p=gateway.project(rec)
+    need(p and "https://"+p["subdomain"]==pages,"wrong_project")
+    seen={kind:gateway.live(rec,kind) for kind in gateway.KINDS}
     need(seen["worker"],"missing_worker")
-    confirm("本机登记过一个旧网关 "+name+"，当前 Worker 版本 "+seen["worker"][0]+"。\n"
-            "请先在 Cloudflare 控制台核对它确实属于你。确认后只记录，不部署。")
+    confirm("本机登记过一个旧网关 "+name+"，没有归属记录。\n"
+            "  线上 Worker 版本  "+seen["worker"]["id"]+"\n  数据存储          "+seen["worker"]["store"]+"\n"
+            "  线上 Pages 部署   "+(seen["ingress"] or {"id":"没有成功的部署"})["id"]+"\n"
+            "能登录这个账户，不能证明这些版本是你部署的，也不代表已有备份。\n"
+            "继续后，下次开窗会覆盖它们。请先按 PAIRING.md「已有旧网关的 Mac」逐项核对。")
+    rec["project"]=p["id"]
     for kind,found in seen.items():
-        if found: rec[kind]=dict(version=found[0],space="",digest="",tag=None,
-                                 **({"store":gateway.store(name,found[0])} if kind=="worker" else {}))
-    save(gateway.path(),rec)
+        if found: rec[kind]=dict(version=found["id"],space="",digest="",**({"store":found["store"]} if kind=="worker" else {}))
+    write(rec,damaged)
 
 
 def setup():
     need(sys.platform=="darwin","mac_required")
     need(provision.WRANGLER.exists(),"npm_ci_needed")
     secure(link.BASE)
-    rec=current()
-    if rec and rec["step"]!="creating":
-        rec=gateway.own()
+    rec,damaged=current()
+    if rec and rec["step"]!="creating": rec=gateway.own()
     else:
-        if rec: gateway.use(rec["account"])
-        else:
-            rec=dict(account=account(),step="creating",pages=None,origin=None,worker=None,ingress=None,runs=[])
-            os.environ["CLOUDFLARE_ACCOUNT_ID"]=rec["account"]
-            if gateway.legacy():
-                adopt(rec)
+        if rec:
+            gateway.use(rec["account"])
+            p=gateway.project(rec)
+            if rec["pages"] or not p or gateway.ours(rec,p):
+                create(rec)
                 fetch_wheel()
                 return dict(name=rec["name"],pages=rec["pages"])
+            # Somebody else's project has the name we asked for. Leave it alone and start over.
+            damaged=True
+        rec=dict(account=account(),step="creating",pages=None,origin=None,worker=None,ingress=None,runs=[])
+        gateway.use(rec["account"])
+        if gateway.legacy(): adopt(rec,damaged)
+        else:
+            # A window that is still open belongs to a gateway this record would not know.
+            need(not gateway.open_window(),"window_open")
             rec["name"]="swarmtrail-lab-"+secrets.token_hex(5)
+            rec["branch"]="trial-"+secrets.token_hex(8)
             # Never take over something that merely has the same name.
-            need(gateway.domain(rec["name"]) is None and gateway.newest("worker",rec["name"]) is None,"name_in_use")
+            need(gateway.project(rec) is None and gateway.live(rec,"worker") is None,"name_in_use")
             confirm("将在当前登录的 Cloudflare 账户里新建一个 Worker 和一个 Pages 项目，名称均为 "+rec["name"]+"。\n"
                     "用量计入该账户。不会改动其他项目、域名或套餐。")
-            save(gateway.path(),rec)
-        create(rec)
+            write(rec,damaged)
+            create(rec)
     fetch_wheel()
     return dict(name=rec["name"],pages=rec["pages"])
 
 
 def create(rec):
     name=rec["name"]
-    pages=gateway.domain(name)
+    p=gateway.project(rec)
     if not rec["pages"]:
-        if pages: need(rec.get("requested") and gateway.newest("ingress",name) is None,"name_in_use")
-        else:
-            rec["requested"]=True
-            save(gateway.path(),rec)
-            try: provision.worker(["pages","project","create",name,"--production-branch=trial","--compatibility-date=2026-08-01"])
-            except Error:
-                if not gateway.domain(name): raise
-            pages=gateway.domain(name)
-            need(pages,"cloudflare_answer")
-        rec["pages"]=pages
+        if not p:
+            gateway.unchanged(rec)
+            failure=None
+            try: provision.worker(["pages","project","create",name,"--production-branch="+rec["branch"],
+                                   "--compatibility-date=2026-08-01","--force"])
+            except Error as e: failure=e
+            p=gateway.project(rec)
+            if not p: raise failure or Error("cloudflare_answer")
+        # An empty project with our name may still be somebody else's.
+        need(gateway.ours(rec,p),"name_in_use")
+        rec.update(pages="https://"+p["subdomain"],project=p["id"])
         save(gateway.path(),rec)
-    need(pages==rec["pages"],"gateway_changed")
+    gateway.same(rec,p)
     gateway.settle(rec,"worker")
     text=""
     if not rec["worker"]:
+        if any(r["kind"]=="worker" and not r.get("ended") for r in rec["runs"]):
+            confirm("上次部署 Worker 的答复丢失，现在线上还查不到它。查不到不等于没有部署。\n"
+                    "请先在 Cloudflare 控制台查看 "+name+"。确认后会再部署一次，只覆盖这个 Worker。")
         # The first version is already expired, and the credentials behind these digests are never kept.
-        cfg=dict(space=gen(),name=name,origin="https://"+name+".invalid",url=pages,end=1)
+        cfg=dict(space=gen(),name=name,origin="https://"+name+".invalid",url=rec["pages"],end=1)
         shared,core=provision.bindings(cfg,{who:proof(secrets.token_urlsafe(32)) for who in IDS})
         args=provision.build_project(cfg,shared,core,STAGE,"studio")
         text=gateway.push(rec,"worker",args,cfg["space"],gateway.digest(STAGE))

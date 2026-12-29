@@ -75,7 +75,6 @@ def launch(minutes):
         proofs=provision.control(cfg,"Mac","prepare")
         try:
             provision.trace("正在为本次测试部署独立会话…")
-            save(HOME/"active",cfg["space"])
             provision.deploy(cfg,proofs)
             me=Link(cfg,"me")
             # Only check readiness after deployment, never poll messages.
@@ -97,7 +96,7 @@ def launch(minutes):
             save(HOME/"active",cfg["space"])
             return cfg
         except BaseException:
-            provision.retire(cfg)
+            provision.retire(cfg,provision.sent(cfg))
             raise
 
 

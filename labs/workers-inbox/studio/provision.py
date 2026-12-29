@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from contextlib import contextmanager
 from agents.agent import WHEEL,encoded
 from studio import host
 from studio.link import (ACTORS, BASE, HOME, IDS, PACKAGE, Error, Link, closed, gen, need, now, secure,
-                         folder,prepare,save,read,settings,remove_tokens,room_spec,view)
+                         folder,message,prepare,save,read,settings,remove_tokens,room_spec,view)
 
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
      "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","unknownpc"]
@@ -24,6 +25,12 @@ WRANGLER=PACKAGE/"node_modules/.bin/wrangler"
 ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/host.py",
            "studio/brain.py","studio/runner.py","studio/notice.py"]
 STAGE=PACKAGE/".local/studio/cloud"
+API="https://api.cloudflare.com/client/v4"
+LIMIT=110
+PASS={"PATH","HOME","USER","LOGNAME","LANG","LC_ALL","TMPDIR","XDG_CONFIG_HOME","XDG_CACHE_HOME","XDG_DATA_HOME",
+      "XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","SSL_CERT_FILE","NODE_EXTRA_CA_CERTS","CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_API_KEY","CLOUDFLARE_EMAIL","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_AUTH_USE_KEYRING"}
+PROXIES={"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}
 
 
 def trace(text):
@@ -97,23 +104,31 @@ def control(cfg,device,op,who=""):
     return remote(cmd+shlex.join([op,cfg["space"],who]),encoded(cfg) if op=="prepare" else "")
 
 
-def worker(args,at=PACKAGE,quiet=True,output=None):
-    env=dict(os.environ,WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",NO_COLOR="1",CI="true")
-    env.pop("WRANGLER_LOG",None)
-    if output: env["WRANGLER_OUTPUT_FILE_PATH"]=str(output)
-    try:
-        out=subprocess.run([str(WRANGLER),*args],cwd=at,env=env,capture_output=True,text=True,timeout=110)
-    except subprocess.TimeoutExpired:
-        raise Error("deployment_timeout") from None
-    if out.returncode:
-        if quiet and STAGE.exists():
-            save(STAGE/"last-error.json",{"exit":out.returncode,
-                "codes":re.findall(r"code: (\d{3,6})",out.stderr)})
-        if "workers.dev subdomain" in out.stderr: raise Error("no_workers_dev")
-        failure=Error("cloudflare_"+args[0])
-        failure.codes=re.findall(r"code: (\d{3,6})",out.stderr+out.stdout)
-        raise failure
-    return out.stdout
+def environment():
+    """What a wrangler process may see. Without this, its behaviour depends on who starts it: in the environment
+    of an AI agent it turns a new Pages project into a Worker and registers a workers.dev address by itself."""
+    keep={k:v for k,v in os.environ.items() if k in PASS or k.upper() in PROXIES}
+    return dict(keep,CI="true",NO_COLOR="1",WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",
+                CLOUDFLARE_API_BASE_URL=API)
+
+
+def worker(args,at=PACKAGE,quiet=True):
+    # No terminal: wrangler asks questions whenever it sees one, even with CI set.
+    # Own process group: the command is a launcher, and its child would go on sending requests without it.
+    with subprocess.Popen([str(WRANGLER),*args],cwd=at,env=environment(),stdin=subprocess.DEVNULL,text=True,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) as child:
+        try: out,err=child.communicate(timeout=LIMIT)
+        except BaseException as e:
+            try: os.killpg(child.pid,signal.SIGKILL)
+            except ProcessLookupError: pass
+            if isinstance(e,subprocess.TimeoutExpired): raise Error("deployment_timeout") from None
+            raise
+    if child.returncode:
+        codes=re.findall(r"code: (\d{3,8})",err+out)
+        if quiet and STAGE.exists(): save(STAGE/"last-error.json",{"exit":child.returncode,"codes":codes})
+        if "workers.dev subdomain" in err: raise Error("no_workers_dev")
+        raise Error("cloudflare_"+args[0])
+    return out
 
 
 def existing_project():
@@ -124,14 +139,25 @@ def existing_project():
     return rec["name"],rec["origin"],rec["pages"]
 
 
+def begin(cfg):
+    """Called right before the first write. From here on the window may exist and ./trail stop must find it."""
+    save(folder(cfg["space"])/"sent",now())
+    if not cfg.get("ubuntu"): save(HOME/"active",cfg["space"])
+
+
+def sent(cfg):
+    """For the process that is starting a window. A later ./trail stop never relies on this file."""
+    return cfg["local"] or (folder(cfg["space"])/"sent").exists()
+
+
 def publish(cfg,cmd,stage,pages=True,again=False):
     """Deploy a prepared stage to the recorded project, at most once per window and content unless asked again."""
     from studio import gateway
     rec=gateway.own()
     need(rec["name"]==cfg["name"] and rec["pages"]==cfg["url"],"wrong_project")
     build=gateway.digest(stage)
-    gateway.push(rec,"worker",cmd,cfg["space"],build,again=again)
-    if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch=trial",
+    gateway.push(rec,"worker",cmd,cfg["space"],build,again=again,begin=lambda:begin(cfg))
+    if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch="+rec.get("branch","trial"),
         "--commit-dirty=true","--commit-message=SwarmTrail temporary studio"],cfg["space"],build,at=stage/"ingress",again=again)
 
 
@@ -278,9 +304,6 @@ def launch(local=False,minutes=120,service=False):
             else:
                 proofs.update(control(cfg,"unknownpc","prepare"))
                 trace("正在向原有 Worker 和 Pages 部署限时收件箱…")
-                deployed=True
-                # From here on the window may exist, so ./trail stop must be able to find it.
-                save(HOME/"active",cfg["space"])
                 deploy(cfg,proofs)
             me=Link(cfg,"me")
             # Bounded wait for the new release. This never polls for messages.
@@ -305,23 +328,23 @@ def launch(local=False,minutes=120,service=False):
         except BaseException:
             trace("启动未完成，正在关闭本次窗口。")
             # Nothing to confirm with the gateway if it never heard of this window.
-            retire(cfg,deployed)
+            retire(cfg,deployed or sent(cfg))
             raise
 
 
-def attempted(cfg):
-    from studio import gateway
-    return gateway.attempted(cfg)
-
-
 def refused(cfg):
-    """Every identity still held here, devices included, is turned away by this window's own gateway."""
+    """Every identity still held here, devices included, may neither read nor send in this window any more."""
     held=[who for who in sorted(IDS) if (folder(cfg["space"])/(who+".token")).exists()]
     for who in held:
-        try: Link(cfg,who).api(view())
-        except Error as e:
-            if closed(e): continue
-        return False
+        # No such room, so nothing can be stored even if the window is still open.
+        nowhere=dict(id=gen(),rev=1)
+        send=(message(nowhere,"关闭核对") if who=="me" else
+              dict(op="notice",room=nowhere["id"],rev=1,key=gen(),body="关闭核对",data=None))
+        for request in (view(),send):
+            try: Link(cfg,who).api(request)
+            except Error as e:
+                if closed(e): continue
+            return False
     return bool(held)
 
 
@@ -336,7 +359,6 @@ def snapshot(me):
 
 def retire(cfg,deployed=True):
     failures=[]
-    deployed=deployed and (cfg["local"] or attempted(cfg))
     if deployed and now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
         try:
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))

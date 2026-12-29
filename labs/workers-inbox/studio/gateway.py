@@ -1,25 +1,21 @@
 """The gateway this checkout created in the user's account, and proof that it is still the same one.
 
-A name is only a label. Before anything is deployed or removed, the account, the newest Worker version and
-the newest Pages deployment must match gateway.json. Each deploy is written there first, with a random run
-number that Cloudflare stores next to the result, so a lost answer can be looked up instead of repeated.
+A name is only a label. Before anything is deployed, the account, the live Worker version with its store and the
+live Pages deployment must match gateway.json. Each deploy is written there first, with a random run number that
+Cloudflare stores next to the result, so a lost answer can be looked up instead of repeated.
 """
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import secrets
-import subprocess
-import sys
-import tempfile
+import time
 
-from studio import link,provision
+from studio import cloud,link,provision
 from studio.link import Error,need,read,save
 
 NAME=r"swarmtrail-lab-[0-9a-f]{10}"
-UUID=r"[0-9a-f-]{32,36}"
-MISSING="10007"
+WAITS=10
 KINDS=("worker","ingress")
 
 
@@ -41,25 +37,17 @@ def load():
     except (ValueError,RecursionError): rec=None
     need(isinstance(rec,dict) and isinstance(rec.get("name"),str) and re.fullmatch(NAME,rec["name"]) and
          isinstance(rec.get("account"),str) and rec.get("step") in ("creating","ready","removing") and
-         isinstance(rec.get("runs"),list) and all(isinstance(r,dict) and set(r)=={"kind","run","space","digest"} for r in rec["runs"]) and
+         isinstance(rec.get("runs"),list) and all(isinstance(r,dict) and {"kind","run","space","digest"}<=set(r) for r in rec["runs"]) and
          all(rec.get(k) is None or isinstance(rec[k],dict) and isinstance(rec[k].get("version"),str) for k in KINDS) and
          (rec["step"]!="ready" or all(isinstance(rec.get(k),str) for k in ("pages","origin"))),"record_damaged")
     return rec
 
 
-def ask(args,shape=list):
-    """Read-only query. An answer that cannot be understood proves nothing, so callers stop."""
-    try: data=json.loads(provision.worker(args,quiet=False))
-    except (ValueError,TypeError,RecursionError): raise Error("cloudflare_answer") from None
-    need(isinstance(data,shape) and (shape is dict or all(isinstance(x,dict) for x in data)),"cloudflare_answer")
-    return data
-
-
 def accounts():
-    try: who=ask(["whoami","--json"],dict)
-    except Error as e:
-        if str(e)=="cloudflare_answer": raise
-        raise Error("not_logged_in") from None
+    try: who=json.loads(provision.worker(["whoami","--json"],quiet=False))
+    except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
+    except Error: raise Error("not_logged_in") from None
+    need(isinstance(who,dict),"cloudflare_answer")
     need(who.get("loggedIn") is True,"not_logged_in")
     rows=who.get("accounts")
     need(isinstance(rows,list) and all(isinstance(x,dict) and isinstance(x.get("id"),str) for x in rows),"cloudflare_answer")
@@ -69,66 +57,54 @@ def accounts():
 def use(account):
     need(account in accounts(),"wrong_account")
     os.environ["CLOUDFLARE_ACCOUNT_ID"]=account
+    cloud.held.clear()
 
 
-def domain(name):
-    """Public address of the Pages project with this name, or None if there is no such project."""
-    for row in ask(["pages","project","list","--json"]):
-        if row.get("Project Name")!=name: continue
-        for host in str(row.get("Project Domains","")).split(", "):
-            if re.fullmatch(re.escape(name)+r"(-[a-z0-9]+)?\.pages\.dev",host): return "https://"+host
-        raise Error("cloudflare_answer")
+def base(rec): return "/accounts/"+rec["account"]
 
 
-def newest(kind,name):
-    """Identifier and stored run number of the newest version, or None if nothing was ever deployed."""
-    if kind=="worker":
-        try: rows=ask(["versions","list","--name",name,"--json"])
-        except Error as e:
-            if MISSING in getattr(e,"codes",()): return None
-            raise
-        if not rows: return None
-        ident,run=rows[-1].get("id"),(rows[-1].get("annotations") or {}).get("workers/tag")
-    else:
-        rows=ask(["pages","deployment","list","--project-name",name,"--environment","production","--json"])
-        if not rows: return None
-        ident,run=rows[0].get("Id"),rows[0].get("Source")
-    need(isinstance(ident,str) and re.fullmatch(UUID,ident),"cloudflare_answer")
-    return ident,run if isinstance(run,str) else ""
+def project(rec): return cloud.project(base(rec),rec["name"])
 
 
-def label(kind,run): return run[:24] if kind=="worker" else run[:7]
+def live(rec,kind): return (cloud.live_worker if kind=="worker" else cloud.live_ingress)(base(rec),rec["name"])
 
 
-def store(name,version):
-    """The single Durable Object store behind a version, or None when the answer does not say."""
-    data=ask(["versions","view",version,"--name",name,"--json"],dict)
-    rows=(data.get("resources") or {}).get("bindings") if isinstance(data.get("resources") or {},dict) else None
-    if not isinstance(rows,list): return None
-    found=[x for x in rows if isinstance(x,dict) and x.get("type")=="durable_object_namespace"]
-    ids={x.get("namespace_id") for x in found}
-    return ids.pop() if len(ids)==1 and all(x.get("class_name")=="AgentMailbox" for x in found) else None
+def label(kind,run): return run[:24] if kind=="worker" else run
+
+
+def same(rec,p):
+    """The project is the recorded one, not merely one with its name."""
+    need(p and "https://"+p["subdomain"]==rec["pages"] and rec.get("project") in (None,p["id"]),"gateway_changed")
 
 
 def settle(rec,kind):
-    """Match the newest version with the record. Only this record's own runs may have moved it forward."""
-    now=newest(kind,rec["name"])
+    """Match what is live with the record. Only this record's own runs may have moved it forward."""
+    now=live(rec,kind)
     known=rec.get(kind)
     if now is None: return need(known is None,"gateway_changed")
-    if known and now[0]==known["version"]: return
-    run=next((r for r in rec["runs"] if r["kind"]==kind and now[1]==label(kind,r["run"])),None)
+    need(not known or known.get("store") in (None,now["store"]),"gateway_changed")
+    if known and now["id"]==known["version"]: return
+    run=next((r for r in rec["runs"] if r["kind"]==kind and now["run"]==label(kind,r["run"])),None)
     need(run,"gateway_changed")
-    note(rec,kind,run,now[0])
-
-
-def note(rec,kind,run,version,tag=None):
-    known=rec.get(kind) or {}
-    entry=dict(version=version,space=run["space"],digest=run["digest"],tag=tag or known.get("tag"))
-    if kind=="worker":
-        need(not tag or known.get("tag") in (None,tag),"gateway_changed")
-        entry["store"]=known.get("store") or store(rec["name"],version)
-    rec[kind]=entry
+    rec[kind]=dict(version=now["id"],space=run["space"],digest=run["digest"],**({"store":now["store"]} if kind=="worker" else {}))
     save(path(),rec)
+
+
+def ours(rec,p):
+    """Proof that our own request created this project: it carries the random branch name we asked for."""
+    return bool(rec.get("branch")) and p.get("production_branch")==rec["branch"]
+
+
+def unchanged(rec):
+    """Somebody may have replaced the record since it was read or shown."""
+    try: need(load()==rec,"record_changed")
+    except OSError: raise Error("record_changed") from None
+
+
+def check(rec):
+    unchanged(rec)
+    same(rec,project(rec))
+    for kind in KINDS: settle(rec,kind)
 
 
 def own():
@@ -136,8 +112,7 @@ def own():
     rec=load()
     need(rec["step"]=="ready","setup_unfinished" if rec["step"]=="creating" else "cleanup_unfinished")
     use(rec["account"])
-    need(domain(rec["name"])==rec["pages"],"gateway_changed")
-    for kind in KINDS: settle(rec,kind)
+    check(rec)
     return rec
 
 
@@ -147,60 +122,51 @@ def digest(stage):
     return hashlib.sha256(b"\0".join(f.read_bytes() for f in files)).hexdigest()
 
 
-def answer(out,name,kind):
-    """What wrangler itself reports about the deploy it just finished."""
-    try: rows=[json.loads(x) for x in out.read_text().splitlines()]
-    except (OSError,ValueError,RecursionError): return None
-    for x in rows:
-        if not isinstance(x,dict): continue
-        ident,who=((x.get("version_id"),x.get("worker_name")) if kind=="worker" else (x.get("deployment_id"),x.get("pages_project")))
-        if x.get("type")==("deploy" if kind=="worker" else "pages-deploy") and who==name and \
-                isinstance(ident,str) and re.fullmatch(UUID,ident):
-            tag=x.get("worker_tag")
-            return ident,tag if isinstance(tag,str) else None
-
-
-def push(rec,kind,args,space,build,at=link.PACKAGE,again=False):
-    """Deploy once, unless someone asks for the same content `again`. `rec` must come from own() or an unfinished setup in this same process."""
+def push(rec,kind,args,space,build,at=link.PACKAGE,again=False,begin=None):
+    """Send one deploy. Everything is checked again right before it, and an unknown result is never sent twice
+    unless a person asks for it with `again`."""
+    check(rec)
     done=rec.get(kind)
-    if done and not again and (done["space"],done["digest"])==(space,build):
+    def match(x): return x and (x["space"],x["digest"])==(space,build)
+    if match(done) and not again:
         provision.trace("云端已是本次部署的版本，不再重复。")
         return ""
     before=done["version"] if done else None
-    def landed():
-        new=rec.get(kind)
-        return new and (new["space"],new["digest"])==(space,build) and new["version"]!=before
-    run=dict(kind=kind,run=secrets.token_hex(20),space=space,digest=build)
+    def lost(run):
+        """Not visible is not the same as never sent. Only a listed failure ends a run."""
+        if run.get("ended"): return False
+        try: run["ended"]=kind=="ingress" and cloud.failed(base(rec),rec["name"],run["run"])
+        except (Error,AttributeError): return True
+        save(path(),rec)
+        return not run["ended"]
+    if not again and any([lost(x) for x in rec["runs"] if x["kind"]==kind and match(x)]): raise Error("deploy_unknown")
+    run=dict(kind=kind,run=secrets.token_hex(20),space=space,digest=build,ended=False)
+    if begin: begin()
     rec["runs"]=[*rec["runs"],run][-20:]
     save(path(),rec)
     mark=(["--tag",label(kind,run["run"]),"--message","SwarmTrail window"] if kind=="worker" else ["--commit-hash="+run["run"]])
-    with tempfile.TemporaryDirectory() as temp:
-        out=Path(temp)/"out.json"
-        try: text=provision.worker([*args,*mark],at=at,output=out)
-        except Error as failure:
-            # The answer may be lost although the deploy went through. Look before anyone repeats it.
-            try: settle(rec,kind)
-            except Error as e: raise Error("gateway_changed" if str(e)=="gateway_changed" else "deploy_unknown") from None
-            if not landed(): raise failure
-            return ""
-        found=answer(out,rec["name"],kind)
-    if found: note(rec,kind,run,*found)
-    else:
+    text,failure="",None
+    try: text=provision.worker([*args,*mark],at=at)
+    except Error as e: failure=e
+    # wrangler can report success for a deployment that failed, and failure for one that went through.
+    # Only what is live now decides.
+    for left in range(WAITS,-1,-1):
         try: settle(rec,kind)
-        except Error: raise Error("deploy_unknown") from None
-        need(landed(),"deploy_unknown")
-    return text
+        except Error as e:
+            if str(e)=="gateway_changed": raise
+        else:
+            if match(rec.get(kind)) and rec[kind]["version"]!=before: return text
+            if str(failure)=="no_workers_dev":
+                # wrangler asks for the address before it uploads anything.
+                run["ended"]=True
+                save(path(),rec)
+                raise failure
+            if not lost(run): raise Error("deploy_failed")
+        if left: time.sleep(3)
+    raise Error("deploy_unknown")
 
 
-def attempted(cfg):
-    """False only when this window's own, complete record shows that nothing was ever sent for it."""
-    try: rec=load()
-    except (Error,OSError): return True
-    if rec["name"]!=cfg.get("name") or rec.get("adopted") or len(rec["runs"])>=20: return True
-    return any(r["space"]==cfg["space"] for r in rec["runs"])
-
-
-def live():
+def open_window():
     for key in ("active","research-active"):
         file=link.HOME/key
         if not file.exists(): continue
@@ -209,46 +175,40 @@ def live():
     return False
 
 
+def closed(rec,seen):
+    """The live version itself names its windows, so a missing local record cannot hide one that is open."""
+    need(seen["windows"] is not None,"live_unknown")
+    for space,end in seen["windows"]:
+        if end>link.now(): need(re.fullmatch(link.ID,space) and (link.HOME/space/"retired").exists(),"window_open")
+
+
 def cleanup():
-    """Remove exactly the recorded Pages project and Worker. Any doubt stops before the next removal."""
+    """Say exactly what to remove by hand, one item at a time. This program never sends a deletion:
+    wrangler's delete goes ahead when its dependency check is refused, and also removes other stores by name."""
     rec=load()
-    need(not live(),"window_open")
+    need(not open_window(),"window_open")
     need(not rec.get("adopted"),"cleanup_adopted")
-    need(sys.stdin.isatty(),"needs_terminal")
     use(rec["account"])
     name=rec["name"]
-    resumed=rec["step"]=="removing"
-    here=domain(name)
-    if here:
-        need(here==rec.get("pages") or not rec.get("pages") and rec.get("requested"),"gateway_changed")
-        settle(rec,"ingress")
-    else: need(resumed or not rec.get("pages"),"gateway_changed")
-    there=newest("worker",name)
-    if there:
+    where=("\n在 https://dash.cloudflare.com/?to=/:account/workers-and-pages 中手动删除。不要使用 wrangler delete。"
+           "\n删除后再执行一次 ./trail pair cleanup。")
+    p,seen=project(rec),live(rec,"worker")
+    if seen:
         settle(rec,"worker")
-        held=store(name,rec["worker"]["version"])
-        need(held and held==rec["worker"].get("store"),"dependency_unknown")
-    else: need(resumed or not rec.get("worker"),"gateway_changed")
-    provision.trace("将永久删除本机记录的网关，以及其中的数据：\n"
-        "  Pages 项目  "+(here or "已不存在")+"\n"
-        "  Worker      "+(name+"  版本 "+rec["worker"]["version"]+"\n  数据存储    "+rec["worker"]["store"] if there else "已不存在")+
-        "\n输入完整名称 "+name+" 继续，其他输入都会放弃。")
-    need(sys.stdin.readline(80).strip()==name,"cleanup_cancelled")
-    rec["step"]="removing"
-    save(path(),rec)
-    if here:
-        provision.worker(["pages","project","delete",name,"--yes"])
-        need(domain(name) is None,"cleanup_unknown")
-    if there:
-        # Without a terminal, wrangler would answer yes even when other Workers depend on this one.
-        attended(["delete",name])
-        need(newest("worker",name) is None,"cleanup_unknown")
+        closed(rec,seen)
+    if p:
+        if rec["pages"]: same(rec,p)
+        else: need(ours(rec,p),"gateway_changed")
+        settle(rec,"ingress")
+        unchanged(rec)
+        provision.trace("第 1 项要删除的是 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
+        return dict(remove="pages",name=name)
+    if seen:
+        need(cloud.unused(base(rec),name,rec["worker"]["store"]),"dependency_found")
+        unchanged(rec)
+        provision.trace("第 2 项要删除的是 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
+            "\n  数据存储  "+rec["worker"]["store"]+"，会随 Worker 一起永久删除"+where)
+        return dict(remove="worker",name=name)
+    unchanged(rec)
     os.replace(path(),link.BASE/("gateway.removed-"+name[-10:]+".json"))
     return dict(removed=name)
-
-
-def attended(args):
-    env=dict(os.environ,WRANGLER_SEND_METRICS="false")
-    env.pop("CI",None)
-    provision.trace("下面由 Cloudflare 的工具确认。如果它提到其他 Worker 正在使用，请回答 n。")
-    if subprocess.run([str(provision.WRANGLER),*args],cwd=link.PACKAGE,env=env).returncode: raise Error("cloudflare_delete")
