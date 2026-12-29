@@ -15,6 +15,10 @@ from local_three import LAB, STATE, SYSTEM, RUN, Three, link
 
 BOOT="""
 import argparse,asyncio,http.client,json,os,shutil,signal,socket,sqlite3,ssl,subprocess,sys,tempfile,urllib.request,zipfile
+import time
+if os.environ.get("AHEAD"):
+    original_ns=time.time_ns
+    time.time_ns=lambda:original_ns()+300*10**9
 from pathlib import Path
 sys.platform=sys.argv[1]
 port=sys.argv[2]
@@ -51,10 +55,10 @@ if sys.argv[1:]==['pair','install']:
 
 class Trial(Three):
     @classmethod
-    def call(cls,x,*args,stdin="",lose="",**kw):
+    def call(cls,x,*args,stdin="",lose="",ahead="",**kw):
         proc=subprocess.Popen([sys.executable,"-I","-B","-c",BOOT+RUN,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],
             text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-            env=dict(PATH=os.environ["PATH"],HOME=str(cls.home[x]),LANG="C.UTF-8",LOSE=lose))
+            env=dict(PATH=os.environ["PATH"],HOME=str(cls.home[x]),LANG="C.UTF-8",LOSE=lose,AHEAD=ahead))
         try:
             if args==("pair","install"):
                 proc.stdin.write("yes\n")
@@ -96,6 +100,13 @@ class Trial(Three):
             assert r["self"]=="bot-"+x and pair_mark(r["proof"]) in done.stderr
             receipts.append(done.stdout.strip())
         answer="\n".join([*receipts,""])
+        if n==1:
+            for bad in ([receipts[0]]*2,[receipts[0],json.dumps(dict(json.loads(receipts[1]),service="0"*32))],[receipts[0],json.dumps(dict(json.loads(receipts[1]),proof=json.loads(receipts[0])["proof"]))],[receipts[0],json.dumps(dict(json.loads(receipts[1]),extra=1))]):
+                self.refuses("three_receipts","a","pair","approve",stdin="\n".join(bad+["yes",""]))
+            before=self.totals()
+            self.refuses("status_unknown","a","pair","approve",stdin=answer+"yes\n",ahead="5")
+            assert self.totals()[2:]==before[2:] and not (self.home["a"]/STATE/"active").exists()
+            assert not list(self.home["a"].rglob("*.grant"))
         preview=self.call("a","pair","approve",stdin=answer+"no\n")
         assert preview.returncode==1 and "not_confirmed" in preview.stderr
         for r in map(json.loads,receipts):

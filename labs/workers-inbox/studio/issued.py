@@ -124,7 +124,10 @@ def system(): return "macOS" if sys.platform=="darwin" else "Linux"
 
 
 def status(ask,rec):
-    state=ask.api(dict(op="status"))
+    try: state=ask.api(dict(op="status"))
+    except Error as e:
+        if e.outside or str(e)=="network": raise Error("status_unknown") from None
+        raise
     need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"],"wrong_service")
     need(type(state.get("round")) is int and type(state.get("now")) is int and type(state.get("retired")) is bool and
          state.get("state") in ("none","opening","open","closed","expired"),"wrong_service")

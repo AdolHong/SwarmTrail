@@ -5,6 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.19" },
   "scripts": {
+    "rehearse": "python3 -IB test/local_issued.py",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {

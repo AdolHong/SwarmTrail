@@ -605,6 +605,7 @@ def run():
 
 # Codes of windows issued on the owner's machine. They mean the same wherever they come up.
 ISSUED={
+    "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
     "service_missing":"这台设备还没有专用服务。先执行 ./trail pair install。",
     "service_unfinished":"专用服务还没有装完。执行 ./trail pair install 继续。",
     "service_retired":"这个服务已永久停用，不能再开窗。需要另装新服务。",
