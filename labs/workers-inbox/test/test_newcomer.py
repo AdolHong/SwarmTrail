@@ -125,13 +125,17 @@ class Device(Case):
             except link.Error as e: result=str(e)
         return result,seen.getvalue()
 
+    stored,signed=(),[]
+
     def gateway(self,cfg,rooms,sent,refuse=None,iris="active",status=502):
         people=[dict(id="atlas",name="Atlas",device="unknownpc",status="active",online=True),
                 dict(id="iris",name="Iris",device="Mac",online=False)]    # As the gateway shows it to Atlas.
         def api(_,m):
             if m["op"]=="view": return dict(until=cfg["end"],rooms=rooms,people=people)
-            # A number that may have been sent before is looked up first.
-            if m["op"]=="receipt": return dict(status="unknown")
+            if m["op"]=="receipt": return dict(status="stored",id="f"*32,delivery="waiting") if m["key"] in self.stored else dict(status="unknown")
+            if m["op"]=="ack":
+                self.signed.append(m["ids"])
+                return dict(acked=1,more=False)
             sent.append(m)
             if refuse: raise link.Error(refuse,status)
             return dict(id="a"*32,room=m["room"],**({} if iris=="active" else dict(no_recipient=True)))
@@ -200,6 +204,33 @@ class Device(Case):
             self.assertEqual(sent,[])
             self.assertEqual(self.say(cfg,"答",key,reply="a"*8,yes=True)[0]["reply_to"],"a"*32)
         self.assertEqual([(m["parent"],m["sent"]) for m in sent],[("a"*32,kept["first"])])
+        # The receipt for the original goes first, in case its answer was lost.
+        self.assertEqual(self.signed,[["a"*32]])
+
+    def test_a_lost_answer_is_recovered_by_the_number_without_sending_again(self):
+        cfg=self.window()
+        room,sent,me=self.room(),[],link.Link(cfg,"atlas")
+        for key,recover in (("b"*32,lambda:self.say(cfg,"再来一句","b"*32,answer="")[0]["id"]),
+                ("c"*32,lambda:"f"*32 if "f"*32 in pair.receipt(cfg,"c"*32) else None)):
+            with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"再来一句",key)
+            self.assertEqual([p["key"] for p in notice.pending(me)],[key])
+            # The conversation has moved on meanwhile, which would refuse a new submission.
+            with self.gateway(cfg,[dict(room,rev=9)],sent):
+                self.assertEqual(self.say(cfg,"再来一句",key,yes=True)[0],"room_changed")
+                self.stored=(key,)
+                self.assertEqual(recover(),"f"*32)
+            self.assertEqual(notice.pending(me),[])
+            self.stored=()
+        self.assertEqual(len(sent),2)
+        # An older gateway answers no device. Then the same packet goes out again, as before.
+        with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"第三句","d"*32)
+        with self.gateway(cfg,[room],sent):
+            api=link.Link.api
+            def older(l,m):
+                if m["op"]=="receipt": raise link.Error("owner_only",403)
+                return api(l,m)
+            with patch.object(link.Link,"api",older): self.assertEqual(self.say(cfg,"第三句","d"*32)[0]["id"],"a"*32)
+        self.assertEqual(sent[-1],sent[-2])
 
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()

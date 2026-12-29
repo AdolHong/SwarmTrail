@@ -182,6 +182,15 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
+        need(all(named(r) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
+        # Ask first. A stored note is finished here, also when the conversation has changed since.
+        try: known=me.api(dict(op="receipt",key=key))
+        except Error as e:
+            if str(e)!="owner_only": raise                      # An older gateway does not answer a device.
+            known={}
+        if known.get("status")=="stored" and isinstance(known.get("id"),str):
+            notice.found(me,key,known["id"])
+            return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
         rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
         need(rooms,"room_changed")
         need(named(rooms[0]),"key_conflict")
@@ -201,6 +210,10 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
+    if original:
+        # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
+        try: me.api(dict(op="ack",ids=[parent]))
+        except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
     result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
     if "delivery" in result:
         # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
