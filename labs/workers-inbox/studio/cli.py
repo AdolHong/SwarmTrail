@@ -73,7 +73,8 @@ def parser():
     return p
 
 
-EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信","refused":"已收到拒绝说明"}
+EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信","refused":"已收到拒绝说明",
+          "rejected":"结果已被网关拒收","unused":"设备重新核对时确认没有执行"}
 # check_device keeps its own warning below, which also covers records without progress.
 NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
       "await_clearance":"设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。",
@@ -82,7 +83,8 @@ NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":
       "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
       "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
       "read_refusal":"请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。",
-      "not_run":"没有设备获准开始。如仍需要，由本人新开委托。"}
+      "not_run":"没有设备获准开始。如仍需要，由本人新开委托。",
+      "not_used":"该支已获准但未执行。如仍需要，由本人新开委托。"}
 
 
 def tally(jobs):
@@ -120,7 +122,7 @@ def trace_lines(data):
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
         progress=job.get("progress")
         if progress:
-            lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE[progress["last"]]+
+            lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
                          ("" if progress["confirmed"] else "，之后未确认"))
             if progress["next"] in NEXT: lines.append("  下一步 "+NEXT[progress["next"]])
         if job.get("reply") in answers:
@@ -183,9 +185,10 @@ def run():
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
     if cmd=="pending":
+        words=dict(saved="只存在本机，没有发出",unsure="已发出，结果不明")
         # `draft` was kept before its first read and never submitted. Notes a device sent are kept on that device.
-        pending=owner.pending()+[dict(key=d["key"],op="draft",room=None,at=d["at"],text=d["text"]) for d in owner.drafts()]
-        return show(pending,*([f"{p['op']}  {p['key']}"+("  没有提交过  "+p["text"] if p["op"]=="draft" else "") for p in pending] or ["没有待核对的提交。"]),
+        pending=owner.pending()+[dict(key=d["key"],op="draft",state="saved",room=None,at=d["at"],text=d["text"]) for d in owner.drafts()]
+        return show(pending,*([f"{p['op']}  {p['key']}"+"  "+words[p["state"]]+("  "+p["text"] if p["op"]=="draft" else "") for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
         result=owner.device_receipt(a.device,a.key)
@@ -316,6 +319,8 @@ def main():
             hint="答复不能确认完整并来自本窗口的网关，结果未知。可能是网关版本较旧，也可能是别的页面或窗口作答，请核对网关版本。如果这次是提交，编号已保留，用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if not hint and exc.outside:
             hint="答复不能确认来自本窗口的网关，结果未知。如果这次是提交，编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
+        if code=="incomplete_receipt":
+            hint="网关作了答，但回执缺少必需的内容，不能算已保存。编号已保留，没有重发。用 ./trail pending 查看，再用 ./trail receipt 原编号 只读核对。"
         if hint:
             raise Error(hint+"（"+code+"）",exc.status) from None
         raise

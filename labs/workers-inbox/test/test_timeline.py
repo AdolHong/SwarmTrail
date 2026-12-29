@@ -86,7 +86,7 @@ class Timeline(unittest.TestCase):
             entry("role",T,"iris",to="editor",by="me",**{"from":"review"}),entry("member",T,"iris",on=True,by="me"),
             entry("wake",T,"iris",on=False,left=True,by="me",during=dict(step="claim",ms=1000,start="unrecorded"))))
         for part in ("网关准许 atlas（unknownpc）启动，实际启动另计",
-                     "设备时间  atlas（unknownpc）实际启动，不与其他行比先后","atlas（unknownpc）提交结果 · 已回复",
+                     "设备时间  atlas（unknownpc）的动作已发生。这是设备事后记录的时刻，动作不晚于它，也不与其他行比先后","atlas（unknownpc）提交结果 · 已回复",
                      "已答复，没有结论","iris（Mac）提交结果 · 失败","iris（Mac）提交结果 · 已拒绝",
                      "iris（Mac）的任务结果未知 · 等待到期 · 获准启动 2 分钟后，可能已经启动",
                      "iris（Mac）的任务已跳过 · 上一步没有完成",
@@ -114,8 +114,9 @@ class Timeline(unittest.TestCase):
             room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
             def api(m):
                 if m["op"]=="view": return dict(rooms=[room])
+                if m["op"]=="receipt": return dict(status="unknown")
                 sent.append(json.dumps(m,sort_keys=True))
-                return dict(id=gen())
+                return dict(id=gen(),room=m["room"])
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
             key=gen()
@@ -130,9 +131,10 @@ class Timeline(unittest.TestCase):
                 room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
                 def api(m):
                     if m["op"]=="view": return dict(rooms=[room])
+                    if m["op"]=="receipt": return dict(status="unknown")
                     sent.append(json.dumps(m,sort_keys=True))
                     if old: raise reply
-                    return dict(id="a"*32)
+                    return dict(id="a"*32,room=m["room"])
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 key=gen()

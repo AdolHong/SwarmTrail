@@ -44,11 +44,17 @@ const steps={
     `Ask the user to look up this request_id in the execution record on ${d}. Do not send it again, even under a new tag, until that is settled.`,
   review_failure:d=>`${d} reported a failure. Ask the user to review the execution record on ${d} before deciding on a new request.`,
   not_run:()=>'This request ended before any device was allowed to start it. Only the user can decide on a new request.',
+  not_used:d=>`${d} was allowed to start this request but did not carry it out. That is proven. Only the user can decide on a new request.`,
   read_refusal:d=>`${d} refused this request. That is final, but it is not an answer and carries no conclusion. Give the user the stated reason and do not send it again.`,
   read_reason:d=>`${d} answered without a result. Give the user the reason in the reply and do not present it as a success.`
 }
-export function evidence({last,at,confirmed,next},device){
-  return {last_evidence:{step:last,at:new Date(at).toISOString()},confirmed,
+const iso=t=>new Date(t).toISOString()
+export function evidence({progress:{last,at,confirmed,next},refused,acted,began},device){
+  return {last_evidence:{step:last,at:iso(at)},confirmed,
+    // A late result was turned away. That says nothing against the action, and the device writes its time down afterwards.
+    ...(refused?{result_refused:{at:iso(refused),action:acted==='yes'?'happened':'unknown',
+      ...(began?{action_recorded_at:iso(began),
+        note:`Recorded by ${device} on its own clock after the action took effect. The action itself was not later than this. When it happened is not known.`}:{})}}:{}),
     ...(next?{next_step:steps[next](device)}:{})}
 }
 function fresh(){return {pairs:{},log:[],revision:0,requests:{}}}
@@ -180,7 +186,7 @@ export class AgentMailbox extends Base {
       const {day,rank,parent_request_id}=item.query
       Object.assign(res,{day,rank,parent_request_id})
     }
-    Object.assign(res,evidence(job.progress,this.device))
+    Object.assign(res,evidence(job,this.device))
     if(job.state==='done'){
       const m=db.one("SELECT id,body,data FROM messages WHERE id=? AND root=? AND room=? AND who=? AND kind='answer'",job.reply,root,r.id,this.actor)
       check(m,404)

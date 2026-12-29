@@ -23,7 +23,8 @@ const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分
   none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
   archived:'会话归档',removed:'成员移出',policy:'权限变化'}
-const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信',refused:'已收到拒绝说明'}
+const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信',refused:'已收到拒绝说明',
+  rejected:'结果已被网关拒收',unused:'设备重新核对时确认没有执行'}
 // check_device has its own warning, which names the step to check.
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
   await_clearance:'设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。',
@@ -31,6 +32,7 @@ const nextStep={await_device:'等待设备上线签收，不用重发。',await_
   await_reply:'等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
   review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
   read_reason:'请看回信里的原因。',read_refusal:'请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
+  not_used:'该支已获准但未执行。如仍需要，由本人新开委托。',
   check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
@@ -39,6 +41,7 @@ const errors={
   archived:'会话已归档，恢复后才能发送。',bad_post:'正文或点名名单不合适，请检查后重试。',
   publish_denied:'请检查主动留言权限。旁听成员只能收消息。',private_reference:'部分成员看不到这条引用。请取消引用，单独整理可分享的信息。',fixed_dm:'私聊成员固定，请另建群聊。',
   room_unavailable:'会话不可用，请重新选择。',name_in_use:'这个名字已经有人用了。',actor_changed:'Bot 状态已经变化，请重新打开设置。',
+  incomplete_receipt:'网关作了答，但回执缺少必需的内容，不能算已保存。请勿重复发送。',
   wake_denied:'没有给这位成员委托权限。请核对本次点名。',already_final:'任务已有最终状态，请查看原消息。',
   need_reviewers:'依次点名一位查证员、两位复核员和一位汇总员。',need_editor:'请先点名至少两位成员，最后再选择一位汇总员。',window_full:'试用窗口已满，请结束后重开。',
   room_limit:'本次会话数已达上限。',key_conflict:'这个编号已用于不同内容。请检查原消息。',busy:'有较多任务正在执行，请先等一部分完成。',
@@ -50,7 +53,7 @@ const samples=[
   ['换个角度，按耗时比较','只看耗时，哪项实验最快？请检查它和次优实验的差距。'],
   ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
 // A claim is not a start. The gateway says which one is on record.
-const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · '+short(j.began)+' 启动（设备时间）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
+const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · 动作已发生，设备记录于 '+short(j.began)+'（设备时间，动作不晚于此刻）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
   cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -122,9 +125,10 @@ function connection(){
   if(ended) return
   $('indicator').dataset.state=hub
   $('mode').textContent=hub==='ready'?(data?.local?'本机试用':'Cloudflare 已连接'):hub==='offline'?'断线重连中':'正在连接'
-  const list=pending()
+  // Only on this machine is a fact of its own. Anything not marked so may have been sent.
+  const list=pending(),saved=list.filter(x=>x.state==='saved').length
   $('banner').hidden=hub!=='offline'&&!list.length
-  $('banner').innerHTML=list.length?`${list.length} 条操作的回执待核对。最早一条
+  $('banner').innerHTML=list.length?`${[list.length>saved&&`${list.length-saved} 条操作已发出，结果不明`,saved&&`${saved} 条只存在本机，没有发出`].filter(Boolean).join('；')}。最早一条${list[0].state==='saved'?'没有发出':'结果不明'}
     <button data-do="receipt" data-id="${esc(list[0].key)}">只查回执</button>
     <button data-do="retry" data-id="${esc(list[0].key)}">按原号重试</button>`:
     '实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button>'
@@ -318,6 +322,8 @@ async function refresh(id=active,older=false){
   }
   active=state.room
   data=state
+  // The machine that sent it knows best whether it ever left.
+  for(const x of data.uncertain||[]) unconfirmed.delete(x.key)
   room=state.rooms.find(r=>r.id===active)
   render(fresh)
   if(older) stream.scrollTop=stream.scrollHeight-offset
@@ -526,7 +532,7 @@ async function send(body){
       if(confirmed){
         toast('网关已保存。暂时未取到最新记录，恢复连接后会更新。')
       }else if(checking){
-        toast(exc.message==='key_conflict'?errors.key_conflict:'暂未查到回执，未重发。')
+        toast(['key_conflict','incomplete_receipt'].includes(exc.message)?errors[exc.message]:'暂未查到回执，未重发。')
       }else if(body.key&&(exc.message==='network'||exc.status>=500||exc.status===408||exc.status===429&&!['busy','window_full','room_limit'].includes(exc.message))){
         unconfirmed.set(body.key,operation)
         if($('dialog').open) $('dialog').close()

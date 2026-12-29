@@ -664,7 +664,7 @@ test('every answer names its window and request, and a refused result keeps what
   assert.deepEqual(await facts(unused),['cancelled','unused','no',true,false,false])
   assert.deepEqual(await facts(acted),['cancelled','began','yes',true,true,true])
   assert.deepEqual(await facts(lost),['cancelled','cleared','unknown',true,false,true])
-  assert.deepEqual([await unused.job(),await acted.job()].map(j=>j.progress.next),['not_run','check_device'])
+  assert.deepEqual([await unused.job(),await acted.job()].map(j=>j.progress.next),['not_used','check_device'])
   assert.equal((await owner(view(r.room))).messages.filter(m=>m.kind==='answer').length,0)
 
   // Too close to the end: no yes, and the branch expires as never run.

@@ -130,12 +130,9 @@ def mark(proof):
 def receipt(cfg,key):
     """What became of a note this device sent, by its original number. Sends nothing again."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
-    result=Link(cfg,actor(cfg)).api(dict(op="receipt",key=key))
-    if result.get("status")=="unknown": return "没有找到本机用这个编号发出的留言。没有重发。"
-    text={"waiting":"已存网关，等待对方签收。","delivered":"对方已签收，即已送达。",
-          "stopped":"已存网关，但不再投递，没有全部送达。"}.get(result.get("delivery"))
-    if result.get("status")!="stored" or not isinstance(result.get("id"),str) or not text: raise Error("http_200",200)
-    return text+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
+    result=notice.stored(Link(cfg,actor(cfg)),key)
+    if not result: return "没有找到本机用这个编号发出的留言。没有重发。"
+    return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 
 def saved_note(cfg,key):
@@ -165,7 +162,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
     try: return post(cfg,me,text,key,room,yes,to,original)
     except Unsure: raise
     except Error as e:
-        if e.outside: raise notice.unsure(e,me,key,saved_note(cfg,key)) from None
+        if e.outside: raise notice.unsure(e,me,key,notice.tried(me,key)) from None
         # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
         if new and e.status!=503: notice.forget(me,key)
         raise
@@ -205,7 +202,10 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
     result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
-    if not isinstance(result.get("id"),str): raise Error("http_200",200)
+    if "delivery" in result:
+        # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
+        provision.trace("网关已有这条留言，没有重发。"+notice.DELIVERY[result["delivery"]])
+        return dict(id=result["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
     if result.get("no_recipient"): provision.trace("收件成员已被暂停或撤销。网关存下了留言，但没有投递给任何设备。")
     return dict(id=result["id"],key=key,recipients=0 if result.get("no_recipient") else len(names),
                 **({"reply_to":parent} if parent else {}))

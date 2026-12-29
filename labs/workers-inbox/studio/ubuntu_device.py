@@ -11,7 +11,7 @@ from contextlib import closing
 from studio import host
 from studio.brain import READS,act,declare,result
 from studio.runner import acted,counts
-from studio.link import Error,Link,folder,gen,need,now,prepare,read,remove_tokens,save,settings
+from studio.link import Error,Link,folder,gen,grow,need,now,prepare,read,remove_tokens,save,settings,submit,wants
 
 RANKING=r'查(昨晚|今天|前天|同批|[0-9]{4}-[0-9]{2}-[0-9]{2})虚构实验，按(得分|耗时|损失)排名第([123])。'
 QUESTION=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello unknownpc|'+RANKING+r')'
@@ -37,6 +37,12 @@ def answer(home,who,task,report):
     return out
 
 
+def signal_state(home):
+    """An older version left no state, so its signal may have been sent."""
+    path=home/"signal.state"
+    return read(path) if path.exists() else "unsure"
+
+
 def send_signal(cfg):
     # Only a POST from this enrolled device can create a signal. Manual retransmission reuses exact bytes.
     home=folder(cfg["space"])
@@ -45,11 +51,14 @@ def send_signal(cfg):
         import string
         label=''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
         body="虚构信号 %s-%05d"%(label,secrets.randbelow(100000))
+        save(file.with_suffix(".state"),"saved")
         save(file,dict(id=gen(),body=body))
     packet=read(file)
-    reply=Link(cfg,"atlas").api(packet,path="/signal")
-    need(reply["id"]==packet["id"],"wrong_message")
-    return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply["duplicate"])
+    def sending():
+        if signal_state(home)=="saved": save(home/"signal.state","unsure")
+    reply=wants(submit(Link(cfg,"atlas"),packet,sending,path="/signal"),id=packet["id"],status="stored")
+    save(home/"signal.state","kept")
+    return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply.get("duplicate"))
 
 
 def send_letter(cfg):
@@ -61,6 +70,7 @@ def send_letter(cfg):
             db.execute("""CREATE TABLE IF NOT EXISTS letters (
                 id TEXT PRIMARY KEY, body TEXT NOT NULL, created INTEGER NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0)""")
+            grow(db,"letters","tried","1")
             row=db.execute("SELECT id,body FROM letters WHERE sent=0 ORDER BY rowid LIMIT 1").fetchone()
             if row:
                 mid,body=row
@@ -72,11 +82,13 @@ def send_letter(cfg):
                 db.execute("INSERT INTO letters(id,body,created,sent) VALUES(?,?,?,0)",
                            (mid,body,now()))
         packet=dict(id=mid,body=body)
-        reply=Link(cfg,"atlas").api(packet,path="/letter")
-        need(reply["id"]==mid,"wrong_message")
+        def sending():
+            with db: db.execute("UPDATE letters SET tried=1 WHERE id=?",(mid,))
+        # `sent` means kept by the gateway. Without its number and state the letter stays open and is repeated unchanged.
+        reply=wants(submit(Link(cfg,"atlas"),packet,sending,path="/letter"),id=mid,status="stored")
         with db:
             db.execute("UPDATE letters SET sent=1 WHERE id=?",(mid,))
-        return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply["duplicate"])
+        return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply.get("duplicate"))
     finally:
         db.close()
 
@@ -131,14 +143,16 @@ def evidence(cfg):
     letters_path=home/"letters.sqlite3"
     if letters_path.exists():
         with closing(sqlite3.connect(letters_path.as_uri()+"?mode=ro",uri=True)) as ldb:
-            letters=[dict(id=r[0],body=r[1],created=r[2],sent=bool(r[3])) for r in
-                     ldb.execute("SELECT id,body,created,sent FROM letters ORDER BY rowid")]
+            tried="tried" if any(x[1]=="tried" for x in ldb.execute("PRAGMA table_info(letters)")) else "1"
+            letters=[dict(id=r[0],body=r[1],created=r[2],sent=bool(r[3]),state="kept" if r[3] else "unsure" if r[4] else "saved") for r in
+                     ldb.execute("SELECT id,body,created,sent,"+tried+" FROM letters ORDER BY rowid")]
     replies=[]
     for pkt in incoming.values():
         if pkt.get("kind")=="note" and pkt.get("who")=="me":
             replies.append(dict(id=pkt["id"],parent=pkt.get("parent"),
                                 root=pkt.get("root"),body=pkt["body"]))
     return dict(counts=counts(home/"atlas.sqlite3"),attempts=attempts,signal=read(signal) if signal.exists() else None,
+                signal_state=signal_state(home) if signal.exists() else None,
                 direct=any(e.get("event")=="connected" and e.get("proxy") is False for e in logs),
                 letters=letters,replies=replies)
 

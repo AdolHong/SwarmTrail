@@ -1,8 +1,11 @@
 """Who answered? Only a refusal stamped by this window's gateway may settle a record or end a window."""
+import contextlib
 from contextlib import contextmanager
+import io
 import json
 from pathlib import Path
 import socketserver
+import sqlite3
 import sys
 import tempfile
 from threading import Thread
@@ -10,10 +13,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import desk,link,pair,provision
+from studio import cli,desk,link,mac,notice,pair,provision,ubuntu_device
 from studio.brain import READS,declare
-from studio.link import Error,gen
-from studio.owner import Owner
+from studio.delegate import Asker
+from studio.link import Error,Link,gen
+from studio.owner import WRITES,Owner
 from studio.runner import Runner
 
 STATUS=(401,403,404,410)
@@ -100,6 +104,7 @@ class Origin(unittest.TestCase):
         if m["op"]=="start": return ok(dict(id=m["job"],lease=link.now()+60000,left=60000))
         if m["op"]=="finish": return ok(dict(id=gen(),state=m["outcome"]))
         if m["op"]=="receipt": return ok(dict(status="stored",answer=dict(id=self.kept,room=self.msg["room"])))
+        if m["op"]=="ack": return ok(dict(acked=len(m["ids"]),more=False))
         return ok(dict(id=gen(),room=self.msg["room"]))
 
     def pages(self,request=True):
@@ -305,6 +310,228 @@ class Origin(unittest.TestCase):
                 self.fault={}
                 getattr(Owner(self.cfg),path)(cmd["key"])
                 self.assertEqual(self.pending(),[])
+
+    # --- Three states, and answers of the right origin and length that lack what the operation is known by.
+
+    def ok(self,m,value): return 200,json.dumps(value).encode(),(link.proof(self.cfg["space"]),link.proof(link.encoded(m))),0
+
+    def writes(self):
+        """Every kind of write an owner can make, with the complete answer of the gateway."""
+        room,target=self.msg["room"],gen()
+        at,changed=dict(key=gen(),room=room,rev=2),dict(room=room,rev=3)
+        all_=[(link.message(dict(id=room,rev=2),"虚构留言"),dict(room=room,id=gen())),
+              (link.room_spec("虚构",[("iris","review")]),dict(room=room,rev=1)),
+              (dict(at,op="edit",title="虚构",archived=False),changed),
+              (dict(at,op="member",bot="iris",role="review",wake=True,publish=False),changed),
+              (dict(at,op="pin",id=target),changed),
+              (dict(at,op="cancel",id=target),dict(room=room,id=target)),
+              (dict(op="actor",key=gen(),bot="iris",previous="active",status="paused",name="Iris"),dict(bot="iris",status="paused"))]
+        self.assertEqual({m["op"] for m,_ in all_},WRITES)
+        return all_
+
+    def sent(self,op,key): return sum(m["op"]==op and (m.get("key")==key or m.get("id")==key) for m in self.net.seen)
+
+    def cut(self,op):
+        """The process ends right before the call that would send `op`. Everything else reaches the gateway."""
+        api=Link.api
+        def cut(link_,m,**kw):
+            if m.get("op",kw.get("path"))==op: raise KeyboardInterrupt
+            return api(link_,m,**kw)
+        return patch.object(Link,"api",cut)
+
+    def state(self,key): return next((p["state"] for p in Owner(self.cfg).pending() if p["key"]==key),"kept")
+
+    def broken(self,full):
+        """The complete answer without one field, or with one that belongs to something else."""
+        for k,v in full.items():
+            yield k+" missing",{x:y for x,y in full.items() if x!=k}
+            yield k+" empty",dict(full,**{k:None})
+            yield k+" not usable",dict(full,**{k:0 if isinstance(v,int) else "x"})
+
+    def test_saved_here_sent_and_kept_are_three_states_for_every_write(self):
+        for m,full in self.writes():
+            m=dict(m,key=gen())
+            op,key=m["op"],m["key"]
+            with self.subTest(op=op):
+                with self.cut(op),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(m)
+                self.assertEqual((self.sent(op,key),self.state(key)),(0,"saved"))
+                # Nobody listens: the connection fails before the request leaves.
+                with patch("http.client.HTTPConnection.connect",side_effect=OSError):
+                    with self.assertRaisesRegex(Error,"network"): Owner(self.cfg).retry(key)
+                self.assertEqual((self.sent(op,key),self.state(key)),(0,"saved"))
+                # It leaves, and the process ends before any answer. Only the record can tell the two apart.
+                self.fault={"receipt":lambda q:self.ok(q,dict(status="unknown"))}
+                with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt):
+                    with patch.object(Owner,"receipt",return_value=dict(status="unknown")): Owner(self.cfg).retry(key)
+                self.assertEqual(self.state(key),"unsure")
+                self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=full))}
+                Owner(self.cfg).receipt(key)
+                self.assertEqual(self.state(key),"kept")
+
+    def test_an_answer_without_its_own_fields_settles_no_write_and_a_complete_one_repairs_it(self):
+        for m,full in self.writes():
+            for name,part in self.broken(full):
+                with self.subTest(op=m["op"],answer=name):
+                    m=dict(m,key=gen())
+                    op,key=m["op"],m["key"]
+                    self.fault={op:lambda q:self.ok(q,part),"receipt":lambda q:self.ok(q,dict(status="stored",answer=part))}
+                    for call in (lambda:Owner(self.cfg).write(m),lambda:Owner(self.cfg).receipt(key),lambda:Owner(self.cfg).retry(key),
+                                 lambda:Owner(self.cfg).write(m)):
+                        with self.assertRaisesRegex(Error,"incomplete_receipt"): call()
+                        self.assertEqual(self.state(key),"unsure")
+                    # An older version has already put such an answer aside as final.
+                    owner=Owner(self.cfg)
+                    with contextlib.closing(sqlite3.connect(owner.db)) as db, db: db.execute("UPDATE outbox SET answer=? WHERE id=?",(link.encoded(part),key))
+                    self.assertEqual(self.state(key),"unsure")
+                    with self.assertRaisesRegex(Error,"incomplete_receipt"): Owner(self.cfg).retry(key)
+                    self.fault["receipt"]=lambda q:self.ok(q,dict(status="stored",answer=full))
+                    Owner(self.cfg).receipt(key)
+                    before=len(self.net.seen)
+                    self.assertEqual((self.state(key),Owner(self.cfg).retry(key)),("kept",dict(full,duplicate=True)))
+                    # Sent once in all, and the repaired answer needs no gateway.
+                    self.assertEqual((self.sent(op,key),len(self.net.seen)),(1,before))
+
+    def test_an_older_journal_counts_as_sent(self):
+        """It never said whether anything left, so nothing may be called unsent."""
+        m=self.post()
+        home=link.folder(self.cfg["space"])
+        with contextlib.closing(sqlite3.connect(home/"outbox.sqlite3")) as db, db:
+            db.execute("CREATE TABLE outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+            db.execute("INSERT INTO outbox VALUES(?,?,NULL,1)",(m["key"],link.encoded(m)))
+        with contextlib.closing(sqlite3.connect(home/"iris-notes.sqlite3")) as db, db:
+            db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
+            db.execute("CREATE TABLE firsts (id TEXT PRIMARY KEY, text TEXT NOT NULL, first INTEGER NOT NULL, last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)")
+            db.execute("INSERT INTO notes VALUES('a','{}','{}')")
+            db.executemany("INSERT INTO firsts(id,text,first) VALUES(?,'虚构',1)",[("a",),("b",)])
+        self.assertEqual(self.state(m["key"]),"unsure")
+        self.assertEqual({p["key"]:p["state"] for p in notice.pending(Link(self.cfg,"iris"))},dict(a="unsure",b="saved"))
+
+    def test_a_device_note_keeps_the_same_three_states_and_needs_its_number(self):
+        room=self.msg["room"]
+        view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))]))
+        listed=lambda key:next((p for p in notice.pending(Link(self.cfg,"iris")) if p["key"]==key),dict(state="kept"))
+        send=lambda key:notice.publish(Link(self.cfg,"iris"),room,1,key,text="虚构留言")
+        full=dict(room=room,id=gen())
+        for name,part in self.broken(full):
+            with self.subTest(answer=name):
+                key=gen()
+                self.fault=dict(view=view,notice=lambda q:self.ok(q,part),receipt=lambda q:self.ok(q,dict(status="stored",delivery="waiting",**{k:v for k,v in part.items() if k=="id"})))
+                with self.cut("notice"),self.assertRaises(KeyboardInterrupt): send(key)
+                self.assertEqual((self.sent("notice",key),listed(key)["state"],listed(key)["submitted"]),(0,"saved",False))
+                self.assertIn(key,notice.shown(Link(self.cfg,"iris")))
+                self.assertIn("没有发出",notice.shown(Link(self.cfg,"iris")).split(key)[1])
+                with self.assertRaisesRegex(Error,"缺少必需的内容.*"+key): send(key)
+                self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"unsure"))
+                self.assertIn("提交过，结果待核",notice.shown(Link(self.cfg,"iris")).split(key)[1])
+                if part.get("id")!=full["id"]:
+                    # Repeated while the lookup is just as incomplete: still open, and nothing is sent again.
+                    with self.assertRaises(Error): send(key)
+                    self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"unsure"))
+                self.fault["receipt"]=lambda q:self.ok(q,dict(status="stored",delivery="waiting",id=full["id"]))
+                self.assertEqual(send(key)["id"],full["id"])
+                self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
+        # The read-only lookup alone repairs the record too. The greeting of the Mac keeps its number the same way.
+        key=gen()
+        self.fault["notice"]=lambda q:self.ok(q,dict(room=room))
+        with self.assertRaises(Error): send(key)
+        with patch.object(pair,"actor",return_value="iris"): self.assertIn(full["id"],pair.receipt(self.cfg,key))
+        self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
+        with patch.object(mac,"control",return_value=dict(room=room)),self.assertRaisesRegex(Error,"incomplete_receipt"): mac.note(self.cfg)
+        with patch.object(mac,"control",return_value=dict(room=room,rev=1)):
+            with self.assertRaises(Error): mac.note(self.cfg)
+            path=link.folder(self.cfg["space"])/"greeting"
+            key=link.read(path)["key"]
+            self.assertEqual((mac.note(self.cfg)["id"],path.exists(),self.sent("notice",key)),(full["id"],False,1))
+
+    def test_a_lookup_for_another_device_and_a_delegation_need_their_fields(self):
+        room=self.msg["room"]
+        for part in (dict(id=gen()),dict(room=room),{}):
+            self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=part))}
+            with self.assertRaisesRegex(Error,"incomplete_receipt"): Owner(self.cfg).device_receipt("iris",gen())
+        full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
+        link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
+        asker=lambda:Asker(Link(self.cfg,"atlas"))
+        key=gen()
+        self.fault=dict(view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])),
+                        delegation=lambda q:self.ok(q,dict(status="unknown")),delegate=lambda q:self.ok(q,dict(room=room)))
+        with self.cut("delegate"),self.assertRaises(KeyboardInterrupt): asker().ask("iris","虚构",key)
+        self.assertEqual((self.sent("delegate",key),asker().submitted(key)),(0,False))
+        seen=[]
+        def look(q):
+            # Unknown before the request, then stored but cut down.
+            seen.append(1)
+            return self.ok(q,dict(status="unknown") if len(seen)==1 else {k:v for k,v in full.items() if k!="id"})
+        self.fault["delegation"]=look
+        with self.assertRaisesRegex(Error,"incomplete_receipt"): asker().ask("iris","虚构",key)
+        self.assertEqual((self.sent("delegate",key),asker().submitted(key)),(1,True))
+        lacking=[{k:v for k,v in full.items() if k!=lost} for lost in ("status","id","room","to","state","answer")]
+        for part in [*lacking,dict(full,to="quill"),dict(full,answer=dict(body="虚构")),dict(full,answer=dict(id=gen()))]:
+            with self.subTest(part=sorted(part)):
+                self.fault["delegation"]=lambda q:self.ok(q,part)
+                for call in (lambda:asker().look(key),lambda:asker().ask("iris","虚构",key),lambda:asker().wait(key,.1)):
+                    with self.assertRaisesRegex(Error,"incomplete_receipt"): call()
+        self.fault["delegation"]=lambda q:self.ok(q,full)
+        self.assertEqual(asker().ask("iris","虚构",key)["answer"],full["answer"])
+        self.assertEqual(self.sent("delegate",key),1)
+
+    def test_letters_and_signals_stay_open_until_their_own_number_comes_back(self):
+        home=link.folder(self.cfg["space"])
+        (home/"atlas.sqlite3").touch()
+        link.save(home/"atlas.token","A"*43)
+        calls=[]
+        def api(_,m,path):
+            if self.fault.get("stop"): raise KeyboardInterrupt
+            calls.append(m)
+            return {k:v for k,v in dict(id=m["id"],status="stored",duplicate=False).items() if k!=self.fault.get("lost")}
+        def state(kind):
+            if kind=="signal": return ubuntu_device.signal_state(home)
+            with contextlib.closing(sqlite3.connect(home/"letters.sqlite3")) as db:
+                sent,tried=db.execute("SELECT sent,tried FROM letters").fetchone()
+            return "kept" if sent else "unsure" if tried else "saved"
+        with patch.object(ubuntu_device.Link,"api",api):
+            for kind,send in (("signal",ubuntu_device.send_signal),("letter",ubuntu_device.send_letter)):
+                with self.subTest(kind=kind):
+                    calls.clear()
+                    self.fault=dict(stop=True)
+                    with self.assertRaises(KeyboardInterrupt): send(self.cfg)
+                    self.assertEqual((calls,state(kind)),([],"saved"))
+                    for lost in ("id","status"):
+                        self.fault=dict(lost=lost)
+                        with self.assertRaisesRegex(Error,"incomplete_receipt"): send(self.cfg)
+                        self.assertEqual(state(kind),"unsure")
+                    self.fault={}
+                    send(self.cfg)
+                    self.assertEqual((state(kind),len({m["id"] for m in calls})),("kept",1))
+
+    def test_a_device_settles_no_step_of_a_task_on_a_cut_down_answer(self):
+        for op,lost,phase,starts in (("ack","acked",None,0),*(("claim",x,"pending",0) for x in ("id","room","role","question","lease")),
+                                     ("start","id","pending",0),("start","left","pending",0),("finish","id","ready",1),("finish","state","ready",1)):
+            with self.subTest(op=op,lost=lost):
+                self.fresh()
+                self.starts=0
+                def less(q):
+                    status,body,stamp,_=self.answer(q)
+                    return status,json.dumps({k:v for k,v in json.loads(body).items() if k!=lost}).encode(),stamp,0
+                self.fault={op:less}
+                frame=dict(event="inbox",messages=[self.msg],jobs=[self.job])
+                r=self.runner()
+                self.assertEqual(len(self.serve(r,2,[frame]) or []),2)
+                row=lambda what:r.db.execute("SELECT "+what+" FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
+                self.assertEqual((row("phase"),self.starts),(phase and (phase,),starts))
+                self.fault={}
+                self.serve(r,1,[frame])
+                self.assertEqual((row("phase,started"),self.starts),(("done",1),1))
+                r.db.close()
+
+    def test_the_lists_name_the_state_in_words(self):
+        saved,unsure=self.post(),self.post()
+        with self.cut("post"),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(saved)
+        self.fault={"post":(502,b"",None,0)}
+        with self.assertRaises(Error): Owner(self.cfg).write(unsure)
+        with patch.object(sys,"argv",["trail","pending"]),patch("studio.cli.settings",return_value=self.cfg),contextlib.redirect_stdout(io.StringIO()) as out: cli.main()
+        lines={x.split()[1]:x for x in out.getvalue().splitlines() if x.startswith("post")}
+        self.assertIn("只存在本机，没有发出",lines[saved["key"]])
+        self.assertIn("已发出，结果不明",lines[unsure["key"]])
 
     def test_stamped_refusal_settles_an_owner_write(self):
         for status,error in ((409,"room_changed"),(403,"wake_denied"),(429,"busy"),(429,"window_full")):

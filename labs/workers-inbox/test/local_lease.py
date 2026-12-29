@@ -649,7 +649,8 @@ class BeforeStart(Lab):
                     self.closed(ids["iris"])
                     # Asked again after the deadline, the device proves that nothing ran. Then it is no longer unknown.
                     job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["acted"]=="no"),None))
-                    self.assertEqual((job["state"],job["progress"]["next"]),("expired","not_run"))
+                    self.assertEqual((job["state"],job["progress"]["next"]),("expired","not_used" if job["cleared"] else "not_run"))
+                    self.assertEqual("该支已获准但未执行" in self.cli("trace",root),bool(job["cleared"]))
                     shown=self.cli("trace",root)
                     self.assertNotIn("结果未知",shown)
                     self.assertNotIn(self.HINT,shown)
@@ -697,6 +698,9 @@ class BeforeStart(Lab):
                     self.assertEqual((job["state"],job["acted"],job["reply"],job["start"]),
                                      ("unknown" if name=="lease" else "cancelled","yes",None,"began"))
                     self.assertIn("结果被拒",shown)
+                    self.assertIn("结果已被网关拒收",shown)
+                    self.assertIn("动作已发生",shown)
+                    self.assertEqual((job["progress"]["last"],job["progress"]["at"]),("rejected",job["refused"]))
                     self.assertIn(self.HINT,shown)
                     # Never repeated, also after reopening.
                     ran,=self.did_at(jid)
@@ -758,7 +762,7 @@ class BeforeStart(Lab):
         from studio import brain,mac,ubuntu_device
         for shipped in (brain.act,mac.answer,ubuntu_device.answer): self.assertEqual(shipped.kind,READS)
         with self.gateway():
-            for name,mark in dict(undeclared=lambda f:f,changes=declare(CHANGES),sensitive=declare("sensitive"),costs=declare(COSTS)).items():
+            for name,mark in self.forbidden().items():
                 with self.subTest(kind=name):
                     room=self.dm("iris","review")
                     root,ids=self.ask(room,["iris"])
@@ -777,9 +781,82 @@ class BeforeStart(Lab):
                         self.assertEqual(self.jobs(room,root)["iris"]["claimed"],None)
                         # Also when a caller skips the feed and goes straight to the job.
                         r.process(dict(id=ids["iris"],room=room["id"],root=root))
-                        self.assertEqual((ran,r.db.execute("SELECT phase,started FROM attempts WHERE id=?",(ids["iris"],)).fetchone()),([],("stopped",0)))
+                        self.assertEqual((ran,r.db.execute("SELECT count(*) FROM attempts WHERE id=?",(ids["iris"],)).fetchone()),([],(0,)))
+                        self.unclaimed(room,root)
                     finally: r.db.close()
                     Owner(self.cfg).write(dict(op="cancel",key=gen(),room=room["id"],rev=room["rev"],id=root))
+
+    @staticmethod
+    def forbidden():
+        """The six kinds that may not start: nothing declared, not read-only, or paid without or beyond the approval."""
+        return dict(undeclared=lambda f:f,changes=declare(CHANGES),sensitive=declare("sensitive"),costs=declare(COSTS),
+                    other=declare(COSTS,"other"),borrowed=declare(CHANGES,"readonly_review"))
+
+    def unclaimed(self,room,root):
+        job=self.jobs(room,root)["iris"]
+        self.assertEqual((job["state"],job["claimed"],job["lease"],job["cleared"],job["acted"]),("queued",None,None,None,None))
+
+    def test_no_path_to_a_claim_skips_the_permission(self):
+        """Straight to the job, and again after a first claim that never arrived. Neither may take the lease."""
+        with self.gateway():
+            for name,mark in self.forbidden().items():
+                for path in ("direct","recovered"):
+                    with self.subTest(kind=name,path=path):
+                        room=self.dm("iris","review")
+                        root,ids=self.ask(room,["iris"])
+                        job=dict(id=ids["iris"],room=room["id"],root=root)
+                        ran,told=[],[]
+                        def runner(action):
+                            r=Runner(Link(self.cfg,"iris"),action,lambda e,**kw: told.append((e,kw.get("reason"))))
+                            self.addCleanup(r.db.close)
+                            return r
+                        act=lambda *_: ran.append(1) or dict(body="ok",data={})
+                        r=runner(declare(READS)(act) if path=="recovered" else mark(act))
+                        r.link.api(dict(op="ack",ids=[root]))
+                        if path=="recovered":
+                            send=r.link.api
+                            def lost(m,**kw):
+                                if m["op"]=="claim": raise Error("network",503)
+                                return send(m,**kw)
+                            with patch.object(r.link,"api",lost),self.assertRaisesRegex(Error,"network"): r.process(job)
+                            r.db.close()
+                            r=runner(mark(lambda *_: ran.append(1)))
+                            r.recover()
+                        r.process(job)
+                        self.unclaimed(room,root)
+                        self.assertEqual((ran,verdict(r.link.home/"iris.sqlite3",ids["iris"]) or "no"),([],"no"))
+                        self.assertIn(("job_skipped","action_not_allowed"),told)
+                        r.db.close()
+                        # Permitted again, the same request still runs once under its first number.
+                        r=runner(declare(READS)(act))
+                        r.recover()
+                        r.process(job)
+                        self.assertEqual((ran,self.jobs(room,root)["iris"]["state"]),([1],"done"))
+                        r.db.close()
+
+    def test_a_finished_result_is_still_submitted_without_the_permission(self):
+        with self.gateway():
+            for name,mark in self.forbidden().items():
+                with self.subTest(kind=name):
+                    room=self.dm("iris","review")
+                    root,ids=self.ask(room,["iris"])
+                    job=dict(id=ids["iris"],room=room["id"],root=root)
+                    ran=[]
+                    r=Runner(Link(self.cfg,"iris"),declare(READS)(lambda *_: ran.append(1) or dict(body="ok",data={})),lambda *_,**kw:None)
+                    self.addCleanup(r.db.close)
+                    send=r.link.api
+                    send(dict(op="ack",ids=[root]))
+                    def lost(m,**kw):
+                        if m["op"]=="finish": raise Error("network",503)
+                        return send(m,**kw)
+                    with patch.object(r.link,"api",lost),self.assertRaisesRegex(Error,"network"): r.process(job)
+                    r.db.close()
+                    r=Runner(Link(self.cfg,"iris"),mark(lambda *_: ran.append(1)),lambda *_,**kw:None)
+                    self.addCleanup(r.db.close)
+                    r.recover()
+                    done=self.jobs(room,root)["iris"]
+                    self.assertEqual((ran,done["state"],bool(done["reply"])),([1],"done",True))
+                    r.db.close()
 
     def test_the_approved_exception_keeps_every_other_rule(self):
         """Same action, same checks. Only the refusal to start it at all is lifted."""

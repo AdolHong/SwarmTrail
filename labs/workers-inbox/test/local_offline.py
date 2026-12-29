@@ -147,9 +147,10 @@ class Offline(unittest.TestCase):
         import studio.owner as module
         cases=[ # fault, saved locally, stored by the gateway
             ("before outbox commit",lambda o:self.crash_commit(module,"INSERT OR IGNORE INTO outbox"),0,0),
-            ("after outbox commit",lambda o:self.cut(o.link,"post","before"),1,0),
-            ("gateway stored, receipt lost",lambda o:self.cut(o.link,"post","after"),1,1),
-            ("before receipt commit",lambda o:self.crash_commit(module,"UPDATE outbox"),1,1)]
+            ("after outbox commit",lambda o:self.cut(o.link,"post","before"),"saved",0),
+            ("connected, before the note that it leaves",lambda o:self.crash_commit(module,"UPDATE outbox SET sent=1"),"saved",0),
+            ("gateway stored, receipt lost",lambda o:self.cut(o.link,"post","after"),"unsure",1),
+            ("before receipt commit",lambda o:self.crash_commit(module,"UPDATE outbox SET answer"),"unsure",1)]
         for name,arm,local,remote in cases:
             with self.subTest(fault=name):
                 room=self.room()
@@ -160,7 +161,7 @@ class Offline(unittest.TestCase):
                     o.write(m)
                 self.killed(work)
                 again=Owner(self.cfg)
-                self.assertEqual([p["key"] for p in again.pending()],[m["key"]]*local)
+                self.assertEqual([(p["key"],p["state"]) for p in again.pending()],[(m["key"],local)] if local else [])
                 self.assertEqual(len(again.snapshot(room["id"])["messages"]),remote)
                 if local: self.assertEqual(again.receipt(m["key"])["status"],"stored" if remote else "unknown")
                 first,second=again.write(m),again.write(m)
@@ -350,7 +351,10 @@ class Offline(unittest.TestCase):
         send=lambda: notice.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")
         mid=send()["id"]
         self.owner.member(room,"atlas","research",False)
-        with self.assertRaisesRegex(link.Error,"publish_denied"): send()
+        # Repeated by hand, the stored note is found by its number. Nothing new is posted without the right.
+        self.assertEqual((send()["id"],send()["duplicate"]),(mid,True))
+        with self.assertRaisesRegex(link.Error,"publish_denied"):
+            notice.publish(link.Link(self.cfg,"atlas"),room["id"],self.owner.room(room["id"])["rev"],link.gen(),text="在途留言")
         def lookup():
             out=io.StringIO()
             with patch.object(sys,"argv",["trail","receipt",key,"--from","atlas"]),contextlib.redirect_stdout(out): cli.main()

@@ -6,6 +6,12 @@ import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {Studio} from '../src/studio-store.mjs'
+import {registerHooks} from 'node:module'
+
+// Only the words are under test here, so the runtime's own module stays empty.
+registerHooks({resolve:(name,context,next)=>name==='cloudflare:workers'?
+  {url:'data:text/javascript,export class DurableObject{};export class WorkerEntrypoint{}',shortCircuit:true}:next(name,context)})
+const {evidence}=await import('../src/mac-worker.mjs')
 
 const uid=()=>randomBytes(16).toString('hex')
 const digest=t=>createHash('sha256').update(t).digest('base64url')
@@ -110,6 +116,62 @@ test('cancelling separates a branch that may have run from one that never starte
   x.now=3000;x.call('me',{op:'cancel',key:uid(),...x.room,id:x.root})
   assert.deepEqual(x.seen('atlas'),['cancelled','cleared',2000,false,'check_device'])
   assert.deepEqual(x.seen('iris'),['cancelled','stored',1000,true,'not_run'])
+})
+
+// The device's words when it comes back after the end, as the gateway hears them.
+const back=(x,who,op,began)=>{
+  const m={...x.packet(who),op}
+  if(op==='start') for(const k of ['outcome','result']) delete m[k]
+  if(began) m.began=began
+  assert.throws(()=>x.call(who,m))
+  x.s.refused(who,m,'unavailable',x.now)
+}
+
+test('three branches past the lease: allowed but not executed, acted and turned away, turned away without a word',t=>{
+  const x=lab(t,['atlas','iris','quill'])
+  x.now=2000
+  for(const who of Object.keys(roles)){x.ack(who);x.run(who)}
+  x.tick(120_000)
+  for(const who of Object.keys(roles)) assert.deepEqual(x.seen(who),['unknown','cleared',2000,false,'check_device'])
+  x.now=123_000;back(x,'atlas','start')
+  // Written down 0.43 s after the lease ended, on the device's own clock. The gateway heard of it later still.
+  x.now=124_000;back(x,'iris','finish',122_430)
+  x.now=125_000;back(x,'quill','finish')
+  assert.deepEqual(x.seen('atlas'),['expired','unused',123_000,true,'not_used'])
+  assert.deepEqual(x.seen('iris'),['unknown','rejected',124_000,false,'check_device'])
+  assert.deepEqual(x.seen('quill'),['unknown','rejected',125_000,false,'check_device'])
+  const jobs=Object.fromEntries(x.view().jobs.map(j=>[j.bot,j]))
+  assert.deepEqual(Object.keys(roles).map(b=>[jobs[b].acted,jobs[b].began,jobs[b].refused]),
+    [['no',null,null],['yes',122_430,124_000],['unknown',null,125_000]])
+  const line=x.view().messages.find(m=>m.id===x.root).timeline
+  const of=(who,...kinds)=>line.filter(e=>e.who===who&&kinds.includes(e.kind)).map(e=>[e.kind,e.at,e.clock,e.acted??e.start])
+  assert.deepEqual(of('atlas','began','reject'),[['began',null,'device','unused']])
+  assert.deepEqual(of('iris','began','reject'),[['began',122_430,'device','began'],['reject',124_000,'gateway','yes']])
+  assert.deepEqual(of('quill','began','reject').sort(),[['began',null,'device','cleared'],['reject',125_000,'gateway','unknown']])
+  // Another member learns nothing of it. An action without a time stays unknown and never turns into none.
+  for(const j of x.view('iris').jobs) assert.equal(['began','refused','acted','unused_at'].some(k=>k in j),j.bot==='iris')
+})
+
+test('allowed, not executed and then cancelled is not reported as never allowed',t=>{
+  const x=lab(t)
+  x.now=2000;x.ack('atlas');x.run('atlas')
+  x.now=3000;x.call('me',{op:'cancel',key:uid(),...x.room,id:x.root})
+  x.now=4000;back(x,'atlas','start')
+  assert.deepEqual(x.seen('atlas'),['cancelled','unused',4000,true,'not_used'])
+  assert.deepEqual(x.seen('iris'),['cancelled','stored',1000,true,'not_run'])
+})
+
+test('what ChatGPT reads tells the action and the refusal apart, and dates the note and not the action',()=>{
+  const progress={last:'rejected',at:124_000,confirmed:false,next:'check_device'},iso=t=>new Date(t).toISOString()
+  const ran=evidence({progress,acted:'yes',began:122_430,refused:124_000},'Mac')
+  assert.deepEqual([ran.last_evidence,ran.result_refused.at,ran.result_refused.action,ran.result_refused.action_recorded_at],
+    [{step:'rejected',at:iso(124_000)},iso(124_000),'happened',iso(122_430)])
+  assert.match(ran.result_refused.note,/after the action took effect.*not known/)
+  const open=evidence({progress,acted:'unknown',began:null,refused:125_000},'Mac').result_refused
+  assert.deepEqual(open,{at:iso(125_000),action:'unknown'})
+  const unused=evidence({progress:{last:'unused',at:1,confirmed:true,next:'not_used'},acted:'no',began:null,refused:null},'Mac')
+  assert.match(unused.next_step,/was allowed to start this request but did not/)
+  assert.equal('result_refused' in unused,false)
 })
 
 test('a claim that was never cleared ends confirmed as not run, however it ends',t=>{

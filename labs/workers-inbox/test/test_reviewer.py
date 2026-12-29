@@ -187,6 +187,31 @@ class Start(Case):
         self.assertEqual(len(ran),2)
         self.assertEqual(reviewer.Plan.go.kind,COSTS)
 
+    def test_a_lost_first_claim_is_not_repeated_after_the_review_was_switched_off(self):
+        maker=reviewer.Reviewer(self.cfg,"iris")
+        class Ready:
+            @declare(COSTS,"readonly_review")
+            def go(self,until,report): raise AssertionError("opened")
+            def close(self): pass
+        maker.prepare=lambda *_: Ready()
+        told,sent=[],[]
+        r=Runner(link.Link(self.cfg,"iris"),None,lambda e,**kw: told.append((e,kw.get("reason"))),reviewer=maker)
+        self.addCleanup(r.db.close)
+        root=gen()
+        job=dict(id=gen(),room=gen(),root=root)
+        def lost(m,timing=None):
+            sent.append(m["op"])
+            raise Error("network",503)
+        r.link.api=lost
+        with r.db: r.db.execute("INSERT INTO inbox VALUES(?,?)",(root,encoded(dict(id=root,data=dict(mode="delegate")))))
+        with self.assertRaisesRegex(Error,"network"): r.process(job)
+        self.assertEqual(sent,["claim"])
+        del maker.prepare           # Back to the real one, and nobody has given consent on this device.
+        r.recover()
+        r.process(job)
+        self.assertEqual((sent,told[-1]),(["claim"],("job_skipped","review_off")))
+        self.assertEqual(r.db.execute("SELECT phase,started FROM attempts").fetchall(),[("pending",0)])
+
     def test_the_time_is_taken_when_the_session_has_opened_and_never_without_one(self):
         opened=[]
         def works(until,report):
@@ -226,7 +251,7 @@ class Asking(Case):
             if self.fault: raise self.fault
             if m["op"]=="view": return dict(rooms=[dict(id=room,rev=3,title="t",archived=False,members=members)])
             if m["op"]=="delegate": sent.append(m)
-            elif sent: return dict(status="stored",state="queued",id=room,to="iris",answer=None)
+            elif sent: return dict(status="stored",state="queued",id=gen(),room=room,to="iris",answer=None)
             else: return dict(status="unknown")
         asker.link.api=api
         before=now()

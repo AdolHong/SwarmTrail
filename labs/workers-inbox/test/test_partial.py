@@ -116,6 +116,17 @@ class Partial(unittest.TestCase):
         self.assertIn("没有设备获准开始",text)
         self.assertNotIn("之后未确认",text)
 
+    def test_allowed_without_executing_and_an_action_with_a_refused_result(self):
+        root=message("request")
+        idle=dict(job(root["id"],"atlas","expired","unused","not_used",True,start="unused"),began=None)
+        late=dict(job(root["id"],"iris","unknown","rejected","check_device",False,start="began"),refused=2_000_000,acted="yes")
+        self.page([root],[idle,late])
+        atlas,iris=self.show("trace",root["id"]).split("atlas · ")[1].split("iris · ")
+        self.assertIn("该支已获准但未执行",atlas)
+        self.assertNotIn("没有设备获准",atlas)
+        for part in ("动作已发生，设备记录于","动作不晚于此刻","结果被拒","结果已被网关拒收"): self.assertIn(part,iris)
+        self.assertNotIn("已获准启动",iris)
+
     def test_history_names_the_request_each_state_belongs_to(self):
         a,b=message("request"),message("request")
         self.page([a,b],[job(a["id"],"atlas","done","replied",None,True,gen(),"facts","began"),

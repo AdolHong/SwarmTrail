@@ -147,6 +147,29 @@ test('a finished branch counts only once its answer is on this page',async()=>{
   assert.doesNotMatch(parts[0],new RegExp('data-do="jump" data-id="'+hex(65)))
 })
 
+test('allowed but not executed, and an action whose result was turned away, are told apart',async()=>{
+  const x=await desk(()=>page([message(1,'request')],[
+    job(901,'atlas','expired',{last:'unused',confirmed:true,next:'not_used'},{claimed:60_000,cleared:60_000,start:'unused'}),
+    job(902,'iris','unknown',{last:'rejected',next:'check_device'},{claimed:60_000,cleared:60_000,began:61_000,start:'began',refused:62_000,acted:'yes'})]))
+  await x.click('trace',hex(1))
+  const [,atlas,iris]=x.$('fields').innerHTML.split(/(?=<p class="hint">(?:atlas|iris) · 复核)/)
+  assert.match(atlas,/该支已获准但未执行/)
+  assert.doesNotMatch(atlas,/没有设备获准/)
+  assert.match(iris,/动作已发生，设备记录于.*动作不晚于此刻.*结果被拒[^]*最后证据.*结果已被网关拒收/)
+  assert.doesNotMatch(iris,/已获准启动|没有执行/)
+})
+
+test('the banner separates what never left this machine from what may have arrived',async()=>{
+  const entry=(n,state)=>({key:hex(n),op:'post',room:ROOM,at:1,state})
+  let uncertain=[entry(1,'saved')]
+  const x=await desk(()=>({...page([],[]),uncertain}))
+  assert.match(x.$('banner').innerHTML,/1 条只存在本机，没有发出/)
+  assert.doesNotMatch(x.$('banner').innerHTML,/结果不明/)
+  uncertain=[entry(2,'unsure'),entry(1,'saved')]
+  await x.refresh()
+  assert.match(x.$('banner').innerHTML,/1 条操作已发出，结果不明；1 条只存在本机，没有发出。最早一条结果不明/)
+})
+
 test('the detail lists the timeline as inert text in the given order',async()=>{
   const x=await desk(()=>page([message(1,'note',{history:['2026-12-29 10:00:00 +0800  网关时间  网关已保存','未记录  <b>推送</b>']})],[]))
   await x.click('trace',hex(1))

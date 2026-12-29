@@ -127,8 +127,9 @@ class MockLink:
             return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root,
                     "lease":link.now()+10000}
         if m["op"]=="start": return {"id":m["job"],"left":10000}
-        if m["op"]=="finish": return {"id":"reply" if m["outcome"]=="done" else None,"state":m["outcome"]}
-        if m["op"]=="post": return {"id":self.id}
+        if m["op"]=="finish": return {"id":"e"*32 if m["outcome"]=="done" else None,"state":m["outcome"]}
+        if m["op"]=="post": return {"id":self.id,"room":m["room"]}
+        if m["op"]=="ack": return {"acked":len(m["ids"])}
         if m["op"]=="receipt": return {"status":"unknown"}
         return {}
 
@@ -200,7 +201,7 @@ class Recovery(unittest.TestCase):
         r.recover()
         self.assertEqual(self.launched,1)
         self.assertEqual(self.transport.sent[-2:],[before,before])
-        self.assertEqual(r.db.execute("SELECT state,reply FROM settlements").fetchall(),[("done","reply")])
+        self.assertEqual(r.db.execute("SELECT state,reply FROM settlements").fetchall(),[("done","e"*32)])
 
     def test_mismatched_replay_not_acknowledged(self):
         r=self.runner()

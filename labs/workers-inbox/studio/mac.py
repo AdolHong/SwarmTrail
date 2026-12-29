@@ -10,7 +10,7 @@ from contextlib import closing
 
 from studio import provision
 from studio.brain import READS,act,declare,result
-from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view
+from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
 from studio.notice import keep,publish
 from studio.runner import counts
 
@@ -50,7 +50,7 @@ def note(cfg):
     saved=read(path) if path.exists() else dict(key=gen(),text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
     save(path,saved)
     keep(link,saved["key"],saved["text"])
-    r=control(cfg,"open")
+    r=wants(control(cfg,"open"),"room",rev=True)
     saved={"room":r["room"],"rev":r["rev"],**saved}
     save(path,saved)
     try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"])
