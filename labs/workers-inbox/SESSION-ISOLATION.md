@@ -22,13 +22,16 @@
 
 每组开始前和结束后各取一次，**只比较本组增量**，不要用累计值判断。
 
-1. 网关：`./trail research status` 的 `requests`（直接提问）和 `delegations`（定向委托）。`events` 只留最近 64 条，可作旁证，不能用来计数。
-2. 设备：在 unknownpc 的解包目录执行下面的命令，得到执行记录表的总行数和总启动次数。`device evidence` 会略去部分记录，不能代替它。
+1. 网关：`./trail research status`。`requests` 是直接提问，`delegations` 是定向委托。`work` 另列 `jobs`（任务）、`claims`（领取）、`clearances`（获准启动）、`starts_reported`（设备随结果上报的启动）和 `starts_unrecorded`（旧版领取，启动未记录）。`events` 只留最近 64 条，不能用来计数。
+2. 设备：在 unknownpc 的解包目录执行 `python3 -I -B device evidence`，取 `counts`。`records` 是执行记录行数，`claims` 是领取数，`starts` 是**实际启动次数**。`claims` 为 `null` 表示旧记录没有保存领取数。`attempts` 列表会略去部分记录，不能用来计数。
+
+**是否启动只看设备的 `starts`。** 领取、获准启动和执行记录行数都不是启动，不能代替它。网关的 `starts_reported` 只作对照，启动后没能交回结果的不会计入。
+
+样本日期所在的目录：
 
 ```sh
 SPACE=$(python3 -I -c 'import json; print(json.load(open("manifest.json"))["space"])')
 ST="$HOME/.local/share/swarmtrail/workers-lab/studio/$SPACE"
-python3 -I -c 'import sqlite3,sys; print(sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True).execute("SELECT count(*),coalesce(sum(started),0) FROM attempts").fetchone())' "$ST/atlas.sqlite3"
 ```
 
 同时记下北京时间、对话、标签、请求号前 12 位和网页显示原文。
@@ -36,11 +39,11 @@ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect("file:"+sys.argv[1]+"?m
 ## 实验 1　先查到排名，再追问
 
 1. 对话 U 输入：`用 ask_experiment 查 score 第一，day=yesterday，标签 WEB-810001，parent_request_id=null。` 样本日期是样本生成时的前一天，跨过零点后 `yesterday` 会查不到。
-2. 在 unknownpc 执行 `cat "$ST/fixture.date.json"`，取其中的 `day` 作为样本日期。若第 1 步返回 `missing`，用这个日期和新标签 WEB-810002 再问一次。
+2. 在 unknownpc 执行 `cat "$ST/fixture.date.json"`，取其中的 `day` 作为样本日期。若第 1 步返回 `missing`，必须换新标签 WEB-810002，并把 `day` 写成这个日期再问一次。沿用旧标签会得到 `tag_in_use`。这次多问会使 `requests`、`jobs` 和设备 `starts` 各多 1，属于预期。
 3. 必须先得到 `result_type=ranking`，且 `sample_date` 与样本日期一致，才能继续。`missing` 不能作为追问的父请求。
 4. 对话 U 追问：`用 ask_experiment，标签 WEB-810003，metric=ms，rank=1，day=same_batch，parent_request_id 填刚才返回 ranking 的请求号。` 预期 `ranking`，来源编号与首问相同。
 
-通过条件：来源和日期相符。`requests`、执行记录行数和启动次数的增量都等于本组实际提问数，即 2，若用过 WEB-810002 则为 3。
+通过条件：来源和日期相符。`requests`、`jobs` 和设备 `starts` 的增量都等于本组实际提问数，即 2，若因 `missing` 多问过 WEB-810002 则为 3。
 
 ## 实验 2　两份授权同时在途，逆序完成
 
@@ -51,7 +54,7 @@ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect("file:"+sys.argv[1]+"?m
 5. 把 M 的请求号给对话 U 用 `research_status` 查，再把 U 的请求号给对话 M 用 `read_mac_message` 查。预期都是 `not_found`。
 6. 对话 U 用标签 WEB-820002、`day=same_batch` 追问，父请求填 M 的请求号。预期 `parent_unavailable`。
 
-通过条件：同一标签得到两个请求号，答案和回执不混。研究入口的 `requests`、执行记录行数和启动次数各增加 1。
+通过条件：同一标签得到两个请求号，答案和回执不混。研究入口的 `requests`、`jobs` 和设备 `starts` 各增加 1。
 
 ## 实验 3　同一插件的两个对话
 
@@ -85,7 +88,7 @@ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect("file:"+sys.argv[1]+"?m
 8. 对话 U 查 WEB-840001 的请求号，提交新标签 WEB-840002，再重放旧确认号。预期都要求重新连接，不显示旧内容。此时不要点连接。
 9. 再取一次计数。
 
-通过条件：第 7 到第 9 步之间 `requests`、`delegations`、执行记录行数和启动次数的增量全为 0。对话 M 仍能查到自己的 WEB-820001。
+通过条件：第 7 到第 9 步之间 `requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。对话 M 仍能查到自己的 WEB-820001。
 
 ## 实验 5　新授权
 
@@ -95,28 +98,29 @@ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect("file:"+sys.argv[1]+"?m
 | 操作 | 预期 |
 |---|---|
 | `research_status` 查 WEB-840001 的请求号 | `not_found` |
-| 以该请求号为父请求追问，标签 WEB-850001，`day=same_batch` | `parent_unavailable` |
-| 用标签 WEB-840001 原样重提 | `tag_in_use` |
+| 以该请求号为父请求追问，用从未用过的新标签 WEB-850001，`day=same_batch` | `parent_unavailable` |
+| 用旧标签 WEB-840001 原样重提 | `tag_in_use` |
 | `confirm_reply` 重放旧确认号 | `confirmation_expired`，不出现「虚构回复 840」 |
 | `message_status` 查来信号 | 能看到来信正文、已回复和签收状态，`reply.body` 为 `null` |
 
-3. 通过条件：计数增量全为 0。随后用标签 WEB-850002 按样本日期提问，应正常完成，三个数各增加 1。
-4. 换身份：用另一个 ChatGPT 账号连接同一插件并核准，重复第 2 步，父请求和标签换成第 3 步的。没有第二个账号时记为未测，不能用重新登录代替。
+   旧标签会先被判为冲突，看不出旧父请求是否被拒，所以这两行要分开做。
+3. 通过条件：`requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。随后用标签 WEB-850002 按样本日期提问，应正常完成，`requests`、`jobs` 和设备 `starts` 各增加 1。
+4. 换身份：用另一个 ChatGPT 账号连接同一插件并核准，先重新取一次计数，再重复第 2 步。旧请求号换成第 3 步的，追问用从未用过的新标签 WEB-850003，旧标签一行用 WEB-850002。没有第二个账号时记为未测，不能用重新登录代替。
 
 ## 实验 6　授权自然到期
 
 授权最长一小时，窗口两小时。登录要在窗口开启后 50 分钟内完成，否则另开窗口单独做。
 
-1. 完成一次 ranking 查询，记下请求号、`grantUntil` 和 `end`。`end` 至少要比 `grantUntil` 晚 10 分钟。
+1. 完成一次 ranking 查询，记下请求号、`grantUntil` 和 `end`。`end` 至少要比 `grantUntil` 晚 10 分钟。**等这次查询完成后重新取一次计数，作为本组基线。** 不要用提问之前的数。
 2. 不撤权，不重新登录。等到 `grantUntil` 过后，**再多等 1 分钟**。
 3. 先取 `./trail research status`。必须正常返回 `requests` 等字段，`grantUntil` 为 `null`，且当前时间早于 `end`。若返回 `closed`，窗口已经结束，本组作废重做。
 4. 对话 U 查原请求号，再提交新标签 WEB-860001。预期都要求重新连接，不显示旧答案。此时不要点连接。
-5. 再取一次 `status` 和执行记录。窗口仍须开着，增量全为 0。
+5. 再取一次计数。窗口仍须开着，与第 1 步的基线相比，`requests`、`delegations`、`jobs` 和设备 `records`、`starts` 的增量全为 0。
 6. 重新连接并核准后查原请求号，预期 `not_found`。
 
 ## 核对与收尾
 
-1. 核对：unknownpc 的 `python3 -I -B device evidence` 输出通过可信通道送入 Mac 的 `./trail research check`。每个已完成标签的 `starts` 应为 1。Mac 一侧用 `./trail web check`。
+1. 核对：unknownpc 的 `python3 -I -B device evidence` 输出通过可信通道送入 Mac 的 `./trail research check`。`checked` 中每个已完成标签的 `starts` 应为 1，取自设备执行记录。`totals` 分列网关与设备的累计数。Mac 一侧用 `./trail web check`。
 2. 所有者同意后收尾：unknownpc 执行 `python3 -I -B device stop`，Mac 执行 `./trail research close` 和 `./trail web stop`。
 
-除实验 3 外，读到另一份授权的请求、答案或回复正文，或被拒的调用使任何一个计数增加，即不通过。保存时间、请求号前缀和网页截图后停止。
+除实验 3 外，读到另一份授权的请求、答案或回复正文，或被拒的调用使 `requests`、`delegations`、`jobs` 或设备 `records`、`starts` 增加，即不通过。保存时间、请求号前缀和网页截图后停止。

@@ -12,6 +12,7 @@ from studio import provision
 from studio.brain import act,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view
 from studio.notice import publish
+from studio.runner import counts
 
 QUERY=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello Mac)'
 
@@ -178,6 +179,13 @@ def checked(home,snapshot,events):
             yield tag[1]+"  "+code+"  本机处理 1 次"+("  网关已返回" if ref in returned else "  已完成")
 
 
+def tally(home,status):
+    work=status.get("work",{})
+    shown=[("请求",status["requests"]),("任务",work.get("jobs")),("网关领取",work.get("claims")),
+           ("获准启动",work.get("clearances")),("设备实际启动",counts(home/"iris.sqlite3")["starts"])]
+    return "累计  "+" · ".join(f"{k} {'未记录' if v is None else v}" for k,v in shown)
+
+
 def report(cfg):
     if now()>=cfg["end"] or (folder(cfg["space"])/"retired").exists():
         print("窗口已结束。重新启动用 ./trail web up。")
@@ -188,6 +196,7 @@ def report(cfg):
     snapshot=Link(cfg,"me").api(view())
     for line in checked(folder(cfg["space"]),snapshot,status["events"]):
         print(line)
+    print(tally(folder(cfg["space"]),status))
 
 
 def menu(minutes):

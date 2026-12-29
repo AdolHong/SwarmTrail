@@ -617,6 +617,12 @@ export class Studio {
         return {...job,progress:progress(j,{sent,acked,answer})}
       })
   }
+  work() {
+    // Window totals. The gateway only knows a start the device reported, so its own record decides.
+    return this.one(`SELECT count(*) AS jobs,count(started) AS claims,count(c.cleared) AS clearances,
+      count(c.began) AS starts_reported,count(CASE WHEN started IS NOT NULL AND c.job IS NULL THEN 1 END) AS starts_unrecorded
+      FROM jobs LEFT JOIN clearance c ON c.job=jobs.id`)
+  }
   pending(who) {
     const rows=this.all(`SELECT m.* FROM delivery d JOIN messages m ON d.msg=m.id
       WHERE d.bot=? AND d.acked IS NULL ORDER BY m.seq LIMIT 24`,who).map(msgRow)

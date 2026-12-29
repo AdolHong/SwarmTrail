@@ -14,6 +14,7 @@ from zipfile import ZipFile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio import brain,host,link,research,ubuntu_device,provision
 from studio.link import gen,Error
+from studio.runner import counts
 
 
 class ResearchTrial(unittest.TestCase):
@@ -165,6 +166,31 @@ class ResearchTrial(unittest.TestCase):
         self.assertTrue(list(research.checked(snap,events,evidence))[0]["reread"])
         out["data"]["value"]+=1
         with self.assertRaisesRegex(Error,"evidence_mismatch"): list(research.checked(snap,events,evidence))
+
+    def test_counts_keep_claims_apart_from_starts(self):
+        path=self.home/"atlas.sqlite3"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE inbox (id TEXT PRIMARY KEY, packet TEXT NOT NULL)")
+            db.execute("CREATE TABLE attempts (id TEXT PRIMARY KEY, attempt TEXT, phase TEXT, result TEXT, started INTEGER DEFAULT 0)")
+            db.execute("INSERT INTO attempts VALUES('old','x','stopped',NULL,1)")
+            db.commit()
+            # A journal from before claims were kept. Its start marker is real, its claims are unknown.
+            self.assertEqual(counts(path),dict(records=1,claims=None,starts=1))
+            db.execute("CREATE TABLE moments (job TEXT PRIMARY KEY, claimed INTEGER, lease INTEGER, began INTEGER, submitted INTEGER)")
+            db.execute("INSERT INTO attempts VALUES('held','x','pending',NULL,0),('asked','x','pending',NULL,0),('ran','x','done',NULL,1)")
+            db.execute("INSERT INTO moments VALUES('held',5,9,NULL,NULL),('ran',5,9,6,7)")
+            db.commit()
+        want=dict(records=4,claims=2,starts=2)
+        self.assertEqual(counts(path),want)
+        (self.home/"atlas.log").write_text("")
+        with patch.object(ubuntu_device,"folder",return_value=self.home):
+            device=ubuntu_device.evidence(self.cfg)
+        self.assertEqual((device["counts"],device["attempts"]),(want,[]))
+        work=dict(jobs=4,claims=3,clearances=2,starts_reported=1,starts_unrecorded=1)
+        self.assertEqual(research.tally(dict(requests=3,delegations=1,work=work),device),
+                         dict(requests=3,delegations=1,gateway=work,device=want))
+        self.assertEqual(research.tally(dict(requests=3,delegations=1),{}),
+                         dict(requests=3,delegations=1,gateway="not_recorded",device="not_recorded"))
 
     def test_evidence_reports_letters_and_received_replies(self):
         root=gen()

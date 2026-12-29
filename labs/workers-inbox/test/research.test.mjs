@@ -35,7 +35,9 @@ export class AgentMailbox extends Base {
     }
     return Response.json({requests:Object.keys(s.requests).length,delegations:Object.keys(s.delegations).length,
       replies:Object.keys(s.replies).length,
-      ...one('SELECT count(*) AS jobs,count(attempt) AS attempts,count(started) AS starts FROM jobs'),
+      // jobs.started is the claim time. Only the clearance table knows about a start.
+      ...one('SELECT count(*) AS jobs,count(jobs.started) AS claims,count(c.cleared) AS clearances,'+
+        'count(c.began) AS starts_reported FROM jobs LEFT JOIN clearance c ON c.job=jobs.id'),
       ...one('SELECT count(*) AS messages FROM messages'),...one('SELECT count(*) AS deliveries FROM delivery')})
   }
 }`
@@ -716,18 +718,20 @@ for(const action of ['revoke','relogin','expiry']){
     }
     const question=(tag,parent=null)=>({tag,metric:'score',day:parent?'same_batch':'today',rank:1,parent_request_id:parent})
     const ask=async(key,tag,parent)=>(await call(key,'ask_experiment',question(tag,parent))).structuredContent
-    const claim=async root=>{
+    const claim=async(root,clear=true)=>{
       const job=(await jobs()).find(j=>j.root===root).id,attempt=id()
       await api({op:'ack',ids:[root]})
-      await api({op:'claim',job,attempt})
-      return {op:'finish',job,attempt,outcome:'done',result:{body:'answer '+secret,data:{type:'ranking',metric:'score',
+      await api({op:'claim',job,attempt,guarded:true})
+      if(!clear) return {op:'finish',job,attempt,outcome:'done',result:null}
+      await api({op:'start',job,attempt})
+      return {op:'finish',job,attempt,outcome:'done',began:Date.now(),result:{body:'answer '+secret,data:{type:'ranking',metric:'score',
         rank:1,source:'fixture-abcdef123456',sample_date:'2026-12-28',selected_id:secret,value:90}}}
     }
     const mail={id:id(),body:'虚构来信 QA-10001'}
     await letter(mail)
     const done=await ask(old,'WEB-630001')
     await api(await claim(done.request_id))
-    const running=await ask(old,'WEB-630002'),late=await claim(running.request_id)
+    const running=await ask(old,'WEB-630002'),late=await claim(running.request_id,false)
     const queued=await ask(old,'WEB-630003')
     const {confirmation_id:delegation}=(await call(old,'prepare_delegation',
       {target_id:'atlas',tag:'WEB-630004',metric:'score'})).structuredContent
@@ -761,7 +765,11 @@ for(const action of ['revoke','relogin','expiry']){
       const total=(await jobs()).length
       assert.equal(total,5)
       const before=await probe()
-      assert.deepEqual([before.requests,before.delegations,before.jobs,before.attempts,before.starts],[4,1,5,2,2])
+      // One finished, one claimed and never cleared. Only the finished one started.
+      assert.deepEqual([before.requests,before.delegations,before.jobs,before.claims,before.clearances,before.starts_reported],
+        [4,1,5,2,1,1])
+      const {work}=await ctl('status')
+      assert.deepEqual(work,{jobs:5,claims:2,clearances:1,starts_reported:1,starts_unrecorded:0})
       if(action==='expiry'){
         // Only the grant ran out. The window has most of its second hour left, so this is not the 410 path.
         const {end,grantUntil:left}=await ctl('status')
@@ -827,6 +835,31 @@ for(const action of ['revoke','relogin','expiry']){
     }finally{ws.close(1000,'ok')}
   })
 }
+
+test('status counts requests, jobs, claims, clearances and reported starts apart, and an old claim as not recorded',async t=>{
+  const {login,call,api,ctl,owner}=await lab(t)
+  const key=await login(),empty={jobs:0,claims:0,clearances:0,starts_reported:0,starts_unrecorded:0}
+  assert.deepEqual((await ctl('status')).work,empty)
+  const take=async(tag,extra)=>{
+    const root=(await call(key,'ask_unknownpc',{tag,metric:'hello'})).structuredContent.request_id
+    const job=(await api({op:'view',room:null,before:null},200,owner)).jobs.find(j=>j.root===root).id,attempt=id()
+    await api({op:'ack',ids:[root]})
+    await api({op:'claim',job,attempt,...extra})
+    return {job,attempt}
+  }
+  const check=async want=>{
+    const s=await ctl('status')
+    assert.deepEqual([s.requests,s.work],[want.jobs,{...empty,...want}])
+  }
+  const work=await take('WEB-640001',{guarded:true})
+  await check({jobs:1,claims:1})
+  await api({op:'start',...work})
+  await check({jobs:1,claims:1,clearances:1})
+  await api({op:'finish',...work,outcome:'done',began:Date.now(),result:{body:'hello',data:{type:'greeting'}}})
+  await check({jobs:1,claims:1,clearances:1,starts_reported:1})
+  await take('WEB-640002',{})
+  await check({jobs:2,claims:2,clearances:1,starts_reported:1,starts_unrecorded:1})
+})
 
 test('a reply stored before grants were marked is neither sent again nor readable after a new login',async t=>{
   const {login,call,letter,probe}=await lab(t,undefined,{clock:true})

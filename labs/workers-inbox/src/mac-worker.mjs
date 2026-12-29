@@ -143,7 +143,7 @@ export class AgentMailbox extends Base {
     return json(this.change((s,db,now)=>{
       if(exact(m,['op'])&&m.op==='status') {
         return {ready:!!s.room,online:this.online().includes(this.actor),end:Number(this.env.END),
-          grantUntil:s.grant?.expires||null,requests:Object.keys(s.requests).length,events:s.log,...this.eventStatus(s)}
+          grantUntil:s.grant?.expires||null,requests:Object.keys(s.requests).length,work:db.work(),events:s.log,...this.eventStatus(s)}
       }
       if(exact(m,['op','pair'])&&m.op==='approve'){
         check(typeof m.pair==='string'&&/^[0-9a-f]{16}$/.test(m.pair)&&s.room&&s.pairs[m.pair]?.expires>now,403,'invalid_pair')

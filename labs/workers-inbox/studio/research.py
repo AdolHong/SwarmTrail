@@ -181,6 +181,12 @@ def checked(snapshot,events,device):
                    reread=any(e["kind"]=="reply_read" for e in linked))
 
 
+def tally(state,device):
+    """Separate window totals. Starts are judged by the device's own count."""
+    return dict(requests=state["requests"],delegations=state["delegations"],
+                gateway=state.get("work","not_recorded"),device=device.get("counts","not_recorded"))
+
+
 def main():
     if len(sys.argv)!=2 or sys.argv[1] in {"-h","--help"}:
         print("用法   ./trail research 命令")
@@ -205,7 +211,7 @@ def main():
             evidence=json.loads(sys.stdin.read(65536))
             state=control(cfg,"status")
             snapshot=Link(cfg,"me").api(view())
-            result=list(checked(snapshot,state["events"],evidence))
+            result=dict(checked=list(checked(snapshot,state["events"],evidence)),totals=tally(state,evidence))
         elif op=="status" and (now()>=cfg["end"] or (folder(cfg["space"])/"retired").exists()):
             result={"closed":True,"end":cfg["end"]}
         elif op in {"status","revoke"}: result=control(cfg,op)
