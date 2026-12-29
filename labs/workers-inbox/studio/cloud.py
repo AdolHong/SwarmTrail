@@ -60,11 +60,11 @@ def fetch(path,**query):
     return data
 
 
-def rows(path,**query):
+def rows(path,size=25,**query):
     """Every page of a list, or an error. A list that ends early must not look complete."""
     found,seen=[],set()
     for page in range(1,201):
-        data=fetch(path,page=page,per_page=25,**query)
+        data=fetch(path,page=page,per_page=size,**query)
         part,info=data["result"],data.get("result_info") or {}
         need(isinstance(part,list) and all(isinstance(x,dict) and isinstance(x.get("id"),str) for x in part) and
              isinstance(info,dict),"cloudflare_answer")
@@ -76,7 +76,7 @@ def rows(path,**query):
         if type(total) is int:
             if len(found)==total: return found
             need(part and len(found)<total,"cloudflare_answer")
-        elif len(part)<25: return found
+        elif len(part)<size: return found
     raise Error("cloudflare_answer")
 
 
@@ -146,22 +146,48 @@ def live_ingress(base,name):
     except (KeyError,TypeError,AttributeError): raise Error("cloudflare_answer") from None
 
 
+def marked(base,name,kind,run):
+    """Every version or deployment that carries this run's mark, live or not."""
+    if kind=="ingress":
+        return [d["id"] for d in rows(base+"/pages/projects/"+name+"/deployments",env="production")
+                if ((d.get("deployment_trigger") or {}).get("metadata") or {}).get("commit_hash")==run]
+    try: items=fetch(base+"/workers/scripts/"+name+"/versions")["result"]["items"]
+    except Missing: return []
+    except (KeyError,TypeError): raise Error("cloudflare_answer") from None
+    need(isinstance(items,list) and all(isinstance(v,dict) and isinstance(v.get("id"),str) for v in items),"cloudflare_answer")
+    return [v["id"] for v in items if (v.get("annotations") or {}).get("workers/tag")==run]
+
+
+def stores(base,name):
+    return [n["id"] for n in rows(base+"/workers/durable_objects/namespaces") if n.get("script")==name]
+
+
+def gone(base,name):
+    """Absent on direct request and in the complete lists as well. One empty answer is not enough."""
+    if project(base,name) or live_worker(base,name): return False
+    scripts=fetch(base+"/workers/scripts")["result"]
+    need(isinstance(scripts,list) and all(isinstance(x,dict) and isinstance(x.get("id"),str) for x in scripts),"cloudflare_answer")
+    projects=rows(base+"/pages/projects",size=10)
+    need(all(isinstance(p.get("name"),str) for p in projects),"cloudflare_answer")
+    return not (any(x["id"]==name for x in scripts) or any(p["name"]==name for p in projects) or stores(base,name))
+
+
 def failed(base,name,run):
     """True only if the deployment of this run is listed and has ended without success."""
     return any(d.get("latest_stage",{}).get("status") in ENDED for d in rows(base+"/pages/projects/"+name+"/deployments",env="production")
                if (d.get("deployment_trigger") or {}).get("metadata",{}).get("commit_hash")==run)
 
 
-def unused(base,name,store):
-    """True only if the account itself says that nothing else depends on this Worker and it has one store."""
+def unused(base,name,store,paged=False):
+    """True only if the account itself says that nothing else depends on this Worker and it has this one store.
+    While our own Pages project exists it uses that store, so `paged` leaves such users to the person."""
     at=base+"/workers"
     try:
         refs=fetch(at+"/scripts/"+name+"/references")["result"]
         tails=fetch(at+"/tails/by-consumer/"+name)["result"]
         need(isinstance(refs["services"]["incoming"],list) and isinstance(refs["durable_objects"],list) and
              isinstance(tails,list),"dependency_unknown")
-        other=[r for r in refs["durable_objects"] if r["service"]!=name]
-        stores=[n["id"] for n in rows(at+"/durable_objects/namespaces") if n.get("script")==name]
-        return not (refs["services"]["incoming"] or refs["services"].get("pages_function") or other or
-                    refs.get("dispatch_outbounds") or tails) and stores==[store]
+        other=[] if paged else [r for r in refs["durable_objects"] if r["service"]!=name]
+        return not (refs["services"]["incoming"] or not paged and refs["services"].get("pages_function") or other or
+                    refs.get("dispatch_outbounds") or tails) and stores(base,name)==[store]
     except (Error,KeyError,TypeError,AttributeError): raise Error("dependency_unknown") from None

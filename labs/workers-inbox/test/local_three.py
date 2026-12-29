@@ -32,7 +32,7 @@ START=("import argparse,asyncio,http.client,json,shutil,signal,socket,sqlite3,ss
        "sys.path.insert(0,str(Path(sys.argv[0]).parent));from studio import link,pair,provision\n")
 OWNER=START+"""
 provision.existing_project=lambda:("swarmtrail-lab-1234567890","https://x.invalid","https://swarmtrail-lab-1234567890.pages.dev")
-def deploy(cfg,proofs,dry=False,again=False):
+def deploy(cfg,proofs,**options):
     provision.begin(cfg)
     cfg.update(local=True,url="http://127.0.0.1:"+port)
     link.save(link.folder(cfg["space"])/"config",{k:v for k,v in cfg.items() if k!="systems"})

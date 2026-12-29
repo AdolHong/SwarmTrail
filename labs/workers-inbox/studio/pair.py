@@ -276,6 +276,19 @@ def start_mac(cfg,me):
     raise Error("pair_not_online")
 
 
+def recover(cfg,shown,rec,build,needed):
+    """The approval covers one target and one content. `shown` is set when an earlier run stopped before its end."""
+    path=folder(cfg["space"])/"approved"
+    scope=dict(account=rec["account"],name=rec["name"],project=rec["project"],store=rec["worker"]["store"],
+               url=cfg["url"],end=cfg["end"],digest=build)
+    if path.exists(): need(read(path)==scope,"approval_changed")
+    if shown and needed and cfg.get("self"):
+        provision.trace("这不是新的批准，而是继续上次没有完成的部署。上次批准的范围：\n"+shown+
+            "\n现在线上的 Worker 版本  "+rec["worker"]["version"]+"\n会覆盖这个网关的 Worker 和 Pages 线上版本。输入 yes 继续，直接回车返回。")
+        need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
+    save(path,scope)
+
+
 def finish(response,again=False):
     need(sys.platform=="darwin","mac_required")
     need(PENDING.exists(),"prepare_first")
@@ -306,12 +319,15 @@ def finish(response,again=False):
     for x in remote: proofs.update(x["proofs"])
     if cfg.get("self"): cfg=dict(cfg,systems={"bot-a":system(),**{x["self"]:x["system"] for x in remote}})
     provision.bindings(cfg,proofs)
-    if cfg.get("self") and not approved:
-        provision.trace("将批准这两端，并开启窗口：\n"+"\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+mark(x["proofs"][x["self"]])
-            for x in remote)+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
+    ends="\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+mark(x["proofs"][x["self"]]) for x in remote) if cfg.get("self") else ""
+    until="\n窗口到期  "+time.strftime("%m-%d %H:%M",time.localtime(cfg["end"]/1000))+"，网关  "+cfg["url"]
+    if ends and not approved:
+        provision.trace("将批准这两端，并开启窗口：\n"+ends+until+
+            "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     save(home/"enrolled",response)
-    provision.deploy(cfg,proofs,again=again)
+    provision.deploy(cfg,proofs,again=again,approve=lambda *now:recover(cfg,ends+until,*now) if approved and not again else
+                     recover(cfg,None,*now))
     me=Link(cfg,"me")
     for _ in range(15):
         try:
@@ -441,7 +457,12 @@ HINTS={
     "gateway_changed":"云端的项目与本机记录对不上，可能被别处改过或重建过。未做改动，请在 Cloudflare 控制台核对。",
     "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
-    "deploy_unknown":"部署的结果未知，没有重复发送。稍等几分钟用同一份回执重试，会先核对。仍查不到时，先看 Cloudflare 控制台，再决定是否执行 ./trail pair deploy --again 重新部署。",
+    "deploy_unknown":"有一次部署的结果未知，没有重复发送。稍等几分钟原样重试，只会先查询。仍查不到时，先看 Cloudflare 控制台，再执行 ./trail pair setup，由你确认它没有生效。",
+    "create_unknown":"新建 Pages 项目的结果未知，没有重复发送。稍后重新执行 ./trail pair setup，会先查询。",
+    "identity_missing":"网关登记缺少归属证据，没有写入。执行 ./trail pair setup，核对后由你确认补全。",
+    "unexpected_write":"部署工具要发送一个计划之外的写请求，已在本机拦下。请反馈这个代号。",
+    "approval_changed":"目标网关或部署内容与上次批准的不同，已停止。请执行 ./trail stop，再重新导出并批准。",
+    "cleanup_unknown":"暂时不能确认网关的状态，没有列出要删除的内容，记录也没有改动。稍后再执行 ./trail pair cleanup。",
     "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
     "window_open":"还有未关闭的窗口。先执行 ./trail stop，确认关闭后再试。",
     "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",

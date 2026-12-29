@@ -1,21 +1,25 @@
 """The gateway this checkout created in the user's account, and proof that it is still the same one.
 
 A name is only a label. Before anything is deployed, the account, the live Worker version with its store and the
-live Pages deployment must match gateway.json. Each deploy is written there first, with a random run number that
-Cloudflare stores next to the result, so a lost answer can be looked up instead of repeated.
+live Pages deployment must match gateway.json. Each deploy is written there first, with a random mark that Cloudflare
+stores next to the result. The version the server returned is kept with it, so an old mark on another version proves
+nothing. A run whose result is unknown stays open: it is looked up, never sent again, until its owner decides.
 """
 import hashlib
 import json
 import os
 import re
 import secrets
+import sys
 import time
 
 from studio import cloud,link,provision
+from studio.gate import Gate
 from studio.link import Error,need,read,save
 
 NAME=r"swarmtrail-lab-[0-9a-f]{10}"
 WAITS=10
+ABSENT=600_000      # Both items must have been missing for ten minutes before the record is closed.
 KINDS=("worker","ingress")
 
 
@@ -40,7 +44,25 @@ def load():
          isinstance(rec.get("runs"),list) and all(isinstance(r,dict) and {"kind","run","space","digest"}<=set(r) for r in rec["runs"]) and
          all(rec.get(k) is None or isinstance(rec[k],dict) and isinstance(rec[k].get("version"),str) for k in KINDS) and
          (rec["step"]!="ready" or all(isinstance(rec.get(k),str) for k in ("pages","origin"))),"record_damaged")
+    return migrate(rec)
+
+
+def migrate(rec):
+    """Runs from before results were tracked. The one that matches what is recorded as live settled those before it."""
+    for kind in KINDS:
+        runs=[r for r in rec["runs"] if r["kind"]==kind]
+        landed=max((i for i,r in enumerate(runs) if rec.get(kind) and matches(rec[kind],r["space"],r["digest"])),default=-1)
+        for i,r in enumerate(runs):
+            if "state" in r: continue
+            r["state"]="failed" if r.get("ended") else "done" if i<=landed else "open"
+            r["version"]=rec[kind]["version"] if i==landed else None
     return rec
+
+
+def matches(done,space,build): return bool(done) and (done["space"],done["digest"])==(space,build)
+
+
+def unresolved(rec): return [r for r in rec["runs"] if r["state"]=="open"]
 
 
 def accounts():
@@ -72,20 +94,34 @@ def live(rec,kind): return (cloud.live_worker if kind=="worker" else cloud.live_
 def label(kind,run): return run[:24] if kind=="worker" else run
 
 
+def proven(rec):
+    """Every piece of evidence has to be there. What is missing is never assumed to fit."""
+    need(isinstance(rec.get("project"),str) and isinstance(rec.get("pages"),str),"identity_missing")
+    known=rec.get("worker")
+    need(rec["step"]=="creating" if not known else isinstance(known.get("store"),str),"identity_missing")
+
+
 def same(rec,p):
     """The project is the recorded one, not merely one with its name."""
-    need(p and "https://"+p["subdomain"]==rec["pages"] and rec.get("project") in (None,p["id"]),"gateway_changed")
+    need(p and "https://"+p["subdomain"]==rec["pages"] and rec.get("project")==p["id"] and
+         (not rec.get("branch") or p.get("production_branch")==rec["branch"]),"gateway_changed")
 
 
 def settle(rec,kind):
-    """Match what is live with the record. Only this record's own runs may have moved it forward."""
+    """Match what is live with the record. Only a version that one of this record's own runs made may be there."""
     now=live(rec,kind)
     known=rec.get(kind)
     if now is None: return need(known is None,"gateway_changed")
-    need(not known or known.get("store") in (None,now["store"]),"gateway_changed")
+    need(not known or known.get("store")==now["store"],"gateway_changed")
     if known and now["id"]==known["version"]: return
-    run=next((r for r in rec["runs"] if r["kind"]==kind and now["run"]==label(kind,r["run"])),None)
-    need(run,"gateway_changed")
+    mine=[r for r in rec["runs"] if r["kind"]==kind]
+    run=next((r for r in mine if r["version"]==now["id"]),None)
+    if not run:
+        # The answer was lost. The mark counts only while its run is open, and only if exactly one version has it.
+        run=next((r for r in mine if r["state"]=="open" and r["version"] is None and now["run"]==label(kind,r["run"])),None)
+        need(run and cloud.marked(base(rec),rec["name"],kind,now["run"])==[now["id"]],"gateway_changed")
+        need(kind!="worker" or now["windows"] is not None and run["space"] in [x for x,_ in now["windows"]],"gateway_changed")
+    run.update(state="done",version=now["id"])
     rec[kind]=dict(version=now["id"],space=run["space"],digest=run["digest"],**({"store":now["store"]} if kind=="worker" else {}))
     save(path(),rec)
 
@@ -98,22 +134,35 @@ def ours(rec,p):
 def unchanged(rec):
     """Somebody may have replaced the record since it was read or shown."""
     try: need(load()==rec,"record_changed")
-    except OSError: raise Error("record_changed") from None
+    except (OSError,Error): raise Error("record_changed") from None
 
 
 def check(rec):
+    """The record and its target, both still as they were. Asked before and after every single write."""
     unchanged(rec)
+    proven(rec)
     same(rec,project(rec))
     for kind in KINDS: settle(rec,kind)
+    unchanged(rec)
 
 
 def own():
     """The record, after proving that account, Worker and Pages project are still the ones it describes."""
     rec=load()
     need(rec["step"]=="ready","setup_unfinished" if rec["step"]=="creating" else "cleanup_unfinished")
+    proven(rec)
     use(rec["account"])
     check(rec)
     return rec
+
+
+def patiently(ask):
+    """Right after a write a read can fail for a moment. A real mismatch is not retried."""
+    for left in range(WAITS,-1,-1):
+        try: return ask()
+        except Error as e:
+            if str(e) not in ("live_unknown","deploy_pending","cloudflare_read","cloudflare_answer") or not left: raise
+        time.sleep(3)
 
 
 def digest(stage):
@@ -122,48 +171,89 @@ def digest(stage):
     return hashlib.sha256(b"\0".join(f.read_bytes() for f in files)).hexdigest()
 
 
+def writes(rec,kind):
+    """The complete list of writes one deploy may send. The gate lets each of them pass once."""
+    if kind=="worker":
+        at=base(rec)+"/workers/scripts/"+rec["name"]
+        return ("PUT "+at,"POST "+at+"/versions","POST "+at+"/deployments","PATCH "+at+"/script-settings","POST "+at+"/subdomain")
+    return (*("POST /pages/assets/"+x for x in ("check-missing","upload","upsert-hashes")),
+            "POST "+base(rec)+"/pages/projects/"+rec["name"]+"/deployments")
+
+
 def push(rec,kind,args,space,build,at=link.PACKAGE,again=False,begin=None):
-    """Send one deploy. Everything is checked again right before it, and an unknown result is never sent twice
-    unless a person asks for it with `again`."""
+    """Send one deploy. While the result of any earlier one is unknown, this only looks."""
     check(rec)
-    done=rec.get(kind)
-    def match(x): return x and (x["space"],x["digest"])==(space,build)
-    if match(done) and not again:
+    if matches(rec.get(kind),space,build) and not again:
         provision.trace("云端已是本次部署的版本，不再重复。")
         return ""
-    before=done["version"] if done else None
-    def lost(run):
-        """Not visible is not the same as never sent. Only a listed failure ends a run."""
-        if run.get("ended"): return False
-        try: run["ended"]=kind=="ingress" and cloud.failed(base(rec),rec["name"],run["run"])
-        except (Error,AttributeError): return True
-        save(path(),rec)
-        return not run["ended"]
-    if not again and any([lost(x) for x in rec["runs"] if x["kind"]==kind and match(x)]): raise Error("deploy_unknown")
-    run=dict(kind=kind,run=secrets.token_hex(20),space=space,digest=build,ended=False)
+    look(rec)
+    if unresolved(rec): raise Error("deploy_unknown")
+    before=rec[kind]["version"] if rec.get(kind) else None
+    run=dict(kind=kind,run=secrets.token_hex(20),space=space,digest=build,state="open",version=None)
     if begin: begin()
-    rec["runs"]=[*rec["runs"],run][-20:]
+    rec["runs"]=[*rec["runs"],run][-200:]
     save(path(),rec)
     mark=(["--tag",label(kind,run["run"]),"--message","SwarmTrail window"] if kind=="worker" else ["--commit-hash="+run["run"]])
+    def answer(name,result):
+        # Which version this run made is only certain from the server's own answer to its upload.
+        made=(result.get("id") if name.endswith("/versions") or kind=="ingress" and name.endswith("/deployments") else
+              result.get("deployment_id") if name.startswith("PUT ") else None)
+        if not isinstance(made,str): return
+        made=made if "-" in made else "-".join((made[:8],made[8:12],made[12:16],made[16:20],made[20:]))
+        if not re.fullmatch(cloud.UUID,made): return
+        unchanged(rec)
+        run["version"]=made
+        save(path(),rec)
     text,failure="",None
-    try: text=provision.worker([*args,*mark],at=at)
+    gate=Gate(provision.API,writes(rec,kind),guard=lambda:patiently(lambda:check(rec)),answer=answer)
+    try: text=provision.worker([*args,*mark],at=at,gate=gate)
     except Error as e: failure=e
+    finally: stopped=gate.stopped if gate.stopped and not gate.closed else None
+    if not gate.sent:
+        # Nothing left this machine, and that is certain.
+        unchanged(rec)
+        run["state"]="failed"
+        save(path(),rec)
+        raise stopped or failure or Error("deploy_failed")
+    if stopped: raise Error("deploy_unknown")
     # wrangler can report success for a deployment that failed, and failure for one that went through.
-    # Only what is live now decides.
+    # Only what is live now decides, and a mismatch after a write is an open result, not a success.
     for left in range(WAITS,-1,-1):
-        try: settle(rec,kind)
+        try: check(rec)
         except Error as e:
-            if str(e)=="gateway_changed": raise
+            if str(e) in ("gateway_changed","record_changed","identity_missing"): break
         else:
-            if match(rec.get(kind)) and rec[kind]["version"]!=before: return text
-            if str(failure)=="no_workers_dev":
-                # wrangler asks for the address before it uploads anything.
-                run["ended"]=True
-                save(path(),rec)
-                raise failure
-            if not lost(run): raise Error("deploy_failed")
+            if matches(rec.get(kind),space,build) and rec[kind]["version"]!=before and run["state"]=="done": return text
+            look(rec)
+            if run["state"]=="failed": raise Error("deploy_failed")
         if left: time.sleep(3)
     raise Error("deploy_unknown")
+
+
+def look(rec):
+    """Close open runs that the account lists as failed. Not visible is not the same as never sent."""
+    for run in unresolved(rec):
+        try: over=run["kind"]=="ingress" and cloud.failed(base(rec),rec["name"],run["run"])
+        except (Error,AttributeError): continue
+        if over:
+            run["state"]="failed"
+            save(path(),rec)
+
+
+def decide(rec,what):
+    """Only the owner can say that something which cannot be found was really never made."""
+    provision.trace(what+"查不到不等于没有写入，所以没有重发。\n请先在 Cloudflare 控制台核对 "+rec["name"]+
+                    "。确认它确实没有生效，才输入完整名称 "+rec["name"]+"，之后允许再发送一次。直接回车则保持未决。")
+    need(sys.stdin.readline(80).strip()==rec["name"],"deploy_unknown")
+    unchanged(rec)
+
+
+def resolve(rec):
+    look(rec)
+    if not unresolved(rec): return
+    decide(rec,"有 "+str(len(unresolved(rec)))+" 次部署的结果未知。")
+    for run in unresolved(rec): run["state"]="dropped"
+    save(path(),rec)
 
 
 def open_window():
@@ -188,27 +278,57 @@ def cleanup():
     rec=load()
     need(not open_window(),"window_open")
     need(not rec.get("adopted"),"cleanup_adopted")
+    if rec["step"]=="ready" or rec["pages"]: proven(rec)
+    need(not unresolved(rec),"deploy_unknown")
     use(rec["account"])
     name=rec["name"]
     where=("\n在 https://dash.cloudflare.com/?to=/:account/workers-and-pages 中手动删除。不要使用 wrangler delete。"
            "\n删除后再执行一次 ./trail pair cleanup。")
-    p,seen=project(rec),live(rec,"worker")
-    if seen:
-        settle(rec,"worker")
-        closed(rec,seen)
-    if p:
-        if rec["pages"]: same(rec,p)
-        else: need(ours(rec,p),"gateway_changed")
-        settle(rec,"ingress")
+    shown=rec.get("shown") or []
+    def look_again():
+        """Owner, store and dependencies of everything that is left, asked anew for each item that is shown."""
         unchanged(rec)
-        provision.trace("第 1 项要删除的是 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
-        return dict(remove="pages",name=name)
-    if seen:
-        need(cloud.unused(base(rec),name,rec["worker"]["store"]),"dependency_found")
+        p,seen=project(rec),live(rec,"worker")
+        if p:
+            if rec["pages"]: same(rec,p)
+            else: need(ours(rec,p),"gateway_changed")
+            settle(rec,"ingress")
+            need(p.get("domains",[p["subdomain"]])==[p["subdomain"]],"dependency_found")
+            mine={r["run"] for r in rec["runs"] if r["kind"]=="ingress"}
+            for d in cloud.rows(base(rec)+"/pages/projects/"+name+"/deployments"):
+                need(((d.get("deployment_trigger") or {}).get("metadata") or {}).get("commit_hash") in mine,"dependency_found")
+        elif rec["pages"]: need("pages" in shown,"cleanup_unknown")
+        if seen:
+            need(rec.get("worker"),"gateway_changed")
+            settle(rec,"worker")
+            closed(rec,seen)
+            need(cloud.unused(base(rec),name,rec["worker"]["store"],paged=bool(p)),"dependency_found")
+        elif rec.get("worker"): need("worker" in shown,"cleanup_unknown")
         unchanged(rec)
-        provision.trace("第 2 项要删除的是 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
+        return p,seen
+    p,seen=look_again()
+    if p or seen:
+        # Twice the same, or nothing is shown.
+        again=look_again()
+        need((again[0] and again[0]["id"],again[1])==(p and p["id"],seen),"cleanup_unknown")
+        item="pages" if p else "worker"
+        rec["shown"]=sorted({*shown,item})
+        rec.pop("absent",None)
+        save(path(),rec)
+        if p: provision.trace("第 1 项要删除的是 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
+        else: provision.trace("第 2 项要删除的是 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
             "\n  数据存储  "+rec["worker"]["store"]+"，会随 Worker 一起永久删除"+where)
-        return dict(remove="worker",name=name)
+        return dict(remove=item,name=name)
+    if not cloud.gone(base(rec),name):
+        if rec.pop("absent",None): save(path(),rec)
+        raise Error("cleanup_unknown")
+    since=rec.get("absent")
+    if type(since) is not int or since>link.now():
+        rec["absent"]=link.now()
+        save(path(),rec)
+    if type(since) is not int or link.now()-since<ABSENT:
+        provision.trace("两项现在都查不到，但一次查不到不能证明已经删除。记录保留。请在十分钟后再执行一次 ./trail pair cleanup 确认。")
+        return dict(unconfirmed=name)
     unchanged(rec)
     os.replace(path(),link.BASE/("gateway.removed-"+name[-10:]+".json"))
     return dict(removed=name)

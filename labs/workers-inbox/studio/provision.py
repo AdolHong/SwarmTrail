@@ -105,21 +105,29 @@ def control(cfg,device,op,who=""):
     return remote(cmd+shlex.join([op,cfg["space"],who]),encoded(cfg) if op=="prepare" else "")
 
 
-def environment():
+def environment(api):
     """What a wrangler process may see. Without this, its behaviour depends on who starts it: in the environment
     of an AI agent it turns a new Pages project into a Worker and registers a workers.dev address by itself."""
     keep={k:v for k,v in os.environ.items() if k in PASS or k.upper() in PROXIES}
+    around=",".join(filter(None,[keep.pop("no_proxy",""),keep.pop("NO_PROXY",""),"127.0.0.1"]))
     return dict(keep,CI="true",NO_COLOR="1",WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",
-                CLOUDFLARE_API_BASE_URL=API)
+                CLOUDFLARE_API_BASE_URL=api,NO_PROXY=around)
 
 
-def worker(args,at=PACKAGE,quiet=True):
+def worker(args,at=PACKAGE,quiet=True,gate=None):
+    """One wrangler command. Without a prepared gate it can read, but no write leaves this machine."""
+    from studio.gate import Gate      # Only the owner's machine has it. Device bundles never run wrangler.
+    with gate or Gate(API) as gate: return run_wrangler(args,at,quiet,gate)
+
+
+def run_wrangler(args,at,quiet,gate):
     # No terminal: wrangler asks questions whenever it sees one, even with CI set.
     # Own process group: the command is a launcher, and its child would go on sending requests without it.
-    with subprocess.Popen([str(WRANGLER),*args],cwd=at,env=environment(),stdin=subprocess.DEVNULL,text=True,
+    with subprocess.Popen([str(WRANGLER),*args],cwd=at,env=environment(gate.url),stdin=subprocess.DEVNULL,text=True,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) as child:
         try: out,err=child.communicate(timeout=LIMIT)
         except BaseException as e:
+            gate.close()
             try: os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError: pass
             if isinstance(e,subprocess.TimeoutExpired): raise Error("deployment_timeout") from None
@@ -151,12 +159,14 @@ def sent(cfg):
     return cfg["local"] or (folder(cfg["space"])/"sent").exists()
 
 
-def publish(cfg,cmd,stage,pages=True,again=False):
+def publish(cfg,cmd,stage,pages=True,again=False,approve=None):
     """Deploy a prepared stage to the recorded project, at most once per window and content unless asked again."""
     from studio import gateway
     rec=gateway.own()
     need(rec["name"]==cfg["name"] and rec["pages"]==cfg["url"],"wrong_project")
     build=gateway.digest(stage)
+    # The first approval and a later recovery both end here, with the target as it is now.
+    if approve: approve(rec,build,not all(gateway.matches(rec.get(k),cfg["space"],build) for k in gateway.KINDS))
     gateway.push(rec,"worker",cmd,cfg["space"],build,again=again,begin=lambda:begin(cfg))
     if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch="+rec.get("branch","trial"),
         "--commit-dirty=true","--commit-message=SwarmTrail temporary studio"],cfg["space"],build,at=stage/"ingress",again=again)
@@ -196,14 +206,14 @@ def preserve_research(cfg,shared,core):
     return True
 
 
-def deploy(cfg,proofs,dry=False,again=False):
+def deploy(cfg,proofs,dry=False,again=False,approve=None):
     shared,core=bindings(cfg,proofs)
     entry="mac-worker" if cfg.get("web") else "studio"
     if preserve_research(cfg,shared,core): entry="research-worker"
     cmd=build_project(cfg,shared,core,STAGE,entry)
     worker([*cmd,"--dry-run"])
     if dry: return
-    publish(cfg,cmd,STAGE,again=again)
+    publish(cfg,cmd,STAGE,again=again,approve=approve)
 
 
 def bindings(cfg,proofs):
