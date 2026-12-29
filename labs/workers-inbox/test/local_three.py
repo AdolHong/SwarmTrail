@@ -31,16 +31,37 @@ SYSTEM=dict(a="darwin",b="linux",c="darwin")
 START=("import argparse,asyncio,http.client,json,shutil,signal,socket,sqlite3,ssl,subprocess,sys,tempfile,urllib.request,zipfile;"
        "from pathlib import Path;sys.platform=sys.argv[1];port=sys.argv[2];sys.argv=sys.argv[3:];"
        "sys.path.insert(0,str(Path(sys.argv[0]).parent));from studio import link,pair,provision\n")
+START+="""
+def original(cfg,proofs):
+    rec=dict(account="local",name=cfg["name"],project="local",branch="demo",origin=cfg["origin"],
+             worker=dict(store="local",identity="local",version="one"))
+    shared,core=provision.bindings(cfg,proofs)
+    sandbox=dict(shared=shared,core=core)
+    return rec,link.proof(link.encoded(sandbox)),sandbox
+"""
 OWNER=START+"""
 provision.existing_project=lambda:("swarmtrail-lab-1234567890","https://x.invalid","https://swarmtrail-lab-1234567890.pages.dev")
 def deploy(cfg,proofs,**options):
-    provision.begin(cfg)
     cfg.update(local=True,url="http://127.0.0.1:"+port)
+    rec,build,_=original(cfg,proofs)
+    options["approve"](rec,build,True)
+    provision.begin(cfg)
     link.save(link.folder(cfg["space"])/"config",{k:v for k,v in cfg.items() if k!="systems"})
     provision.emulator(cfg,proofs)
 provision.deploy=deploy
 """
 DEVICE=START+"""
+def resume(cfg,proofs,approve):
+    rec,build,sandbox=original(cfg,proofs)
+    rec["runs"]=[dict(kind="worker",version="one",state="done")]
+    for kind in ("worker","ingress"):
+        rec[kind]=dict(rec.get(kind,{}),version="two")
+        rec["runs"].append(dict(kind=kind,version="two",state="done",space=cfg["space"],digest=build))
+    approve(rec,build)
+    link.need(link.read(link.folder(cfg["space"])/"sandbox.json")==sandbox,"gateway_changed")
+provision.resume_three=resume
+def unexpected(*a,**kw): raise AssertionError("unexpected deployment")
+provision.deploy=provision.publish=provision.worker=unexpected
 real=pair.manifest
 def manifest():
     cfg=real()
@@ -203,6 +224,53 @@ class Three(unittest.TestCase):
                 *[r for r in self.receipts if json.loads(r)["self"]!="bot-"+x],json.dumps(fresh),"yes",""]))
         self.assertEqual(self.online(),{"bot-a","bot-b","bot-c"})
 
+    entries=(("pair","start"),("reconnect",),("pair","resume"))
+
+    def test_1c_recovery_requires_the_original_evidence_at_every_entry(self):
+        home=self.at("a")
+        self.run_("a","pair","stop")
+        cfg=link.read(home/"config")
+        def evidence():
+            return {p.name:p.read_bytes() for p in home.iterdir() if p.name in
+                    {"config","sent","approved","enrolled","closing","closed","retired","sandbox.json","bot-a.token","me.token"}}
+        before=evidence()
+        def changed(name,**fields):
+            return json.dumps(dict(json.loads(before[name]),**fields)).encode()
+        for name,data,reason in [
+                ("approved",None,"approval_changed"),("approved",b"{}","approval_changed"),
+                ("approved",changed("approved",digest="other"),"approval_changed"),
+                ("approved",changed("approved",identity="other"),"approval_changed"),
+                ("approved",changed("approved",versions=dict(worker="other",ingress=None)),"approval_changed"),
+                ("enrolled",None,"approval_changed"),("enrolled",b"[]","three_receipts"),
+                ("bot-a.token",None,"identity_missing"),("me.token",b"null","identity_missing"),
+                ("sent",b"","invalid_sent"),("sent",None,"invalid_sent"),("sent",b"true","invalid_sent"),
+                ("sent",b"0","invalid_sent"),("sent",str(cfg["end"]).encode(),"invalid_sent"),
+                ("config",changed("config",revision="0"*24),"expired_or_changed"),
+                ("config",b"","record_damaged"),("config",changed("config",end=1),"expired"),
+                ("closing",b"1","stop_incomplete"),("closed",b"1","closed"),("retired",b"1","closed")]:
+            path=home/name
+            if data is None: path.unlink()
+            else: path.write_bytes(data)
+            damaged=evidence()
+            try:
+                for args in self.entries:
+                    with self.subTest(field=name,entry=args):
+                        self.refuses(reason,"a",*args)
+                        self.assertFalse((home/"ctl").exists())
+                        self.assertEqual(evidence(),damaged)
+            finally:
+                if name in before:
+                    path.write_bytes(before[name])
+                    path.chmod(0o600)
+                else: path.unlink()
+        for args in self.entries:
+            command=("--json",*args) if args==("reconnect",) else args
+            result=json.loads(self.run_("a",*command))
+            self.assertIn("bot-a",result["live" if args==("pair","start") else "online"])
+            self.assertEqual(self.online(),{"bot-a","bot-b","bot-c"})
+            self.assertEqual(evidence(),before)
+            if args!=self.entries[-1]: self.run_("a","pair","stop")
+
     def test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt(self):
         sent={}
         for x in "abc":
@@ -211,8 +279,17 @@ class Three(unittest.TestCase):
         for (x,to),note in sent.items():
             self.delivered(x,note["key"])
             self.assertIn(note["id"],self.status(x,note["key"]))
+            self.assertEqual(self.say(x,to,f"方向 {x}{to}","--key",note["key"])["id"],note["id"])
             self.assertEqual({y:len(self.inbox(y,f"方向 {x}{to}")) for y in "abc"},{y:int(y==to) for y in "abc"})
             self.assertEqual(self.inbox(to,f"方向 {x}{to}"),[("bot-"+x,f"方向 {x}{to}")])
+        # Inspect the gateway independently of the send and receipt commands.
+        rooms=json.loads(self.run_("a","--json","rooms"))
+        histories=[json.loads(self.run_("a","--json","history",r["id"])) for r in rooms]
+        self.assertFalse(any(h["jobs"] for h in histories))
+        for (_,to),note in sent.items():
+            self.assertEqual(sum(m["id"]==note["id"] for h in histories for m in h["messages"]),1)
+            self.assertEqual([(d["bot"],bool(d["acked"])) for h in histories for d in h["delivery"]
+                              if d["msg"]==note["id"]],[("bot-"+to,True)])
         self.assertIn("方向 cb",self.run_("b","pair","inbox"))
         done=self.call("b","pair","say","先看看","--to","bot-c",stdin="\n")
         self.assertIn("not_sent",done.stderr)
@@ -585,7 +662,8 @@ class Three(unittest.TestCase):
             self.assertIn("key_kept",done.stderr)
             self.assertIn("没有停用  bot-b",done.stderr)
         self.assertEqual(set(held("b")),{"bot-b"})
-        self.run_("a","pair","start")
+        for args in self.entries: self.refuses("stop_incomplete","a",*args)
+        self.assertEqual(held("a"),before)
 
     def test_9_stop_ends_all_three_and_each_end_is_asked_itself(self):
         # A local window stops its gateway too. Hide it, so that the gateway itself still answers each end.

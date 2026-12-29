@@ -259,7 +259,44 @@ def end_emulator(cfg):
             time.sleep(.1)
 
 
+def resume_three(cfg,proofs,approve):
+    """Verify the original build and both live versions without ever entering a deployment or its recovery."""
+    from studio import gateway
+    import tempfile
+    from pathlib import Path
+    need(cfg.get("local") is False and not any(cfg.get(k) for k in ("web","service","ubuntu")),"wrong_window")
+    rec=gateway.load()
+    need(rec["step"]=="ready","release_not_ready")
+    gateway.proven(rec)
+    gateway.use(rec["account"])
+    gateway.same(rec,gateway.project(rec))
+    shared,core=bindings(cfg,proofs)
+    with tempfile.TemporaryDirectory() as temp:
+        build_project(cfg,shared,core,Path(temp)/"check","studio")
+        build=gateway.digest(Path(temp)/"check")
+    approve(rec,build)
+    need(not rec.get("adopted") and not gateway.unresolved(rec),"deploy_unknown")
+    need((cfg["name"],cfg["origin"],cfg["url"])==(rec["name"],rec["origin"],rec["pages"]),"wrong_project")
+    for kind in gateway.KINDS:
+        known=rec.get(kind)
+        need(gateway.matches(known,cfg["space"],build),"release_not_ready")
+        seen=gateway.live(rec,kind)
+        need(seen and seen["id"]==known["version"],"gateway_changed")
+        need(any(r["kind"]==kind and r["state"]=="done" and r["version"]==known["version"]
+                 and gateway.matches(known,r["space"],r["digest"]) and gateway.label(kind,r["run"])==seen["run"]
+                 for r in rec["runs"]),"gateway_changed")
+        if kind=="worker":
+            need(seen["identity"]==known["identity"] and seen["store"]==known["store"],"gateway_changed")
+            need(seen["windows"]==[(cfg["space"],cfg["end"])],"wrong_window")
+    clock=gateway.cloud.clock()
+    need(clock and clock<cfg["end"]<=clock+120*60000+1000,"expired_or_changed")
+    gateway.unchanged(rec)
+
+
 def reconnect(cfg):
+    if cfg.get("self")=="bot-a" or (folder(cfg["space"])/"bot-a.token").exists():
+        from studio import pair
+        return pair.resume_owner(cfg,"reconnect")
     # Explicit operator recovery only. No background watcher and no user-wide credentials.
     need(now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists(),"closed")
     me=Link(cfg,"me")
@@ -407,6 +444,7 @@ def told(cfg,seen):
 def finished(cfg,seen):
     """Only a proven stop comes here. The proof stays, the credentials go."""
     save(folder(cfg["space"])/"closed",dict(at=now(),space=cfg["space"],end=cfg["end"],seen=seen))
+    if cfg.get("self"): (folder(cfg["space"])/"closing").unlink(missing_ok=True)
     remove_tokens(cfg)
 
 
@@ -441,6 +479,7 @@ def retire(cfg,deployed=True):
         remove_tokens(cfg)
         return []
     if deployed:
+        if cfg.get("self"): save(home/"closing",now())
         try:
             ask=Link(cfg,"me")
             ask.asking=True

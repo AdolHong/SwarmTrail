@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
@@ -51,8 +52,12 @@ class Ownership(Case):
         self.names=[NAME[-10:]]
         self.enterContext(patch.object(setup.secrets,"token_hex",
             lambda n=32:(self.names.pop(0) if len(self.names)>1 else self.names[0]) if n==5 else real(n)))
-        for obj,key,value in ((provision,"API",self.cloud.url),(provision,"STAGE",LAB/".local/studio/test-stage"),
-                (setup,"STAGE",LAB/".local/studio/test-setup"),(research,"STAGE",LAB/".local/studio/test-research"),
+        stages=LAB/".local/studio"
+        stages.mkdir(parents=True,exist_ok=True,mode=0o700)
+        def stage():
+            return Path(self.enterContext(tempfile.TemporaryDirectory(dir=stages)))
+        for obj,key,value in ((provision,"API",self.cloud.url),(provision,"STAGE",stage()),
+                (setup,"STAGE",stage()),(research,"STAGE",stage()),
                 (gateway,"WAITS",1),(gateway.time,"sleep",lambda s:None),
                 (provision,"release",lambda *a:("0"*24,{})),(research,"bundle",lambda:("0"*24,{})),
                 (mac,"HOME",self.base/"studio"),(research,"HOME",self.base/"studio"),
@@ -123,6 +128,24 @@ class Ownership(Case):
 
     # Setup
 
+    def test_default_setup_and_two_valid_receipts_leave_no_release_or_owner_grants(self):
+        with patch.object(Gate,"require_binding",staticmethod(DENY)):
+            self.sends([],self.setup,code="unbound_write")
+            self.assertFalse(gateway.path().exists())
+            self.assertFalse(self.cloud.projects or self.cloud.workers)
+        self.ready()
+        before=copy.deepcopy((self.cloud.projects,self.cloud.workers))
+        with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
+        cfg=link.settings(link.read(pair.PENDING))
+        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
+                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
+        with patch.object(Gate,"require_binding",staticmethod(DENY)),patch.object(sys,"stdin",io.StringIO("yes\n")):
+            self.sends([],self.finish,cfg,code="unbound_write")
+        self.assertEqual((self.cloud.projects,self.cloud.workers),before)
+        home=link.folder(cfg["space"])
+        self.assertFalse(any((home/k).exists() for k in ("me.token","bot-a.token","approved","enrolled","sent")))
+        self.assertFalse((link.HOME/"active").exists())
+
     def test_unbound_writer_cannot_send_even_after_a_passing_guard(self):
         cfg=self.window()
         self.signed_in()
@@ -192,7 +215,12 @@ class Ownership(Case):
             if method=="POST" and path.endswith("/pages/projects"): self.cloud.project(NAME)
             return real(method,path,query,raw)
         with patch.object(self.cloud,"act",race): self.sends(CREATE,self.setup,code="name_in_use")
-        self.sends([],gateway.cleanup,code="gateway_changed")
+        before=gateway.path().read_bytes()
+        with patch.object(provision,"trace") as trace:
+            self.sends([],gateway.cleanup,code="gateway_changed")
+        trace.assert_not_called()
+        self.assertEqual(gateway.path().read_bytes(),before)
+        self.assertIn("目标发生变化",pair.HINTS["gateway_changed"])
         theirs=copy.deepcopy(self.project())
         # Again: that project stays as it is, and a new name is used after a new confirmation.
         self.names=["abcdef0123"]
@@ -693,10 +721,13 @@ class Ownership(Case):
         result,text=self.shown()
         self.assertEqual(result,dict(remove="pages",name=NAME))
         self.assertIn(self.project()["id"],text)
+        self.assertIn("不要手动删除",text)
         self.assertNotIn(store,text)
         project=self.project()["id"]
         del self.cloud.projects[NAME]
         self.sends([],gateway.cleanup,code="cleanup_unknown")
+        self.assertIn("保留登记",pair.HINTS["cleanup_unknown"])
+        self.assertIn("不要删除下一项",pair.HINTS["cleanup_unknown"])
         # Unlike a disappearing listing, this test ledger records actual removals.
         removed={("pages",project)}
         self.enterContext(patch.object(cloud,"removed",lambda _,kind,identity:(kind,identity) in removed))
@@ -893,6 +924,38 @@ class Ownership(Case):
         self.sends([],self.setup)
         self.sends([],gateway.own)
         self.sends([],gateway.cleanup,code="cleanup_adopted")
+
+
+    def test_same_window_reads_both_live_versions_without_entering_the_publisher(self):
+        self.ready()
+        self.signed_in()
+        pair.export(30,three=True)
+        cfg=link.settings(link.read(pair.PENDING))
+        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
+                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
+        # Seed an already-approved window in the isolated fake only.
+        with patch.object(sys,"stdin",io.StringIO("yes\n")):
+            self.sends(WORKER+PAGES,self.finish,cfg)
+        rec=gateway.path().read_bytes()
+        def snapshot(client):
+            return dict(who=client.who,until=cfg["end"],people=[dict(id=w,status="active",online=True)
+                        for w in ("bot-a","bot-b","bot-c")])
+        def check(code=None):
+            for entry in ("start","reconnect","resume"):
+                self.sends([],pair.resume_owner,cfg,entry,code=re.escape(str(pair.recovery_error(code))) if code else None)
+                self.assertEqual(gateway.path().read_bytes(),rec)
+        with patch.object(Gate,"require_binding",staticmethod(DENY)),patch.object(provision,"snapshot",snapshot), \
+             patch.object(pair,"start_mac",return_value={"ready":True}) as starts, \
+             patch.object(pair.host,"request",return_value={"live":["bot-a"]}), \
+             patch.object(provision,"deploy",side_effect=AssertionError("unexpected deployment")):
+            check()
+            self.assertEqual(starts.call_count,3)
+            with patch.object(cloud,"clock",return_value=cfg["end"]): check("expired_or_changed")
+            with patch.dict(self.worker(),tag=uuid()): check("gateway_changed")
+            with patch.dict(self.project(),id=uuid()): check("gateway_changed")
+            with patch.object(cloud,"live_ingress",return_value=None): check("gateway_changed")
+            with patch.object(gateway,"digest",return_value="other"): check("approval_changed")
+            self.assertEqual(starts.call_count,3)
 
 
 if __name__=="__main__":

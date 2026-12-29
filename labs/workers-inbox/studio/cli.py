@@ -164,7 +164,12 @@ def run():
         if cmd=="stop" and not (provision.HOME/"active").exists():
             pending=provision.HOME/"pair-pending"
             need(not pending.exists() or (folder(read(pending))/"sent").exists(),"never_published")
-        cfg=settings()
+        if cmd=="reconnect":
+            from studio.pair import recovery_error
+            try: cfg=settings()
+            except Error as exc: raise recovery_error(str(exc)) from None
+            except (OSError,ValueError,RecursionError,KeyError,TypeError): raise recovery_error("record_damaged") from None
+        else: cfg=settings()
     if cfg.get("web"):
         need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait","trace"),"mac_window")
     if cmd=="reconnect":

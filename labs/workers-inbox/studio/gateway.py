@@ -291,13 +291,18 @@ def cleanup():
     rec=load()
     need(not open_window(),"window_open")
     need(not rec.get("adopted"),"cleanup_adopted")
+    if rec["step"]=="creating" and rec.get("requested") and not rec.get("pages"):
+        # A conflicting creator won the name before we received any identity.
+        use(rec["account"])
+        p=project(rec)
+        unchanged(rec)
+        need(not p or ours(rec,p),"gateway_changed")
     need(rec["step"]=="ready" and rec.get("worker"),"cleanup_unknown")
     proven(rec)
     need(not unresolved(rec),"deploy_unknown")
     use(rec["account"])
     name=rec["name"]
-    where=("\n在 https://dash.cloudflare.com/?to=/:account/workers-and-pages 中手动删除。不要使用 wrangler delete。"
-           "\n删除后再执行一次 ./trail pair cleanup。")
+    where="\n仅供核对。当前无法取得明确移除凭据，请保留登记和资源，不要手动删除或换旧版继续。"
     shown=rec.get("shown") or []
     def look_again():
         """Owner, store and dependencies of everything that is left, asked anew for each item that is shown."""
@@ -334,8 +339,8 @@ def cleanup():
         rec["shown"]=sorted({*shown,item})
         rec.pop("absent",None)
         save(path(),rec)
-        if p: provision.trace("第 1 项要删除的是 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
-        else: provision.trace("第 2 项要删除的是 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
+        if p: provision.trace("第 1 项核对 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
+        else: provision.trace("第 2 项核对 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
             "\n  数据存储  "+rec["worker"]["store"]+"，会随 Worker 一起永久删除"+where)
         return dict(remove=item,name=name)
     if not cloud.gone(base(rec),name):
