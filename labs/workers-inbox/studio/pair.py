@@ -14,12 +14,12 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,link,notice,provision
+from studio import host,issued,link,notice,provision
 from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
 
-FILES=[*provision.ARTIFACTS,"studio/provision.py","studio/pair.py"]
+FILES=[*provision.ARTIFACTS,"studio/provision.py","studio/pair.py","studio/issued.py"]
 PENDING=HOME/"pair-pending"
 FIELDS=("space","url","revision","end","local","paired","letters")
 WHEEL="websockets.whl"
@@ -65,13 +65,17 @@ def export(minutes,letters=False,three=False):
 
 def bundle(path,cfg,files,wheel_path):
     """Everything one device needs. It names the member, and holds no credential."""
+    return packed(path,{"pair.json":{k:cfg[k] for k in (*FIELDS,"self") if k in cfg}},files,wheel_path)
+
+
+def packed(path,facts,files,wheel_path):
     with path.open("xb") as f:
         os.fchmod(f.fileno(),0o600)
         with ZipFile(f,"w",compression=ZIP_DEFLATED) as archive:
             for key,blob in files.items():
                 archive.writestr(key,base64.b64decode(blob,validate=True))
             archive.write(wheel_path,WHEEL)
-            archive.writestr("pair.json",encoded({k:cfg[k] for k in (*FIELDS,"self") if k in cfg}))
+            for name,fact in facts.items(): archive.writestr(name,encoded(fact))
     return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
@@ -83,6 +87,7 @@ def ready_model(cfg):
 
 def manifest():
     """This device's window. On the Mac that holds end A it is the active one, without a bundle."""
+    if issued.bundled(): return issued.current()
     path=PACKAGE/"pair.json"
     if not path.exists() and sys.platform=="darwin" and (HOME/"active").exists() and settings().get("self"): return settings()
     need(sys.platform=="linux" or path.exists(),"linux_required")
@@ -111,8 +116,10 @@ def leave(cfg):
 
 
 def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
-    if op=="retire" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists(): raise Error("owner_stop")
-    if op=="start" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists():
+    owner=sys.platform=="darwin" and not (PACKAGE/"pair.json").exists() and not issued.bundled()
+    if op=="join" and issued.bundled(): return issued.join()
+    if op=="retire" and owner: raise Error("owner_stop")
+    if op=="start" and owner:
         return resume_owner(entry="start")
     cfg=manifest()
     if op=="join":
@@ -398,6 +405,7 @@ def resume_owner(expected=None,entry="resume"):
     try:
         cfg=settings()
         need(expected is None or expected==cfg,"wrong_window")
+        if cfg.get("issued"): return issued.resume(cfg,entry)
         result=finish(None,resume=True,original=cfg)
         if entry=="reconnect": return provision.snapshot(Link(cfg,"me"))
         if entry=="start": return host.request(cfg,"status")
@@ -408,6 +416,7 @@ def resume_owner(expected=None,entry="resume"):
         code="recovery_unavailable"
     except Error as exc:
         code=str(exc)
+    if code in ISSUED: raise Error(code)
     raise recovery_error(code)
 
 
@@ -535,10 +544,17 @@ def connect(yes=False):
     return dict(connected=[title(pair) for pair,_,_ in want])
 
 
+def two():
+    """Two receipts, one per line, in any order."""
+    if sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。")
+    try: return [json.loads(sys.stdin.readline(1024)) for _ in range(2)]
+    except (ValueError,RecursionError): raise Error("invalid_pair") from None
+
+
 def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
-    sub.add_parser("setup",help="核对原登记与未决结果，本版不新建网关")
+    sub.add_parser("setup",help="核对原登记与未决结果，本版不新建网关。单服务仅限隔离演练")
     sub.add_parser("cleanup",help="只读核对网关归属及移除证据")
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
@@ -549,6 +565,15 @@ def run():
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
+    sub.add_parser("install",help=DRILL,description=DRILL)
+    give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
+    give.add_argument("recipient",choices=("bot-b","bot-c"))
+    give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
+    sub.add_parser("bundle",description=DRILL,help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
+    sub.add_parser("approve",description=DRILL,help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
+    sub.add_parser("accept",help="在 B 或 C 上从标准输入读取本端的一行凭证并上线")
+    sub.add_parser("inspect",help="只查看本机隔离服务的轮次和停用状态")
+    sub.add_parser("seal",help="永久停用专用服务的开窗能力，用于签发密钥疑似外泄")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
     sub.add_parser("inbox",help="查看本机已收到的留言")
@@ -563,6 +588,8 @@ def run():
     note.add_argument("--key",help="沿用原号和原文，先查回执")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
+    if args.op in ("install","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
+        raise Error("unbound_write")
     with provision.exclusive():
         if args.op=="setup":
             need(sys.platform=="darwin","mac_required")
@@ -574,6 +601,20 @@ def run():
             result=gateway.cleanup()
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
         elif args.op=="resume": result=resume_owner()
+        elif args.op=="install": result=issued.install()
+        elif args.op=="bundle": result=issued.bundles()
+        elif args.op=="approve": result=issued.approve(args.minutes,two)
+        elif args.op=="handoff":
+            result=issued.handoff(args.recipient)
+            if args.json: result=dict(recipient=args.recipient,grant=result)
+        elif args.op=="accept":
+            if sys.stdin.isatty():
+                import getpass
+                grant=getpass.getpass("请粘贴所有者单独交给本端的一行凭证（不回显）。")
+            else: grant=sys.stdin.readline(1300).strip()
+            result=issued.accept(grant)
+        elif args.op=="inspect": result=issued.inspect()
+        elif args.op=="seal": result=issued.retire()
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
             response=None
@@ -596,6 +637,37 @@ def run():
 NO_WINDOW="找不到原活动窗口。本版禁用新建和发布。请在原管理端核对登记，已有同版有效原窗才可用 ./trail pair resume 恢复。"
 PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发。先由所有者核对双方发布记录，再用 ./trail pair setup 核对未决项。只有确认未生效才能结清，结清后仍不能重发。"
 BLOCKED="本版禁用新建和发布，不能重发。重复安装、登录或重新批准都不能解除限制。请保留原登记，已有同版有效原窗才可用 ./trail pair resume 恢复。"
+# Codes of windows issued on the owner's machine. They mean the same wherever they come up.
+DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
+ISSUED={
+    "owner_only":"仅所有者可取出本轮 B 或 C 的凭证。",
+    "opening_unknown":"开窗结果未确认。保留原批准，用 pair inspect 查看，再用 pair resume 核验原窗。不要重新批准。",
+    "retire_unknown":"永久停用尚未确认。请保留材料，用 pair inspect 查看。确认停用后再执行 stop 关闭原窗。",
+    "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
+    "service_missing":"这台设备没有专用服务。"+DRILL,
+    "service_unfinished":"专用服务尚未就绪。"+DRILL,
+    "service_retired":"此服务已永久停收新窗。原窗须另行核对关闭，不要再次批准。",
+    "wrong_service":"答复或凭证不属于这个服务，已停止。请核对程序包和凭证是否来自同一台 A。",
+    "issuer_missing":"读不到签发密钥，或它与登记不符，没有签发。不要补造。当前窗口仍可用到关闭或到期，之后需要另装新服务。",
+    "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
+    "round_open":"上一轮还没有确认结束，没有开新一轮。先执行 ./trail stop，看到「窗口已关闭」再试。",
+    "round_over":"服务上的这一轮已经结束，不能恢复。请重新收集两份回执并开启新一轮。",
+    "unfinished_round":"上次批准的一轮还没有开完。请保留证据，用 ./trail pair resume 核验原批准，缺失时不能补造。",
+    "clock_off":"本机时钟与服务相差超过一分钟，没有签发。请校准时间后重试。",
+    "key_used":"有一端交来了用过的密钥，没有开窗。请 B 和 C 重新执行 join，换新的回执。",
+    "wrong_round":"轮次与服务的登记不符，没有开窗。请重新收集两份回执再批准。",
+    "round_used":"这一轮已被另一份批准占用，没有开窗。请重新批准。",
+    "bad_opening":"服务没有接受这次开窗，没有开窗。请核对三端是否为同一版本。",
+    "invalid_grant":"没有读到完整的凭证。请粘贴 A 给本端的一整行。",
+    "grant_not_mine":"这份凭证不是给本端本轮密钥的，没有使用。请核对是否与另一端互换，或 join 之后又换过回执。",
+    "not_open":"服务上没有这一轮，凭证没有使用。请 A 先确认已开启。",
+    "wrong_grant":"凭证与服务登记的本轮成员不符，已拒绝。",
+    "bad_grant":"凭证内容不符合要求，已拒绝。请向 A 重新索取。",
+    "not_yet_valid":"凭证还没有生效。请核对 A 的时钟。",
+    "book_unconfirmed":"窗口已关闭，但轮次登记还没有确认。请再执行一次 ./trail stop。",
+}
+
+
 RECOVERY_HINTS={
     "stop_incomplete":"停用请求尚未获网关确认。保留原密钥，在 A 执行 ./trail stop 重试核验，不要重新开窗。",
     "invalid_sent":"没有有效的原发送时间记录。保留原文件，核对本次开窗记录，不要补写或重新部署。",
@@ -717,12 +789,24 @@ def main():
     try: run()
     except ModuleNotFoundError as exc:
         if exc.name!="websockets": raise
-        raise Error("缺少通信组件。请核对原安装包。重复安装不能解除首建限制。（wheel_missing）") from None
+        raise Error(HINTS["wheel_missing"]+"（wheel_missing）") from None
     except (ConnectionRefusedError,FileNotFoundError):
         raise Error("本机程序没有在运行，或缺少文件。先执行 trail pair start。（not_running）") from None
     except Error as exc:
         code=str(exc)
-        hint=HINTS.get(code)
+        hint=ISSUED.get(code) or HINTS.get(code)
+        op=sys.argv[1] if len(sys.argv)>1 else ""
+        if op in ("install","bundle","approve","accept","inspect","seal","handoff"):
+            if code=="unbound_write": hint=DRILL
+            elif code=="mac_required": hint="此操作只限所有者端。"+DRILL
+            elif code=="not_started": hint="没有已确认的原窗，不能领取。"+DRILL
+            elif code=="node_missing": hint="缺少离线 Node.js 组件。"+DRILL
+        if code=="closed" and (issued.bundled() or op=="handoff"):
+            hint="本轮已关闭或本端已退出，不能再领取。请所有者用 pair inspect 核对关窗和永久停用登记。"
+        if code=="stop_incomplete" and op=="handoff":
+            hint="关窗尚未确认，不能领取。保留材料，由所有者用 stop 核验。"
+        if code=="expired" and (issued.bundled() or op=="handoff"):
+            hint="本轮凭证已到期。请核对时钟，由所有者查看登记，确认到期且未停用后，B、C 用原程序包分别 pair join，重新核对指纹、批准并领取新凭证。"
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
         if not hint and code.startswith("http_"):
