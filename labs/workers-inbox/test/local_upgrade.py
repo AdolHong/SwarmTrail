@@ -16,7 +16,7 @@ import runpy
 from types import SimpleNamespace
 import time
 import unittest
-from contextlib import contextmanager,redirect_stderr,redirect_stdout
+from contextlib import closing,contextmanager,redirect_stderr,redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -99,6 +99,14 @@ class Upgrade(local_lease.Lab):
     def test_first_read_meets_the_older_gateway_then_the_same_window_is_upgraded(self):
         root=self.old_source()
         text,program,owner_text="虚构留言，首次","虚构程序留言","虚构所有者留言"
+        submissions=[]
+        api=Link.api
+        def count(device,packet,**options):
+            if packet["op"] in ("notice","post"): submissions.append(packet["key"])
+            return api(device,packet,**options)
+        watch=patch.object(Link,"api",count)
+        watch.start()
+        self.addCleanup(watch.stop)
         with self.older(root):
             made=self.raw("me",link.room_spec("升级",[("atlas","advice"),("iris","listen")]))[1]
             rev=self.raw("me",dict(op="member",key=gen(),room=made["room"],rev=made["rev"],bot="atlas",role="advice",
@@ -134,15 +142,25 @@ class Upgrade(local_lease.Lab):
             self.end(device[0])
         firsts={r["key"]:r["first"] for r in notice.pending(Link(self.cfg,"atlas"))}
         self.assertEqual(set(firsts),{key,mine})
+        self.assertEqual(submissions,[])
+        self.assertEqual(firsts[key],row["first"])
         time.sleep(1.2)
         upgraded=now()
         with self.gateway():
             # Look first. Nothing was stored, so the original number may be used.
             self.assertIn("没有这台设备的该操作记录",self.cli("receipt",key,"--from","atlas"))
+            self.assertEqual(submissions,[])
+            self.assertIn(row,notice.pending(Link(self.cfg,"atlas")))
             result,shown=self.say(text,key=key)
             self.assertEqual(result["key"],key)
             self.assertIn("首次保存",shown)
-            again,_=self.say(text,key=key)
+            self.assertIn(notice.stamp(firsts[key]),shown)
+            self.assertIn(key,shown)
+            self.assertEqual(submissions,[key])
+            again,shown=self.say(text,key=key)
+            self.assertIn(notice.stamp(firsts[key]),shown)
+            self.assertIn(key,shown)
+            self.assertEqual(submissions,[key])
             self.assertEqual(again["id"],result["id"])
             other=notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
             self.assertTrue(notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
@@ -150,7 +168,9 @@ class Upgrade(local_lease.Lab):
             out=io.StringIO()
             with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]),redirect_stdout(out): cli.main()
             self.assertEqual(notice.pending(Link(self.cfg,"atlas")),[])
-            self.settle(self.start("iris"))
+            self.assertEqual(submissions,[key,mine,asked])
+            receiver=self.start("iris")
+            self.settle(receiver)
             self.until(lambda: all(d["acked"] for d in Owner(self.cfg).snapshot(made["room"])["delivery"] if d["bot"]=="iris"))
             self.assertEqual(len(self.stored(made["room"])),2)
             for mid,first in ((result["id"],firsts[key]),(other["id"],firsts[mine])):
@@ -166,6 +186,20 @@ class Upgrade(local_lease.Lab):
             own=next(m for m in Owner(self.cfg).snapshot(made["room"])["messages"] if m["body"]==owner_text)
             self.assertLess(next(e for e in own["timeline"] if e["kind"]=="sent")["at"],upgraded)
             self.assertEqual(sum(words==x["id"] for x in self.log("iris","received")),1)
+            self.end(receiver[0])
+        with self.gateway():
+            ids=[words,result["id"],other["id"],own["id"]]
+            state=Owner(self.cfg).snapshot(made["room"])
+            self.assertCountEqual([m["id"] for m in state["messages"]],ids)
+            self.assertCountEqual([x["id"] for x in self.log("iris","received")],ids)
+            self.assertEqual(sum(d["bot"]=="iris" and bool(d["acked"]) for d in state["delivery"]),4)
+            for k,mid in ((key,result["id"]),(mine,other["id"])):
+                self.assertIn(mid,pair.receipt(self.cfg,k))
+            with closing(notice.book(Link(self.cfg,"atlas"))) as db:
+                self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(key,result["id"]),(mine,other["id"])])
+                self.assertCountEqual(db.execute("SELECT id,text,first,done FROM firsts"),
+                                      [(key,text,firsts[key],1),(mine,program,firsts[mine],1)])
+            self.assertEqual(submissions,[key,mine,asked])
 
 
 if __name__=="__main__":

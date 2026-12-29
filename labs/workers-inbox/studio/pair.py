@@ -168,10 +168,13 @@ def receipt(cfg,key):
 
 def saved_note(cfg,key):
     path=folder(cfg["space"])/(actor(cfg)+"-notes.sqlite3")
-    if not path.exists(): return None
+    if not path.exists(): return None,None
     with closing(sqlite3.connect(path)) as db:
-        row=db.execute("SELECT intent FROM notes WHERE id=?",(key,)).fetchone()
-    return json.loads(row[0]) if row else None
+        row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
+    if not row: return None,None
+    try: packet=json.loads(row[1])
+    except (TypeError,ValueError): packet=None
+    return json.loads(row[0]),packet.get("sent") if isinstance(packet,dict) else None
 
 
 def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
@@ -190,7 +193,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
     if new:
         provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时请勿重发，"+
                         "在本机用 trail pair receipt 和这个编号只读查询。用 trail pair pending 找回。")
-    try: return post(cfg,me,text,key,room,yes,to,original)
+    try: return post(cfg,me,text,key,room,yes,to,original,first if not new else None)
     except Unsure: raise
     except Error as e:
         if e.outside: raise notice.unsure(e,me,key,notice.tried(me,key)) from None
@@ -199,7 +202,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
         raise
 
 
-def post(cfg,me,text,key,room,yes,to=None,original=None):
+def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None):
     who=me.who
     try:
         state=provision.snapshot(me)
@@ -215,7 +218,13 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
         own=next((x for x in state["rooms"] if x["id"]==original["room"]),None)
         need(own and named(own),"reply_unavailable")
     parent=original["id"] if original else None
-    before=saved_note(cfg,key)
+    before,sent=saved_note(cfg,key)
+    # A legacy packet without a timestamp can acquire a local bookkeeping time on retry.
+    # Only report the original time, independently of whether another submission is allowed.
+    if type(retry_first) is int and retry_first>0 and (before is None or type(sent) is int and sent==retry_first):
+        try: when=notice.stamp(retry_first)
+        except (ValueError,OverflowError,OSError): pass
+        else: provision.trace("原操作编号 "+key+"，首次保存 "+when+"。")
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")

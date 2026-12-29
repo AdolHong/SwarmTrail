@@ -421,6 +421,19 @@ class Device(Case):
         self.assertEqual(sent[0],old)
         self.assertNotIn("parent",sent[1])
 
+    def test_retry_does_not_label_a_legacy_import_time_as_first_save(self):
+        cfg=self.window()
+        room,key,sent=self.room(),link.gen(),[]
+        old=dict(op="notice",room=room["id"],rev=2,key=key,body="旧留言",data=None)
+        intent=dict(room=room["id"],rev=2,text="旧留言",sample=None)
+        with contextlib.closing(notice.book(link.Link(cfg,"atlas"))) as db,db:
+            db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(intent),link.encoded(old)))
+        with self.gateway(cfg,[room],sent):
+            result,shown=self.say(cfg,"旧留言",key,yes=True)
+            self.assertEqual(result["key"],key)
+            self.assertNotIn("首次保存",shown)
+        self.assertEqual(sent,[old])
+
     def test_bot_notice_never_asks_for_input(self):
         cfg=self.window()
         sent=[]
