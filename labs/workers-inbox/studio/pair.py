@@ -204,12 +204,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
         need(all(named(r) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
         # Ask first. A stored note is finished here, also when the conversation has changed since.
-        try: known=me.api(dict(op="receipt",key=key))
-        except Error as e:
-            if str(e)!="owner_only": raise                      # An older gateway does not answer a device.
-            known={}
-        if known.get("status")=="stored" and isinstance(known.get("id"),str):
-            notice.found(me,key,known["id"])
+        if known:=notice.stored(me,key):
             return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
         rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
         need(rooms,"room_changed")

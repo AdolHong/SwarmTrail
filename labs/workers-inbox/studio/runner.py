@@ -72,7 +72,7 @@ def verdict(path,job):
 EFFECTS={"model_sent","fixture_read","session_opened"}
 # How long a yes may be held before the action, and the longest wait for one that is accepted at all.
 # They keep the gap before the action small. They cannot close it.
-HOLD_MS=50
+HOLD_MS=10
 WAIT_MS=1000
 
 
@@ -221,7 +221,7 @@ class Runner:
             timing={}
             try:
                 # Judged again for every repeated question, not only before the first.
-                if not permitted(go or self.do): raise Error("action_not_allowed",409)
+                if not permitted(go if go is not None else self.do,delegated=go is not None): raise Error("action_not_allowed",409)
                 yes=self.link.api(dict(op="start",job=jid,attempt=attempt),timing=timing)
                 wants(yes,id=jid)
                 if type(yes.get("left")) is not int: raise Error("incomplete_receipt",200)
@@ -285,7 +285,7 @@ class Runner:
                     need(self.reviewer is not None,"review_off")
                     need(self.reviews()<self.reviewer.most,"review_limit")
                     plan=self.reviewer.prepare(question)
-                    need(permitted(plan.go),"action_not_allowed")
+                    need(permitted(plan.go,delegated=True),"action_not_allowed")
                 except (Error,OSError) as e:
                     if plan: plan.close()
                     self.note("job_skipped",reason=str(e) if isinstance(e,Error) else "review_place")
@@ -301,7 +301,7 @@ class Runner:
         """Why no lease may be asked for now, or None. The one rule for the feed, a direct call and every repeated claim."""
         if self.delegated(job["id"]) or "root" in job and self.asks_review(job):
             # Consent and folder were judged with the plan. Without one, wait for the feed, which judges them again.
-            return None if plan and permitted(plan.go) else "review_waits_for_feed"
+            return None if plan and permitted(plan.go,delegated=True) else "review_waits_for_feed"
         return "letters_only" if self.do is None else None if permitted(self.do) else "action_not_allowed"
 
     def held(self,jid):
@@ -339,6 +339,7 @@ class Runner:
                 if self.delegated(jid):
                     need((task["question"].get("data") or {}).get("mode")=="delegate" and task["role"]=="review","wrong_thread")
                     go=plan.ready(task,attempt)
+                    need(go==plan.go,"action_not_allowed")
                 outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0),go)
                 result=self.packet(jid,attempt,outcome,data,began)
                 self.mark(jid,"ready",result,began=began)
@@ -383,10 +384,12 @@ class Runner:
 
     def serve(self):
         delay=1.0
+        connected=False
         while now()<self.link.cfg["end"]:
             self.lapse()
             try:
                 with self.link.stream() as ws:
+                    connected=True
                     self.note("connected",tls=ws.socket.version() if not self.link.local else "loopback",proxy=False)
                     self.recover()
                     backoff,delay=delay,1.0
@@ -401,6 +404,10 @@ class Runner:
                 self.note("link",reason=str(e)[:48],status=e.status,**(
                     {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是网关版本较旧，也可能是别的页面或窗口作答。若一直如此，请核对网关版本。"}
                     if e.status in (101,200) else {}))
+                # A second paired installation must not wait in line to take over.
+                # A previously established stream can still recover from a transient outage.
+                if not connected and self.link.cfg.get("self") and str(e)=="already_connected":
+                    return
                 if ended(e): return self.lapse(True)
             # Connection recovery only, never an inbox poll.
             time.sleep(delay+random.uniform(0,.6))

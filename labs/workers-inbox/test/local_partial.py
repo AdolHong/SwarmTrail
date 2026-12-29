@@ -231,14 +231,15 @@ class Partial(local_lease.Lab):
             lock.stdin.close()
             lock.wait(timeout=10)
             self.state(root,"atlas","done")
-            # Loopback has no TLS round trips, so the start request leaves before any watcher can act. The test
-            # process therefore stops itself right there, and only the command's report is checked for "claimed".
+            # Hold the simulated transport until the watcher reports. Only the watcher
+            # stops the process, including when it observes the pending row first.
+            gate=self.tmp/"atlas.log.start.gate"
             for stage,wanted in (("claimed","claimed"),("action","cleared")):
                 for _ in range(3): # A miss is allowed, and must be reported as one.
                     for f in ("held","go"): (self.tmp/("atlas."+f)).unlink(missing_ok=True)
                     if stage=="claimed":
                         (self.tmp/"atlas.go").touch()
-                        (self.tmp/"atlas.log.start.before").touch()
+                        gate.touch()
                     self.settle((p,"atlas",0))
                     watch=subprocess.Popen([sys.executable,"-I","-c",code,str(p.pid),str(home),"atlas",stage],
                                            stdout=subprocess.PIPE,text=True,env=dict(os.environ,TRAIL_WATCH_READY="1"))
@@ -253,6 +254,7 @@ class Partial(local_lease.Lab):
                     began=lambda: self.row("atlas",ids["atlas"])
                     if got["frozen"]: self.assertEqual(began() is not None,stage=="action")
                     (self.tmp/"atlas.go").touch()
+                    gate.unlink(missing_ok=True)
                     p.send_signal(signal.SIGCONT)
                     self.state(root,"atlas","done")
                     self.assertEqual(self.did(ids["atlas"]),["atlas"])

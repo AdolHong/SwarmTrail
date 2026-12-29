@@ -28,10 +28,14 @@ def declare(kind,name=None):
     return mark
 
 
-def permitted(action):
+def permitted(action,*,delegated=False):
     """May a device start this without a person? Anything undeclared may not."""
     kind,name=getattr(action,"kind",None),getattr(action,"approval",None)
-    return kind==READS or kind in KINDS and APPROVED.get(name)==kind
+    if not delegated: return kind==READS
+    # A declaration alone cannot turn another callable into the approved review.
+    from studio.reviewer import Plan
+    return (type(getattr(action,"__self__",None)) is Plan and getattr(action,"__func__",None) is Plan.go
+            and action.__self__.path is not None and kind==COSTS and APPROVED.get(name)==kind)
 
 
 METRICS={"score":("得分","分",True),"ms":("耗时"," 毫秒",False),"loss":("损失","",False)}

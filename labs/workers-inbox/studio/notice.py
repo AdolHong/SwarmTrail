@@ -61,8 +61,9 @@ def sending(link,key):
 
 def found(link,key,ident):
     """The gateway holds this note. Finish the record here, also when only a later lookup said so."""
-    settle(link,key,None,1)
-    with closing(book(link)) as db, db: db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
+    with closing(book(link)) as db, db:
+        db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
+        db.execute("UPDATE firsts SET last=NULL,done=1,tried=1 WHERE id=?",(key,))
 
 
 def pending(link):
@@ -136,8 +137,9 @@ def stored(link,key):
     except Error as e:
         if str(e)=="owner_only": return None        # An older gateway does not answer a device. The same bytes may follow.
         raise
-    if result.get("status")=="unknown": return None
-    need(wants(result,"id",status="stored").get("delivery") in DELIVERY,"incomplete_receipt")
+    if result=={"status":"unknown"}: return None
+    delivery=wants(result,"id",status="stored").get("delivery")
+    need(isinstance(delivery,str) and delivery in DELIVERY,"incomplete_receipt")
     found(link,key,result["id"])
     return result
 

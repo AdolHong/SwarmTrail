@@ -188,7 +188,7 @@ class Device(Case):
         mail=dict(id=link.gen(),room=room["id"],who="iris",body="原文")
         with patch.object(pair,"received",return_value=[mail]),self.gateway(cfg,[room],sent):
             api=link.Link.api
-            for answer in ({},{"acked":True},{"acked":0},{"acked":2}):
+            for answer in ({},{"acked":True},{"acked":0},{"acked":2},{"acked":None},{"acked":"1"}):
                 with patch.object(link.Link,"api",lambda l,m:answer if m["op"]=="ack" else api(l,m)):
                     self.assertIn("还没有提交",self.say(cfg,"答",reply=mail["id"],yes=True)[0])
             self.assertEqual(sent,[])
@@ -242,6 +242,37 @@ class Device(Case):
                 return api(l,m)
             with patch.object(link.Link,"api",older): self.assertEqual(self.say(cfg,"第三句","d"*32)[0]["id"],"a"*32)
         self.assertEqual(sent[-1],sent[-2])
+
+    def test_lookup_and_retry_require_the_same_complete_receipt(self):
+        cfg=self.window()
+        me=link.Link(cfg,"atlas")
+        for retry in (True,False):
+            for field,value in (("id",None),("id",""),("delivery",None),("delivery","")):
+                with self.subTest(retry=retry,field=field,value=value):
+                    key,room,sent=link.gen(),self.room(),[]
+                    with self.gateway(cfg,[room],sent,refuse="http_502"):
+                        self.assertIn("http_502",self.say(cfg,"虚构",key,yes=True)[0])
+                    def counts():
+                        with contextlib.closing(notice.book(me)) as db:
+                            done,=db.execute("SELECT done FROM firsts WHERE id=?",(key,)).fetchone()
+                            mappings,=db.execute("SELECT count(*) FROM sent WHERE key=?",(key,)).fetchone()
+                        return len(notice.pending(me)),done,mappings,len(sent)-1
+                    self.assertEqual(counts(),(1,0,0,0))
+                    good=dict(status="stored",id=link.gen(),delivery="waiting")
+                    answer=good.copy()
+                    if value is None: del answer[field]
+                    else: answer[field]=value
+                    with self.gateway(cfg,[room],sent):
+                        api=link.Link.api
+                        def recover():
+                            return pair.say(cfg,"虚构",key,yes=True)["id"] if retry else pair.receipt(cfg,key)
+                        with patch.object(link.Link,"api",lambda l,m: answer if m["op"]=="receipt" else api(l,m)):
+                            with self.assertRaises(link.Error): recover()
+                            self.assertEqual(counts(),(1,0,0,0))
+                            answer=good
+                            for _ in range(2):
+                                self.assertIn(good["id"],recover())
+                                self.assertEqual(counts(),(0,1,1,0))
 
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()

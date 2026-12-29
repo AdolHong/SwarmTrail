@@ -60,6 +60,11 @@ def device(o):
         if m["op"]=="claim" and o["gate"]:
             print("claim",flush=True)
             sys.stdin.readline()
+        # Simulated transport latency. A watcher may stop us here, so never send
+        # a second SIGSTOP after its matching SIGCONT has already arrived.
+        if m["op"]=="start":
+            gate=Path(o["log"]+".start.gate")
+            while gate.exists(): time.sleep(.001)
         freeze(m["op"]+".before")
         sent=Path(o["log"]+".start.sent")
         if m["op"]=="start" and sent.exists(): sent.rename(o["log"]+".sent")
@@ -75,9 +80,13 @@ def device(o):
         freeze("sent")
         return getresponse(con,*a,**kw)
     http.client.HTTPConnection.getresponse=heard
+    if o["legacy"]:
+        import studio.runner as module
+        module.HOLD_MS=50
     @declare(READS)
     def action(_,who,task,report):
         if crash=="before_action": die()
+        append(o["world"]+".entry",task["id"]+" "+str(now()))
         if o["hold"]:
             report("model_sent",job=task["id"])     # The question has left for the model. The answer takes a while.
             Path(o["hold"]+".held").touch()
@@ -138,14 +147,14 @@ class Lab(unittest.TestCase):
         from local_handoff import gateway
         return gateway(self.home,Owner(self.cfg))
 
-    def device(self,who,name=None,crash=None,hold=None,gate=False):
+    def device(self,who,name=None,crash=None,hold=None,gate=False,legacy=False):
         """One access point. It has its own journal and the credential of one member."""
         name=name or who
         d=self.base(name)/"studio"/self.cfg["space"]
         if not d.exists():
             for p in (d.parents[1],d.parent,d): p.mkdir(mode=0o700,exist_ok=True)
             for f in ("config",who+".token"): shutil.copy2(self.home/f,d/f)
-        o=dict(space=self.cfg["space"],who=who,name=name,crash=crash,gate=gate,deps=self.deps,
+        o=dict(legacy=legacy,space=self.cfg["space"],who=who,name=name,crash=crash,gate=gate,deps=self.deps,
                hold=hold and str(self.tmp/hold),world=str(self.world),log=str(self.tmp/(name+".log")))
         p=subprocess.Popen([sys.executable,"-I","-B",str(HERE),"device",json.dumps(o)],text=True,
             stdin=subprocess.PIPE if gate else subprocess.DEVNULL,stdout=subprocess.PIPE if gate else None,
@@ -709,10 +718,12 @@ class BeforeStart(Lab):
                     note=next(e for e in self.log("iris","started") if e["job"]==jid)
                     self.assertEqual((note["began"],note["in_lease"]),(job["began"],name!="lease"))
 
-    def test_25_and_80_ms_after_the_clearance(self):
+    def test_25_and_80_ms_after_the_clearance(self): self.short_delays(False)
+    def test_former_hold_control(self): self.short_delays(True)
+    def short_delays(self,legacy):
         """The count depends on how long the yes was held, never on what was withdrawn meanwhile."""
         with self.gateway():
-            device=p,_,_=self.start("iris")
+            device=p,_,_=self.start("iris",legacy=legacy)
             self.settle(device)
             seen={}
             owner=Owner(self.cfg)
@@ -746,14 +757,15 @@ class BeforeStart(Lab):
                             if hold!=25 or change=="lease" or held<45: break
                         else: self.skipTest("never resumed within 45 ms")
                         seen[hold,change]=len(self.did(ids["iris"])),round(held)
-                        self.assertEqual(len(self.did(ids["iris"])),int((hold,change)==(25,"revoke")))
+                        self.assertEqual(len(self.did(ids["iris"])),int(legacy and (hold,change)==(25,"revoke")))
             print("held after the clearance:"," · ".join(f"{h} ms/{c}: {n} action(s), stopped {ms} ms" for (h,c),(n,ms) in seen.items()),flush=True)
 
     def test_only_declared_harmless_actions_start_without_a_person(self):
         """The limit is in the program: nothing is claimed for an action that could not be taken back."""
         plain=lambda *_: dict(body="",data={})
         review=declare(COSTS,"readonly_review")(lambda *_: None)
-        self.assertTrue(permitted(review))
+        self.assertFalse(permitted(review))
+        self.assertFalse(permitted(review,delegated=True))
         self.assertTrue(permitted(declare(READS)(lambda *_: None)))
         # The owner's one exception fits neither another paid action nor another kind under its name.
         for other in (plain,declare(COSTS)(lambda *_: None),declare(COSTS,"other")(lambda *_: None),
@@ -858,19 +870,49 @@ class BeforeStart(Lab):
                     self.assertEqual((ran,done["state"],bool(done["reply"])),([1],"done",True))
                     r.db.close()
 
+    def test_default_risky_actions_never_reach_a_clearance_boundary(self):
+        with self.gateway():
+            for case,mark in (("O6",declare(CHANGES)),("R2",declare(COSTS)),("L9",declare(COSTS,"readonly_review"))):
+                with self.subTest(case=case):
+                    room=self.dm("iris","review")
+                    root,ids=self.ask(room,["iris"],ttl=5 if case=="R2" else 300)
+                    job=dict(id=ids["iris"],root=root,room=room["id"])
+                    effects,events=[],[]
+                    r=Runner(Link(self.cfg,"iris"),mark(lambda *_: effects.append(now())),
+                             lambda event,**kw:events.append((event,kw.get("reason"))))
+                    self.addCleanup(r.db.close)
+                    r.link.api(dict(op="ack",ids=[root]))
+                    r.process(job)
+                    self.assertIn(("job_skipped","action_not_allowed"),events)
+                    self.unclaimed(room,root)
+                    if case=="R2": self.until(lambda:self.jobs(room,root)["iris"]["finished"])
+                    else: Owner(self.cfg).member(room,"iris","review",False)
+                    r.process(job)
+                    j=self.jobs(room,root)["iris"]
+                    self.assertEqual((effects,j["lease"],j["claimed"],j["reply"]),([],None,None,None))
+                    r.db.close()
+
     def test_the_approved_exception_keeps_every_other_rule(self):
         """Same action, same checks. Only the refusal to start it at all is lifted."""
         with self.gateway():
             for withdrawn in (False,True):
                 with self.subTest(withdrawn=withdrawn):
-                    room=self.dm("iris","review")
-                    root,ids=self.ask(room,["iris"])
-                    ran=[]
-                    @declare(COSTS,"readonly_review")
-                    def review(*_):
-                        ran.append(1)
-                        return dict(body="ok",data={})
-                    r=Runner(Link(self.cfg,"iris"),review,lambda *_,**kw:None)
+                    import stand_in
+                    from studio import reviewer
+                    owner=Owner(self.cfg)
+                    rid=owner.create("虚构", [("atlas","listen"),("iris","review")])["room"]
+                    owner.member(owner.room(rid),"iris","review",True,True)
+                    owner.member(owner.room(rid),"atlas","research",False,True,True)
+                    room=owner.room(rid)
+                    client=Link(self.cfg,"iris")
+                    epoch=gen()
+                    reviewer.opening(client,epoch,4000)
+                    program=stand_in.install(self.tmp/gen())
+                    link.save(reviewer.consent(self.cfg,"iris"),dict(claude=str(program),seconds=75,tokens=9000,epoch=epoch))
+                    Link(self.cfg,"atlas").api(dict(op="delegate",key=gen(),room=rid,rev=room["rev"],
+                        to="iris",body="x",ttl=300,sent=now(),lock=link.proof("x")))
+                    jid,=[j["id"] for j in owner.snapshot(rid)["jobs"]]
+                    r=Runner(client,None,lambda *_,**kw:None,reviewer=reviewer.Reviewer(self.cfg,"iris"))
                     send=r.link.api
                     def api(m,**kw):
                         if m["op"]=="start" and withdrawn: Owner(self.cfg).member(room,"iris","review",False)
@@ -884,7 +926,9 @@ class BeforeStart(Lab):
                                 if str(e)!="already_connected": raise
                         packet=self.until(visit)
                         with patch.object(r.link,"api",api): r.batch(packet)
-                        self.assertEqual((len(ran),verdict(r.link.home/"iris.sqlite3",ids["iris"])),(0,"no") if withdrawn else (1,"yes"))
+                        log=program.parent/"starts.log"
+                        ran=[l for l in log.read_text().splitlines() if json.loads(l)["event"]=="begin"] if log.exists() else []
+                        self.assertEqual((len(ran),verdict(r.link.home/"iris.sqlite3",jid)),(0,"no") if withdrawn else (1,"yes"))
                     finally: r.db.close()
 
     def test_killed_around_the_question(self):
@@ -939,20 +983,23 @@ class BeforeStart(Lab):
 
 
 class KnownGap(BeforeStart):
-    """Not passed. The requirement is 0 actions, and this device cannot meet it: no local check can follow the last
-    local check, and only the gateway knows that a right was withdrawn. Each case is an expected failure, so it is
-    counted apart from the passes, and turns into an error if the gap ever closes or if it was not reached."""
-    def gap(self,name):
+    """These are ordinary failures whenever the external counter exceeds zero."""
+    def gap(self,case,name,delay):
         with self.gateway():
-            # Trouble on the way is not the known failure. Report it as not reached.
-            try: jid,*_=self.late(name,2.1)
-            except BaseException as e: self.skipTest("not reached: "+repr(e))
-            print("KNOWN FAILURE",name,"after the last check: actions",len(self.did(jid)),"required 0",flush=True)
-            self.assertEqual(len(self.did(jid)),0)
-    @unittest.expectedFailure
-    def test_revoked(self): self.gap("revoke")
-    @unittest.expectedFailure
-    def test_lease_ended(self): self.gap("lease")
+            jid,job,_,resumed=self.late(name,delay)
+            entries=[int(line.split()[1]) for line in self.world.with_suffix(".entry").read_text().splitlines()
+                     if line.split()[0]==jid] if self.world.with_suffix(".entry").exists() else []
+            print(case,name,"entries",len(entries),"effects",len(self.did(jid)),"refused",bool(job["refused"]),flush=True)
+            self.assertIsNone(job["reply"])
+            self.assertTrue(job["refused"])
+            self.assertTrue(all(t>=resumed for t in entries))
+            if name=="lease": self.assertGreaterEqual(resumed,job["lease"])
+            self.assertEqual((len(entries),len(self.did(jid))),(0,0))
+
+    def test_revoked(self): self.gap("O6","revoke",2.1)
+    def test_lease_ended(self): self.gap("R2","lease",.53)
+    def test_short_revoke(self): self.gap("L9","revoke",.191)
+    def test_short_expiry(self): self.gap("L9","lease",.025)
 
 
 # The inherited cases run once, in their own class.
@@ -1041,6 +1088,5 @@ if __name__=="__main__":
         versions.report()
         ran=unittest.main(exit=False).result
         bad=len({getattr(t,"test_case",t).id() for t,_ in ran.failures+ran.errors}|{t.id() for t in ran.unexpectedSuccesses})
-        print(f"passed {ran.testsRun-bad-len(ran.skipped)-len(ran.expectedFailures)} · failed {bad} · skipped {len(ran.skipped)}"
-              f" · known failures, not passed {len(ran.expectedFailures)}",flush=True)
+        print(f"passed {ran.testsRun-bad-len(ran.skipped)} · failed {bad} · skipped {len(ran.skipped)}",flush=True)
         sys.exit(not ran.wasSuccessful())

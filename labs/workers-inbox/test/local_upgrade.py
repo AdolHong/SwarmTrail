@@ -11,6 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import shutil
+import runpy
+from types import SimpleNamespace
 import time
 import unittest
 from contextlib import contextmanager,redirect_stderr,redirect_stdout
@@ -27,6 +30,27 @@ LAB=link.PACKAGE
 
 
 class Upgrade(local_lease.Lab):
+    def test_offline_journal_can_migrate_twice_and_restore_the_untouched_copy(self):
+        source=self.tmp/"previous.py"
+        source.write_bytes(subprocess.check_output(["git","-C",str(LAB),"show","6c34c5d:./studio/notice.py"]))
+        old=runpy.run_path(str(source))
+        device=SimpleNamespace(home=self.tmp,who="atlas")
+        key=gen()
+        first,new=old["keep"](device,key,"虚构")
+        self.assertTrue(new)
+        journal=self.tmp/"atlas-notes.sqlite3"
+        backup=self.tmp/"backup"
+        shutil.copyfile(journal,backup)
+        for _ in range(2):
+            for _ in range(2):
+                self.assertEqual(notice.keep(device,key,"虚构"),(first,False))
+                self.assertFalse(notice.tried(device,key))
+            notice.sending(device,key)
+            self.assertTrue(notice.tried(device,key))
+            shutil.copyfile(backup,journal)
+            self.assertEqual(old["keep"](device,key,"虚构"),(first,False))
+            self.assertEqual(journal.read_bytes(),backup.read_bytes())
+
     def old_source(self):
         """The committed files, never a copy kept by hand. Without that commit there is nothing to test against."""
         root=self.tmp/"older"

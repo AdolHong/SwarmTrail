@@ -14,7 +14,7 @@ const icons={
 const svg=name=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
 document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',svg(el.dataset.icon)))
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
-const token=location.hash.slice(1)||sessionStorage.getItem('desk')
+let token=location.hash.slice(1)||sessionStorage.getItem('desk')
 if(location.hash){ history.replaceState(null,'','/'); sessionStorage.setItem('desk',token) }
 const role={owner:'发起人',research:'查证',review:'复核',editor:'汇总',advice:'建议',listen:'旁听'}
 const phase={queued:'已入队',waiting:'等上一步',done:'已回复',failed:'执行失败',expired:'已过期',
@@ -107,16 +107,30 @@ async function api(body){
     r=await fetch('/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(body.op==='stop'?85000:body.op==='minutes'?60000:28000)})
   } catch { throw new Error('network') }
+  if([401,403,410].includes(r.status)) {
+    finish(r.status===410?'closed':'forbidden')
+    throw new Error('closed')
+  }
   let response
   try {response=await r.json()}catch{throw new Error('network')}
   if(!r.ok){
-    if(r.status===410 || ['closed','expired','forbidden'].includes(response.error)) finish(response.error)
+    if(r.status===410 || ['closed','expired','forbidden','revoked'].includes(response.error)) finish(response.error)
     throw Object.assign(new Error(response.error),{status:r.status})
   }
   return response
 }
 function finish(reason='closed'){
+  if(ended) return
   ended=true
+  serial++
+  token=data=room=active=draft=dialogSubmit=viewing=shown=null
+  clearTimeout(timer)
+  clearTimeout(refreshTimer)
+  for(const id of ['fields','dialog-title','messages','detail','rooms','banner','toast','heading']){
+    $(id).innerHTML=''
+    $(id).textContent=''
+  }
+  $('body').value=''
   sessionStorage.removeItem('desk')
   drafts.clear()
   unconfirmed.clear()
@@ -362,7 +376,8 @@ async function watch(){
   while(!ended){
     try{
       const res=await fetch('/changes',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
-      if(res.status===403) return finish('forbidden')
+      if(ended) return
+      if([401,403,410].includes(res.status)) return finish('forbidden')
       if(!res.ok) throw new Error('network')
       const stream=res.body.pipeThrough(new TextDecoderStream()).getReader()
       let buffer='',seq=-1
@@ -504,7 +519,13 @@ function trace(id){
 function follow(){
   if(!viewing||!$('dialog').open) return
   const html=inspect(viewing)
-  if(!html||html===shown) return
+  if(!html){
+    $('dialog').close()
+    $('fields').innerHTML=''
+    viewing=shown=null
+    return
+  }
+  if(html===shown) return
   const box=$('dialog'),place=box.scrollTop,old=$('fields').querySelector('details')
   const open=old?.open,focused=!!old&&old.contains(document.activeElement)
   $('fields').innerHTML=shown=html

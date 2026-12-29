@@ -20,7 +20,8 @@ async function desk(view) {
     document:{getElementById:$,querySelectorAll:()=>[],querySelector:()=>null,body:element(),activeElement:null,
       addEventListener:(name,fn)=>{events[name]=fn}},
     fetch:async(path,o)=>path==='/changes'?new Promise(()=>{}):
-      {ok:true,status:200,json:async()=>structuredClone(await view(JSON.parse(o.body)))}})
+      Promise.resolve(view(JSON.parse(o.body))).then(value=>({
+        ok:!value.status,status:value.status||200,json:async()=>structuredClone(value)}))})
   vm.runInContext(script,context)
   const idle=()=>new Promise(r=>setTimeout(r,20))
   await idle()
@@ -28,7 +29,7 @@ async function desk(view) {
     await events.click({target:{closest:()=>({dataset:{do:act,id},disabled:false})}})
     await idle()
   }
-  return {$,click,refresh:()=>click('refresh')}
+  return {$,click,inspect:code=>vm.runInContext(code,context),refresh:()=>click('refresh')}
 }
 const page=(messages,jobs,next=null)=>({who:'me',room:ROOM,messages,jobs,delivery:[],stopped:[],next,until:9e12,pending:[],
   uncertain:[],local:true,
@@ -258,4 +259,46 @@ test('receipts and answers of one group request are counted separately',async()=
   assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 已取消 · 2\/3 已签收/)
   await x.click('trace',hex(1))
   assert.match(x.$('fields').innerHTML,/部分签收 · 成员移出 · 2\/3 已签收/)
+})
+
+for(const status of [401,403,410]) test('losing access clears hidden detail and invalidates a late page '+status,async()=>{
+  let arrived=1,hold=false,release,invalid=false
+  const x=await desk(({before})=>{
+    if(invalid) return {status,error:'forbidden'}
+    const list=late(62,arrived)
+    if(arrived===3) list.push(message(65,'answer',{who:'quill',parent:hex(1),root:hex(1)}))
+    const response=cut(list,before)
+    if(response.jobs.length) response.jobs=[...both,{...both[1],bot:'quill',id:hex(903),reply:hex(65)}]
+    if(!hold) return response
+    hold=false
+    return new Promise(resolve=>{release=()=>resolve(response)})
+  })
+  await x.click('older')
+  await x.click('trace',hex(1))
+  assert.deepEqual(counts(x),[1,2])
+  assert.match(article(x.$('messages').innerHTML,1),/1 \/ 3 已回复 · 2 同步中/)
+  hold=true
+  const slow=x.refresh()
+  arrived=3
+  await x.click('select',ROOM)
+  assert.deepEqual(counts(x),[0,0])
+  release()
+  await slow
+  assert.match(article(x.$('messages').innerHTML,1),/3 \/ 3 已回复/)
+  const html=x.$('fields').innerHTML
+  assert.match(html,/虚构 1/)
+  for(const n of [63,64,65]) assert.ok(html.includes(hex(n)))
+  hold=true
+  const lateRead=x.inspect('refresh()')
+  invalid=true
+  await x.click('select',ROOM)
+  const cleaned=()=>{
+    assert.equal(x.$('dialog').open,false)
+    for(const k of ['fields','messages','detail','rooms','banner']) assert.equal(x.$(k).innerHTML,'')
+    assert.equal(x.inspect('ended && ![token,data,room,active,draft,dialogSubmit,viewing,shown,drafts.size,unconfirmed.size].some(Boolean)'),true)
+  }
+  cleaned()
+  release()
+  await lateRead
+  cleaned()
 })

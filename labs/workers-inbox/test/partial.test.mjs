@@ -245,3 +245,18 @@ test('a group request partly received and partly answered keeps both counts, eac
   assert.deepEqual(x.seen('atlas'),['done','replied',1000,true,null])
   assert.deepEqual(x.seen('iris'),['cancelled','stored',1000,true,'not_run'])
 })
+
+test('R2 controlled clock records the first late effect separately from its rejected reply',t=>{
+  const x=lab(t),actions=[]
+  for(const who of ['atlas','iris']){x.ack(who);x.run(who)}
+  x.call('iris',x.packet('iris'))
+  const lease=x.view().jobs.find(j=>j.bot==='atlas').lease
+  assert.equal(lease-x.now,120_000)
+  x.tick(120_530)
+  actions.push(x.now)
+  back(x,'atlas','finish',actions[0])
+  assert.deepEqual(actions,[lease+530])
+  const j=x.view().jobs.find(j=>j.bot==='atlas')
+  assert.deepEqual([j.acted,j.reply,j.progress.last,j.began],['yes',null,'rejected',actions[0]])
+  assert.equal(x.seen('iris')[0],'done')
+})

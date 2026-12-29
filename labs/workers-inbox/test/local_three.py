@@ -492,11 +492,18 @@ class Three(unittest.TestCase):
             self.run_("b","pair","status")
             self.run_("b","pair","start",home=copied)
             self.until(lambda:"already_connected" in (self.at("b",copied)/"bot-b.log").read_text())
+            self.until(lambda:"bot-b" not in json.loads(self.run_("b","pair","status",home=copied))["live"])
             note=self.say("a","b","原件在线")
             self.delivered("a",note["key"])
             self.assertEqual((len(self.inbox("b","原件在线")),len(self.inbox("b","原件在线",copied))),(1,0))
             self.run_("b","pair","stop")
             taken=self.say("a","b","原件停止")
+            self.assertNotIn("bot-b",self.online())
+            self.assertEqual(self.inbox("b","原件停止",copied),[])
+            # A complete copy still has the secret. Explicitly starting it offline
+            # demonstrates the remaining risk without relying on automatic takeover.
+            self.run_("b","pair","stop",home=copied)
+            self.run_("b","pair","start",home=copied)
             self.delivered("a",taken["key"])
             self.assertEqual((len(self.inbox("b","原件停止")),len(self.inbox("b","原件停止",copied))),(0,1))
         finally:

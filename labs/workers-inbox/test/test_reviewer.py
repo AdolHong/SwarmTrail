@@ -219,7 +219,7 @@ class Start(Case):
         super().setUp()
         self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
         link.prepare(self.cfg,["iris"])
-    def visit(self,go,do=None):
+    def visit(self,go,do=None,approved=False):
         """One delegated review, from the feed to the settled result. Returns the device's record and what it sent."""
         class Plan:
             closed=0
@@ -227,6 +227,14 @@ class Start(Case):
             def close(self): self.closed+=1
         plan=Plan()
         plan.go=go
+        method=contextlib.nullcontext()
+        if approved:
+            plan=self.plan()
+            plan.path=reviewer.consent(self.cfg,"iris")
+            plan.closed=0
+            plan.close=lambda: setattr(plan,"closed",plan.closed+1)
+            plan.ready=lambda *_: plan.go
+            method=patch.object(reviewer.Plan,"go",declare(COSTS,"readonly_review")(lambda _,*args:go(*args)))
         maker=reviewer.Reviewer(self.cfg,"iris")
         maker.prepare=lambda question: plan
         told,sent=[],[]
@@ -242,7 +250,7 @@ class Start(Case):
             return dict(state=m["outcome"],**({"id":gen()} if m["outcome"]=="done" else {}))
         r.link.api=api
         with r.db: r.db.execute("INSERT INTO inbox VALUES(?,?)",(root,encoded(q)))
-        r.batch(dict(event="inbox",messages=[],jobs=[dict(id=jid,room=room,root=root)]))
+        with method: r.batch(dict(event="inbox",messages=[],jobs=[dict(id=jid,room=room,root=root)]))
         self.assertEqual(plan.closed,1)
         path=r.link.home/"iris.sqlite3"
         return [m["op"] for m in sent],next((m for m in sent if m["op"]=="finish"),None),told,verdict(path,jid),r,jid
@@ -253,7 +261,7 @@ class Start(Case):
             ran.append(1)
             report("session_opened")
             return dict(body="ok",data={})
-        for name,mark in dict(undeclared=lambda f:f,paid=declare(COSTS),other=declare(COSTS,"other"),sensitive=declare("sensitive","readonly_review")).items():
+        for name,mark in dict(alias=declare(COSTS,"readonly_review"),read=declare(READS),undeclared=lambda f:f,paid=declare(COSTS),other=declare(COSTS,"other"),sensitive=declare("sensitive","readonly_review")).items():
             # The device's own harmless action must not vouch for it.
             for do in (None,declare(READS)(lambda *_: None)):
                 with self.subTest(kind=name,own=bool(do)):
@@ -262,18 +270,16 @@ class Start(Case):
                     self.assertIn(("job_skipped","action_not_allowed"),told)
         # And the approved one needs nothing from the device's own action, allowed or not.
         for do in (None,lambda *_: None):
-            ops,finish,_,known,*_=self.visit(declare(COSTS,"readonly_review")(lambda *a: plain(*a)),do)
+            ops,finish,_,known,*_=self.visit(declare(COSTS,"readonly_review")(lambda *a: plain(*a)),do,approved=True)
             self.assertEqual((ops,finish["outcome"],known),(["claim","start","finish"],"done","yes"))
         self.assertEqual(len(ran),2)
         self.assertEqual(reviewer.Plan.go.kind,COSTS)
 
     def test_a_lost_first_claim_is_not_repeated_after_the_review_was_switched_off(self):
         maker=reviewer.Reviewer(self.cfg,"iris")
-        class Ready:
-            @declare(COSTS,"readonly_review")
-            def go(self,until,report): raise AssertionError("opened")
-            def close(self): pass
-        maker.prepare=lambda *_: Ready()
+        plan=self.plan()
+        plan.path=maker.path
+        maker.prepare=lambda *_: plan
         told,sent=[],[]
         r=Runner(link.Link(self.cfg,"iris"),None,lambda e,**kw: told.append((e,kw.get("reason"))),reviewer=maker)
         self.addCleanup(r.db.close)
@@ -309,7 +315,7 @@ class Start(Case):
         for go,outcome,known,starts in ((works,"done","yes",(1,0)),(breaks,"failed","yes",(1,0)),(silent,"unknown","unsure",(0,1)),(refused,"failed","no",(0,0))):
             with self.subTest(go=go.__name__):
                 before=[counts(p) for p in (link.folder(self.cfg["space"])/"iris.sqlite3",) if p.exists()] or [dict(starts=0,starts_unsure=0)]
-                _,finish,told,seen,r,jid=self.visit(declare(COSTS,"readonly_review")(go))
+                _,finish,told,seen,r,jid=self.visit(declare(COSTS,"readonly_review")(go),approved=True)
                 self.assertEqual((finish["outcome"],seen,"began" in finish),(outcome,known,known=="yes"))
                 after=counts(r.link.home/"iris.sqlite3")
                 self.assertEqual((after["starts"]-before[0]["starts"],after["starts_unsure"]-before[0]["starts_unsure"]),starts)

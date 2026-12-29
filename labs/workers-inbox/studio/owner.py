@@ -172,7 +172,7 @@ class Owner:
             row=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
         need(row is not None,"not_found")
         result=self.link.api(dict(op="receipt",key=key,digest=proof(row[0])))
-        if result.get("status")=="unknown":
+        if result=={"status":"unknown"}:
             return result
         answer=result.get("answer")
         wants(result,status="stored")
@@ -186,7 +186,7 @@ class Owner:
         """Find a stored device note by its original number, even after its right to publish ended."""
         need(bot in DEFAULT and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
         result=self.link.api(dict(op="receipt",key=key,bot=bot))
-        if result.get("status")!="unknown": wants(wants(result,status="stored").get("answer"),"id","room")
+        if result!={"status":"unknown"}: wants(wants(result,status="stored").get("answer"),"id","room")
         return result
 
     def snapshot(self,room=None,before=None):
