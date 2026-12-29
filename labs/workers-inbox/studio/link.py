@@ -28,7 +28,8 @@ ACTORS = [
     dict(id="pico", name="Pico", device="Mac", caps=["advice","review","listen"]),
 ]
 # Three separate ends, one member each. Which one a machine is comes from its bundle, never from its system.
-ENDS = [dict(id="bot-"+x, name=x.upper(), device=x.upper()+" 端", caps=["advice","listen"]) for x in "abc"]
+# Only C can be given the review role. The rights to execute and to delegate stay off until the owner grants them.
+ENDS = [dict(id="bot-"+x, name=x.upper(), device=x.upper()+" 端", caps=["advice",*(["review"] if x=="c" else []),"listen"]) for x in "abc"]
 DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS+ENDS}
 IDS = {"me",*(x["id"] for x in ACTORS)}
 ID = r"[0-9a-f]{32}"

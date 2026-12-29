@@ -20,6 +20,7 @@ import unittest
 from zipfile import ZipFile
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+import stand_in
 from studio import link
 
 LAB=link.PACKAGE
@@ -95,6 +96,8 @@ class Three(unittest.TestCase):
         cls.run_("a","pair","connect",stdin="yes\n")
 
     gateway=None
+    # Only the review in test 5b may ever raise this, for C and by one. Every later test checks it again.
+    ran=dict(a=0,b=0,c=0)
 
     @classmethod
     def end(cls):
@@ -164,7 +167,7 @@ class Three(unittest.TestCase):
         return not state or state.startswith("Z")
 
     def tearDown(self):
-        for x in "abc": self.assertEqual(self.rows(x,"SELECT count(*) FROM attempts"),[(0,)])
+        self.assertEqual({x:self.rows(x,"SELECT count(*) FROM attempts")[0][0] for x in "abc"},self.ran)
 
     def test_1_each_end_has_exactly_its_own_credential_and_was_approved_by_name(self):
         held={x:{p.stem for p in self.home[x].rglob("*.token")} for x in "abc"}
@@ -319,6 +322,75 @@ class Three(unittest.TestCase):
         self.assertEqual({p["id"] for r in self.raw("c",link.view())["rooms"] for p in [dict(id=i) for i in r["members"]]},{"bot-a","bot-b","bot-c"})
         self.refuses("choose_room","c","pair","say","x","-r",room["id"],"--yes")
         for op in ("receipt","actor","close"): self.assertEqual(self.raw("c",dict(op=op,key=note["key"],bot="bot-a")),dict(refused="owner_only"))
+
+    def test_5b_b_asks_c_for_one_review_and_a_is_not_involved(self):
+        """The shipped commands and member processes at all three ends. Only the assistant itself is a stand-in."""
+        # Programs must be allowed to run there, unlike in some /tmp.
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        helper=Path(temp.name).resolve()/"assistant"
+        fake=stand_in.install(helper)
+        docs=helper.with_name("docs")
+        docs.mkdir()
+        (docs/"rule.md").write_text("# Rule\nThe limit is 40 units.\n")
+        begun=lambda:[r for r in map(json.loads,(helper/"starts.log").read_text().splitlines()) if r["event"]=="begin"] if (helper/"starts.log").exists() else []
+        opened=lambda x:(self.at(x)/("bot-"+x+".log")).read_text().count('"session_opened"')
+        rooms=lambda:{r["title"]:r for r in json.loads(self.run_("a","--json","rooms"))}
+        history=lambda title:json.loads(self.run_("a","--json","history",title))
+        requests=lambda:[m for t in ("A–B","A–C","B–C") for m in history(t)["messages"] if m["kind"]=="request"]
+        ask=lambda x,to,key,wait="30":self.call(x,"delegate","bot-"+x,"bot-"+to,"--stdin","--key",key,"--wait",wait,stdin="上限是 30 吗？")
+        def denied(code,x,to):
+            done=ask(x,to,link.gen())
+            self.assertEqual(done.returncode,1,done.stdout)
+            self.assertIn(code,done.stderr)
+            # Skipping the command changes nothing: the gateway judges by itself.
+            room=rooms()["–".join(sorted((x+to).upper()))]
+            self.assertEqual(self.raw(x,dict(op="delegate",key=link.gen(),room=room["id"],rev=room["rev"],to="bot-"+to,body="x",ttl=60,sent=link.now())),
+                dict(refused=code))
+            self.assertEqual((requests(),begun(),[opened(y) for y in "abc"]),([],[],[0,0,0]))
+        # C is ready on its own machine throughout, so every zero below comes from a missing right.
+        self.run_("c","reviewer","on","bot-c","--claude",str(fake),"--folder",str(docs),"--yes")
+        for x,to in ("bc","cb","ab","ac"): denied("delegate_denied",x,to)
+        self.run_("a","member","B–C","bot-c","review","--publish")
+        self.run_("a","member","B–C","bot-b","advice","--publish","--delegate")
+        denied("target_unavailable","b","c")                                  # no right to execute yet
+        self.run_("a","member","B–C","bot-c","review","--wake","--publish")
+        self.run_("a","member","B–C","bot-b","advice","--publish")
+        denied("delegate_denied","b","c")                                     # withdrawn again
+        # Only C can take a review at all.
+        for title,x in (("A–B","a"),("A–B","b"),("B–C","b")): self.refuses("capability","a","member",title,"bot-"+x,"review","--wake")
+        self.run_("a","member","B–C","bot-b","advice","--publish","--delegate")
+        before={x:self.inbox(x) for x in "abc"}
+        untouched={t:(rooms()[t]["rev"],history(t)["messages"]) for t in ("A–B","A–C")}
+        key=link.gen()
+        done=ask("b","c",key)
+        self.ran.update(c=1)
+        self.assertEqual(done.returncode,0,done.stderr)
+        self.assertIn("rule.md:2 「limit is 40」",done.stdout)
+        # The same number again, also after both devices restarted: the same request, answer and session.
+        self.assertEqual(ask("b","c",key).stdout,done.stdout)
+        for x in "bc":
+            self.run_(x,"pair","stop")
+            self.run_(x,"pair","start")
+        self.until(lambda:self.online()=={"bot-a","bot-b","bot-c"})
+        self.assertEqual(ask("b","c",key).stdout,done.stdout)
+        self.assertEqual(self.run_("b","delegation","bot-b",key),done.stdout)
+        time.sleep(1)
+        request,=requests()
+        self.assertEqual((request["who"],len(begun()),[opened(x) for x in "abc"]),("bot-b",1,[0,0,1]))
+        answer,=[m for m in history("B–C")["messages"] if m["kind"]=="answer"]
+        self.assertEqual((answer["who"],answer["root"]),("bot-c",request["id"]))
+        # A: nothing arrived, nothing ran, nothing can be looked up, and its own conversations go on.
+        self.assertEqual(self.inbox("a"),before["a"])
+        self.assertEqual({t:(rooms()[t]["rev"],history(t)["messages"]) for t in untouched},untouched)
+        self.assertEqual(self.raw("a",dict(op="delegation",key=key)),dict(status="unknown"))
+        for x,to in ("ab","ba","ac","ca"): self.delivered(x,self.say(x,to,f"复核之后 {x}{to}")["key"])
+        # Back to notes only. What was answered stays, nothing new starts.
+        self.run_("a","member","B–C","bot-b","advice","--publish")
+        self.run_("a","member","B–C","bot-c","advice","--publish")
+        self.assertIn("delegate_denied",ask("b","c",link.gen()).stderr)
+        self.delivered("b",self.say("b","c","只留言")["key"])
+        self.assertEqual((len(requests()),len(begun()),opened("c")),(1,1,1))
 
     def test_6_a_bundle_joins_only_as_the_end_it_names_and_only_once_per_home(self):
         for name in ("bot-a","bot-c"):

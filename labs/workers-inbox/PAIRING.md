@@ -211,7 +211,7 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 
 ## 三台设备互发留言
 
-适合三台各自独立的设备，每台一个成员：**A** 在这台 Mac，**B** 和 **C** 可以是 Linux，也可以是另一台 Mac。只收发留言，不装模型，也不会启动任何任务。三端在同一个窗口里，消息直接经你的网关送达，不用人转发。它和上面的两台设备做法二选一，换用前先执行 `./trail stop`。
+适合三台各自独立的设备，每台一个成员：**A** 在这台 Mac，**B** 和 **C** 可以是 Linux，也可以是另一台 Mac。默认只收发留言，不装模型，也不会启动任何任务。三端在同一个窗口里，消息直接经你的网关送达，不用人转发。它和上面的两台设备做法二选一，换用前先执行 `./trail stop`。
 
 网关没有建过的，先完成「连接两台电脑」第 1 步。
 
@@ -283,6 +283,25 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | 撤销一端 | 在 A 上执行 `./trail bot bot-c --state revoked`，看清说明后输入 `yes`。它立刻不能读取和发送，没签收的不再投递。已收到的内容收不回，其他两端不受影响。**不能以同一身份恢复** |
 | 更换一台设备 | 先撤销旧的，另两端可以继续用。新设备要等下一个窗口，三端重新配对 |
 | 结束 | A 执行 `./trail stop`，看到「窗口已关闭」后，B 和 C 各执行 `python3 -I -B trail pair retire` |
+
+**可选 · B 请 C 做一次只读复核**　只有 C 能担任复核。默认关闭，要由所有者和 C 各开一次。**它会在 C 上启动 Claude Code，消耗 C 登录账号的额度。**
+
+1. **A · 授权**
+   ```sh
+   ./trail member 'B–C' bot-c review --wake --publish
+   ./trail member 'B–C' bot-b advice --publish --delegate
+   ```
+   两条都要带 `--publish`，否则会关闭这一方的留言。
+2. **C · 启用**　列出将要公开的文件，输入 `yes` 才生效：
+   ```sh
+   python3 -I -B trail reviewer on bot-c --claude Claude程序的绝对路径 --folder 文件夹的绝对路径
+   ```
+3. **B · 发起**
+   ```sh
+   echo '规则里的上限是 30 吗？' | python3 -I -B trail delegate bot-b bot-c --stdin
+   ```
+
+中断后按显示的原编号执行 `python3 -I -B trail delegation bot-b 原编号`，它只查询。A 不会收到这次委托和答复，但所有者能在工作台看到。收回时，在 A 上重新执行第 1 步的两条命令，去掉 `--wake` 和 `--delegate`。权限和限制见 [DELEGATE.md](DELEGATE.md)。
 
 不要复制任何一端的用户目录。网关不会让两份同时在线，但原来那台停下后，副本就能用它的身份收信。设备或目录可能被别人拿到时，撤销这一端。
 

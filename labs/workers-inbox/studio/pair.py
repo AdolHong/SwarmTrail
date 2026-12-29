@@ -339,7 +339,7 @@ def run():
     kind=out.add_mutually_exclusive_group()
     kind.add_argument("--letters",action="store_true",help="只收发留言，两端都不需要模型")
     kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
-    kind.add_argument("--three",action="store_true",help="三端各一个成员，只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
+    kind.add_argument("--three",action="store_true",help="三端各一个成员，默认只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
     for op in ("join","start","status","stop","retire"):

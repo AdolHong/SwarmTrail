@@ -25,6 +25,8 @@
    ```
    用 `./trail reviewer off 接收方` 关闭。设置只在当前窗口有效。
 
+三端窗口中只有 C 能担任复核，会话是 `B–C` 或 `A–C`，成员编号是 `bot-a`、`bot-b`、`bot-c`。步骤见 [PAIRING.md](PAIRING.md#三台设备互发留言)。授权时不要省略 `--publish`。省略会关闭留言，之后执行 `./trail pair connect` 会把这一方恢复为只能留言的建议角色，执行权和委托权一并收回。
+
 设备上没有可执行的 `./trail` 时，用 `python3 -I -B trail` 代替。
 
 ## 发起与查询
@@ -81,7 +83,8 @@ echo '规则里的上限是 30 吗？' | ./trail delegate 发起方 接收方 --
 node --test test/delegate.test.mjs
 python3 test/test_reviewer.py
 python3 test/local_delegate.py
+python3 test/local_three.py
 python3 test/local_claude.py
 ```
 
-最后一条使用本机安装的 Claude Code，但只连本机假接口，用假密钥和临时主目录，不产生费用。每次更新 Claude Code 后重跑。临时目录不允许运行程序时，先把 `TMPDIR` 指向允许的位置。
+`local_three.py` 需要先放好固定版本的 `websockets` 文件，缺少时会报错并写出位置。最后一条使用本机安装的 Claude Code，但只连本机假接口，用假密钥和临时主目录，不产生费用。每次更新 Claude Code 后重跑。临时目录不允许运行程序时，先把 `TMPDIR` 指向允许的位置。
