@@ -251,5 +251,6 @@ class Guide(unittest.TestCase):
         self.assertIn("/pairing-"+version+".zip",text)
         self.assertIn("版本 "+version+"。",(LAB/"PAIRING-TRIAL.md").read_text())
         self.assertIn(host.MODEL_SHA,text)
-        self.assertNotRegex(text,"wrangler (pages project )?delete")
+        # No command block may delete anything in the account.
+        self.assertNotRegex("".join(re.findall(r"```sh\n(.*?)```",text,re.S)),"wrangler.* delete")
         for target in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)",text): self.assertTrue((LAB/target).exists(),target)

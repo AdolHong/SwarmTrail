@@ -19,7 +19,7 @@ class Pair(unittest.TestCase):
         home=Path(work.name)
         self.home=home
         for obj,key,value in [(link,"BASE",home),(link,"HOME",home/"studio"),
-                              (pair,"HOME",home/"studio"),(pair,"PENDING",home/"studio"/"pair-pending"),
+                              (pair,"HOME",home/"studio"),(provision,"HOME",home/"studio"),(pair,"PENDING",home/"studio"/"pair-pending"),
                               (link,"WHEEL",hashlib.sha256(b"wheel").hexdigest()),(sys,"platform","darwin")]:
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.object(provision,"existing_project",return_value=(
@@ -43,7 +43,10 @@ class Pair(unittest.TestCase):
                     key=link.read(link.folder(response["space"])/(actor+".token"))
                     self.assertEqual(link.proof(key),proof)
                     self.assertNotIn(key,json.dumps(response))
-        with patch.object(provision,"deploy",side_effect=link.Error("deployment_timeout")) as deploy:
+        def lost(cfg,*a,**k):
+            provision.begin(cfg)
+            raise link.Error("deployment_timeout")
+        with patch.object(provision,"deploy",side_effect=lost) as deploy:
             for bad in [dict(response,space=link.gen()),dict(response,revision="other"),
                         dict(response,proofs={"me":"unauthorized"})]:
                 with self.assertRaisesRegex(link.Error,"enrollment_failed"): pair.finish(bad)
@@ -74,7 +77,7 @@ class Pair(unittest.TestCase):
         response=dict(space=space,revision=cfg["revision"],proofs={k:link.proof(k) for k in ("atlas","quill")})
         self.assertTrue(arc)
         pages=[link.Error("http_403",403),link.Error("http_530",530),link.Error("http_200",200),dict(until=cfg["end"],people=[])]
-        with patch.object(provision,"deploy") as deploy,patch.object(pair.time,"sleep"), \
+        with patch.object(provision,"deploy",side_effect=lambda cfg,*a,**k:provision.begin(cfg)) as deploy,patch.object(pair.time,"sleep"), \
                 patch.object(pair,"start_mac",return_value={"ready":True}),patch.object(link.Link,"api",side_effect=pages):
             self.assertTrue(pair.finish(response)["ready"])
         self.assertEqual(deploy.call_count,1)

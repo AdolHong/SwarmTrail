@@ -277,7 +277,11 @@ class Origin(unittest.TestCase):
                 self.assertTrue((link.folder(self.cfg["space"])/"closing").exists())
             self.fault={"close":(200,b'{"closed":true}',None,0),"view":(410,b'{"error":"closed"}',None,0)}
             self.assertEqual(provision.retire(self.cfg),["gateway"])
+            # Reading is refused, sending is not: a device could still post.
             self.fault={"close":self.verdict(410,"closed"),"view":self.verdict(410,"closed")}
+            self.assertEqual(provision.retire(self.cfg),["gateway"])
+            self.assertTrue((link.folder(self.cfg["space"])/"me.token").exists())
+            self.fault.update({op:self.verdict(410,"closed") for op in ("post","notice")})
             self.assertEqual(provision.retire(self.cfg),[])
             self.assertFalse((link.folder(self.cfg["space"])/"me.token").exists())
 

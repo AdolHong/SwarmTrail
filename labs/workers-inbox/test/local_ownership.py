@@ -1,0 +1,443 @@
+"""Which cloud resources are ours, and exactly which write requests each command sends.
+
+The pinned, real wrangler runs against a loopback stand-in (cloud_api.py). Every test compares the complete list of
+write requests, so an unexpected one fails it. No login, no real credential and no route to Cloudflare.
+"""
+import copy
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+LAB=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(LAB),str(Path(__file__).resolve().parent)]
+from cloud_api import ACCOUNT,OTHER,Cloud,uuid
+from newcomer_case import NAME,WHEEL,Case
+from studio import cloud,gateway,link,mac,pair,provision,research,setup
+import io
+
+CREATE=["POST /pages/projects"]
+FIRST=["PUT /workers/scripts/NAME?excludeScript=true&bindings_inherit=strict","POST /workers/scripts/NAME/subdomain"]
+WORKER=["POST /workers/scripts/NAME/versions?bindings_inherit=strict","POST /workers/scripts/NAME/deployments",
+        "PATCH /workers/scripts/NAME/script-settings","POST /workers/scripts/NAME/subdomain"]
+PAGES=["POST /pages/assets/check-missing","POST /pages/assets/upsert-hashes","POST /pages/projects/NAME/deployments"]
+PUT,POST_PAGES="^/accounts/.*/workers/scripts/[^/]+$","/pages/projects/[^/]+/deployments$"
+made={}
+
+
+class Ownership(Case):
+    def setUp(self):
+        super().setUp()
+        link.secure(self.base)
+        (self.base/"websockets.whl").write_bytes(WHEEL)
+        self.cloud=Cloud()
+        self.addCleanup(self.cloud.close)
+        self.enterContext(patch.dict(os.environ,self.cloud.environment(self.base.parent),clear=True))
+        cloud.held.clear()
+        self.addCleanup(cloud.held.clear)
+        real=setup.secrets.token_hex
+        self.names=[NAME[-10:]]
+        self.enterContext(patch.object(setup.secrets,"token_hex",
+            lambda n=32:(self.names.pop(0) if len(self.names)>1 else self.names[0]) if n==5 else real(n)))
+        for obj,key,value in ((provision,"API",self.cloud.url),(provision,"STAGE",LAB/".local/studio/test-stage"),
+                (setup,"STAGE",LAB/".local/studio/test-setup"),(research,"STAGE",LAB/".local/studio/test-research"),
+                (gateway,"WAITS",1),(gateway.time,"sleep",lambda s:None),
+                (provision,"release",lambda *a:("0"*24,{})),(research,"bundle",lambda:("0"*24,{})),
+                (mac,"HOME",self.base/"studio"),(research,"HOME",self.base/"studio"),
+                (research,"ACTIVE",self.base/"studio/research-active")):
+            self.enterContext(patch.object(obj,key,value))
+
+    def tearDown(self):
+        # After a network error wrangler asks npm for a newer version of itself. The stand-in refuses that too.
+        self.assertEqual((set(self.cloud.leaks)-{"registry.npmjs.org:443"},self.cloud.unknown),(set(),[]))
+        self.assertEqual([w for m,w in self.cloud.requests if m=="DELETE"],[])
+
+    def sends(self,want,call,*args,code=None):
+        """Runs one command. The write requests it sent have to be exactly these, in this order."""
+        self.cloud.requests.clear()
+        result=None
+        try: result=call(*args)
+        except link.Error as e: self.assertRegex(str(e),"^("+str(code)+")$")
+        else: self.assertIsNone(code,result)
+        self.assertEqual(self.cloud.writes(),want)
+        return result
+
+    def setup(self,answer="yes\n"):
+        os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)     # Each command is its own process.
+        with patch.object(sys,"stdin",io.StringIO(answer)): return setup.setup()
+
+    def ready(self):
+        """A finished setup. Made once by the real command, then copied."""
+        if not made:
+            self.setup()
+            made.update(text=gateway.path().read_text(),cloud=copy.deepcopy((self.cloud.projects,self.cloud.workers)),clock=self.cloud.clock)
+        else:
+            self.cloud.projects,self.cloud.workers=copy.deepcopy(made["cloud"])
+            self.cloud.clock=made["clock"]
+            link.save(gateway.path(),json.loads(made["text"]))
+
+    def window(self):
+        self.ready()
+        pair.export(30,True)
+        cfg=link.settings(link.read(pair.PENDING))
+        self.receipt=dict(space=cfg["space"],revision=cfg["revision"],proofs={k:link.proof(k) for k in ("atlas","quill")})
+        return cfg
+
+    def finish(self,cfg,again=False):
+        with patch.object(pair,"start_mac",return_value={"ready":True}),patch.object(pair.time,"sleep"), \
+                patch.object(link.Link,"api",lambda *a:dict(until=cfg["end"],people=[])):
+            return pair.finish(self.receipt,again)
+
+    def worker(self): return self.cloud.workers[NAME]
+    def project(self): return self.cloud.projects[NAME]
+
+    # Setup
+
+    def test_setup_writes_one_project_and_one_closed_worker_then_only_reads(self):
+        result=self.sends(CREATE+FIRST,self.setup)
+        self.assertEqual(result,dict(name=NAME,pages=f"https://{NAME}-a1b.pages.dev"))
+        self.assertEqual(gateway.path().stat().st_mode&0o777,0o600)
+        self.assertFalse(list(self.base.rglob("*.token")))
+        self.assertEqual(self.sends([],self.setup,""),result)
+
+    def test_setup_declined_signed_out_or_ambiguous_account_writes_nothing(self):
+        for answer in ("","no\n"): self.sends([],self.setup,answer,code="not_confirmed")
+        self.cloud.accounts.append(dict(id=OTHER,name="b"))
+        self.sends([],self.setup,code="many_accounts")
+        self.cloud.accounts.clear()
+        self.sends([],self.setup,code="not_logged_in|many_accounts")
+        self.assertFalse(gateway.path().exists())
+
+    def test_setup_stops_before_an_existing_name(self):
+        self.cloud.worker(NAME)
+        self.sends([],self.setup,code="name_in_use")
+        self.cloud.workers.clear()
+        self.cloud.project(NAME)
+        self.sends([],self.setup,code="name_in_use")
+        self.assertFalse(gateway.path().exists())
+
+    def test_an_empty_project_from_a_create_conflict_is_not_ours(self):
+        # Somebody creates the same name between our check and our request.
+        real=self.cloud.act
+        def race(method,path,query,raw):
+            if method=="POST" and path.endswith("/pages/projects"): self.cloud.project(NAME)
+            return real(method,path,query,raw)
+        with patch.object(self.cloud,"act",race): self.sends(CREATE,self.setup,code="name_in_use")
+        self.sends([],gateway.cleanup,code="gateway_changed")
+        theirs=copy.deepcopy(self.project())
+        # Again: that project stays as it is, and a new name is used after a new confirmation.
+        self.names=["abcdef0123"]
+        self.sends([],self.setup,"",code="not_confirmed")
+        self.assertEqual(gateway.load()["name"],NAME)
+        self.assertEqual(self.sends(CREATE+FIRST,self.setup)["name"],"swarmtrail-lab-abcdef0123")
+        self.assertEqual(self.project(),theirs)
+
+    def test_setup_lost_answer_for_the_project_is_settled_by_our_own_mark(self):
+        self.cloud.fault("POST","/pages/projects$","lost")
+        self.sends(CREATE+FIRST,self.setup)
+        self.assertEqual(self.project()["production_branch"],gateway.load()["branch"])
+
+    def test_setup_interrupted_at_the_first_worker_is_never_repeated_silently(self):
+        # Refused by the server three times, which is how often wrangler itself tries.
+        self.cloud.fault("PUT",PUT,"refuse",times=3)
+        self.sends(CREATE+[FIRST[0]]*3,self.setup,code="deploy_unknown")
+        self.sends([],self.setup,"",code="not_confirmed")
+        self.sends(FIRST,self.setup)
+
+    def test_setup_worker_answer_lost_or_the_process_stopped(self):
+        self.cloud.fault("PUT",PUT,"slow",status=4)
+        with patch.object(provision,"LIMIT",3): self.sends(CREATE+FIRST[:1],self.setup)
+        self.assertEqual(gateway.load()["step"],"ready")
+        self.sends([],self.setup,"")
+
+    def test_setup_without_a_workers_dev_address_registers_none(self):
+        self.cloud.subdomain=None
+        # As an AI agent would run it. wrangler alone would register an address without asking.
+        with patch.dict(os.environ,CLAUDECODE="1"): self.sends(CREATE,self.setup,code="no_workers_dev")
+        self.cloud.subdomain="someone"
+        self.sends(FIRST,self.setup,"")
+
+    # Opening a window: pair deploy, up, web and research
+
+    def test_every_way_to_open_a_window_sends_the_same_writes(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        self.sends([],self.finish,cfg)
+        def control(cfg,device,op,*a):
+            return link.prepare(cfg,["me","iris"] if cfg.get("web") else ["me","iris","pico"] if device=="Mac" else ["atlas","quill"]) if op=="prepare" else {}
+        down=lambda *a,**k:(_ for _ in ()).throw(link.Error("http_404",404))
+        with patch.object(provision,"control",control),patch.object(provision,"install_remote"),patch.object(provision.host,"stop"), \
+                patch.object(link.Link,"api",down),patch.object(provision.time,"sleep"),patch.object(mac.time,"sleep"):
+            for name,start in (("up",lambda:provision.launch(minutes=30)),("web",lambda:mac.launch(30))):
+                with self.subTest(name):
+                    (link.HOME/"active").unlink(missing_ok=True)
+                    self.ready()
+                    self.sends(WORKER+PAGES,start,code="release_not_ready")
+                    self.assertTrue(link.HOME.joinpath("active").exists())
+            with self.subTest("research"):
+                (link.HOME/"active").unlink()
+                self.ready()
+                cfg=research.create()
+                self.sends(WORKER+PAGES,research.deploy,cfg,link.proof("device"),"full",code="http_404")
+
+    def test_every_way_to_open_a_window_writes_nothing_when_the_store_was_swapped(self):
+        cfg=self.window()
+        self.worker()["versions"][-1]["resources"]["bindings"][-1]["namespace_id"]="e"*32
+        self.sends([],self.finish,cfg,code="gateway_changed")
+        self.sends([],provision.launch,False,30,code="gateway_changed")
+        self.sends([],mac.launch,30,code="gateway_changed")
+        self.sends([],research.create,code="gateway_changed")
+        self.assertFalse((link.HOME/"active").exists())
+
+    def test_a_store_swapped_between_the_two_writes_stops_the_second(self):
+        cfg=self.window()
+        real=provision.worker
+        def swap(args,**k):
+            out=real(args,**k)
+            if args[0]=="deploy" and "--dry-run" not in args:
+                self.worker()["versions"][-1]["resources"]["bindings"][-1]["namespace_id"]="e"*32
+            return out
+        with patch.object(provision,"worker",swap): self.sends(WORKER,self.finish,cfg,code="gateway_changed")
+
+    def test_foreign_versions_projects_and_accounts_are_not_deployed_to(self):
+        cfg=self.window()
+        base=copy.deepcopy((self.cloud.projects,self.cloud.workers))
+        def reset(): self.cloud.projects,self.cloud.workers=copy.deepcopy(base)
+        w=self.worker()
+        self.cloud.live(w,self.cloud.version(w,"other"))
+        self.sends([],self.finish,cfg,code="gateway_changed")
+        reset()
+        self.project()["id"]=uuid()
+        self.sends([],self.finish,cfg,code="gateway_changed")
+        reset()
+        self.cloud.publish(NAME,"d"*40)
+        self.sends([],self.finish,cfg,code="gateway_changed")
+        reset()
+        del self.cloud.workers[NAME]
+        self.sends([],self.finish,cfg,code="gateway_changed")
+        reset()
+        self.worker()["deployments"][0]["versions"][0]["percentage"]=50
+        self.sends([],self.finish,cfg,code="live_unknown")
+        reset()
+        self.cloud.accounts[0]["id"]=OTHER
+        self.sends([],self.finish,cfg,code="wrong_account")
+
+    def test_an_uploaded_version_that_never_went_live_is_not_the_live_one(self):
+        cfg=self.window()
+        self.cloud.fault("POST","/scripts/[^/]+/deployments$","refuse",status=400)
+        before=gateway.load()["worker"]["version"]
+        self.sends(WORKER[:2],self.finish,cfg,code="deploy_unknown")
+        self.assertEqual((len(self.worker()["versions"]),gateway.load()["worker"]["version"]),(2,before))
+        # The same receipt looks it up and sends nothing. Only an explicit request sends it again.
+        self.sends([],self.finish,cfg,code="deploy_unknown")
+        self.sends(WORKER+PAGES,self.finish,cfg,True)
+
+    def test_failed_cancelled_and_pending_pages_deployments_are_not_live(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        good=self.project()["canonical"]["id"]
+        for stage in (("build","failure"),("deploy","failure"),("deploy","canceled")):
+            for named in (False,True):
+                with self.subTest(stage=stage,project_names_it=named):
+                    d=self.cloud.publish(NAME,"d"*40,stage)
+                    if named: self.project()["canonical"]=d
+                    self.assertEqual(cloud.live_ingress("/accounts/"+ACCOUNT,NAME)["id"],good)
+        self.sends([],self.finish,cfg)
+        for stage in (("build","active"),("queued","idle"),("deploy","new word")):
+            with self.subTest(stage=stage):
+                d=self.cloud.publish(NAME,"d"*40,stage)
+                self.sends([],self.finish,cfg,code="deploy_pending")
+                self.project()["deployments"].remove(d)
+        self.project()["canonical"]=None
+        self.sends([],self.finish,cfg,code="live_unknown")
+
+    def test_our_own_failed_pages_deployment_is_reported_and_may_be_sent_again(self):
+        cfg=self.window()
+        self.cloud.stage=("build","failure")       # wrangler itself exits with success here.
+        self.sends(WORKER+PAGES,self.finish,cfg,code="deploy_failed")
+        self.assertIsNone(gateway.load()["ingress"])
+        self.cloud.stage=("deploy","success")
+        self.sends(PAGES,self.finish,cfg)
+
+    def test_lost_answer_and_a_lookup_that_is_empty_for_a_while_deploys_once(self):
+        cfg=self.window()
+        self.cloud.fault("POST",POST_PAGES,"lost")
+        real=self.cloud.act
+        def blind(method,path,query,raw):
+            if method=="GET" and path.endswith("/pages/projects/"+NAME+"/deployments"):
+                return json.dumps(dict(success=True,result=[],result_info=dict(total_count=0))).encode()
+            out=real(method,path,query,raw)
+            if method=="GET" and path.endswith("/pages/projects/"+NAME):
+                data=json.loads(out)
+                data["result"].update(canonical_deployment=None,latest_deployment=None)
+                return json.dumps(data).encode()
+            return out
+        with patch.object(self.cloud,"act",blind):
+            self.sends(WORKER+PAGES,self.finish,cfg,code="deploy_unknown")
+            self.sends([],self.finish,cfg,code="deploy_unknown")
+        self.sends([],self.finish,cfg)
+        self.assertEqual(len(self.project()["deployments"]),1)
+
+    def test_server_errors_and_timeouts_never_repeat_a_worker_deploy(self):
+        cfg=self.window()
+        self.cloud.fault("POST","/scripts/[^/]+/versions$","refuse",times=3,status=503)
+        self.sends(WORKER[:1]*3,self.finish,cfg,code="deploy_unknown")
+        self.sends([],self.finish,cfg,code="deploy_unknown")
+        (link.HOME/"active").unlink()
+        cfg=self.window()
+        self.cloud.fault("POST","/scripts/[^/]+/deployments$","slow",status=4)
+        with patch.object(provision,"LIMIT",3): self.sends(WORKER[:2]+PAGES,self.finish,cfg)
+
+    def test_unreadable_refused_or_short_listings_write_nothing(self):
+        cfg=self.window()
+        cases=[(p,kind,body) for p in ("/deployments$","/versions/","/pages/projects/[^/]+$")
+               for kind,body in (("refuse",b""),("garbage",b"<html>"),("garbage",b'{"success":true,"result":{}}'),
+                                 ("garbage",b"["*50000),("lost",b""))]
+        for path,kind,body in cases:
+            with self.subTest(path=path,kind=kind,body=body[:12]):
+                self.cloud.faults.clear()
+                self.cloud.fault("GET",path,kind,times=9,status=403,body=body)
+                self.sends([],self.finish,cfg,code="cloudflare_read|cloudflare_answer|live_unknown|dependency_unknown")
+        self.cloud.faults.clear()
+
+    def test_a_long_list_is_read_to_the_end_and_a_cut_one_is_refused(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        for _ in range(60): self.cloud.publish(NAME,"d"*40,("build","failure"))
+        self.sends([],self.finish,cfg)
+        self.assertTrue([r for r in self.cloud.reads() if "deployments?" in r and "page=3" in r])
+        short=json.dumps(dict(success=True,result=[],result_info=dict(total_count=61))).encode()
+        self.cloud.fault("GET",POST_PAGES,"garbage",body=short)
+        self.sends([],self.finish,cfg,code="cloudflare_answer")
+
+    def test_redeploying_on_purpose_is_recorded(self):
+        cfg=self.window()
+        self.sends([],self.finish,cfg,True,code="prepare_first")
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        self.sends(WORKER+PAGES,self.finish,cfg,True)
+        self.sends([],self.finish,cfg)
+
+    def test_a_record_replaced_or_removed_meanwhile_stops_the_write(self):
+        for change in (lambda:gateway.path().unlink(),lambda:link.save(gateway.path(),dict(gateway.load(),origin="https://x.invalid"))):
+            cfg=self.window()
+            real=provision.worker
+            def swap(args,**k):
+                if args[:2]==["auth","token"]: change()
+                return real(args,**k)
+            with patch.object(provision,"worker",swap):
+                self.sends([],self.finish,cfg,code="record_changed|record_damaged|project_missing")
+
+    def test_stop_never_concludes_anything_from_a_restored_record(self):
+        cfg=self.window()
+        earlier=gateway.path().read_text()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        gateway.path().write_text(earlier)      # Same name, but it knows nothing about this window.
+        asked=[]
+        def answers(me,m):
+            asked.append((me.who,m["op"]))
+            return dict(closed=True)            # Looks fine, and proves nothing.
+        with patch.object(provision.host,"stop"),patch.object(link.Link,"api",answers):
+            self.assertEqual(self.sends([],provision.retire,cfg),["gateway"])
+        self.assertIn(("me","close"),asked)
+        kept={p.stem for p in link.folder(cfg["space"]).glob("*.token")}
+        self.assertEqual((kept,link.settings()["space"]),({"me","iris","pico"},cfg["space"]))
+
+    # Cleaning up: nothing is ever deleted by the program
+
+    def shown(self):
+        """What the person is told to remove, once everything is confirmed."""
+        with patch.object(provision,"trace") as trace: result=self.sends([],gateway.cleanup)
+        return result,"".join(str(c.args[0]) for c in trace.call_args_list)
+
+    def test_cleanup_names_one_verified_item_at_a_time_and_confirms_it_is_gone(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        self.sends([],gateway.cleanup,code="window_open")
+        link.remove_tokens(cfg)
+        store=self.worker()["store"]
+        result,text=self.shown()
+        self.assertEqual(result,dict(remove="pages",name=NAME))
+        self.assertIn(self.project()["id"],text)
+        del self.cloud.projects[NAME]
+        result,text=self.shown()
+        self.assertEqual(result,dict(remove="worker",name=NAME))
+        for part in (store,self.worker()["versions"][-1]["id"]): self.assertIn(part,text)
+        del self.cloud.workers[NAME]
+        self.assertEqual(self.shown()[0],dict(removed=NAME))
+        self.sends([],gateway.cleanup,code="project_missing")
+
+    def test_cleanup_stops_when_the_dependency_check_is_refused_incomplete_or_positive(self):
+        self.ready()
+        self.cloud.projects.clear()
+        self.cloud.kv=[dict(id=str(i)*32,title=f"__{NAME}-workers_sites_assets"+x) for i,x in enumerate(("","_preview"))]
+        kept=copy.deepcopy(self.cloud.kv)
+        for path in ("/references$","/tails/by-consumer/","/durable_objects/namespaces$"):
+            for kind,body in (("refuse",b""),("garbage",b"<html>"),("garbage",b'{"success":true,"result":{}}'),("lost",b"")):
+                with self.subTest(path=path,kind=kind,body=body):
+                    self.cloud.faults.clear()
+                    self.cloud.fault("GET",path,kind,times=9,status=403,body=body)
+                    self.sends([],gateway.cleanup,code="dependency_unknown")
+        self.cloud.faults.clear()
+        for refs in (dict(services=dict(incoming=[dict(service="x")])),dict(durable_objects=[dict(service="x")]),
+                     dict(dispatch_outbounds=[dict(service="x")])):
+            self.cloud.references=refs
+            self.sends([],gateway.cleanup,code="dependency_found")
+        self.cloud.references={}
+        self.cloud.workers["older"]=dict(self.worker(),store="f"*32)
+        real=self.cloud.act
+        def two(method,path,query,raw):
+            out=real(method,path,query,raw)
+            return out.replace(b'"script": "older"',b'"script": "'+NAME.encode()+b'"') if path.endswith("namespaces") else out
+        with patch.object(self.cloud,"act",two): self.sends([],gateway.cleanup,code="dependency_found")
+        self.assertEqual((self.cloud.kv,NAME in self.cloud.workers),(kept,True))
+
+    def test_cleanup_sees_an_open_window_without_the_local_record(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        (link.HOME/"active").unlink()
+        self.sends([],gateway.cleanup,code="window_open")
+
+    def test_cleanup_shows_nothing_when_its_record_is_replaced_meanwhile(self):
+        self.ready()
+        real=cloud.live_ingress
+        def swap(*a):
+            link.save(gateway.path(),dict(gateway.load(),origin="https://x.invalid"))
+            return real(*a)
+        with patch.object(cloud,"live_ingress",swap),patch.object(provision,"trace") as trace:
+            self.sends([],gateway.cleanup,code="record_changed")
+        trace.assert_not_called()
+
+    # Older or damaged local records
+
+    def test_a_half_written_record_is_kept_and_blocks_nothing(self):
+        self.ready()
+        whole=gateway.path().read_text()
+        for text in ("",whole[:40],"[]",'{"name":"x"}',"["*100000):
+            gateway.path().write_text(text)
+            self.sends([],gateway.own,code="record_damaged")
+            self.sends([],gateway.cleanup,code="record_damaged")
+        self.names=["abcdef0123"]
+        self.sends([],self.setup,"",code="not_confirmed")
+        self.assertEqual(gateway.path().read_text(),text)     # Declining leaves everything in place.
+        self.assertEqual(self.sends(CREATE+FIRST,self.setup)["name"],"swarmtrail-lab-abcdef0123")
+        self.assertEqual(len(list(self.base.glob("gateway.old-*.json"))),1)
+        self.assertIn(NAME,self.cloud.workers)
+
+    def test_an_older_registration_needs_a_look_and_a_yes_and_leaving_changes_nothing(self):
+        self.cloud.project(NAME,"trial")
+        w=self.cloud.worker(NAME)
+        for key,value in dict(name=NAME,origin=f"https://{NAME}.x.workers.dev",pages=f"https://{NAME}-a1b.pages.dev").items():
+            (self.base/key).write_text(value)
+        self.sends([],gateway.own,code="record_missing")
+        with patch.object(setup,"trace") as trace: self.sends([],self.setup,"",code="not_confirmed")
+        for part in (w["store"],w["versions"][-1]["id"],"不能证明"): self.assertIn(part,trace.call_args.args[0])
+        self.assertFalse(gateway.path().exists())
+        self.sends([],self.setup)
+        self.sends([],gateway.own)
+        self.sends([],gateway.cleanup,code="cleanup_adopted")
+
+
+if __name__=="__main__":
+    unittest.main()

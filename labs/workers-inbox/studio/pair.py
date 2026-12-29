@@ -188,8 +188,6 @@ def finish(response,again=False):
     proofs={**provision.control(cfg,"Mac","prepare"),**response["proofs"]}
     provision.bindings(cfg,proofs)
     save(home/"enrolled",response)
-    # The window may exist from here on. Keep it findable for ./trail stop, whatever happens next.
-    save(HOME/"active",cfg["space"])
     provision.deploy(cfg,proofs,again=again)
     me=Link(cfg,"me")
     for _ in range(15):
@@ -207,7 +205,7 @@ def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，Ubuntu 自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("setup",help="首次使用，在自己的 Cloudflare 账户建立网关")
-    sub.add_parser("cleanup",help="核对后删除本机记录的网关")
+    sub.add_parser("cleanup",help="核对本机记录的网关，逐项说明要手动删除什么")
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
     kind=out.add_mutually_exclusive_group()
@@ -261,17 +259,20 @@ HINTS={
     "record_damaged":"网关记录已损坏。执行 ./trail pair setup，它会另存损坏的记录并重新建立。",
     "setup_unfinished":"上次建立网关没有完成。执行 ./trail pair setup 继续。",
     "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
-    "name_in_use":"账户里已有同名项目，未做任何改动。请重新执行 ./trail pair setup，会换一个名称。",
+    "name_in_use":"同名项目不能证明是本次创建的，没有使用它。重新执行 ./trail pair setup，会换一个名称，那个项目保持原样。",
     "gateway_changed":"云端的项目与本机记录对不上，可能被别处改过或重建过。未做改动，请在 Cloudflare 控制台核对。",
     "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
-    "deploy_unknown":"部署的答复丢失，结果未知。稍后用同一份回执重试，会先核对，不会重复部署。",
+    "deploy_unknown":"部署的结果未知，没有重复发送。稍等几分钟用同一份回执重试，会先核对。仍查不到时，先看 Cloudflare 控制台，再决定是否执行 ./trail pair deploy --again 重新部署。",
+    "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
     "window_open":"还有未关闭的窗口。先执行 ./trail stop，确认关闭后再试。",
-    "needs_terminal":"清理需要在终端里由本人确认，不能放在脚本中执行。",
-    "cleanup_cancelled":"名称不一致，未删除任何内容。",
     "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",
-    "dependency_unknown":"不能确认 Worker 的数据存储只属于本次网关，已停止。请在 Cloudflare 控制台核对。",
-    "cleanup_unknown":"还不能确认已删除。稍后再执行 ./trail pair cleanup，它会从未完成的一步继续。",
+    "dependency_unknown":"依赖检查被拒绝或不完整，已停止。没有删除任何内容，请在 Cloudflare 控制台核对。",
+    "dependency_found":"还有其他项目在使用这个 Worker，或它有不止一个数据存储。没有删除任何内容，请在 Cloudflare 控制台核对。",
+    "live_unknown":"不能确认哪个版本正在线上运行，已停止，未做改动。请在 Cloudflare 控制台核对。",
+    "deploy_pending":"有一次部署还没有结束，未做改动。稍等几分钟再原样重试。",
+    "deploy_failed":"这次部署没有生效，原来的版本仍在线上，记录未变。稍后用同一份回执重试。",
+    "cloudflare_read":"没有读到完整的 Cloudflare 状态，已停止，未做改动。稍后原样重试。",
     "wheel_missing":"缺少通信组件。在 Mac 上重新执行 ./trail pair setup，它会补齐。",
     "wheel_download":"通信组件下载失败。检查网络和 python3 -m pip 是否可用，再重试。",
     "wheel_mismatch":"通信组件与核对过的版本不符，已停止。请重新传输配对包。",

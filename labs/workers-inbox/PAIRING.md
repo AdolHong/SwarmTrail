@@ -1,6 +1,6 @@
 # 两台电脑第一次互发留言
 
-**指南版本 3**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
+**指南版本 4**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
 
 全程复制命令，不用写代码，也不用懂协议。Mac 和 Ubuntu 会通过**你自己的 Cloudflare 账户**联系，分两段完成：
 
@@ -18,7 +18,7 @@
 | 一个 Cloudflare 账户 | 邮箱已验证。在控制台打开过一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) |
 | 传一个小文件的办法 | U 盘或你信得过的传输方式。两台电脑不必在同一网络，也不需要 SSH |
 
-**下载源码**　固定下载地址是 [pairing-3.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-3.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
+**下载源码**　固定下载地址是 [pairing-4.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-4.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
 
 只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。**网关、Mac 和 Ubuntu 三部分必须用同一版本，并且先更新网关。** 按本指南操作时顺序是对的：Mac 用这份源码导出配对包，第 4 步先更新网关，Ubuntu 再上线。
 
@@ -50,7 +50,11 @@ node_modules/.bin/wrangler login
 
 第二条会打开浏览器，请登录并同意。第三条会说明将新建什么，输入 `yes` 才继续。看到一行以 `{"name":"swarmtrail-lab-` 开头的结果，说明网关已建好，此时它对所有人都是关闭的。以后不用重做这一步。
 
-新建的项目会记在这台 Mac 的 `gateway.json` 里。以后部署和删除前，程序都会核对账户、版本和这份记录，对不上就停下，不会动同名的其他项目。
+**这一步会写入什么**　只新建两样东西：一个 Pages 项目和一个 Worker，名称相同，都以 `swarmtrail-lab-` 开头。Worker 自带一个数据存储。不会注册域名，不会改动其他项目。
+
+它们会记在这台 Mac 的 `~/.local/share/swarmtrail/workers-lab/gateway.json` 里，请不要改动或用旧备份覆盖。以后每次部署前，程序都会核对账户、项目、线上版本和数据存储，对不上就停下。
+
+这台 Mac 以前用过 SwarmTrail 的，先看[已有旧网关的 Mac](#已有旧网关的-mac)。
 
 **2. Mac · 导出配对包**　下面的命令会开出 60 分钟的窗口，从这时开始计时。
 
@@ -79,10 +83,10 @@ python3 -I -B trail pair join
 ./trail pair deploy
 ```
 
-粘贴那一整行回执。**按下回车就会立即部署并开启窗口，没有第二次确认。** 只批准你自己刚登记的设备。
+粘贴那一整行回执。**这一步会覆盖第 1 步那个 Worker 和 Pages 项目的线上版本，不碰其他项目。按下回车就会立即部署并开启窗口，没有第二次确认。** 只批准你自己刚登记的设备。
 
 - **有时限**　配对包和回执只在第 2 步开出的窗口内有效，到期作废，要从第 2 步重来。
-- **可以重试，但只认同一份回执**　部署中断或没看到结果，就用原来那份回执重做本步。程序会先核对云端，已经部署的不会再部署一次。换一份回执会被拒绝。
+- **可以重试，但只认同一份回执**　部署中断或没看到结果，就用原来那份回执重做本步。程序会先核对云端，已经生效的不会再部署一次。查不到结果时会停在 `deploy_unknown`，不会自动重发，因为查不到不等于没有部署。换一份回执会被拒绝。
 - **按回车前想放弃**　按 Ctrl+C，此时没有部署任何东西。再到 Ubuntu 的解压目录执行 `python3 -I -B trail pair retire`，删除刚生成的密钥。
 - **按回车后想放弃**　在 Mac 执行 `./trail stop`，看到「窗口已关闭」为止。
 
@@ -126,7 +130,7 @@ python3 -I -B trail pair say "收到，这里是 Ubuntu" -r 首次留言
 
 屏幕会列出会话、收件人数、收件人和原文。核对是「1 位：Iris」后输入 `yes` 发送。**直接回车就是返回，什么都不会提交。** 会话里没有其他能收信的成员时，程序会说明并拒绝，不保存也不发送。设备看不到对方是否被暂停，若发出后才发现没有人能收，程序会写明「没有投递给任何设备」。
 
-发出后会看到两个编号，`key` 是这次操作的编号，`id` 是留言的编号。回到 Mac，用留言编号确认 Iris 真的收到了：
+输入 `yes` 之后、发送之前，屏幕会先显示「本次编号」，这就是操作编号，请记下来。发出后的结果里，`key` 是同一个操作编号，`id` 是留言编号。回到 Mac，用留言编号确认 Iris 真的收到了：
 
 ```sh
 ./trail trace 留言编号
@@ -136,7 +140,7 @@ python3 -I -B trail pair say "收到，这里是 Ubuntu" -r 首次留言
 
 | 编号 | 用来做什么 |
 | --- | --- |
-| 操作编号，`key` | 没看到结果时原样重发，不会重复。Mac 上用 `./trail pending` 查找 |
+| 操作编号，`key` | 没看到结果时原样重发，不会重复。Ubuntu 在发送前显示。Mac 上没有收到结果的，用 `./trail pending` 查找 |
 | 留言编号，`id` | 用 `./trail trace` 查这条留言到了哪里 |
 | 签收 | 对方设备已保存。只有它能证明送达 |
 
@@ -217,10 +221,14 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 | `many_accounts` | 执行 `node_modules/.bin/wrangler whoami` 找到要用的账户 ID，再执行 `export CLOUDFLARE_ACCOUNT_ID=账户ID`，然后重试 |
 | `no_workers_dev` | 在浏览器打开一次上面的 Workers 和 Pages 页面，再重试 setup |
 | setup 中途断开 | 直接重试。它会按记录接着做，不会多建一套 |
-| `name_in_use` | 已有同名项目，程序没有动它。重试 setup 会换一个名字 |
-| `gateway_changed`、`wrong_account`、`dependency_unknown` | 云端和本机记录对不上，程序已停下。先核对登录的账户，再到 Cloudflare 控制台查看，不要按名字手动删除 |
+| `name_in_use` | 有一个同名项目，不能证明是本次创建的。程序没有使用它。重试 setup 会换一个名字，那个项目保持原样 |
+| `gateway_changed`、`wrong_account`、`record_changed` | 云端或本机记录对不上，程序已停下，没有继续写入。先核对登录的账户，再到 Cloudflare 控制台查看。不要按名字手动删除 |
+| `live_unknown`、`cloudflare_read`、`cloudflare_answer` | 没有读到完整、确定的线上状态，没有写入。稍后原样重试 |
+| `dependency_unknown`、`dependency_found` | 依赖检查没有通过，没有删除任何内容。先在控制台查清谁在使用 |
 | `record_damaged` | 执行 `./trail pair setup`，它会另存坏掉的记录并新建网关。原网关留在云端，不会被动到 |
-| `deployment_timeout`、`deploy_unknown`、`release_not_ready` | 等一分钟，用同一份回执重试 deploy |
+| `deploy_pending`、`release_not_ready` | 等几分钟，用同一份回执重试 deploy |
+| `deploy_failed` | 这次部署没有生效，线上仍是原来的版本。用同一份回执重试 |
+| `deploy_unknown` | 结果未知，没有重发。等几分钟，用同一份回执重试，它只查询。仍然未知时，在控制台查看这个 Worker 和 Pages 项目的部署记录，确认没有再执行 `./trail pair deploy --again`，它会再覆盖一次这两项的线上版本 |
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
 | `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
 | `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
@@ -248,7 +256,9 @@ for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f
 ./trail stop
 ```
 
-只有网关确认窗口已关闭，并且旧密钥已被它拒绝，才会显示「窗口已关闭」。否则会说明还不能确认，并保留重试用的密钥。再到 Ubuntu 的解压目录执行：
+它会清空网关里的业务记录，并删除这台 Mac 上本次窗口的密钥。只有网关确认窗口已关闭，并且拒绝了本机每个旧身份的读取和发送，才会显示「窗口已关闭」。否则会说明还不能确认，并保留重试用的密钥。
+
+想核对 Ubuntu 也已失效，先在它的解压目录执行 `python3 -I -B trail pair start` 和 `python3 -I -B trail pair say "关闭之后" -r 首次留言`，两条都应被拒绝。再执行下面的命令，它只删除这台 Ubuntu 上本次窗口的密钥：
 
 ```sh
 python3 -I -B trail pair retire
@@ -262,15 +272,44 @@ python3 -I -B trail pair retire
 ./trail pair cleanup
 ```
 
-它会按本机记录核对账户、Worker 版本、数据存储和 Pages 项目，列出将删除的内容，等你输入完整名称。任何一项对不上都会停下，不删除。中途断开就再执行一次。随后 Cloudflare 的工具还会问一次。如果它提到其他 Worker 正在使用，请回答 `n`。
+**这条命令自己不删除云端的任何内容。** 它核对账户、线上版本、数据存储和依赖，确认后告诉你下一项要在 Cloudflare 控制台手动删除什么。共两项，先 Pages 项目，后 Worker。每删完一项再执行一次，直到结果里出现 `removed`。
 
-不要在命令行或控制台按名字删除，同名或相近的项目里可能有别的数据。最后可用 `node_modules/.bin/wrangler logout` 退出登录。
+- 手动删除 Worker 时，它的数据存储会一起永久删除。
+- 名称、项目编号或版本与屏幕显示的不同，就不要删。
+- **不要用 `wrangler delete`。** 依赖检查被拒绝时它仍会删除，还会按名称删除其他存储。
+- 核对没有通过时，命令会停下，不告诉你删除什么。
 
-**删除本地记录**　两台电脑上的留言和日志都在 `~/.local/share/swarmtrail/workers-lab/studio`，确认不需要后可以删除整个目录。Ubuntu 上的解压目录和压缩包也可以删除。不要删上一级目录里的 `gateway.json`，除非已经删除网关。模型在 `~/.local/share/swarmtrail/m21-lab`，不再查证时可以删除。
+最后可用 `node_modules/.bin/wrangler logout` 退出登录。
+
+**删除本地记录**　两台电脑上的留言和日志都在 `~/.local/share/swarmtrail/workers-lab/studio`，确认不需要后可以删除整个目录。Ubuntu 上的解压目录和压缩包也可以删除。不要删上一级目录里的 `gateway.json`，清理完成后它会自动改名保留。模型在 `~/.local/share/swarmtrail/m21-lab`，不再查证时可以删除。
+
+## 已有旧网关的 Mac
+
+以前的版本只记下网关的名称，没有记录它是不是你创建的。这时开窗会停在 `record_missing`，不会写入云端。**先别急着继续，按下面选一条。**
+
+**旧窗口还开着**　用当初开窗的那份源码执行 `./trail stop`，或等它到期。新版本收不到旧网关能证明身份的答复，不会替你宣布已经关闭。
+
+**继续使用旧网关**　以下几点都确认，才执行 `./trail pair setup` 并输入 `yes`：
+
+1. 你记得它是自己用 SwarmTrail 创建的，不是别人或别的工具创建的。
+2. 屏幕显示的 Worker 版本、数据存储和 Pages 部署，与控制台中的当前版本一致，也与你最后一次部署的时间相符。
+3. 没有其他 Worker、页面或人在使用它。这个 Pages 地址只给 SwarmTrail 用，上面没有别的内容。
+4. 里面的数据可以被覆盖，或已经另外备份并试过能恢复。
+
+能登录 Cloudflare 账户，**只说明你有管理权限**。它不能证明线上是哪个版本，不能证明有独立的备份，也不能证明这是一个专用的空白页面。
+
+输入 `yes` 只在本机记录，不部署。下次开窗会覆盖这个 Worker 和 Pages 项目的线上版本。这样登记的网关，`pair cleanup` 不会处理。
+
+**不想继续，或有一点不确定**　直接按回车，云端和本机都不会改变。旧网关保持原样，由你自己在控制台处理。
+
+**程序提出要新建一个**　说明本机没有可用的记录。不想新建就直接按回车，不会写入任何内容。想新建再输入 `yes`，会用一个新的随机名称，旧项目不会被使用或删除。损坏的旧记录会改名为 `gateway.old-` 开头的文件，保留在原目录。
+
+**名称冲突**　会停在 `name_in_use`。即使同名项目是空的，程序也不会当成自己的。再执行一次 setup 会换一个名称。
 
 ## 还没确认的事
 
 - 上面的流程在一台 Linux 机器上用本地网关和真实模型走通过。**新建和删除网关还没有在真实 Cloudflare 账户和 Mac 上跑过**。模型部分用的是同一版本的 arm64 程序，x86-64 版只核对了官方摘要，没有运行。
+- Cloudflare 真实接口的答复是否与本机模拟的一致，还没有核对。不一致时程序会停下。
 - 删除 Worker 后，Cloudflare 何时清除底层数据，以控制台和官方说明为准。
 - 这个分支还没有正式发布，命令和界面可能会变。
 
