@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 from threading import Thread
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,20 @@ class Window(Case):
         self.assertFalse((self.home/"retired").exists())
         self.assertEqual(link.read(link.HOME/"active"),self.cfg["space"])
         return text
+
+
+class ExitRace(unittest.TestCase):
+    def test_late_group_permission_error_reaps_an_exited_launcher(self):
+        with patch.object(provision.subprocess,"Popen") as start,patch.object(provision.os,"killpg",side_effect=PermissionError):
+            child=start.return_value.__enter__.return_value
+            child.communicate.side_effect=subprocess.TimeoutExpired("simulation",1)
+            child.poll.return_value=0
+            gate=unittest.mock.Mock(url="isolated")
+            with self.assertRaisesRegex(Error,"deployment_timeout"):
+                provision.run_wrangler(["deploy"],None,True,gate)
+            gate.close.assert_called_once()
+            child.wait.assert_called_once()
+            child.kill.assert_not_called()
 
 
 class Stop(Window):
@@ -214,7 +229,7 @@ class Approval(Case):
     def deploy(self,cfg,proofs,dry=False,again=False,approve=None):
         self.deployed.append(dict(proofs))
         if self.fails=="before": raise Error("not_logged_in")
-        approve(dict(account="example",name=NAME,project="sample",worker=dict(store="sample",version="v1")),
+        approve(dict(account="example",name=NAME,project="sample",branch="trial",origin="sample",worker=dict(store="sample",identity="sample",version="v1")),
                 "build",self.fails=="after" or not (self.home/"sent").exists())
         provision.begin(cfg)
         if self.fails=="after": raise Error("deploy_unknown")
@@ -287,6 +302,16 @@ class Approve(Approval):
         self.assertEqual(self.files(),kept)
         self.works()
         self.assertEqual((self.home/"me.token").read_bytes(),kept["me.token"])
+
+    def test_missing_local_key_during_recovery_is_not_regenerated(self):
+        self.fails="after"
+        with self.assertRaisesRegex(Error,"deploy_unknown"): self.finish(self.good)
+        (self.home/"me.token").unlink()
+        before=self.files()
+        for force in (False,True):
+            with self.assertRaisesRegex(Error,"approval_changed"): pair.finish(self.good,force)
+            self.assertEqual(self.files(),before)
+            self.assertEqual(len(self.deployed),1)
 
     def test_older_material_is_left_alone(self):
         link.save(self.home/"me.token","k"*43)

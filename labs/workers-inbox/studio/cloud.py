@@ -120,7 +120,13 @@ def live_worker(base,name):
         need(len(stores)==1 and len(ids)==1 and isinstance(stores[0]["namespace_id"],str),"dependency_unknown")
     except Missing: raise Error("live_unknown") from None
     except (KeyError,TypeError,IndexError,AttributeError): raise Error("cloudflare_answer") from None
-    return dict(id=ident,run=run if isinstance(run,str) else "",store=ids.pop(),windows=windows(version))
+    # Version and storage can survive a change of owner. Keep the script
+    # identity independently of both, including when the version is unchanged.
+    scripts=fetch(base+"/workers/scripts")["result"]
+    need(isinstance(scripts,list) and all(isinstance(s,dict) for s in scripts),"cloudflare_answer")
+    tags=[s.get("tag") for s in scripts if s.get("id")==name]
+    need(len(tags)==1 and isinstance(tags[0],str) and tags[0],"identity_missing")
+    return dict(identity=tags[0],id=ident,run=run if isinstance(run,str) else "",store=ids.pop(),windows=windows(version))
 
 
 def windows(version):
@@ -169,7 +175,9 @@ def marked(base,name,kind,run):
 
 
 def stores(base,name):
-    return [n["id"] for n in rows(base+"/workers/durable_objects/namespaces") if n.get("script")==name]
+    items=rows(base+"/workers/durable_objects/namespaces")
+    need(all(isinstance(n.get("script"),str) and n["script"] and n["id"] for n in items),"dependency_unknown")
+    return [n["id"] for n in items if n["script"]==name]
 
 
 def gone(base,name):
@@ -188,16 +196,21 @@ def failed(base,name,run):
                if (d.get("deployment_trigger") or {}).get("metadata",{}).get("commit_hash")==run)
 
 
-def unused(base,name,store,paged=False):
+def removed(base,kind,identity):
+    """No positive deletion receipt is exposed by this adapter. Absence is inconclusive."""
+    return False
+
+
+def unused(base,name,store):
     """True only if the account itself says that nothing else depends on this Worker and it has this one store.
-    While our own Pages project exists it uses that store, so `paged` leaves such users to the person."""
+    Every consumer must be identified before even the first item can be listed."""
     at=base+"/workers"
     try:
         refs=fetch(at+"/scripts/"+name+"/references")["result"]
         tails=fetch(at+"/tails/by-consumer/"+name)["result"]
         need(isinstance(refs["services"]["incoming"],list) and isinstance(refs["durable_objects"],list) and
              isinstance(tails,list),"dependency_unknown")
-        other=[] if paged else [r for r in refs["durable_objects"] if r["service"]!=name]
-        return not (refs["services"]["incoming"] or not paged and refs["services"].get("pages_function") or other or
+        other= [r for r in refs["durable_objects"] if r["service"]!=name]
+        return not (refs["services"]["incoming"] or refs["services"].get("pages_function") or other or
                     refs.get("dispatch_outbounds") or tails) and stores(base,name)==[store]
     except (Error,KeyError,TypeError,AttributeError): raise Error("dependency_unknown") from None

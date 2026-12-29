@@ -83,7 +83,7 @@ def vouch(rec,why):
     for kind,found in seen.items():
         known=rec.get(kind)
         # What the record does say still has to fit. Only what is missing can be vouched for.
-        need(not known or found and known["version"]==found["id"] and known.get("store") in (None,found["store"]),"gateway_changed")
+        need(not known or found and known["version"]==found["id"] and known.get("store") in (None,found["store"]) and known.get("identity") in (None,found.get("identity")),"gateway_changed")
     confirm(why+"\n"
             "  Pages 项目编号    "+p["id"]+"\n  线上 Worker 版本  "+seen["worker"]["id"]+"\n  数据存储          "+seen["worker"]["store"]+"\n"
             "  线上 Pages 部署   "+(seen["ingress"] or {"id":"没有成功的部署"})["id"]+"\n"
@@ -94,7 +94,7 @@ def vouch(rec,why):
     need(q and q["id"]==p["id"] and now==seen,"gateway_changed")
     rec.update(project=p["id"],branch=p.get("production_branch") or "trial",adopted=True)
     for kind,found in seen.items():
-        if found: rec[kind]={**dict(space="",digest=""),**(rec.get(kind) or {}),"version":found["id"],**({"store":found["store"]} if kind=="worker" else {})}
+        if found: rec[kind]={**dict(space="",digest=""),**(rec.get(kind) or {}),"version":found["id"],**({"store":found["store"],"identity":found["identity"]} if kind=="worker" else {})}
 
 
 def setup():
@@ -136,6 +136,7 @@ def setup():
             free(rec)
             confirm("将在当前登录的 Cloudflare 账户里新建一个 Worker 和一个 Pages 项目，名称均为 "+rec["name"]+"。\n"
                     "用量计入该账户。不会改动其他项目、域名或套餐。")
+            Gate.require_binding()
             write(rec,damaged)
             create(rec)
     fetch_wheel()
@@ -149,6 +150,7 @@ def free(rec):
 
 def request(rec):
     """Ask for the Pages project once. The random branch name shows afterwards whether it is the one we asked for."""
+    Gate.require_binding()
     rec["requested"]=True
     save(gateway.path(),rec)
     def guard():

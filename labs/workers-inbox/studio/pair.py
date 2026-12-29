@@ -291,17 +291,36 @@ def start_mac(cfg,me):
     raise Error("pair_not_online")
 
 
-def recover(cfg,shown,rec,build,needed):
-    """The approval covers one target and one content. `shown` is set when an earlier run stopped before its end."""
+def recover(cfg,shown,rec,build,needed,proofs,again):
+    """Recover only the exact scope recorded before the first possible write."""
     path=folder(cfg["space"])/"approved"
     scope=dict(account=rec["account"],name=rec["name"],project=rec["project"],store=rec["worker"]["store"],
-               url=cfg["url"],end=cfg["end"],digest=build)
-    if path.exists(): need(read(path)==scope,"approval_changed")
-    if shown and needed and cfg.get("self"):
-        provision.trace("这不是新的批准，而是继续上次没有完成的部署。上次批准的范围：\n"+shown+
-            "\n现在线上的 Worker 版本  "+rec["worker"]["version"]+"\n会覆盖这个网关的 Worker 和 Pages 线上版本。输入 yes 继续，直接回车返回。")
-        need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
-    save(path,scope)
+               identity=rec["worker"]["identity"],branch=rec["branch"],origin=rec["origin"],
+               url=cfg["url"],end=cfg["end"],digest=build,space=cfg["space"],revision=cfg["revision"],
+               systems=cfg.get("systems"),proofs=proofs)
+    versions={k:(rec.get(k) or {}).get("version") for k in ("worker","ingress")}
+    if shown is not None:
+        try: prior=read(path)
+        except (Error,OSError,ValueError,RecursionError): raise Error("approval_changed") from None
+        need(isinstance(prior,dict),"approval_changed")
+        initial=prior.pop("versions",None)
+        need(prior==scope and isinstance(initial,dict) and set(initial)==set(versions),"approval_changed")
+        for kind,current in versions.items():
+            if initial[kind]==current: continue
+            # A partial deploy can advance only through this very approval.
+            need(any(r.get("kind")==kind and r.get("space")==scope["space"] and r.get("digest")==build
+                     and r.get("state")=="done" and current and r.get("version")==current
+                     for r in rec.get("runs",[])),"approval_changed")
+        if cfg.get("self") and (needed or again):
+            provision.trace("这不是新的批准。上次批准的范围：\n"+shown+
+                "\n账户  "+scope["account"]+"  项目  "+scope["project"]+"  分支  "+scope["branch"]+
+                "\nWorker  "+scope["identity"]+"  数据存储  "+scope["store"]+"  内容摘要  "+build+
+                "\n现在线上的 Worker 版本  "+rec["worker"]["version"]+
+                "\n会覆盖这个网关的 Worker 和 Pages 线上版本。输入 yes 继续，直接回车返回。")
+            need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
+        return
+    need(not path.exists(),"approval_changed")
+    save(path,dict(scope,versions=versions))
 
 
 def activate(cfg,keys,response,start):
@@ -344,7 +363,10 @@ def finish(response,again=False):
              (not three or x["system"] in ("Linux","macOS")) and
              all(isinstance(v,str) for v in x["proofs"].values()),"enrollment_failed")
     approved=(home/"enrolled").exists()
-    if approved: need(read(home/"enrolled")==response,"changed_device")
+    if approved:
+        need(read(home/"enrolled")==response,"changed_device")
+        need(all((home/(who+".token")).is_file() for who in ["me",*host.actors(cfg)]),"approval_changed")
+    elif (home/"sent").exists() or (home/"approved").exists(): raise Error("approval_changed")
     provision.control(cfg,"Mac","check")
     # In memory only. Receipts that do not fit, or a no, must leave no new key behind.
     own=cfg
@@ -360,8 +382,9 @@ def finish(response,again=False):
             "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     def start():
-        provision.deploy(cfg,proofs,again=again,approve=lambda *now:recover(cfg,ends+until if approved and not again else None,*now))
-    activate(own,keys,response,start)
+        provision.deploy(cfg,proofs,again=again,approve=lambda *now:recover(cfg,ends+until if approved else None,*now,proofs,again))
+    if approved: start()   # Never recreate missing credentials or evidence during recovery.
+    else: activate(own,keys,response,start)
     me=Link(cfg,"me")
     for _ in range(15):
         try:
@@ -495,6 +518,7 @@ HINTS={
     "name_in_use":"同名项目不能证明是本次创建的，没有使用它。重新执行 ./trail pair setup，会换一个名称，那个项目保持原样。",
     "gateway_changed":"云端的项目与本机记录对不上，可能被别处改过或重建过。未做改动，请在 Cloudflare 控制台核对。",
     "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
+    "unbound_write":"当前接口不能按不可变身份限制写入，已停用新建和发布。请保留原登记，不要按同名目标重试。",
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
     "deploy_unknown":"有一次部署的结果未知，没有重复发送。稍等几分钟原样重试，只会先查询。仍查不到时，先看 Cloudflare 控制台，再执行 ./trail pair setup，由你确认它没有生效。",
     "create_unknown":"新建 Pages 项目的结果未知，没有重复发送。稍后重新执行 ./trail pair setup，会先查询。",

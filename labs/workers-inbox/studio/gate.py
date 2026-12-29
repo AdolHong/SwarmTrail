@@ -23,6 +23,13 @@ class Stay(urllib.request.HTTPRedirectHandler):
 
 
 class Gate:
+    @staticmethod
+    def require_binding():
+        # The current writer addresses mutable names. Neither a preflight nor
+        # a postflight can make the server condition the write on an identity.
+        # There is no environment or command-line override.
+        raise Error("unbound_write")
+
     def __init__(self,upstream,writes=(),guard=None,answer=None):
         self.upstream,self.writes,self.guard,self.answer=upstream,frozenset(writes),guard,answer
         self.sent=[]            # Writes that left this machine, whatever came back.
@@ -68,6 +75,7 @@ class Gate:
             if self.stopped or name in self.sent: return self.refuse(h)
             try:
                 if self.guard: self.guard()
+                self.require_binding()
             except Error as e: self.stopped=e
             except Exception: self.stopped=Error("cloudflare_answer")
             if self.stopped: return self.refuse(h)

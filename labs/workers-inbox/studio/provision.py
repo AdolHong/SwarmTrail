@@ -129,7 +129,13 @@ def run_wrangler(args,at,quiet,gate):
         except BaseException as e:
             gate.close()
             try: os.killpg(child.pid,signal.SIGKILL)
-            except ProcessLookupError: pass
+            except (ProcessLookupError,PermissionError):
+                # The group can disappear while close waits for the in-flight
+                # answer. Reap the launcher and leave reconciliation to push.
+                if child.poll() is None:
+                    try: child.kill()
+                    except ProcessLookupError: pass
+            child.wait()
             if isinstance(e,subprocess.TimeoutExpired): raise Error("deployment_timeout") from None
             raise
     if child.returncode:
@@ -400,14 +406,22 @@ def told(cfg,seen):
 
 def finished(cfg,seen):
     """Only a proven stop comes here. The proof stays, the credentials go."""
-    save(folder(cfg["space"])/"closed",dict(at=now(),seen=seen))
+    save(folder(cfg["space"])/"closed",dict(at=now(),space=cfg["space"],end=cfg["end"],seen=seen))
     remove_tokens(cfg)
 
 
 def stopped(cfg):
     """The proof of an earlier stop, if there is one. Neither `retired` nor the deadline is such a proof."""
     path=folder(cfg["space"])/"closed"
-    return read(path)["seen"] if path.exists() else None
+    if not path.exists(): return None
+    try:
+        proof=read(path)
+        seen=proof["seen"]
+        if (proof["space"]==cfg["space"] and proof["end"]==cfg["end"] and type(proof["at"]) is int
+                and proof["at"]>0 and isinstance(seen,dict) and set(seen)<=set(members(cfg))
+                and (proven(seen) or cfg["local"] and not seen)): return seen
+    except (Error,KeyError,TypeError,ValueError,OSError): pass
+    return None
 
 
 def snapshot(me):

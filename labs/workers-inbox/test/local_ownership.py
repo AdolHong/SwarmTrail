@@ -29,6 +29,7 @@ WORKER=["POST /workers/scripts/NAME/versions?bindings_inherit=strict","POST /wor
 PAGES=["POST /pages/assets/check-missing","POST /pages/assets/upsert-hashes","POST /pages/projects/NAME/deployments"]
 PUT,POST_PAGES="^/accounts/.*/workers/scripts/[^/]+$","/pages/projects/[^/]+/deployments$"
 made={}
+DENY=Gate.require_binding
 
 
 class Ownership(Case):
@@ -38,6 +39,11 @@ class Ownership(Case):
         (self.base/"websockets.whl").write_bytes(WHEEL)
         self.cloud=Cloud()
         self.addCleanup(self.cloud.close)
+        # Exercise the old wire protocol only against this isolated fake.
+        # The default-deny cases restore the real policy explicitly.
+        def isolated():
+            self.assertEqual(provision.API,self.cloud.url)
+        self.enterContext(patch.object(Gate,"require_binding",staticmethod(isolated)))
         self.enterContext(patch.dict(os.environ,self.cloud.environment(self.base.parent),clear=True))
         cloud.held.clear()
         self.addCleanup(cloud.held.clear)
@@ -116,6 +122,45 @@ class Ownership(Case):
     def project(self): return self.cloud.projects[NAME]
 
     # Setup
+
+    def test_unbound_writer_cannot_send_even_after_a_passing_guard(self):
+        cfg=self.window()
+        self.signed_in()
+        original=copy.deepcopy(self.worker())
+        with patch.object(Gate,"require_binding",staticmethod(DENY)):
+            for _ in range(2): self.sends([],self.finish,cfg,code="unbound_write")
+            self.assertEqual(self.worker(),original)
+            self.assertFalse((link.folder(cfg["space"])/"sent").exists())
+        # Send the same valid body against an isolated unprotected control
+        # and the real gate. Replace the target after checking, before forwarding.
+        project=copy.deepcopy(self.project())
+        for kind in ("worker","ingress"):
+            for protected in (True,False):
+                with self.subTest(kind=kind,protected=protected):
+                    self.cloud.workers[NAME]=copy.deepcopy(original)
+                    self.cloud.projects[NAME]=copy.deepcopy(project)
+                    self.cloud.requests.clear()
+                    rec=gateway.own()
+                    name=gateway.writes(rec,kind)[2 if kind=="worker" else -1]
+                    def swap():
+                        gateway.check(rec)
+                        if kind=="worker": self.worker()["tag"]=uuid()
+                        else: self.project()["id"]=uuid()
+                    body=(json.dumps(dict(versions=[dict(version_id=original["versions"][-1]["id"])])).encode()
+                          if kind=="worker" else b'name="commit_hash"\r\n\r\n'+b"a"*40)
+                    check=DENY if protected else Gate.require_binding
+                    with patch.object(Gate,"require_binding",staticmethod(check)),Gate(self.cloud.url,[name],guard=swap) as gate:
+                        q=urllib.request.Request(gate.url+name.split()[1],data=body,method="POST")
+                        statuses=[]
+                        for _ in range(2):
+                            try:
+                                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q,timeout=5) as r:
+                                    statuses.append(r.status)
+                            except urllib.error.HTTPError as e: statuses.append(e.code)
+                        self.assertEqual(statuses,[409,409] if protected else [200,409])
+                        if protected: self.assertEqual(str(gate.stopped),"unbound_write")
+                        effects=len(self.worker()["deployments"])-1+len(self.project()["deployments"])
+                        self.assertEqual((len(gate.sent),len(self.cloud.writes()),effects),(0,0,0) if protected else (1,1,1))
 
     def test_setup_writes_one_project_and_one_closed_worker_then_only_reads(self):
         result=self.sends(CREATE+FIRST,self.setup)
@@ -245,6 +290,46 @@ class Ownership(Case):
         self.sends([],deploy,[b,c],"")
         self.sends([],deploy,[b,one("bot-c","other")],code="changed_device")
 
+    def test_partial_deploy_never_rebuilds_missing_approval_even_when_forced(self):
+        self.ready()
+        self.signed_in()
+        with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
+        cfg=link.settings(link.read(pair.PENDING))
+        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
+                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
+        push=gateway.push
+        def cut(rec,kind,*args,**kw):
+            if kind=="ingress": raise link.Error("cloudflare_read")
+            return push(rec,kind,*args,**kw)
+        def counts(): return len(self.worker()["deployments"])-1,len(self.project()["deployments"])
+        with patch.object(gateway,"push",cut),patch.object(sys,"stdin",io.StringIO("yes\n")):
+            self.sends(WORKER,self.finish,cfg,code="cloudflare_read")
+        self.assertEqual(counts(),(1,0))
+        path=link.folder(cfg["space"])/"approved"
+        good=link.read(path)
+        path.unlink()
+        old=gateway.load()
+        self.project()["id"]=uuid()
+        link.save(gateway.path(),dict(old,project=self.project()["id"]))
+        for missing in (True,False):
+            if not missing: link.save(path,good)
+            for force in (False,True):
+                with patch.object(sys,"stdin",io.StringIO("yes\n")):
+                    self.sends([],self.finish,cfg,force,code="approval_changed")
+                self.assertEqual(path.exists(),not missing)
+                self.assertEqual(counts(),(1,0))
+        self.project()["id"]=old["project"]
+        link.save(gateway.path(),old)
+        with patch.object(sys,"stdin",io.StringIO("")):
+            self.sends([],self.finish,cfg,True,code="not_confirmed")
+        with patch.object(sys,"stdin",io.StringIO("yes\n")),patch.object(provision,"trace") as trace:
+            self.sends(PAGES,self.finish,cfg)
+        shown="".join(str(c.args[0]) for c in trace.call_args_list)
+        for key in ("identity","project","store","branch","digest","account","url"):
+            self.assertIn(good[key],shown)
+        self.sends([],self.finish,cfg)
+        self.assertEqual(counts(),(1,1))
+
     def test_recovering_an_approved_deploy_shows_its_scope_and_asks(self):
         self.ready()
         with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
@@ -277,6 +362,24 @@ class Ownership(Case):
         # The target or the content is no longer what was approved.
         scope=link.folder(cfg["space"])/"approved"
         good=link.read(scope)
+        # Simulate the interrupted last leg with both the target and its
+        # registration replaced. Neither confirmation nor force can fill a gap.
+        old=copy.deepcopy(gateway.load())
+        project=self.project()["id"]
+        scope.unlink()
+        for swapped in (False,True):
+            self.project()["id"]=uuid() if swapped else project
+            link.save(gateway.path(),dict(old,project=self.project()["id"]))
+            for force in (False,True):
+                with patch.object(sys,"stdin",io.StringIO("yes\n")):
+                    self.sends([],self.finish,cfg,force,code="approval_changed")
+                self.assertFalse(scope.exists())
+                self.assertEqual((len(self.worker()["deployments"]),len(self.project()["deployments"])),(1,0))
+        self.project()["id"]=project
+        link.save(gateway.path(),old)
+        link.save(scope,good)
+        with patch.object(sys,"stdin",io.StringIO("")):
+            self.sends([],self.finish,cfg,True,code="not_confirmed")
         for key in good:
             link.save(scope,{**good,key:"other"})
             self.sends([],deploy,"yes\n",code="approval_changed")
@@ -405,7 +508,15 @@ class Ownership(Case):
         (link.HOME/"active").unlink()
         cfg=self.window()
         self.cloud.fault("POST","/scripts/[^/]+/deployments$","slow",status=4)
-        with patch.object(provision,"LIMIT",3): self.sends(WORKER[:2]+PAGES,self.finish,cfg)
+        # The slow response is already effective when group termination
+        # reports a permission error. The launcher may already have exited.
+        before=len(self.worker()["deployments"]),len(self.project()["deployments"])
+        with patch.object(provision,"LIMIT",3),patch.object(provision.os,"killpg",side_effect=PermissionError) as kill:
+            self.sends(WORKER[:2]+PAGES,self.finish,cfg)
+        self.assertTrue(kill.called)
+        self.sends([],self.finish,cfg)
+        self.assertEqual((len(self.worker()["deployments"]),len(self.project()["deployments"])),
+                         (before[0]+1,before[1]+1))
 
     def test_every_write_takes_effect_and_then_fails_and_still_reaches_the_server_once(self):
         """The case wrangler repeats by itself. Without the gate it published twice in one command."""
@@ -583,11 +694,18 @@ class Ownership(Case):
         self.assertEqual(result,dict(remove="pages",name=NAME))
         self.assertIn(self.project()["id"],text)
         self.assertNotIn(store,text)
+        project=self.project()["id"]
         del self.cloud.projects[NAME]
+        self.sends([],gateway.cleanup,code="cleanup_unknown")
+        # Unlike a disappearing listing, this test ledger records actual removals.
+        removed={("pages",project)}
+        self.enterContext(patch.object(cloud,"removed",lambda _,kind,identity:(kind,identity) in removed))
         result,text=self.shown()
         self.assertEqual(result,dict(remove="worker",name=NAME))
         for part in (store,self.worker()["versions"][-1]["id"]): self.assertIn(part,text)
         kept=self.cloud.workers.pop(NAME)
+        self.sends([],gateway.cleanup,code="cleanup_unknown")
+        removed.add(("worker",kept["tag"]))
         self.assertEqual(self.shown()[0],dict(unconfirmed=NAME))
         self.assertEqual(self.shown()[0],dict(unconfirmed=NAME))
         self.assertTrue(gateway.path().exists())
@@ -599,6 +717,33 @@ class Ownership(Case):
         now=link.now()
         with patch.object(link,"now",lambda:now+gateway.ABSENT+1): self.assertEqual(self.shown()[0],dict(removed=NAME))
         self.sends([],gateway.cleanup,code="project_missing")
+
+    def test_cleanup_requires_closure_identity_dependencies_and_positive_removal(self):
+        self.closed_gateway()
+        home=link.folder(link.read(pair.PENDING))
+        proof=home/"closed"
+        saved=link.read(proof)
+        def blocked(reason):
+            with patch.object(provision,"trace") as trace: self.sends([],gateway.cleanup,code=reason)
+            trace.assert_not_called()
+        for bad in ({},dict(saved,seen={}),dict(saved,space=link.gen()),dict(saved,seen=dict(me="open"))):
+            link.save(proof,bad)
+            blocked("window_open")
+        proof.write_text("")
+        blocked("window_open")
+        link.save(proof,saved)
+        tag=self.worker()["tag"]
+        self.worker()["tag"]=uuid()
+        blocked("gateway_changed")
+        self.worker()["tag"]=tag
+        self.cloud.references=dict(durable_objects=[dict(service=NAME),dict(service="other")])
+        blocked("dependency_found")
+        self.cloud.references={}
+        self.assertEqual(self.shown()[0]["remove"],"pages")
+        with self.hiding("/pages/projects/[^/]+$",times=2):
+            for _ in range(2): blocked("cleanup_unknown")
+        self.assertEqual(self.shown()[0]["remove"],"pages")
+        self.assertEqual(gateway.load()["shown"],["pages"])
 
     def test_cleanup_never_calls_hidden_things_gone(self):
         self.closed_gateway()
@@ -681,7 +826,9 @@ class Ownership(Case):
         for item in ("pages","worker"):
             if item=="worker":
                 self.assertEqual(self.shown()[0],dict(remove="pages",name=NAME))
+                project=self.project()["id"]
                 self.cloud.projects.clear()
+                self.enterContext(patch.object(cloud,"removed",lambda _,k,i:(k,i)==("pages",project)))
             for path in ("/references$","/tails/by-consumer/","/durable_objects/namespaces$"):
                 for kind,body in (("refuse",b""),("garbage",b"<html>"),("garbage",b'{"success":true,"result":{}}'),("lost",b"")):
                     with self.subTest(item=item,path=path,kind=kind,body=body):
@@ -690,7 +837,7 @@ class Ownership(Case):
                         self.sends([],gateway.cleanup,code="dependency_unknown")
             self.cloud.faults.clear()
             for refs in (dict(services=dict(incoming=[dict(service="x")])),dict(dispatch_outbounds=[dict(service="x")]),
-                         *([dict(durable_objects=[dict(service="x")])] if item=="worker" else [])):
+                         dict(durable_objects=[dict(service="x")])):
                 self.cloud.references=refs
                 self.sends([],gateway.cleanup,code="dependency_found")
             self.cloud.references={}

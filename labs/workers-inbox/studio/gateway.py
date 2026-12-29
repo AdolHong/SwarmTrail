@@ -96,9 +96,9 @@ def label(kind,run): return run[:24] if kind=="worker" else run
 
 def proven(rec):
     """Every piece of evidence has to be there. What is missing is never assumed to fit."""
-    need(isinstance(rec.get("project"),str) and isinstance(rec.get("pages"),str),"identity_missing")
+    need(all(isinstance(rec.get(k),str) and rec[k] for k in ("project","pages","account","branch")),"identity_missing")
     known=rec.get("worker")
-    need(rec["step"]=="creating" if not known else isinstance(known.get("store"),str),"identity_missing")
+    need(rec["step"]=="creating" if not known else all(isinstance(known.get(k),str) and known[k] for k in ("store","identity")),"identity_missing")
 
 
 def same(rec,p):
@@ -113,6 +113,7 @@ def settle(rec,kind):
     known=rec.get(kind)
     if now is None: return need(known is None,"gateway_changed")
     need(not known or known.get("store")==now["store"],"gateway_changed")
+    if known and kind=="worker": need(known["identity"]==now["identity"],"gateway_changed")
     if known and now["id"]==known["version"]: return
     mine=[r for r in rec["runs"] if r["kind"]==kind]
     run=next((r for r in mine if r["version"]==now["id"]),None)
@@ -122,7 +123,7 @@ def settle(rec,kind):
         need(run and cloud.marked(base(rec),rec["name"],kind,now["run"])==[now["id"]],"gateway_changed")
         need(kind!="worker" or now["windows"] is not None and run["space"] in [x for x,_ in now["windows"]],"gateway_changed")
     run.update(state="done",version=now["id"])
-    rec[kind]=dict(version=now["id"],space=run["space"],digest=run["digest"],**({"store":now["store"]} if kind=="worker" else {}))
+    rec[kind]=dict(version=now["id"],space=run["space"],digest=run["digest"],**({"store":now["store"],"identity":now["identity"]} if kind=="worker" else {}))
     save(path(),rec)
 
 
@@ -188,6 +189,7 @@ def push(rec,kind,args,space,build,at=link.PACKAGE,again=False,begin=None):
         return ""
     look(rec)
     if unresolved(rec): raise Error("deploy_unknown")
+    Gate.require_binding()
     before=rec[kind]["version"] if rec.get(kind) else None
     run=dict(kind=kind,run=secrets.token_hex(20),space=space,digest=build,state="open",version=None)
     if begin: begin()
@@ -259,7 +261,12 @@ def resolve(rec):
 def over(space,end,clock):
     """Closed with proof, or past its deadline by Cloudflare's own time. This machine's clock and a bare
     `retired` file decide nothing."""
-    return (link.HOME/space/"closed").exists() or bool(clock) and end+60000<=clock
+    if clock and end+60000<=clock: return True
+    try:
+        if not (link.HOME/space/"config").is_file(): return False
+        cfg=link.settings(space)
+        return cfg["space"]==space and cfg["end"]==end and not cfg["local"] and bool(provision.stopped(cfg))
+    except (Error,KeyError,ValueError,OSError,TypeError): return False
 
 
 def open_window(clock=None):
@@ -273,9 +280,9 @@ def open_window(clock=None):
 
 def closed(rec,seen):
     """The live version itself names its windows, so a missing local record cannot hide one that is open."""
-    need(seen["windows"] is not None,"live_unknown")
+    need(bool(seen["windows"]),"live_unknown")
     for space,end in seen["windows"]:
-        need(end==0 or re.fullmatch(link.ID,space) and over(space,end,cloud.clock()),"window_open")
+        need(isinstance(space,str) and re.fullmatch(link.ID,space) and end>0 and over(space,end,cloud.clock()),"window_open")
 
 
 def cleanup():
@@ -284,7 +291,8 @@ def cleanup():
     rec=load()
     need(not open_window(),"window_open")
     need(not rec.get("adopted"),"cleanup_adopted")
-    if rec["step"]=="ready" or rec["pages"]: proven(rec)
+    need(rec["step"]=="ready" and rec.get("worker"),"cleanup_unknown")
+    proven(rec)
     need(not unresolved(rec),"deploy_unknown")
     use(rec["account"])
     name=rec["name"]
@@ -297,20 +305,24 @@ def cleanup():
         p,seen=project(rec),live(rec,"worker")
         need(cloud.clock() and not open_window(cloud.clock()),"window_open")
         if p:
-            if rec["pages"]: same(rec,p)
-            else: need(ours(rec,p),"gateway_changed")
+            same(rec,p)
             settle(rec,"ingress")
-            need(p.get("domains",[p["subdomain"]])==[p["subdomain"]],"dependency_found")
+            need(p.get("domains")==[p["subdomain"]],"dependency_found")
             mine={r["run"] for r in rec["runs"] if r["kind"]=="ingress"}
             for d in cloud.rows(base(rec)+"/pages/projects/"+name+"/deployments"):
                 need(((d.get("deployment_trigger") or {}).get("metadata") or {}).get("commit_hash") in mine,"dependency_found")
-        elif rec["pages"]: need("pages" in shown,"cleanup_unknown")
+        else:
+            if not ("pages" in shown and cloud.removed(base(rec),"pages",rec["project"])):
+                if rec.pop("absent",None): save(path(),rec)
+                raise Error("cleanup_unknown")
         if seen:
             need(rec.get("worker"),"gateway_changed")
+            need(seen["identity"]==rec["worker"]["identity"],"gateway_changed")
             settle(rec,"worker")
             closed(rec,seen)
-            need(cloud.unused(base(rec),name,rec["worker"]["store"],paged=bool(p)),"dependency_found")
-        elif rec.get("worker"): need("worker" in shown,"cleanup_unknown")
+            need(cloud.unused(base(rec),name,rec["worker"]["store"]),"dependency_found")
+        else:
+            need(not p and "worker" in shown and cloud.removed(base(rec),"worker",rec["worker"]["identity"]),"cleanup_unknown")
         unchanged(rec)
         return p,seen
     p,seen=look_again()
