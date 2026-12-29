@@ -502,8 +502,8 @@ export class AgentMailbox extends Mac {
       return json({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data,isError:true}})
     }
   }
-  async fetch(req){
-    if(!this.peer)return super.fetch(req)
+  async answer(req){
+    if(!this.peer)return super.answer(req)
     const url=new URL(req.url),origin=url.origin
     let path=url.pathname
     try{
@@ -518,7 +518,7 @@ export class AgentMailbox extends Mac {
         const metadata=discovery(path,origin,profile)
         if(metadata)return metadata
       }
-      if(path==='/stream'||path==='/v1')return await super.fetch(new Request(origin+path,req))
+      if(path==='/stream'||path==='/v1')return await super.answer(new Request(origin+path,req))
       const db=this.db()
       if(this.ctx.storage.transactionSync(()=>db.expire(Date.now())))this.notify()
       const update=fn=>this.change(fn)

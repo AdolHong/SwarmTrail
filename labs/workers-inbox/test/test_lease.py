@@ -25,6 +25,7 @@ class Edge(BaseHTTPRequestHandler):
         raw=b"" if data is None else json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Length",str(len(raw)))
+        if data is not None and code>=400: self.send_header(link.STAMP,self.server.stamp)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -48,6 +49,7 @@ class Refusals(unittest.TestCase):
         self.addCleanup(stop)
         self.cfg=dict(local=True,url="http://127.0.0.1:"+str(self.edge.server_port),
                       space=gen(),end=link.now()+600000)
+        self.edge.stamp=link.proof(self.cfg["space"])
         link.prepare(self.cfg,["me","iris"])
         self.job=dict(id=gen(),root=gen(),room=gen())
         self.fault={}

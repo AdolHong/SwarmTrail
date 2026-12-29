@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers'
-import {check,bearer,isSecret,equal,json,input,digest,Denied} from './shared.mjs'
+import {check,bearer,isSecret,equal,json,input,digest,stamped,Denied} from './shared.mjs'
 import {Studio} from './studio-store.mjs'
 
 const HEARTBEAT_MS=8000
@@ -87,7 +87,8 @@ export class AgentMailbox extends DurableObject {
     if(this.ctx.storage.transactionSync(()=>db.expire(Date.now()))) this.notify()
     this.schedule()
   }
-  async fetch(req) {
+  async fetch(req) { return stamped(await this.answer(req),this.env.SPACE) }
+  async answer(req) {
     try {
       const path=route(req,this.env)
       const token=await bearer(req)

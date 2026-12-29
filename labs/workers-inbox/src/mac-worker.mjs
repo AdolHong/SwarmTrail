@@ -279,9 +279,9 @@ export class AgentMailbox extends Base {
       throw e
     }
   }
-  async fetch(req){
+  async answer(req){
     const {origin,pathname:path,search}=new URL(req.url)
-    if(path==='/v1'||path==='/stream')return super.fetch(req)
+    if(path==='/v1'||path==='/stream')return super.answer(req)
     try{
       check(this.env.MAC_WEB==='1'&&origin===this.env.PAGES&&origin.startsWith('https://')&&
         (!search||(path==='/authorize'&&req.method==='GET')),404)
