@@ -81,6 +81,7 @@ def trace_lines(data):
         lines.append(status+(" · "+reason if reason else ""))
     for d in data["delivery"]:
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
+    if not data["delivery"] and not stopped: lines.append("没有收件成员，未投递给任何设备")
     for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
@@ -120,7 +121,7 @@ def run():
     if cmd=="stop":
         with provision.exclusive():
             need(not provision.retire(cfg),"stop_incomplete")
-        return show({"closed":True},"窗口已关闭。"+(" 请在 Ubuntu 执行 python3 -I -B trail pair retire 停止本地进程并清退凭据。" if cfg.get("paired") else ""))
+        return show({"closed":True},"窗口已关闭。"+(" 再到 Ubuntu 的解压目录执行 python3 -I -B trail pair retire，清除那台设备的凭据。" if cfg.get("paired") else ""))
     if cmd in ("start","desk"):
         from studio.desk import serve
         return serve(cfg)
@@ -155,10 +156,12 @@ def run():
         if cmd=="people":
             return show(state["people"],*[f"@{x['id']}  {x['name']} · {x['device']}  "+"/".join(LABEL[r] for r in x["caps"]) for x in state["people"]])
         live=[x["id"] for x in state["people"] if x["online"]]
+        closing=(owner.link.home/"closing").exists()
         title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 双机"
         hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
-        return show(dict(local=cfg["local"],online=live,until=state["until"],pending=len(state["pending"])),
-                    f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),hint)
+        return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"])),
+                    f"{title} · {clock(state['until'])} 到期","在线 "+"、".join(live),
+                    "曾要求关闭但没有得到确认，窗口可能仍开着。请执行 ./trail stop。" if closing else hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     r=owner.room(a.room)
     rid=r["id"]
@@ -215,7 +218,8 @@ HINTS={
     "need_key":"请提供 ./trail pending 中的完整操作编号。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",
-    "stop_incomplete":"部分设备尚未确认停止。用 ./trail stop 重试。",
+    "stop_incomplete":"还不能确认窗口已关闭，旧凭据可能仍然有效。用来重试的凭据已保留，请稍后再执行 ./trail stop。",
+    "inactive":"这个会话里没有能收信的成员，或成员已被暂停。没有保存，也没有发出。用 ./trail rooms 查看成员。",
     "host_start_failed":"本地试用进程启动失败。请检查本机模型路径和版本。",
     "release_not_ready":"未等到试用网关启用。请检查该测试项目是否可达。"
 }

@@ -23,10 +23,10 @@ FIELDS=("space","url","revision","end","local","paired","letters")
 WHEEL="websockets.whl"
 
 
-def available():
+def available(own=None):
     if (HOME/"active").exists():
         old=settings()
-        need(old["end"]<=now() or (folder(old["space"])/"retired").exists(),"another_window")
+        need(old["space"]==own or old["end"]<=now() or (folder(old["space"])/"retired").exists(),"another_window")
 
 
 def export(minutes,letters=False):
@@ -36,6 +36,7 @@ def export(minutes,letters=False):
     wheel_path=link.BASE/WHEEL
     need(wheel_path.is_file(),"wheel_missing")
     link.check_wheel(wheel_path)
+    need(letters in (False,True,"ubuntu"),"pair_duration")
     if not letters: host.model_command(link.BASE)
     revision,files=provision.release(FILES)
     name,origin,url=provision.existing_project()
@@ -55,7 +56,13 @@ def export(minutes,letters=False):
     return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),end=cfg["end"])
 
 
-def device(op,text=None,key=None):
+def ready_model(cfg):
+    if host.letters(cfg): return False
+    host.model_command(folder(cfg["space"]))
+    return True
+
+
+def device(op,text=None,key=None,room=None,yes=False):
     need(sys.platform=="linux","linux_required")
     manifest=PACKAGE/"pair.json"
     need(manifest.is_file() and not manifest.is_symlink(),"missing_manifest")
@@ -65,28 +72,60 @@ def device(op,text=None,key=None):
     if op=="join":
         if (PACKAGE/WHEEL).is_file(): link.install_wheel(PACKAGE/WHEEL)
         wheel()
+        ready_model(cfg)
         return dict(space=cfg["space"],revision=cfg["revision"],proofs=prepare(cfg,host.actors(cfg)))
     need((folder(cfg["space"])/"config").exists(),"join_first")
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
-    if op=="say": return say(cfg,text,key)
+    if op=="say": return say(cfg,text,key,room,yes)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
-        state=Link(cfg,"atlas").api(view())
+        state=provision.snapshot(Link(cfg,"atlas"))
         need(state["until"]==cfg["end"],"wrong_window")
+        if not ready_model(cfg) and cfg["letters"]=="ubuntu":
+            provision.trace("还没有装模型，这次只收发留言。")
     return host.command([op,cfg["space"]])
 
 
-def say(cfg,text,key=None):
-    """Post one note from Atlas to the only room where the owner allowed it. Starts nothing."""
+def saved_note(cfg,key):
+    path=folder(cfg["space"])/"atlas-notes.sqlite3"
+    if not path.exists(): return None
+    with closing(sqlite3.connect(path)) as db:
+        row=db.execute("SELECT intent FROM notes WHERE id=?",(key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def say(cfg,text,key=None,room=None,yes=False):
+    """A person posts one note as Atlas. Until they confirm recipients and text, nothing is saved or sent."""
     me=Link(cfg,"atlas")
-    rooms=[r for r in me.api(view())["rooms"] if not r["archived"] and r["members"]["atlas"].get("publish")]
-    need(rooms,"publish_denied")
-    need(len(rooms)==1,"choose_room")
+    state=provision.snapshot(me)
+    need(key is None or re.fullmatch(ID,key),"need_key")
+    named=lambda r:room is None or r["title"]==room or r["id"].startswith(room)
+    before=saved_note(cfg,key) if key else None
+    if before:
+        # A retry repeats the saved request. It can neither change the text nor move to another room.
+        need(before["text"]==text,"key_conflict")
+        rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
+        need(rooms,"room_changed")
+        need(named(rooms[0]),"key_conflict")
+    else:
+        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"]["atlas"].get("publish") and named(r)]
+        need(rooms or room,"publish_denied")
+        need(len(rooms)==1,"choose_room")
+    target=rooms[0]
+    names=[p["name"]+"（"+p["device"]+("" if p["online"] else "，离线")+"）" for p in state["people"]
+           if p["id"] in target["members"] and p["id"]!="atlas" and p["status"]=="active"]
+    need(names,"no_recipient")
+    if not yes:
+        provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+"\n内容  "+text+
+                        "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
+        need(sys.stdin.readline(16).strip()=="yes","not_sent")
     key=key or gen()
-    need(re.fullmatch(ID,key),"need_key")
     provision.trace("本次编号 "+key+"。没看到回执时，加 --key 和这个编号重发，不会重复。")
-    return dict(id=publish(me,rooms[0]["id"],rooms[0]["rev"],key,text=text)["id"],key=key)
+    result=publish(me,target["id"],target["rev"],key,text=text)
+    need(isinstance(result.get("id"),str) and type(result.get("recipients")) is int,"http_200")
+    if not result["recipients"]: provision.trace("收件成员刚被暂停。网关存下了留言，但没有投递给任何设备。")
+    return dict(id=result["id"],key=key,recipients=result["recipients"])
 
 
 def inbox(cfg):
@@ -130,8 +169,8 @@ def start_mac(cfg,me):
 def finish(response):
     need(sys.platform=="darwin","mac_required")
     need(PENDING.exists(),"prepare_first")
-    available()
     cfg=settings(read(PENDING))
+    available(cfg["space"])
     home=folder(cfg["space"])
     need(cfg.get("paired") and cfg["revision"]==provision.release(FILES)[0] and
          cfg["end"]>now() and not (home/"retired").exists(),"expired_or_changed")
@@ -143,19 +182,19 @@ def finish(response):
         need(read(home/"enrolled")==response,"changed_device")
     proofs={**provision.control(cfg,"Mac","prepare"),**response["proofs"]}
     provision.bindings(cfg,proofs)
-    need(provision.existing_project()==(cfg["name"],cfg["origin"],cfg["url"]),"wrong_project")
     save(home/"enrolled",response)
+    # The window may exist from here on. Keep it findable for ./trail stop, whatever happens next.
+    save(HOME/"active",cfg["space"])
     provision.deploy(cfg,proofs)
     me=Link(cfg,"me")
     for _ in range(15):
         try:
-            if me.api(view())["until"]==cfg["end"]: break
+            if provision.snapshot(me)["until"]==cfg["end"]: break
         except Error as e:
             # A page from the edge judged nothing. Only a verdict from the gateway stops the wait.
             if not e.outside and e.status not in (401,404,410,502,503,504): raise
         time.sleep(2)
     else: raise Error("release_not_ready")
-    save(HOME/"active",cfg["space"])
     return start_mac(cfg,me)
 
 
@@ -163,30 +202,39 @@ def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，Ubuntu 自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("setup",help="首次使用，在自己的 Cloudflare 账户建立网关")
+    sub.add_parser("cleanup",help="核对后删除本机记录的网关")
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
-    out.add_argument("--letters",action="store_true",help="只收发留言，两端都不需要模型")
+    kind=out.add_mutually_exclusive_group()
+    kind.add_argument("--letters",action="store_true",help="只收发留言，两端都不需要模型")
+    kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
     sub.add_parser("deploy",help="从标准输入读取 Ubuntu 配对回执")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在 Ubuntu 解包目录中运行")
     sub.add_parser("inbox",help="在 Ubuntu 查看本机已收到的留言")
     note=sub.add_parser("say",help="在 Ubuntu 向获准的会话发一条留言")
     note.add_argument("text")
-    note.add_argument("--key",help="重发同一条留言时沿用的编号")
+    note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
+    note.add_argument("--key",help="重发同一条留言时沿用的编号，内容必须相同")
+    note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
     with provision.exclusive():
         if args.op=="setup":
             need(sys.platform=="darwin","mac_required")
             from studio.setup import setup
             result=setup()
-        elif args.op=="export": result=export(args.minutes,args.letters)
+        elif args.op=="cleanup":
+            need(sys.platform=="darwin","mac_required")
+            from studio import gateway
+            result=gateway.cleanup()
+        elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters)
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
-            if sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行，再按回车。")
+            if sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行。按回车后立即部署并开启窗口。\n想放弃，现在按 Ctrl+C，此时还没有部署。")
             try: response=json.loads(sys.stdin.readline(1024))
-            except ValueError: raise Error("invalid_pair") from None
+            except (ValueError,RecursionError): raise Error("invalid_pair") from None
             result=finish(response)
-        else: result=device(args.op,getattr(args,"text",None),getattr(args,"key",None))
+        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes")))
     print(result if isinstance(result,str) else encoded(result))
 
 
@@ -197,14 +245,30 @@ HINTS={
     "not_logged_in":"没有读到 Cloudflare 登录。先执行 node_modules/.bin/wrangler login，并确认网络可用。",
     "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试，做法见 PAIRING.md。",
     "not_confirmed":"没有收到 yes，未做任何改动。",
-    "no_workers_dev":"没有读到 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
+    "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
     "project_missing":"还没有自己的网关。先执行 ./trail pair setup。",
-    "wrong_project":"登记的网关与当前 Cloudflare 账户对不上。核对登录账户，或按 PAIRING.md 清理后重建。",
-    "missing_worker":"没有找到登记的 Worker。按 PAIRING.md 清理后重建。",
+    "wrong_project":"登记的网关与当前 Cloudflare 账户对不上，未做改动。请核对登录账户。",
+    "missing_worker":"没有找到登记的 Worker，未做改动。请在 Cloudflare 控制台核对。",
+    "record_missing":"本机只登记过旧网关的名称，不能证明它属于你。执行 ./trail pair setup 核对并确认一次。",
+    "record_damaged":"网关记录已损坏。执行 ./trail pair setup，它会另存损坏的记录并重新建立。",
+    "setup_unfinished":"上次建立网关没有完成。执行 ./trail pair setup 继续。",
+    "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
+    "name_in_use":"账户里已有同名项目，未做任何改动。请重新执行 ./trail pair setup，会换一个名称。",
+    "gateway_changed":"云端的项目与本机记录对不上，可能被别处改过或重建过。未做改动，请在 Cloudflare 控制台核对。",
+    "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
+    "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
+    "deploy_unknown":"部署的答复丢失，结果未知。稍后用同一份回执重试，会先核对，不会重复部署。",
+    "window_open":"还有未关闭的窗口。先执行 ./trail stop，确认关闭后再试。",
+    "needs_terminal":"清理需要在终端里由本人确认，不能放在脚本中执行。",
+    "cleanup_cancelled":"名称不一致，未删除任何内容。",
+    "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",
+    "dependency_unknown":"不能确认 Worker 的数据存储只属于本次网关，已停止。请在 Cloudflare 控制台核对。",
+    "cleanup_unknown":"还不能确认已删除。稍后再执行 ./trail pair cleanup，它会从未完成的一步继续。",
     "wheel_missing":"缺少通信组件。在 Mac 上重新执行 ./trail pair setup，它会补齐。",
     "wheel_download":"通信组件下载失败。检查网络和 python3 -m pip 是否可用，再重试。",
     "wheel_mismatch":"通信组件与核对过的版本不符，已停止。请重新传输配对包。",
-    "model_missing":"没有找到本地模型。只收发留言时，导出命令加 --letters 就不需要模型。",
+    "model_missing":"模型文件或推理程序不完整。请按 PAIRING.md 的模型一节补齐。只收发留言不需要模型。",
+    "model_mismatch":"模型文件不完整或版本不对。请按 PAIRING.md 重新下载。",
     "pair_duration":"配对窗口为 5 到 120 分钟。",
     "another_window":"已有一个窗口在运行。先执行 ./trail stop。",
     "prepare_first":"还没有待配对的设备包。先执行 ./trail pair export。",
@@ -215,14 +279,17 @@ HINTS={
     "expired":"窗口已到期。请在 Mac 重新导出并配对。",
     "closed":"窗口已关闭。请在 Mac 重新导出并配对。",
     "missing_manifest":"当前目录没有配对信息。请进入解压 studio-device.zip 的目录再执行。",
+    "window_exists":"这个包在本机的登记已停用或对不上。请在 Mac 重新导出并配对。",
     "join_first":"这台设备还没有登记。先执行 python3 -I -B trail pair join。",
     "wrong_window":"配对信息与本机登记不符。请使用本次配对包的目录。",
     "unauthorized":"网关还不认识这台设备。请先在 Mac 完成 ./trail pair deploy。",
     "http_410":"网关上的窗口未开启或已结束。请先在 Mac 完成 ./trail pair deploy。",
     "http_401":"网关还不认识这台设备。请先在 Mac 完成 ./trail pair deploy。",
     "inactive":"这个成员已被暂停或撤销。请在 Mac 查看成员状态。",
-    "publish_denied":"还没有获准发留言。请在 Mac 用 ./trail member 加 --publish 单独授权。",
-    "choose_room":"获准发言的会话不止一个。请改用 trail notice 指明会话。",
+    "publish_denied":"还没有获准在这个会话发留言。请在 Mac 用 ./trail member 加 --publish 单独授权。",
+    "choose_room":"获准发言的会话不止一个，或名称对不上。请加 -r 和会话名。",
+    "no_recipient":"这个会话里没有其他能收信的成员，留言没有保存，也没有发出。请在 Mac 把收信的成员加进会话。",
+    "not_sent":"已返回，没有提交任何内容。",
     "pair_not_online":"网关已开启，但 Mac 成员没有全部上线。执行 ./trail reconnect。",
     "release_not_ready":"网关还没有生效。稍等一分钟，用同一份回执重试 deploy。",
     "deployment_timeout":"部署超时。用同一份回执重试 deploy。",

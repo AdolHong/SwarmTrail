@@ -52,7 +52,9 @@ class Pair(unittest.TestCase):
             with self.assertRaisesRegex(link.Error,"changed_device"):
                 pair.finish(dict(response,proofs=dict(response["proofs"],atlas=link.proof("other"))))
             self.assertEqual(deploy.call_count,1)
-            self.assertFalse((pair.HOME/"active").exists())
+            # The answer was lost, so the window may exist. ./trail stop must find it, and the same receipt may retry.
+            self.assertEqual(link.read(pair.HOME/"active"),response["space"])
+            with self.assertRaisesRegex(link.Error,"deployment_timeout"): pair.finish(response)
 
     def test_startup_rechecks_gateway_and_only_restarts_exited_actor(self):
         cfg={"end":link.now()+60000,"local":False}
@@ -71,14 +73,13 @@ class Pair(unittest.TestCase):
         cfg=link.settings(space)
         response=dict(space=space,revision=cfg["revision"],proofs={k:link.proof(k) for k in ("atlas","quill")})
         self.assertTrue(arc)
-        pages=[link.Error("http_403",403),link.Error("http_530",530),link.Error("http_200",200),{"until":cfg["end"]}]
+        pages=[link.Error("http_403",403),link.Error("http_530",530),link.Error("http_200",200),dict(until=cfg["end"],people=[])]
         with patch.object(provision,"deploy") as deploy,patch.object(pair.time,"sleep"), \
                 patch.object(pair,"start_mac",return_value={"ready":True}),patch.object(link.Link,"api",side_effect=pages):
             self.assertTrue(pair.finish(response)["ready"])
         self.assertEqual(deploy.call_count,1)
         self.assertEqual(link.read(pair.HOME/"active"),space)
         # A verdict from the gateway itself still stops at once.
-        (pair.HOME/"active").unlink()
         with patch.object(provision,"deploy"),patch.object(link.Link,"api",side_effect=link.Error("not_allowed",403)):
             with self.assertRaisesRegex(link.Error,"not_allowed"): pair.finish(response)
 

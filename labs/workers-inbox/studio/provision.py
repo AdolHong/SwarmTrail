@@ -97,9 +97,10 @@ def control(cfg,device,op,who=""):
     return remote(cmd+shlex.join([op,cfg["space"],who]),encoded(cfg) if op=="prepare" else "")
 
 
-def worker(args,at=PACKAGE,quiet=True):
+def worker(args,at=PACKAGE,quiet=True,output=None):
     env=dict(os.environ,WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",NO_COLOR="1",CI="true")
     env.pop("WRANGLER_LOG",None)
+    if output: env["WRANGLER_OUTPUT_FILE_PATH"]=str(output)
     try:
         out=subprocess.run([str(WRANGLER),*args],cwd=at,env=env,capture_output=True,text=True,timeout=110)
     except subprocess.TimeoutExpired:
@@ -108,25 +109,30 @@ def worker(args,at=PACKAGE,quiet=True):
         if quiet and STAGE.exists():
             save(STAGE/"last-error.json",{"exit":out.returncode,
                 "codes":re.findall(r"code: (\d{3,6})",out.stderr)})
-        raise Error("cloudflare_"+args[0])
+        if "workers.dev subdomain" in out.stderr: raise Error("no_workers_dev")
+        failure=Error("cloudflare_"+args[0])
+        failure.codes=re.findall(r"code: (\d{3,6})",out.stderr+out.stdout)
+        raise failure
     return out.stdout
 
 
 def existing_project():
     need(WRANGLER.exists(),"npm_ci_needed")
-    need(all((BASE/x).is_file() for x in ("origin","pages","name")),"project_missing")
-    origin=(BASE/"origin").read_text().strip()
-    pages=(BASE/"pages").read_text().strip()
-    name=(BASE/"name").read_text().strip()
-    need(re.fullmatch("swarmtrail-lab-[0-9a-f]{10}",name) and
-         re.fullmatch(re.escape("https://"+name)+r"\.[a-z0-9-]+\.workers\.dev",origin) and
-         re.fullmatch(re.escape("https://"+name)+r"(-[a-z0-9]+)?\.pages\.dev",pages),"wrong_project")
-    # Confirm credentials still point at this lab. No login, project creation or DNS changes.
-    projects=json.loads(worker(["pages","project","list","--json"],quiet=False))
-    need(any(name in row.values() for row in projects),"wrong_project")
-    versions=json.loads(worker(["versions","list","--name",name,"--json"],quiet=False))
-    need(isinstance(versions,list) and len(versions)>0,"missing_worker")
-    return name,origin,pages
+    # Confirm credentials, Worker and Pages still are this record's own. No login, creation or DNS changes.
+    from studio import gateway
+    rec=gateway.own()
+    return rec["name"],rec["origin"],rec["pages"]
+
+
+def publish(cfg,cmd,stage,pages=True):
+    """Deploy a prepared stage to the recorded project, at most once per window and content."""
+    from studio import gateway
+    rec=gateway.own()
+    need(rec["name"]==cfg["name"] and rec["pages"]==cfg["url"],"wrong_project")
+    build=gateway.digest(stage)
+    gateway.push(rec,"worker",cmd,cfg["space"],build)
+    if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch=trial",
+        "--commit-dirty=true","--commit-message=SwarmTrail temporary studio"],cfg["space"],build,at=stage/"ingress")
 
 
 def build_project(cfg,shared,core,stage,entry):
@@ -164,17 +170,13 @@ def preserve_research(cfg,shared,core):
 
 
 def deploy(cfg,proofs,dry=False):
-    name=cfg["name"]
     shared,core=bindings(cfg,proofs)
     entry="mac-worker" if cfg.get("web") else "studio"
     if preserve_research(cfg,shared,core): entry="research-worker"
     cmd=build_project(cfg,shared,core,STAGE,entry)
-    web=STAGE/"ingress"
     worker([*cmd,"--dry-run"])
     if dry: return
-    worker(cmd)
-    worker(["pages","deploy","--project-name="+name,"--branch=trial","--commit-dirty=true",
-            "--commit-message=SwarmTrail temporary studio"],at=web)
+    publish(cfg,cmd,STAGE)
 
 
 def bindings(cfg,proofs):
@@ -213,7 +215,7 @@ def reconnect(cfg):
     # Explicit operator recovery only. No background watcher and no user-wide credentials.
     need(now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists(),"closed")
     me=Link(cfg,"me")
-    state=me.api(view())
+    state=snapshot(me)
     need(state["until"]==cfg["end"],"wrong_window")
     with me.stream() as ws:
         for device in (["Mac"] if cfg["local"] or cfg.get("web") or cfg.get("paired") else ["Mac","unknownpc"]):
@@ -234,7 +236,7 @@ def reconnect(cfg):
 def wait_online(me,ws,timeout=20,expected=None):
     deadline=time.monotonic()+timeout
     while True:
-        state=me.api(view())
+        state=snapshot(me)
         inactive=[p for p in state["people"] if p["status"]=="active" and not p["online"]
                   and (expected is None or p["id"] in expected)]
         left=deadline-time.monotonic()
@@ -277,6 +279,8 @@ def launch(local=False,minutes=120,service=False):
                 proofs.update(control(cfg,"unknownpc","prepare"))
                 trace("正在向原有 Worker 和 Pages 部署限时收件箱…")
                 deployed=True
+                # From here on the window may exist, so ./trail stop must be able to find it.
+                save(HOME/"active",cfg["space"])
                 deploy(cfg,proofs)
             me=Link(cfg,"me")
             # Bounded wait for the new release. This never polls for messages.
@@ -305,13 +309,41 @@ def launch(local=False,minutes=120,service=False):
             raise
 
 
+def attempted(cfg):
+    from studio import gateway
+    return gateway.attempted(cfg)
+
+
+def refused(cfg):
+    """Every identity still held here, devices included, is turned away by this window's own gateway."""
+    held=[who for who in sorted(IDS) if (folder(cfg["space"])/(who+".token")).exists()]
+    for who in held:
+        try: Link(cfg,who).api(view())
+        except Error as e:
+            if closed(e): continue
+        return False
+    return bool(held)
+
+
+def snapshot(me):
+    """The window's state. A page that merely looks successful is reported like any other foreign answer."""
+    state=me.api(view())
+    if not (isinstance(state,dict) and type(state.get("until")) is int and isinstance(state.get("rooms",[]),list) and
+            isinstance(state.get("people"),list) and all(isinstance(p,dict) and
+            {"id","status","online"}<=set(p) for p in state["people"])): raise Error("http_200",200)
+    return state
+
+
 def retire(cfg,deployed=True):
     failures=[]
+    deployed=deployed and (cfg["local"] or attempted(cfg))
     if deployed and now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
         try:
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
         except Error as e:
             if not closed(e): failures.append("gateway")
+        # A success page may come from anywhere. Ask again while the old grants would still be valid.
+        if not failures and not refused(cfg): failures.append("gateway")
     if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
         try: control(cfg,"unknownpc","retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
@@ -322,5 +354,6 @@ def retire(cfg,deployed=True):
         remove_tokens(cfg)
     else:
         save(HOME/"active",cfg["space"])
+        save(folder(cfg["space"])/"closing",now())
         trace("仍待核实的停用项为 "+"、".join(failures)+"。可执行 ./trail stop 重试。")
     return failures

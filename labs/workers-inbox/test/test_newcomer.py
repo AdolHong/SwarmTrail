@@ -17,10 +17,9 @@ from zipfile import ZipFile
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import host,link,notice,pair,provision,runner,setup
-
-WHEEL=b"synthetic wheel"
-NAME="swarmtrail-lab-1234567890"
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from newcomer_case import NAME,WHEEL,Case
+from studio import host,link,notice,pair,provision,runner
 
 
 def run(code,home,*args,stdin=""):
@@ -53,90 +52,6 @@ class EmptyHome(unittest.TestCase):
             self.assertEqual(result.returncode,1)
             self.assertNotIn("Traceback",result.stderr)
             self.assertRegex(result.stderr,"Mac")
-
-
-class Case(unittest.TestCase):
-    platform="darwin"
-    def setUp(self):
-        temp=tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.base=Path(temp.name)/"lab"
-        self.digest=hashlib.sha256(WHEEL).hexdigest()
-        for obj,key,value in [(link,"BASE",self.base),(link,"HOME",self.base/"studio"),
-                              (provision,"BASE",self.base),(provision,"HOME",self.base/"studio"),
-                              (host,"BASE",self.base),(setup,"BASE",self.base),
-                              (pair,"HOME",self.base/"studio"),(pair,"PENDING",self.base/"studio/pair-pending"),
-                              (link,"WHEEL",self.digest),(sys,"platform",self.platform)]:
-            self.enterContext(patch.object(obj,key,value))
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-
-
-class Gateway(Case):
-    """Wrangler is replaced by a recording of its documented output. No account is involved."""
-    def setUp(self):
-        super().setUp()
-        link.secure(self.base)
-        (self.base/"websockets.whl").write_bytes(WHEEL)
-        self.enterContext(patch.object(setup.secrets,"token_hex",return_value=NAME[-10:]))
-        self.projects=[]
-        self.deployed=0
-        self.calls=[]
-        self.who={"loggedIn":True,"accounts":[{"id":"a","name":"fictional"}]}
-
-    def wrangler(self,args,at=None,quiet=True):
-        self.calls.append(args)
-        if args[0]=="whoami":
-            if not self.who: raise link.Error("cloudflare_whoami")
-            return json.dumps(self.who)
-        if args[:3]==["pages","project","list"]:
-            return json.dumps([{"Project Name":n,"Project Domains":n+"-a1b.pages.dev"} for n in self.projects])
-        if args[:3]==["pages","project","create"]:
-            self.projects.append(args[3])
-            return ""
-        if args[0]=="versions": return json.dumps([{"id":"v"}]*self.deployed)
-        self.assertEqual(args[0],"deploy")
-        self.config=json.loads(Path(args[args.index("-c")+1]).read_text())
-        self.deployed+=1
-        return f"Deployed {NAME} triggers\n  https://{NAME}.someone.workers.dev\nCurrent Version ID: v"
-
-    def setup_with(self,answer="yes\n"):
-        with patch.object(setup,"worker",self.wrangler),patch.object(provision,"worker",self.wrangler), \
-                patch.object(setup,"WRANGLER",LAB/"trail"),patch.object(provision,"WRANGLER",LAB/"trail"), \
-                patch.object(sys,"stdin",io.StringIO(answer)):
-            return setup.setup()
-
-    def test_creates_one_closed_gateway_and_rerun_only_verifies(self):
-        result=self.setup_with()
-        self.assertEqual(result["name"],NAME)
-        self.assertEqual(result["pages"],f"https://{NAME}-a1b.pages.dev")
-        # Nobody holds a credential for the placeholder, and its deadline is already in the past.
-        self.assertLess(int(self.config["vars"]["END"]),link.now())
-        self.assertFalse(list(self.base.rglob("*.token")))
-        for key in ("name","origin","pages"):
-            self.assertEqual((self.base/key).stat().st_mode&0o777,0o600)
-        self.calls.clear()
-        self.assertEqual(self.setup_with(""),result)
-        self.assertFalse([c for c in self.calls if c[0]=="deploy" or "create" in c])
-
-    def test_declined_or_signed_out_or_ambiguous_account_changes_nothing(self):
-        for answer in ("","no\n"):
-            with self.assertRaisesRegex(link.Error,"not_confirmed"): self.setup_with(answer)
-        self.who["accounts"]*=2
-        with patch.dict(os.environ):
-            os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)
-            with self.assertRaisesRegex(link.Error,"many_accounts"): self.setup_with()
-        self.who=None
-        with self.assertRaisesRegex(link.Error,"not_logged_in"): self.setup_with()
-        self.assertEqual((self.projects,self.deployed),([],0))
-
-    def test_interrupted_setup_continues_with_the_same_project(self):
-        real=self.wrangler
-        def fail(args,at=None,quiet=True):
-            if args[0]=="deploy": raise link.Error("cloudflare_deploy")
-            return real(args,at,quiet)
-        with patch.object(self,"wrangler",fail),self.assertRaisesRegex(link.Error,"cloudflare_deploy"): self.setup_with()
-        self.assertEqual(self.setup_with()["name"],NAME)
-        self.assertEqual((self.projects,self.deployed),([NAME],1))
 
 
 class Device(Case):
@@ -199,32 +114,99 @@ class Device(Case):
         self.assertIn("1 条",text)
         self.assertIn("bad_format",text)
 
-    def test_say_uses_only_the_granted_room_and_keeps_the_number_for_retry(self):
-        cfg=self.window()
-        member=lambda publish:{"atlas":dict(role="advice",wake=False,publish=publish)}
-        rooms=[dict(id=link.gen(),rev=2,archived=False,members=member(False))]
-        sent=[]
+    def room(self,publish=True,**more):
+        members={"atlas":dict(role="advice",wake=False,publish=publish),"iris":dict(role="listen",wake=False,publish=False)}
+        return {**dict(id=link.gen(),title="首次留言",rev=2,archived=False,members=members),**more}
+
+    def say(self,cfg,*args,answer="yes\n",**options):
+        """Returns (result or refusal, what the person saw)."""
+        with patch.object(sys,"stdin",io.StringIO(answer)),contextlib.redirect_stderr(io.StringIO()) as seen:
+            try: result=pair.say(cfg,*args,**options)
+            except link.Error as e: result=str(e)
+        return result,seen.getvalue()
+
+    def gateway(self,cfg,rooms,sent,refuse=None,iris="active"):
+        people=[dict(id="atlas",name="Atlas",device="unknownpc",status="active",online=True),
+                dict(id="iris",name="Iris",device="Mac",status=iris,online=False)]
         def api(_,m):
-            if m["op"]=="view": return {"rooms":rooms}
+            if m["op"]=="view": return dict(until=cfg["end"],rooms=rooms,people=people)
             sent.append(m)
-            return {"id":"a"*32}
-        with patch.object(link.Link,"api",api):
-            with self.assertRaisesRegex(link.Error,"publish_denied"): pair.say(cfg,"你好")
-            rooms.append(dict(id=link.gen(),rev=1,archived=False,members=member(True)))
-            result=pair.say(cfg,"你好")
-            self.assertEqual(pair.say(cfg,"你好",result["key"]),result)
-            def page(_,m):
-                if m["op"]=="view": return {"rooms":rooms}
-                sent.append(m)
-                raise link.Error("http_502",502)
-            with patch.object(link.Link,"api",page),self.assertRaisesRegex(link.Error,"http_502"):
-                pair.say(cfg,"再来一句","b"*32)
-            self.assertEqual(pair.say(cfg,"再来一句","b"*32)["key"],"b"*32)
-            self.assertEqual(sent[2],sent[3])
-            rooms.append(dict(id=link.gen(),rev=1,archived=False,members=member(True)))
-            with self.assertRaisesRegex(link.Error,"choose_room"): pair.say(cfg,"你好")
+            if refuse: raise link.Error(refuse,502)
+            return dict(id="a"*32,recipients=1)
+        return patch.object(link.Link,"api",api)
+
+    def test_say_shows_recipients_and_text_and_going_back_submits_nothing(self):
+        cfg=self.window()
+        sent=[]
+        with self.gateway(cfg,[self.room()],sent):
+            for answer in ("","\n","no\n","y\n"):
+                result,seen=self.say(cfg,"你好",answer=answer)
+                self.assertEqual(result,"not_sent")
+                for shown in ("首次留言","1 位","Iris","离线","你好"): self.assertIn(shown,seen)
+            self.assertEqual(sent,[])
+            self.assertFalse((link.folder(cfg["space"])/"atlas-notes.sqlite3").exists())
+            result,seen=self.say(cfg,"你好")
+            self.assertEqual((result["recipients"],len(sent)),(1,1))
+            self.assertIn(result["key"],seen)
+            result,seen=self.say(cfg,"脚本",answer="",yes=True)
+            self.assertEqual((sent[1]["body"],"yes" in seen),("脚本",False))
+
+    def test_say_without_a_recipient_is_refused_before_anything_is_saved(self):
+        cfg=self.window()
+        sent=[]
+        alone=self.room()
+        del alone["members"]["iris"]
+        for rooms,iris in (([alone],"active"),([self.room()],"paused")):
+            with self.gateway(cfg,rooms,sent,iris=iris):
+                self.assertEqual(self.say(cfg,"你好",yes=True)[0],"no_recipient")
+        self.assertEqual(sent,[])
+        self.assertFalse((link.folder(cfg["space"])/"atlas-notes.sqlite3").exists())
+
+    def test_say_uses_only_a_granted_room(self):
+        cfg=self.window()
+        sent=[]
+        rooms=[self.room(False,title="未获准")]
+        with self.gateway(cfg,rooms,sent):
+            self.assertEqual(self.say(cfg,"你好")[0],"publish_denied")
+            rooms+=[self.room(),self.room(title="另一件事")]
+            self.assertEqual(self.say(cfg,"你好")[0],"choose_room")
+            self.assertEqual(self.say(cfg,"你好",room="未获准")[0],"choose_room")
+            self.say(cfg,"你好",room="另一件事")
+        self.assertEqual([m["room"] for m in sent],[rooms[2]["id"]])
+
+    def test_retry_repeats_the_same_note_and_refuses_other_text(self):
+        cfg=self.window()
+        sent=[]
+        rooms=[self.room()]
+        key="b"*32
+        with self.gateway(cfg,rooms,sent,refuse="http_502"): self.assertEqual(self.say(cfg,"再来一句",key)[0],"http_502")
+        rooms.append(self.room(title="另一件事"))
+        with self.gateway(cfg,rooms,sent):
+            self.assertEqual(self.say(cfg,"换了内容",key,yes=True)[0],"key_conflict")
+            self.assertEqual(self.say(cfg,"再来一句",key,room="另一件事",yes=True)[0],"key_conflict")
+            self.assertEqual(self.say(cfg,"再来一句",key,answer="\n")[0],"not_sent")
+            self.assertEqual(self.say(cfg,"再来一句",key,room="首次留言")[0]["key"],key)
+        self.assertEqual(len(sent),2)
         self.assertEqual(sent[0],sent[1])
-        self.assertEqual((sent[0]["op"],sent[0]["room"]),("notice",rooms[1]["id"]))
+
+    def test_bot_notice_never_asks_for_input(self):
+        cfg=self.window()
+        sent=[]
+        room=self.room()
+        with self.gateway(cfg,[room],sent),patch.object(sys,"stdin",None):
+            notice.publish(link.Link(cfg,"atlas"),room["id"],2,"c"*32,text="程序来信")
+        self.assertEqual(len(sent),1)
+
+    def test_a_model_added_later_turns_only_ubuntu_into_the_researcher(self):
+        cfg=self.window("ubuntu")
+        self.assertTrue(host.letters(cfg))
+        lab=self.base.parent/"m21-lab"
+        lab.mkdir()
+        (lab/"model.gguf").write_bytes(b"partial")
+        self.assertFalse(host.letters(cfg))
+        with self.assertRaisesRegex(link.Error,"model_"): pair.ready_model(cfg)
+        with patch.object(sys,"platform","darwin"): self.assertTrue(host.letters(cfg))
+        self.assertTrue(host.letters(dict(cfg,letters=True)))
 
     def test_inbox_shows_only_mail_already_saved_on_this_device(self):
         cfg=self.window()
@@ -247,4 +229,10 @@ class Guide(unittest.TestCase):
         known=set(re.search(r"\{([a-z,]+)\}",out.getvalue())[1].split(","))
         self.assertTrue(used)
         self.assertLessEqual(used,known)
+        # The trial's record and the fixed download carry the same short version as the guide.
+        version=re.search(r"指南版本 (\d+)",text)[1]
+        self.assertIn("/pairing-"+version+".zip",text)
+        self.assertIn("版本 "+version+"。",(LAB/"PAIRING-TRIAL.md").read_text())
+        self.assertIn(host.MODEL_SHA,text)
+        self.assertNotRegex(text,"wrangler (pages project )?delete")
         for target in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)",text): self.assertTrue((LAB/target).exists(),target)

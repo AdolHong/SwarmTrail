@@ -335,7 +335,9 @@ export class Studio {
     check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
     const id=nowId()
     this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
-    const result={room:r.id,id}
+    // Zero is legitimate, the owner may be the only reader. It must never look like a delivery.
+    const recipients=this.one('SELECT count(*) AS n FROM delivery WHERE msg=?',id).n
+    const result={room:r.id,id,recipients}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
   }

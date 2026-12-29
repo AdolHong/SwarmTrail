@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from studio import provision
 from studio.ubuntu_device import QUESTION
-from studio.link import (HOME, PACKAGE, Link, Error, encoded, folder, gen, need, now,
+from studio.link import (HOME, PACKAGE, Link, Error, closed, encoded, folder, gen, need, now,
                          prepare, proof, read, remove_tokens, save, settings, view)
 
 ACTIVE=HOME/"research-active"
@@ -116,13 +116,8 @@ def deploy(cfg,device,mode):
     cmd,enrollment=stage(cfg,device)
     provision.worker([*cmd,"--dry-run"])
     if mode=="dry": return {"dry":True}
-    need(provision.existing_project()==(cfg["name"],cfg["origin"],cfg["url"]),"wrong_project")
-    provision.worker(cmd)
     save(folder(cfg["space"])/"enrolled",enrollment)
-    if mode!="worker":
-        provision.worker(["pages","deploy","--project-name="+cfg["name"],"--branch=trial",
-                          "--commit-dirty=true","--commit-message=SwarmTrail isolated research trial"],
-                         at=STAGE/"ingress")
+    provision.publish(cfg,cmd,STAGE,pages=mode!="worker")
     # Retry the idempotent room creation only during Pages propagation.
     for i in range(8):
         try:
@@ -222,8 +217,11 @@ def main():
             if now()>=cfg["end"] or (home/"retired").exists():
                 result={"closed":True}
             else:
-                result=Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
-            need(result.get("closed"),"not_closed")
+                try: Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
+                except Error as e:
+                    if not closed(e): raise
+                need(provision.refused(cfg),"not_closed")
+                result={"closed":True}
             remove_tokens(cfg)
         else: raise Error("unknown_command")
         print(encoded(result))

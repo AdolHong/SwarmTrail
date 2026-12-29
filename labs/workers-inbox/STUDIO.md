@@ -172,6 +172,6 @@ python3 -I -B -m unittest discover -s test -p 'test_*.py' -v
 
 已配好 `websockets` 的机器还可运行 `python3 -I -B test/local_handoff.py -v`。这个检查在临时目录启动回环网关，分别丢弃提交回执、在收件落盘后断开，再重启网关核对原号、签收和执行次数。它不启动模型，也不修改已有试验窗口。
 
-真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
+真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `gateway.json` 记录本机网关的账户、版本和数据存储，部署和清理前都会核对。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。以前只有 `name`、`origin` 和 `pages` 三个文件的，也用这条命令核对并确认一次，之后才能部署。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
 
 [实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办的窗口运行。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。
