@@ -177,7 +177,27 @@ class Device(Case):
             with self.assertRaises(SystemExit): host.serve(cfg)
         self.assertEqual(started,["atlas"])
         self.assertFalse((link.folder(cfg["space"])/"fixture.json").exists())
-        with self.assertRaisesRegex(link.Error,"letters_only"): runner.letters_only(None,"atlas",{})
+
+    def test_letters_device_keeps_each_refusal_and_never_claims_a_job(self):
+        cfg=self.window()
+        events=[]
+        r=runner.Runner(link.Link(cfg,"atlas"),None,lambda name,**k:events.append((name,k.get("reason"))))
+        self.addCleanup(r.db.close)
+        good=dict(id="ab"*16,room="cd"*16,kind="request",who="me",body="请处理",created=link.now())
+        broken=dict(good,id="ef"*16,body=7)
+        job=dict(id="12"*16,room=good["room"],root=good["id"],state="queued")
+        calls=[]
+        with patch.object(link.Link,"api",lambda _,m:calls.append(m) or {}):
+            r.batch(dict(event="inbox",messages=[broken,good],jobs=[job]))
+            r.recover()
+        self.assertEqual(calls,[dict(op="ack",ids=[good["id"]])])
+        self.assertEqual(r.db.execute("SELECT id,reason FROM rejected").fetchall(),[(broken["id"],"bad_format")])
+        self.assertEqual(r.db.execute("SELECT count(*) FROM attempts").fetchone()[0],0)
+        self.assertIn(("job_skipped","letters_only"),events)
+        text=pair.inbox(cfg)
+        self.assertIn("请处理",text)
+        self.assertIn("1 条",text)
+        self.assertIn("bad_format",text)
 
     def test_say_uses_only_the_granted_room_and_keeps_the_number_for_retry(self):
         cfg=self.window()
@@ -193,6 +213,14 @@ class Device(Case):
             rooms.append(dict(id=link.gen(),rev=1,archived=False,members=member(True)))
             result=pair.say(cfg,"你好")
             self.assertEqual(pair.say(cfg,"你好",result["key"]),result)
+            def page(_,m):
+                if m["op"]=="view": return {"rooms":rooms}
+                sent.append(m)
+                raise link.Error("http_502",502)
+            with patch.object(link.Link,"api",page),self.assertRaisesRegex(link.Error,"http_502"):
+                pair.say(cfg,"再来一句","b"*32)
+            self.assertEqual(pair.say(cfg,"再来一句","b"*32)["key"],"b"*32)
+            self.assertEqual(sent[2],sent[3])
             rooms.append(dict(id=link.gen(),rev=1,archived=False,members=member(True)))
             with self.assertRaisesRegex(link.Error,"choose_room"): pair.say(cfg,"你好")
         self.assertEqual(sent[0],sent[1])
@@ -202,7 +230,7 @@ class Device(Case):
         cfg=self.window()
         self.assertEqual(pair.inbox(cfg),"本机还没有收到留言。")
         r=runner.Runner(link.Link(cfg,"atlas"),report=lambda *a,**k:None)
-        r.store([dict(id="ab"*16,kind="note",who="me",body="第一行\n第二行",created=link.now())])
+        r.store([dict(id="ab"*16,room="cd"*16,kind="note",who="me",body="第一行\n第二行",created=link.now())])
         r.db.close()
         text=pair.inbox(cfg)
         self.assertIn("abababab",text)

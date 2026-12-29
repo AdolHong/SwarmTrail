@@ -1,6 +1,8 @@
 # 两台电脑第一次互发留言
 
-适用于和本文件同一份的源码，指南版本 1（2026 年 12 月 29 日）。全程复制命令，不用写代码，也不用懂协议。走完后，Mac 和 Ubuntu 能通过**你自己的 Cloudflare 账户**互相留言。这一轮不装模型，也不会让任何 AI 开始工作。
+指南版本 2（2026 年 12 月 29 日），适用于和本文件同一份的源码。**这是尚未发布的实验分支，不在 `main` 或 `m1/verified` 里。**
+
+全程复制命令，不用写代码，也不用懂协议。走完后，Mac 和 Ubuntu 能通过**你自己的 Cloudflare 账户**互相留言。这一轮不装模型，也不会让任何 AI 开始工作。
 
 > **只写虚构内容。** 这是限时试验。Cloudflare 和能管理该账户的人都能看到留言明文。
 
@@ -12,6 +14,14 @@
 | 一台 Ubuntu | Python 3.11 以上。Ubuntu 24.04 自带的版本够用，22.04 自带的 3.10 不够 |
 | 一个 Cloudflare 账户 | 邮箱已验证。在控制台打开过一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) |
 | 传一个小文件的办法 | U 盘或你信得过的传输方式。两台电脑不必在同一网络，也不需要 SSH |
+
+**下载源码**　公开仓库是 [github.com/AdolHong/SwarmTrail](https://github.com/AdolHong/SwarmTrail)。
+
+1. 在网页左上角的分支列表中，选择有 `labs/workers-inbox/PAIRING.md` 这个文件的分支。你若正在 GitHub 上看本页，就已经在这个分支，点顶部的仓库目录回到首页即可。
+2. 点「Code」，再点「Download ZIP」，在 Mac 上解压。
+3. 解压后的文件夹里应有 `labs/workers-inbox/PAIRING.md`。没有就是分支选错了。
+
+只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。整个过程使用同一份下载，换了版本就要重新导出配对包。
 
 **费用**　SwarmTrail 不收费，用量计入你的 Cloudflare 账户。Workers 免费方案每天有 100,000 次请求，本试验用到的 Durable Objects 每天另有 100,000 次请求和 13,000 GB-s 时长，超出后请求会报错（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)，2026 年 12 月 29 日查阅）。按该页 128 MB 的计费口径估算，一小时窗口最多约 450 GB-s。实际用量以控制台为准。已开付费方案的账户，超出包含额度会计费。
 
@@ -120,8 +130,12 @@ python3 -I -B trail pair say "收到，这里是 Ubuntu"
 | `deployment_timeout`、`release_not_ready` | 等一分钟，用同一份回执重试 deploy |
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
 | `network` | 先确认浏览器能上网。Mac 上的 Python 若来自 python.org，再运行一次「应用程序」中 Python 文件夹里的 Install Certificates |
-| 发完留言没看到回执 | 加上屏幕给出的编号重发，例如 `trail pair say "同一句话" --key 编号`，不会重复 |
+| 括号里是 `http_` 加数字 | 多半是网关还没生效，或网络返回了别的页面。等一分钟再试。部署用同一份回执，留言用原编号 |
+| Ubuntu 发完没看到回执 | 加上屏幕给出的编号重发，例如 `python3 -I -B trail pair say "同一句话" --key 编号`，不会重复 |
+| Mac 发完没看到回执 | 执行 `./trail pending` 找到编号，再执行 `./trail receipt 编号` 查结果。查不到时用 `./trail retry 编号`，不要重新输入一遍 |
+| 委托一直排队，显示未领取 | 按本指南开的窗口只收发留言，设备不会领取任务。到期后自动作废 |
 | 收件箱是空的 | 确认做过第 5 步。留言默认 10 分钟内没签收就过期，过期后重发 |
+| 收件箱提示有几条未收下 | 那几条格式不对或内容前后不一致，设备没有签收，也不影响其他留言。记下代号反馈即可 |
 
 ## 收回权限和清理
 
@@ -159,6 +173,6 @@ node_modules/.bin/wrangler logout
 
 - 上面的流程在一台 Linux 机器上用本地网关走通过，**从零新建网关的部分还没有在真实 Cloudflare 账户和 Mac 上跑过**。
 - 删除 Worker 后，Cloudflare 何时清除底层数据，以控制台和官方说明为准。
-- 源码的公开下载地址在发布时补上。
+- 这个分支还没有正式发布，命令和界面可能会变。
 
 想让 AI 查资料、复核和汇总，看[工作台](STUDIO.md)，需要另装模型。验证记录见[配对验收](PAIRING-TRIAL.md)。

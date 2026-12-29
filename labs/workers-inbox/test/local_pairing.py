@@ -109,6 +109,14 @@ class Rehearsal(unittest.TestCase):
             db=sqlite3.connect(far/"atlas.sqlite3")
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0],0)
             db.close()
+            # Even with an explicit grant, a letters-only device leaves the job unclaimed.
+            cli("member","首次留言","atlas","advice","--wake")
+            asked=json.loads(cli("--json","ask","虚构委托","-r","首次留言","--to","atlas","--wait","0"))["id"]
+            trace=self.until(lambda:(t:=cli("trace",asked)) and "已签收" in t and t)
+            self.assertIn("未领取",trace)
+            db=sqlite3.connect(far/"atlas.sqlite3")
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0],0)
+            db.close()
             self.assertFalse(list(self.ubuntu.rglob("fixture.json")))
             self.assertIn("窗口已关闭",cli("stop"))
             self.assertRegex(self.device("say","关闭之后",ok=False),"closed|http_410")

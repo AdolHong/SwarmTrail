@@ -93,10 +93,17 @@ def inbox(cfg):
     """Read what this device has already saved. Does not contact the gateway."""
     path=folder(cfg["space"])/"atlas.sqlite3"
     rows=[]
+    refused=[]
     if path.exists():
         with closing(sqlite3.connect(path)) as db:
-            rows=[json.loads(x[0]) for x in db.execute("SELECT packet FROM inbox ORDER BY rowid")]
-    return "\n".join(m["id"][:8]+"  "+m["who"]+"  "+m["body"] for m in rows) or "本机还没有收到留言。"
+            tables={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "inbox" in tables:
+                rows=[json.loads(x[0]) for x in db.execute("SELECT packet FROM inbox ORDER BY rowid")]
+            if "rejected" in tables:
+                refused=[x[0] for x in db.execute("SELECT reason FROM rejected ORDER BY at")]
+    lines=[m["id"][:8]+"  "+m["who"]+"  "+m["body"] for m in rows] or ["本机还没有收到留言。"]
+    if refused: lines.append("另有 "+str(len(refused))+" 条未收下，也没有签收（"+"、".join(sorted(set(refused)))+"）。")
+    return "\n".join(lines)
 
 
 def start_mac(cfg,me):
@@ -144,7 +151,8 @@ def finish(response):
         try:
             if me.api(view())["until"]==cfg["end"]: break
         except Error as e:
-            if e.status not in (401,404,410,502,503,504): raise
+            # A page from the edge judged nothing. Only a verdict from the gateway stops the wait.
+            if not e.outside and e.status not in (401,404,410,502,503,504): raise
         time.sleep(2)
     else: raise Error("release_not_ready")
     save(HOME/"active",cfg["space"])
@@ -219,6 +227,8 @@ HINTS={
     "release_not_ready":"网关还没有生效。稍等一分钟，用同一份回执重试 deploy。",
     "deployment_timeout":"部署超时。用同一份回执重试 deploy。",
     "network":"连接中断。检查网络后重试。发留言时请沿用原编号。",
+    "key_conflict":"这个编号对应的内容或会话已经变了。先在 Mac 用 ./trail history 查看是否已送达，再决定是否用新编号重发。",
+    "room_changed":"会话授权刚有变化。先在 Mac 用 ./trail history 查看是否已送达，再决定是否重发。",
     "host_start_failed":"本机程序启动失败。请查看本次窗口目录里的 host.log。",
 }
 
@@ -235,5 +245,7 @@ def main():
         hint=HINTS.get(code)
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
+        if not hint and exc.outside:
+            hint="答复来自网关以外的页面，这一步的结果还不清楚。稍等一分钟，部署用同一份回执、留言用原编号重试。"
         if not hint: raise
         raise Error(hint+"（"+code+"）",exc.status) from None

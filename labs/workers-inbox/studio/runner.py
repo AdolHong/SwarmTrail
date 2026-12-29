@@ -26,11 +26,6 @@ def storable(m):
     return True
 
 
-def letters_only(*_,**__):
-    """No model was started for this window. An assigned job ends as failed, never as an answer."""
-    raise Error("letters_only")
-
-
 class Runner:
     def __init__(self,link,run=act,report=log):
         self.link=link
@@ -173,6 +168,10 @@ class Runner:
             if not wellformed(job,"id","room","root") or job["root"] in refused:
                 self.note("job_skipped",reason="bad_format" if not wellformed(job,"id","room","root") else "original_rejected")
                 continue
+            if self.do is None:
+                # A letters-only device never claims. The job stays unstarted until it expires or is cancelled.
+                self.note("job_skipped",reason="letters_only")
+                continue
             self.process(job)
 
     def serve(self):
@@ -205,7 +204,7 @@ def main():
     p.add_argument("who",choices=list(DEFAULT))
     a=p.parse_args()
     cfg=settings(a.space)
-    action=letters_only if cfg.get("letters") else act
+    action=None if cfg.get("letters") else act
     if cfg.get("web"):
         from studio.mac import answer
         action=answer

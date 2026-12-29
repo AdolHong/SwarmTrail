@@ -65,6 +65,23 @@ class Pair(unittest.TestCase):
             self.assertEqual(req.call_args.args,(cfg,"online","iris"))
             with self.assertRaisesRegex(link.Error,"pair_not_online"): pair.start_mac(cfg,me)
 
+    def test_pages_from_outside_the_gateway_do_not_abort_a_deployed_window(self):
+        arc=pair.export(30)
+        space=link.read(pair.PENDING)
+        cfg=link.settings(space)
+        response=dict(space=space,revision=cfg["revision"],proofs={k:link.proof(k) for k in ("atlas","quill")})
+        self.assertTrue(arc)
+        pages=[link.Error("http_403",403),link.Error("http_530",530),link.Error("http_200",200),{"until":cfg["end"]}]
+        with patch.object(provision,"deploy") as deploy,patch.object(pair.time,"sleep"), \
+                patch.object(pair,"start_mac",return_value={"ready":True}),patch.object(link.Link,"api",side_effect=pages):
+            self.assertTrue(pair.finish(response)["ready"])
+        self.assertEqual(deploy.call_count,1)
+        self.assertEqual(link.read(pair.HOME/"active"),space)
+        # A verdict from the gateway itself still stops at once.
+        (pair.HOME/"active").unlink()
+        with patch.object(provision,"deploy"),patch.object(link.Link,"api",side_effect=link.Error("not_allowed",403)):
+            with self.assertRaisesRegex(link.Error,"not_allowed"): pair.finish(response)
+
     def test_no_replacing_live_window(self):
         pair.export(30)
         link.save(pair.HOME/"active",link.read(pair.PENDING))
