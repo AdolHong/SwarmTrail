@@ -194,7 +194,7 @@ class Rehearsal(unittest.TestCase):
         self.enterContext(patch.object(provision,"HOME",base/"studio"))
         self.enterContext(patch.object(provision,"existing_project",return_value=project))
         # The approved device takes the window. The other one unpacks the very same bundle.
-        old=self.window(["first","second"])
+        old=self.window(["one","two"])
         accepted,refused=old["receipts"]
         self.assertFalse(set(accepted["proofs"].values())&set(refused["proofs"].values()))
         self.assertEqual(self.activate(accepted),1)
@@ -211,7 +211,7 @@ class Rehearsal(unittest.TestCase):
             # Replacing the device: close this window, then pair the other device in a new one.
             self.assertEqual(provision.retire(old["cfg"]),[])
             self.assertEqual(first.wait(timeout=15),0)
-        new=self.window(["second"])
+        new=self.window(["two"])
         self.assertNotEqual(new["space"],old["space"])
         self.assertEqual(self.activate(new["receipts"][0]),1)
         with self.serving(new,new["receipts"][0]):
@@ -242,9 +242,11 @@ class Rehearsal(unittest.TestCase):
     def activate(self,receipt):
         """The Mac side of `pair deploy`, up to and including the upload. Returns how many uploads it made."""
         class Uploaded(Exception): pass
-        def prepare(cfg,device,op): return link.prepare(cfg,["me","iris","pico"])
-        with patch.object(sys,"platform","darwin"),patch.object(provision,"control",prepare), \
-                patch.object(provision,"deploy",side_effect=Uploaded) as deploy:
+        def upload(cfg,*a,**k):
+            provision.begin(cfg)
+            raise Uploaded
+        with patch.object(sys,"platform","darwin"),patch.object(provision,"control",return_value={}), \
+                patch.object(provision,"deploy",side_effect=upload) as deploy:
             try: pair.finish(receipt)
             except Uploaded: pass
             return deploy.call_count

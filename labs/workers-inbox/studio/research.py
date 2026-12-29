@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from studio import provision
 from studio.ubuntu_device import QUESTION
 from studio.link import (HOME, PACKAGE, Link, Error, closed, encoded, folder, gen, need, now,
-                         prepare, proof, read, remove_tokens, save, settings, view)
+                         prepare, proof, read, save, settings, view)
 
 ACTIVE=HOME/"research-active"
 STAGE=provision.STAGE.parent/"research"
@@ -213,21 +213,22 @@ def main():
             snapshot=Link(cfg,"me").api(view())
             result=dict(checked=list(checked(snapshot,state["events"],evidence)),totals=tally(state,evidence))
         elif op=="status" and (now()>=cfg["end"] or (folder(cfg["space"])/"retired").exists()):
-            result={"closed":True,"end":cfg["end"]}
+            result={"closed":provision.stopped(cfg) is not None,"expired":now()>=cfg["end"],"end":cfg["end"]}
         elif op in {"status","revoke"}: result=control(cfg,op)
         elif op=="open":
             control(cfg,op)
             result=control(cfg,"status")
         elif op=="close":
-            home=folder(cfg["space"])
-            if now()>=cfg["end"] or (home/"retired").exists():
-                result={"closed":True}
-            else:
-                try: Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
+            # Neither this clock nor a local record closes a window. The keys go only after the gateway said so.
+            if provision.stopped(cfg) is None:
+                ask=Link(cfg,"me")
+                ask.asking=True
+                try: ask.api(dict(op="close",space=cfg["space"]))
                 except Error as e:
                     if not closed(e): raise
-                need(provision.refused(cfg),"not_closed")
-                result={"closed":True}
-            remove_tokens(cfg)
+                seen=provision.verify(cfg)
+                need(provision.proven(seen),"not_closed")
+                provision.finished(cfg,seen)
+            result={"closed":True}
         else: raise Error("unknown_command")
         print(encoded(result))

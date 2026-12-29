@@ -87,8 +87,9 @@ class Unsure(Error):
 
 
 def closed(e):
-    """The window's own gateway confirms it is over. A bare 410 from anything else does not count."""
-    return not e.outside and e.status==410
+    """The window's own gateway says it was closed. Its other 410s, such as expired or closing, do not say that,
+    and a bare 410 from anything else says nothing."""
+    return not e.outside and e.status==410 and str(e)=="closed"
 
 
 def ended(e):
@@ -116,10 +117,14 @@ def read(path):
 
 def save(path, obj):
     tmp=path.parent/(".tmp-"+gen())
-    with tmp.open("x") as f:
-        os.fchmod(f.fileno(),0o600)
-        f.write(encoded(obj)+"\n")
-    os.replace(tmp,path)
+    try:
+        with tmp.open("x") as f:
+            os.fchmod(f.fileno(),0o600)
+            f.write(encoded(obj)+"\n")
+        os.replace(tmp,path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)     # It may hold a credential.
+        raise
 
 
 def folder(space):
@@ -177,7 +182,13 @@ def log(name,**info):
     print(encoded(dict(at=now(),event=name,**info)),flush=True)
 
 
-def prepare(cfg,members):
+def draft(cfg,members):
+    """The credentials this machine has, or would get. Nothing is saved until `prepare` receives them."""
+    d=folder(cfg["space"])
+    return {who:read(d/(who+".token")) if (d/(who+".token")).exists() else secrets.token_urlsafe(32) for who in members}
+
+
+def prepare(cfg,members,keys=None):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
     d=folder(cfg["space"])
     need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
@@ -191,7 +202,7 @@ def prepare(cfg,members):
         need(who in ids(cfg),"who")
         path=d/(who+".token")
         if not path.exists():
-            save(path,secrets.token_urlsafe(32))
+            save(path,keys[who] if keys else secrets.token_urlsafe(32))
         result[who]=proof(read(path))
     return result
 
@@ -238,11 +249,12 @@ class Link:
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
         self.tls=None if self.local else ssl.create_default_context()
+        self.asking=False       # Only while checking a stop: ask the gateway whatever this clock or an old record says.
 
     def headers(self):
-        need(now()<self.cfg["end"],"expired")
+        need(self.asking or now()<self.cfg["end"],"expired")
         f=self.home/(self.who+".token")
-        need(not (self.home/"retired").exists() and f.exists(),"closed")
+        need((self.asking or not (self.home/"retired").exists()) and f.exists(),"closed")
         key=read(f)
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
         return {"Authorization":"Bearer "+key}

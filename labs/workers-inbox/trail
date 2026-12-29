@@ -45,6 +45,9 @@ def dispatch():
     elif cmd=="_serve":
         from studio.host import serve
         serve(settings(sys.argv[2]))
+    elif cmd=="_ready":
+        # Answers whether this program and its parts load in the bare environment a host gets.
+        from studio import brain,host,runner
     elif cmd=="_host":
         from studio.host import command
         print(json.dumps(command(sys.argv[2:])))

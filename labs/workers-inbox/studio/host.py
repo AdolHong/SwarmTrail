@@ -1,4 +1,5 @@
 """Supervisor for one bounded local lab window. Service mode is opt-in for long runs."""
+import fcntl
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import plistlib
 import signal
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -191,9 +193,15 @@ def stop(cfg):
     return result
 
 
+def owner(cfg):
+    """This machine holds the owner's side of the window. Only ./trail stop may drop these keys, after proof."""
+    return cfg.get("self")=="bot-a" or (folder(cfg["space"])/"me.token").exists()
+
+
 def retire_window(cfg):
     try:
-        remove_tokens(cfg)
+        # The deadline on this clock proves nothing about the gateway. The owner's keys are needed to ask it.
+        if not owner(cfg): remove_tokens(cfg)
     finally:
         if cfg.get("service"): service_remove(cfg,quiet=True)
 
@@ -204,6 +212,39 @@ def require_live_window(cfg):
         retire_window(cfg)
         raise Error("expired")
     return home
+
+
+def check(cfg):
+    """Everything `start` will need on this machine, tried out before anything is written elsewhere.
+    Starts no member and no model, and leaves a host that is already running alone."""
+    home=folder(cfg["space"])
+    wheel()
+    for name in ("m.sock","ctl"): need(len(os.fsencode(home/name))<104,"socket_path")
+    clean=env()
+    if not letters(cfg):
+        cmd,extra=model_command(home)
+        try: done=subprocess.run([cmd[0],"--version"],env=extra,cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+        except (OSError,subprocess.TimeoutExpired): raise Error("model_unusable") from None
+        need(done.returncode==0,"model_unusable")
+    if cfg.get("service"): need(shutil.which("launchctl" if sys.platform=="darwin" else "systemctl"),"service_start_failed")
+    try: done=subprocess.run(python_cmd("_ready"),env=clean,cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+    except (OSError,subprocess.TimeoutExpired): raise Error("host_unready") from None
+    need(done.returncode==0,"host_unready")
+    try: return dict(ready=True,live=request(cfg,"status")["live"])
+    except (ConnectionRefusedError,FileNotFoundError): pass
+    try:
+        (home/"host.log").open("ab").close()
+        with (home/"lock").open("a") as lock:
+            try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError: raise Error("host_busy") from None
+            probe=home/"p.sock"
+            with socket.socket(socket.AF_UNIX) as s:
+                probe.unlink(missing_ok=True)
+                s.bind(str(probe))
+                s.listen(1)
+                probe.unlink()
+    except OSError: raise Error("host_unready") from None
+    return dict(ready=True,live=[])
 
 
 def start(cfg):
@@ -235,7 +276,6 @@ def start(cfg):
 
 
 def serve(cfg):
-    import fcntl
     from studio.brain import fiction
     home=require_live_window(cfg)
     lock=(home/"lock").open("a")
@@ -324,9 +364,11 @@ def command(args):
         cfg=json.load(sys.stdin)
         return prepare(cfg,actors(cfg))
     cfg=settings(args[1])
+    if args[0]=="check": return check(cfg)
     if args[0]=="start": return start(cfg)
     if args[0]=="stop": return stop(cfg)
     if args[0]=="retire":
+        need(not owner(cfg),"owner_stop")
         ret=stop(cfg)
         remove_tokens(cfg)
         return ret

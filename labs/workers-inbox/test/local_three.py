@@ -115,8 +115,9 @@ class Three(unittest.TestCase):
     # What an assistant program adds for the commands of one conversation.
     within={}
     @classmethod
-    def call(cls,x,*args,stdin="",home=None):
-        program=(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
+    def call(cls,x,*args,stdin="",home=None,ahead=0):
+        """`ahead`: this end's clock is that many hours fast."""
+        program=(f"import time;_ns=time.time_ns;time.time_ns=lambda:_ns()+{ahead}*3600*10**9\n" if ahead else "")+(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
         return subprocess.run([sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],input=stdin,
             text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within})
 
@@ -352,6 +353,9 @@ class Three(unittest.TestCase):
         self.delivered("a",note["key"])
         room=next(r for r in json.loads(self.run_("a","--json","rooms")) if set(r["members"])=={"bot-a","bot-b"})
         nowhere=dict(status="unknown")
+        # That is about B and C. A holds the owner's key and can read what the other two write to each other.
+        self.say("b","c","B 和 C 之间")
+        self.assertIn("B 和 C 之间",self.run_("a","history","B–C"))
         for key in (note["key"],note["id"],link.gen()): self.assertEqual(self.raw("c",dict(op="receipt",key=key)),nowhere)
         self.assertEqual(self.status("c",note["key"]),self.status("c",link.gen()))
         # The recipient did not send it either.
@@ -511,14 +515,64 @@ class Three(unittest.TestCase):
         self.refuses("changed_device","a","pair","deploy",stdin="\n".join([self.receipts[0],
             json.dumps({**json.loads(self.receipts[1]),"proofs":{"bot-c":link.proof("another device")}}),"yes",""]))
 
+    def test_8b_a_home_with_a_long_path_is_refused_before_the_gateway_is_touched(self):
+        home=self.root/("long-"+"x"*60)
+        base=home/".local/share/swarmtrail/workers-lab"
+        base.mkdir(mode=0o700,parents=True)
+        shutil.copy(link.BASE/"websockets.whl",base/"websockets.whl")
+        made=self.call("a","pair","export","--three","--minutes","30",home=home)
+        if made.returncode==0:
+            # Only reached when the export did not notice. The rest shows how far the approval gets then.
+            space=json.loads(made.stdout)["bundles"][0]["file"].split("/")[-2]
+            rev=json.loads((base/"studio"/space/"config").read_text())["revision"]
+            both=[json.dumps(dict(space=space,revision=rev,self="bot-"+x,system="Linux",proofs={"bot-"+x:link.proof(x)})) for x in "bc"]
+            made=self.call("a","pair","deploy",stdin="\n".join([*both,"yes",""]),home=home)
+        self.assertEqual(made.returncode,1)
+        self.assertEqual([p.name for p in home.rglob("sent")],[],made.stderr)
+        self.assertIn("socket_path",made.stderr)
+        self.assertEqual([p for p in home.rglob("*") if p.suffix in (".token",".zip")],[])
+
+    def test_8c_a_cannot_leave_like_a_device_and_a_fast_clock_closes_nothing_by_itself(self):
+        held=lambda x:{p.stem:p.read_text() for p in self.home[x].rglob("*.token")}
+        before=held("a")
+        self.assertEqual(set(before),{"me","bot-a"})
+        self.refuses("owner_stop","a","pair","retire")
+        self.refuses("owner_stop","a","_host","retire",self.space)
+        # The gateway is out of reach, and this Mac believes the window ended long ago.
+        path=self.at("a")/"config"
+        config=path.read_text()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1",0))
+            path.write_text(json.dumps({**json.loads(config),"url":"http://127.0.0.1:"+str(s.getsockname()[1])}))
+            done=self.call("a","stop",ahead=3)
+        path.write_text(config)
+        self.assertEqual(done.returncode,1,done.stdout)
+        for text in ("没有证实  me、bot-a","未核验  bot-b、bot-c","本机时钟"): self.assertIn(text,done.stderr)
+        self.assertNotIn("窗口已关闭",done.stdout+done.stderr)
+        self.assertEqual(held("a"),before)
+        # The other two still read and send, and B may not drop its key without saying so.
+        self.assertIn("rooms",self.raw("b",link.view()))
+        for ahead in (0,3):
+            done=self.call("b","pair","retire",stdin="\n",ahead=ahead)
+            self.assertIn("key_kept",done.stderr)
+            self.assertIn("没有停用  bot-b",done.stderr)
+        self.assertEqual(set(held("b")),{"bot-b"})
+        self.run_("a","pair","start")
+
     def test_9_stop_ends_all_three_and_each_end_is_asked_itself(self):
         # A local window stops its gateway too. Hide it, so that the gateway itself still answers each end.
         pid=self.at("a")/"emulator.pid"
         pid.rename(pid.with_suffix(".kept"))
-        self.assertIn("B、C 两端",self.run_("a","stop"))
+        # A clock that is three hours fast changes nothing: the gateway itself is asked, and says so.
+        done=self.call("a","stop",ahead=3)
+        self.assertEqual(done.returncode,0,done.stderr)
+        for text in ("窗口已关闭","B、C 两端","已核验  me、bot-a","未核验  bot-b、bot-c"): self.assertIn(text,done.stdout)
         for x in "bc":
             for args in (("say","关闭之后","--to","bot-a","--yes"),("start",)): self.refuses("closed",x,"pair",*args)
-            self.run_(x,"pair","retire")
+            done=self.call(x,"pair","retire")
+            self.assertEqual(done.returncode,0,done.stderr)
+            # C was revoked before, by name. Now its own key gets the same answer as everybody else's.
+            self.assertIn("已核验  bot-"+x,done.stderr)
         self.assertEqual({p.stem for x in "abc" for p in self.home[x].rglob("*.token")},set())
         pid.with_suffix(".kept").rename(pid)
 

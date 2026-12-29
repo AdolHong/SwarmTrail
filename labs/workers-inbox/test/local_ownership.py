@@ -560,7 +560,8 @@ class Ownership(Case):
         cfg=self.window()
         self.sends(WORKER+PAGES,self.finish,cfg)
         self.sends([],gateway.cleanup,code="window_open")
-        link.remove_tokens(cfg)
+        provision.finished(cfg,dict(me="closed"))
+
 
     def test_cleanup_names_one_verified_item_at_a_time_and_closes_the_record_only_when_both_stay_away(self):
         self.closed_gateway()
@@ -631,6 +632,34 @@ class Ownership(Case):
         refused("dependency_found",lambda rec:self.project()["domains"].append("www.example.invalid"))
         refused("dependency_found",lambda rec:self.cloud.publish(NAME,"d"*40,("build","failure")))
         refused("deploy_unknown",lambda rec:rec["runs"][-1].update(state="open"))
+
+
+    def test_cleanup_lists_nothing_until_the_stop_is_proven_or_cloudflares_own_clock_is_past_the_end(self):
+        cfg=self.window()
+        self.sends(WORKER+PAGES,self.finish,cfg)
+        def refused():
+            with patch.object(provision,"trace") as trace: self.sends([],gateway.cleanup,code="window_open")
+            trace.assert_not_called()
+        real=link.now
+        fast=lambda:real()+7200_000
+        with patch.object(link,"now",fast),patch.object(provision,"now",fast): refused()
+        # Any answer but "closed", whatever this clock says.
+        for error in ("expired","closing","http_410"):
+            for clock in (real,fast):
+                with self.subTest(error=error,fast=clock is fast),patch.object(link,"now",clock),patch.object(provision,"now",clock), \
+                        patch.object(provision.host,"stop"),patch.object(link.Link,"api",side_effect=link.Error(error,410)):
+                    self.assertEqual(self.sends([],provision.retire,cfg),["gateway"])
+                    refused()
+        # Keys dropped without proof, as `pair retire` on this Mac used to do.
+        link.remove_tokens(cfg)
+        with patch.object(provision.host,"stop"): self.assertEqual(self.sends([],provision.retire,cfg),["gateway"])
+        refused()
+        # The live version names its deadline, and Cloudflare names the time. Together they are enough.
+        with patch.object(cloud,"clock",lambda:None): refused()
+        with patch.object(cloud,"clock",lambda:cfg["end"]+30_000): refused()
+        with patch.object(link,"now",fast):
+            with patch.object(cloud,"clock",lambda:cfg["end"]+30_000): refused()
+            with patch.object(cloud,"clock",lambda:cfg["end"]+61_000): self.assertEqual(self.shown()[0],dict(remove="pages",name=NAME))
 
     def test_cleanup_stops_when_the_dependency_check_is_refused_incomplete_or_positive(self):
         self.closed_gateway()
