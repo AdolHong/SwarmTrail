@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS conversation ON messages(room,seq);
 CREATE TABLE IF NOT EXISTS delivery (
   msg TEXT, bot TEXT, acked INTEGER, PRIMARY KEY(msg,bot));
 CREATE INDEX IF NOT EXISTS unread ON delivery(bot,acked);
+CREATE TABLE IF NOT EXISTS audience (msg TEXT PRIMARY KEY, total INTEGER);
 CREATE TABLE IF NOT EXISTS stopped (
   msg TEXT, bot TEXT, reason TEXT, at INTEGER, PRIMARY KEY(msg,bot));
 CREATE TABLE IF NOT EXISTS jobs (
@@ -168,11 +169,31 @@ export class Studio {
     check(seq<=1000,429,'window_full')
     this.sql.exec(`INSERT INTO messages(seq,${columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       seq,id,r.id,who,role,kind,body,data===null?null:pack(data),parent,root,now)
+    let total=0
     for(const bot of keys(r.members)) {
       if(bot===who || this.person(bot).status!=='active') continue
       this.sql.exec('INSERT INTO delivery VALUES(?,?,NULL)',id,bot)
+      total++
     }
+    this.sql.exec('INSERT INTO audience VALUES(?,?)',id,total)
     this.sql.exec('UPDATE rooms SET touched=? WHERE id=?',now,r.id)
+  }
+  receipt(id,note,delivery,stopped) {
+    // Judge against the recipients at send time. Later stops must not shrink the total.
+    const acked=delivery.filter(d=>d.acked!==null).length, waiting=delivery.length-acked
+    const saved=this.one('SELECT total FROM audience WHERE msg=?',id)?.total
+    const total=saved===delivery.length+stopped.length?saved:null
+    let reasons=[...new Set(stopped.map(x=>x.reason))], state
+    if(waiting) state='waiting'
+    else if(total===null) {
+      // Written before the total was kept. A signature proves only itself.
+      state=!acked&&['cancelled','expired'].includes(note?.state)?note.state:'unknown'
+      if(state!=='unknown'&&!reasons.length) reasons=[note.reason]
+    } else if(total===0) state='none'
+    else if(acked===total) state='all'
+    else if(acked) state='partial'
+    else state=reasons.every(x=>x==='expired')?'expired':'cancelled'
+    return {state,acked,total,reasons}
   }
   canReference(r,ref,bot) {
     // Sequence alone is insufficient. A paused bot may never have been a recipient.
@@ -404,6 +425,8 @@ export class Studio {
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
+        for(const m of out.messages) m.receipt=this.receipt(m.id,noteStates.get(m.id),
+          out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id))
       }
     }
     return out
@@ -497,6 +520,13 @@ export class Studio {
     check(isObject(m) && typeof m.op==='string')
     if(m.op==='view') return this.view(who,m,online)
     if(who==='me') {
+      if(m.op==='receipt' && Object.hasOwn(m,'bot')) {
+        // A device note by its original number. Exact match, owner only, no body and no write.
+        check(isID(m.key),400,'need_key')
+        check(exact(m,['op','key','bot']))
+        const prior=this.one('SELECT reply FROM journal WHERE id=?','note:'+this.person(m.bot).id+':'+m.key)
+        return prior?{status:'stored',answer:parse(prior.reply)}:{status:'unknown'}
+      }
       if(m.op==='receipt') {
         check(exact(m,['op','key','digest']) && isID(m.key) && isSecret(m.digest))
         const prior=this.one('SELECT digest,reply FROM journal WHERE id=?',m.key)
@@ -506,7 +536,7 @@ export class Studio {
       }
       if(m.op==='close') {
         check(exact(m,['op','space']) && m.space===this.one("SELECT value FROM flags WHERE id='space'").value)
-        for(const table of ['messages','delivery','stopped','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
+        for(const table of ['messages','delivery','stopped','audience','rooms','jobs','people','journal','note_state']) this.sql.exec('DELETE FROM '+table)
         this.sql.exec("DELETE FROM flags WHERE id='mac_web'")
         this.sql.exec("INSERT OR REPLACE INTO flags VALUES('closed','1')")
         return {closed:true}

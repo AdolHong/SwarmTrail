@@ -99,6 +99,11 @@ class Owner:
                       (encoded(answer),key,row[0]))
         return result
 
+    def device_receipt(self,bot,key):
+        """Find a stored device note by its original number, even after its right to publish ended."""
+        need(bot in DEFAULT and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
+        return self.link.api(dict(op="receipt",key=key,bot=bot))
+
     def snapshot(self,room=None,before=None):
         return self.link.api(view(room,before))
 

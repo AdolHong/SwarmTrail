@@ -3,10 +3,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import cli,link
+from studio import cli,link,minutes
 from studio.link import Error,gen
 from studio.owner import Owner
 from studio.runner import Runner
@@ -95,13 +96,34 @@ class Sender(Base):
 
 
 class Visible(unittest.TestCase):
-    def test_trace_names_each_recipient_that_was_stopped(self):
-        msg=dict(id=gen(),kind="note",state="delivered",reason=None)
-        lines=cli.trace_lines(dict(room=gen(),message=msg,jobs=[],
+    def lines(self,receipt,**extra):
+        msg=dict(id=gen(),kind="note",state="cancelled",reason="policy",**extra)
+        if receipt: msg["receipt"]=receipt
+        return cli.trace_lines(dict(room=gen(),message=msg,jobs=[],
             delivery=[dict(msg=msg["id"],bot="atlas",acked=1)],
             stopped=[dict(msg=msg["id"],bot="iris",reason="policy",at=2)]))
+
+    def test_trace_names_each_recipient_that_was_stopped(self):
+        # The gateway closes the note after the last stop. One recipient still has it.
+        lines=self.lines(dict(state="partial",acked=1,total=2,reasons=["policy"]))
+        self.assertEqual(lines[1],"部分签收 · 权限变化 · 1/2 已签收")
         self.assertIn("iris · 未送达 · 权限变化",lines)
-        self.assertNotIn("已全部签收",lines)
+
+    def test_missing_evidence_is_not_reported_as_complete_or_cancelled(self):
+        self.assertEqual(self.lines(dict(state="unknown",acked=1,total=None,reasons=[]))[1],
+                         "收件人记录不全 · 1 人已签收")
+        self.assertEqual(self.lines(None)[1],"收件人记录不全 · 1 人已签收")
+
+    def test_minutes_count_the_original_recipients(self):
+        rid,mid=gen(),gen()
+        page=dict(who="me",room=rid,rooms=[dict(id=rid,title="群留言",rev=1,kind="group",members={},pinned=None)],
+            people=[],jobs=[],delivery=[dict(msg=mid,bot="atlas",acked=1)],next=None,
+            messages=[dict(id=mid,room=rid,seq=1,who="me",role="owner",kind="note",body="虚构留言",data=None,created=1,
+                           receipt=dict(state="partial",acked=1,total=2,reasons=["policy"]))])
+        owner=SimpleNamespace(snapshot=lambda *_:page)
+        self.assertIn("已签收 1/2。",minutes.minutes(owner,rid))
+        page["messages"][0].update(receipt=dict(state="unknown",acked=1,total=None,reasons=[]))
+        self.assertIn("已签收 1 人，收件人记录不全。",minutes.minutes(owner,rid))
 
 
 if __name__=="__main__":

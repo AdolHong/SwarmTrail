@@ -62,23 +62,30 @@ def parser():
     a.add_argument("bot",choices=DEFAULT)
     a.add_argument("--name")
     a.add_argument("--state",choices=["active","paused"])
-    s.add_parser("receipt",help="只核对原操作的网关回执，不重发").add_argument("key")
+    a=s.add_parser("receipt",help="只核对原操作的网关回执，不重发")
+    a.add_argument("key")
+    a.add_argument("--from",dest="device",choices=DEFAULT,help="按设备主动留言的完整原操作编号查询")
     s.add_parser("retry",help="按原编号原样重试").add_argument("key")
     return p
 
 
 def trace_lines(data):
     msg=data["message"]
-    labels={"queued":"等待签收","delivered":"已全部签收","expired":"已过期","cancelled":"已取消"}
+    labels={"waiting":"等待签收","all":"已全部签收","partial":"部分签收","expired":"已过期","cancelled":"已取消",
+            "none":"没有收件人","unknown":"收件人记录不全"}
     reasons={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
              "owner":"发起人取消","expired":"等待过期"}
     stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
-    if msg.get("state"):
-        status=labels.get(msg["state"],msg["state"])
-        if msg["state"]=="delivered" and stopped: status="部分签收，其余已停止投递"
-        reason=reasons.get(msg.get("reason"))
-        lines.append(status+(" · "+reason if reason else ""))
+    if msg["kind"]=="note":
+        # Judged by the gateway against the original recipients. An older one sends no such summary.
+        r=msg.get("receipt")
+        if not r:
+            acked=sum(1 for d in data["delivery"] if d["acked"])
+            final=not acked and msg.get("state") in ("cancelled","expired")
+            r=dict(state=msg["state"] if final else "unknown",acked=acked,total=None,reasons=[msg["reason"]] if final else [])
+        count=[f"{r['acked']}/{r['total']} 已签收"] if r["total"] else [f"{r['acked']} 人已签收"] if r["acked"] else []
+        lines.append(" · ".join([labels[r["state"]],*[reasons.get(x,x) for x in r["reasons"]],*count]))
     for d in data["delivery"]:
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
     for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
@@ -134,6 +141,11 @@ def run():
     if cmd=="pending":
         pending=owner.pending()
         return show(pending,*([f"{p['op']}  {p['key']}" for p in pending] or ["没有待核对的提交。"]))
+    if cmd=="receipt" and a.device:
+        result=owner.device_receipt(a.device,a.key)
+        if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。")
+        data=owner.trace(result["answer"]["id"])
+        return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
     if cmd=="receipt":
         result=owner.receipt(a.key)
         if result["status"]=="unknown":

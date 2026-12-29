@@ -19,7 +19,8 @@ if(location.hash){ history.replaceState(null,'','/'); sessionStorage.setItem('de
 const role={owner:'发起人',research:'查证',review:'复核',editor:'汇总',advice:'建议',listen:'旁听'}
 const phase={queued:'已入队',waiting:'等上一步',running:'处理中',done:'已回复',failed:'执行失败',expired:'已过期',
   skipped:'已跳过',cancelled:'已取消',unknown:'结果未知'}
-const notePhase={queued:'等待签收',delivered:'已全部签收',cancelled:'已取消',expired:'已过期'}
+const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分签收',cancelled:'已取消',expired:'已过期',
+  none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
   archived:'会话归档',removed:'成员移出',policy:'权限变化'}
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
@@ -122,14 +123,16 @@ function evidence(m){
     '</tbody></table>虚构数据。高亮代表当次标准下的首选。</details>'
 }
 const missed=id=>data.stopped.filter(d=>d.msg===id)
-const noteStatus=m=>m.state==='delivered'&&missed(m.id).length?'部分签收':notePhase[m.state]
+// The gateway judges each message against its original recipients. Never infer that here.
+const receiptOf=m=>m.receipt||{state:'unknown',acked:data.delivery.filter(d=>d.msg===m.id&&d.acked).length,total:null,reasons:[]}
+const signed=r=>r.total?r.acked+'/'+r.total+' 已签收':r.acked?r.acked+' 人已签收':''
+const noteStatus=r=>[receiptPhase[r.state],...r.reasons.filter(x=>x!==r.state).map(x=>noteReason[x]||x)].join(' · ')
 function message(m){
   const jobs=data.jobs.filter(j=>j.root===m.id)
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
-  const ds=data.delivery.filter(d=>d.msg===m.id)
+  const receipt=receiptOf(m)
   const status=jobs.length?jobs.filter(j=>j.state==='done').length+' / '+jobs.length+' 已回复':
-    m.kind==='note'?[m.who==='me'?'只留言':'主动留言',noteStatus(m),
-      m.reason&&m.reason!==m.state?noteReason[m.reason]||m.reason:null].filter(Boolean).join(' · '):''
+    m.kind==='note'?(m.who==='me'?'只留言':'主动留言')+' · '+noteStatus(receipt):''
   const ref=m.parent&&findMsg(m.parent)
   const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
   const pinned=room.pinned===m.id
@@ -146,7 +149,7 @@ function message(m){
     ${pending?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消委托</button>`:''}
     ${m.who==='me'&&m.kind==='note'&&m.state==='queued'?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消留言</button>`:''}
     <button data-do="trace" data-id="${m.id}">详情</button>
-    <span class="meta">${esc(status)}${status&&ds.length?' · ':''}${ds.length?ds.filter(d=>d.acked).length+'/'+ds.length+' 已签收':''}</span>
+    <span class="meta">${esc([status,signed(receipt)].filter(Boolean).join(' · '))}</span>
   </div></div></article>`
 }
 function drawMessages(fresh){
@@ -419,7 +422,7 @@ function trace(id){
     <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
-    ${m.state?`<p class="hint">${esc(noteStatus(m)||m.state)}${m.reason?' · '+esc(noteReason[m.reason]||m.reason):''}</p>`:''}
+    ${m.kind==='note'?`<p class="hint">${esc([noteStatus(receiptOf(m)),signed(receiptOf(m))].filter(Boolean).join(' · '))}</p>`:''}
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}

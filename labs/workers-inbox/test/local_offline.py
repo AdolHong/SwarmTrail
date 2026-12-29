@@ -3,6 +3,8 @@ killed at a chosen point. No model, cloud or fixed port. Matching table: OFFLINE
 
 Run: python3 -I -B test/local_offline.py -v
 """
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -53,6 +55,7 @@ class Offline(unittest.TestCase):
         proofs=link.prepare(cls.cfg,link.IDS)
         cls.home=link.folder(cls.cfg["space"])
         shared,core=provision.bindings(cls.cfg,proofs)
+        link.save(link.HOME/"active",cls.cfg["space"])
         link.save(cls.home/"sandbox.json",dict(shared=shared,core=core))
         cls.enterClassContext(gateway(cls.home,Owner(cls.cfg)))
 
@@ -333,6 +336,27 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.owner.trace(mid)["jobs"],[])
         self.control(room,"iris")
         self.assertEqual(self.started()-starts,1)
+
+    def test_8_stored_device_note_after_publish_is_withdrawn(self):
+        made=self.owner.create("在途留言",[("atlas","research"),("iris","review")])
+        room=dict(id=made["room"],rev=made["rev"])
+        room["rev"]=self.owner.member(room,"atlas","research",False,True)["rev"]
+        key,rev=link.gen(),room["rev"]
+        send=lambda: notice.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")
+        mid=send()["id"]
+        self.owner.member(room,"atlas","research",False)
+        with self.assertRaisesRegex(link.Error,"publish_denied"): send()
+        def lookup():
+            out=io.StringIO()
+            with patch.object(sys,"argv",["trail","receipt",key,"--from","atlas"]),contextlib.redirect_stdout(out): cli.main()
+            return out.getvalue()
+        self.assertIn("等待签收 · 0/1 已签收",lookup())
+        self.assertIn(mid,lookup())
+        self.online("iris")
+        self.assertEqual(len(self.inbox("iris",mid)),1)
+        self.assertIn("已全部签收 · 1/1 已签收",lookup())
+        with self.assertRaisesRegex(link.Error,"owner_only"):
+            link.Link(self.cfg,"atlas").api(dict(op="receipt",key=key,bot="atlas"))
 
 
 if __name__=="__main__":

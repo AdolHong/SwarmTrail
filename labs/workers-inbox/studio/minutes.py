@@ -67,8 +67,11 @@ def minutes(owner,rid):
         if jobs:
             lines.extend([" / ".join(f"@{j['bot']} {LABEL[j['role']]} {STATES[j['state']]}" for j in jobs),""])
         ds=[d for d in data["delivery"] if d["msg"]==ident]
-        if ds:
-            lines.extend([f"已签收 {sum(1 for d in ds if d['acked'])}/{len(ds)}。",""])
+        receipt=msg.get("receipt") or dict(acked=sum(1 for d in ds if d["acked"]),total=None)
+        if receipt["total"]:
+            lines.extend([f"已签收 {receipt['acked']}/{receipt['total']}。",""])
+        elif ds:
+            lines.extend([f"已签收 {receipt['acked']} 人，收件人记录不全。",""])
         result=msg.get("data") or {}
         rows=result.get("records")
         if isinstance(rows,list) and isinstance(result.get("source"),str):
