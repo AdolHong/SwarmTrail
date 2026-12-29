@@ -97,6 +97,7 @@ class Runner:
         CREATE TABLE IF NOT EXISTS moments (job TEXT PRIMARY KEY, claimed INTEGER NOT NULL, lease INTEGER,
           began INTEGER, submitted INTEGER);
         CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS admitted (job TEXT PRIMARY KEY, epoch TEXT);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
 
@@ -153,7 +154,7 @@ class Runner:
     def claim(self,jid,attempt,timing=None):
         try:
             task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True,
-                                    **({"session":True} if self.delegated(jid) else {})),timing=timing)
+                                    **({"session":self.delegated(jid)} if self.delegated(jid) else {})),timing=timing)
         except Error as e:
             if e.status!=400: raise
             # A gateway that cannot check again before the start does not know this field.
@@ -170,17 +171,21 @@ class Runner:
         return task
 
     def delegated(self,jid):
-        return bool(self.db.execute("SELECT 1 FROM delegated WHERE job=?",(jid,)).fetchone())
+        """The number under which a review was let in, or None for any other work."""
+        row=self.db.execute("SELECT epoch FROM delegated LEFT JOIN admitted USING(job) WHERE job=?",(jid,)).fetchone()
+        # Taken by a version without such numbers. The gateway refuses this one.
+        return row and (row[0] or "0"*32)
 
     def reviews(self):
         """Sessions this device may have opened in this window, the uncertain ones included."""
         return self.db.execute("SELECT count(*) FROM delegated JOIN attempts ON id=job WHERE started>0").fetchone()[0]
 
     def asks_review(self,job):
-        """Judged from the stored original, before anything is claimed."""
+        """The stored original of a delegated review, or None. Judged before anything is claimed."""
         row=self.db.execute("SELECT packet FROM inbox WHERE id=?",(job["root"],)).fetchone()
-        data=json.loads(row[0]).get("data") if row else None
-        return isinstance(data,dict) and data.get("mode")=="delegate"
+        question=json.loads(row[0]) if row else {}
+        data=question.get("data")
+        return question if isinstance(data,dict) and data.get("mode")=="delegate" else None
 
     def fresh(self,timing,left,limit):
         """The last look before the action. A pause anywhere since the question was sent shows up here."""
@@ -264,20 +269,23 @@ class Runner:
     def _process(self,job):
         jid=job["id"]
         plan=None
-        if "root" in job and self.asks_review(job):
+        question=self.asks_review(job) if "root" in job else None
+        if question:
             known=self.db.execute("SELECT phase FROM attempts WHERE id=?",(jid,)).fetchone()
             if known is None or known[0]=="pending":
-                # Consent, the local count and the folder come first. Without them the job is never claimed.
+                # Consent, its number, the local count and the largest use come first. Without them the job is never claimed.
                 try:
                     need(self.reviewer is not None,"review_off")
                     need(self.reviews()<self.reviewer.most,"review_limit")
-                    plan=self.reviewer.prepare()
+                    plan=self.reviewer.prepare(question)
                     need(permitted(plan.go),"action_not_allowed")
                 except (Error,OSError) as e:
                     if plan: plan.close()
-                    self.note("job_skipped",reason=str(e) if isinstance(e,Error) else "review_folder")
+                    self.note("job_skipped",reason=str(e) if isinstance(e,Error) else "review_place")
                     return
-            with self.db: self.db.execute("INSERT OR IGNORE INTO delegated VALUES(?)",(jid,))
+            with self.db:
+                self.db.execute("INSERT OR IGNORE INTO delegated VALUES(?)",(jid,))
+                self.db.execute("INSERT OR IGNORE INTO admitted VALUES(?,?)",(jid,question["data"].get("epoch")))
         try: self._attempt(job,plan)
         finally:
             if plan: plan.close()

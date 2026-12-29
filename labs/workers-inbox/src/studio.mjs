@@ -100,7 +100,7 @@ export class AgentMailbox extends DurableObject {
       who=Object.keys(auth).find(id=>equal(auth[id],token))
       check(who,401,'unauthorized')
       m=path==='/v1'?await input(req):null
-      const fingerprint=await digest(JSON.stringify(m))
+      const fingerprint=await digest(m?.op==='delegation' && isSecret(m.open)?m.open:JSON.stringify(m))
       const now=Date.now()
       check(now<Number(this.env.END),410,'expired')
       const db=this.db()

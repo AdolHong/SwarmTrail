@@ -284,7 +284,7 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | 更换一台设备 | 先撤销旧的，另两端可以继续用。新设备要等下一个窗口，三端重新配对 |
 | 结束 | A 执行 `./trail stop`，看到「窗口已关闭」后，B 和 C 各执行 `python3 -I -B trail pair retire` |
 
-**可选 · B 请 C 做一次只读复核**　只有 C 能担任复核。默认关闭，要由所有者和 C 各开一次。**它会在 C 上启动 Claude Code，消耗 C 登录账号的额度。**
+**可选 · B 请 C 做一次只读复核**　只有 C 能担任复核。C 只看你写的正文，给一份文字意见，不能打开文件。默认关闭，要由所有者和 C 各开一次。**它会在 C 上启动 Claude Code，消耗 C 登录账号的额度。**
 
 1. **A · 授权**
    ```sh
@@ -292,16 +292,16 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
    ./trail member 'B–C' bot-b advice --publish --delegate
    ```
    两条都要带 `--publish`，否则会关闭这一方的留言。
-2. **C · 启用**　列出将要公开的文件，输入 `yes` 才生效：
+2. **C · 启用**　会显示单次和合计的最坏用量，输入 `yes` 才生效。只对之后发出的委托有效，以前的不补跑：
    ```sh
-   python3 -I -B trail reviewer on bot-c --claude Claude程序的绝对路径 --folder 文件夹的绝对路径
+   python3 -I -B trail reviewer on bot-c --claude Claude程序的绝对路径
    ```
-3. **B · 发起**
+3. **B · 发起**　在 Codex 或 Claude Code 的对话里，让助手运行。普通终端里会被拒绝：
    ```sh
-   echo '规则里的上限是 30 吗？' | python3 -I -B trail delegate bot-b bot-c --stdin
+   echo '规则写着上限是 40，我准备按 30 执行。这样说得通吗？' | python3 -I -B trail delegate bot-b bot-c --stdin
    ```
 
-中断后按显示的原编号执行 `python3 -I -B trail delegation bot-b 原编号`，它只查询。A 不会收到这次委托和答复，但所有者能在工作台看到。收回时，在 A 上重新执行第 1 步的两条命令，去掉 `--wake` 和 `--delegate`。权限和限制见 [DELEGATE.md](DELEGATE.md)。
+答复直接回到这个对话。中断后，在**同一个对话**里按显示的原编号执行 `python3 -I -B trail delegation bot-b 原编号`，它只查询。其他对话查不到。A 不会收到这次委托和答复，但所有者能在工作台看到。收回时，在 A 上重新执行第 1 步的两条命令，去掉 `--wake` 和 `--delegate`。C 用 `reviewer off bot-c` 关闭。限制、计数表和验收步骤见 [DELEGATE.md](DELEGATE.md)。
 
 不要复制任何一端的用户目录。网关不会让两份同时在线，但原来那台停下后，副本就能用它的身份收信。设备或目录可能被别人拿到时，撤销这一端。
 

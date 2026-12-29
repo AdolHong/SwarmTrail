@@ -99,7 +99,7 @@ def trace_lines(data):
     labels={"waiting":"等待签收","all":"已全部签收","partial":"部分签收","expired":"已过期","cancelled":"已取消",
             "none":"没有收件人","unknown":"收件人记录不全"}
     reasons={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
-             "owner":"发起人取消","expired":"等待过期"}
+             "owner":"发起人取消","expired":"等待过期","reopened":"接收方关闭或重新启用了复核"}
     stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
     if msg["kind"]=="request" and msg.get("who","me")!="me": lines.append("由 "+msg["who"]+" 委托")

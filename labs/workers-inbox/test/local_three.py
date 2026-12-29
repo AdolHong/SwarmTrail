@@ -112,11 +112,13 @@ class Three(unittest.TestCase):
     @classmethod
     def at(cls,x,home=None): return (home or cls.home[x])/STATE/cls.space
 
+    # What an assistant program adds for the commands of one conversation.
+    within={}
     @classmethod
     def call(cls,x,*args,stdin="",home=None):
         program=(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
         return subprocess.run([sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],input=stdin,
-            text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1"})
+            text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within})
 
     @classmethod
     def run_(cls,x,*args,**options):
@@ -332,26 +334,29 @@ class Three(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         helper=Path(temp.name).resolve()/"assistant"
         fake=stand_in.install(helper)
-        docs=helper.with_name("docs")
-        docs.mkdir()
-        (docs/"rule.md").write_text("# Rule\nThe limit is 40 units.\n")
         begun=lambda:[r for r in map(json.loads,(helper/"starts.log").read_text().splitlines()) if r["event"]=="begin"] if (helper/"starts.log").exists() else []
         opened=lambda x:(self.at(x)/("bot-"+x+".log")).read_text().count('"session_opened"')
         rooms=lambda:{r["title"]:r for r in json.loads(self.run_("a","--json","rooms"))}
         history=lambda title:json.loads(self.run_("a","--json","history",title))
         requests=lambda:[m for t in ("A–B","A–C","B–C") for m in history(t)["messages"] if m["kind"]=="request"]
-        ask=lambda x,to,key,wait="30":self.call(x,"delegate","bot-"+x,"bot-"+to,"--stdin","--key",key,"--wait",wait,stdin="上限是 30 吗？")
+        ask=lambda x,to,*more:self.call(x,"delegate","bot-"+x,"bot-"+to,"--stdin","--wait","30",*more,stdin="上限是 30 吗？")
+        # Each command runs inside an assistant's conversation, whose program sets this.
+        first,other=("%d"*8%((n,)*8)+"-1111-4111-8111-111111111111" for n in (1,2))
+        talk=lambda number:setattr(Three,"within",number and dict(CLAUDE_CODE_SESSION_ID=number) or {})
+        talk(first)
+        self.addCleanup(talk,None)
         def denied(code,x,to):
-            done=ask(x,to,link.gen())
+            done=ask(x,to)
             self.assertEqual(done.returncode,1,done.stdout)
             self.assertIn(code,done.stderr)
             # Skipping the command changes nothing: the gateway judges by itself.
             room=rooms()["–".join(sorted((x+to).upper()))]
-            self.assertEqual(self.raw(x,dict(op="delegate",key=link.gen(),room=room["id"],rev=room["rev"],to="bot-"+to,body="x",ttl=60,sent=link.now())),
+            self.assertEqual(self.raw(x,dict(op="delegate",key=link.gen(),room=room["id"],rev=room["rev"],to="bot-"+to,body="x",ttl=60,sent=link.now(),lock=link.proof("x"))),
                 dict(refused=code))
             self.assertEqual((requests(),begun(),[opened(y) for y in "abc"]),([],[],[0,0,0]))
+        on=lambda:self.run_("c","reviewer","on","bot-c","--claude",str(fake),"--yes")
         # C is ready on its own machine throughout, so every zero below comes from a missing right.
-        self.run_("c","reviewer","on","bot-c","--claude",str(fake),"--folder",str(docs),"--yes")
+        on()
         for x,to in ("bc","cb","ab","ac"): denied("delegate_denied",x,to)
         self.run_("a","member","B–C","bot-c","review","--publish")
         self.run_("a","member","B–C","bot-b","advice","--publish","--delegate")
@@ -362,21 +367,34 @@ class Three(unittest.TestCase):
         # Only C can take a review at all.
         for title,x in (("A–B","a"),("A–B","b"),("B–C","b")): self.refuses("capability","a","member",title,"bot-"+x,"review","--wake")
         self.run_("a","member","B–C","bot-b","advice","--publish","--delegate")
+        # Every right is there, but C itself has turned it off. Turned on again, nothing from before is made up for.
+        self.run_("c","reviewer","off","bot-c")
+        denied("target_unavailable","b","c")
+        on()
         before={x:self.inbox(x) for x in "abc"}
         untouched={t:(rooms()[t]["rev"],history(t)["messages"]) for t in ("A–B","A–C")}
-        key=link.gen()
-        done=ask("b","c",key)
+        done=ask("b","c")
         self.ran.update(c=1)
         self.assertEqual(done.returncode,0,done.stderr)
-        self.assertIn("rule.md:2 「limit is 40」",done.stdout)
+        self.assertIn("原话是：上限是 30 吗？",done.stdout)
+        self.assertIn("没有看过任何文件",done.stdout)
+        key=re.search("原编号 ([0-9a-f]{32})",done.stderr)[1]
+        again=self.run_("b","delegation","bot-b",key)
+        self.assertIn("之前已经交回过本对话",again)
         # The same number again, also after both devices restarted: the same request, answer and session.
-        self.assertEqual(ask("b","c",key).stdout,done.stdout)
+        self.assertEqual(ask("b","c","--key",key).stdout,again)
         for x in "bc":
             self.run_(x,"pair","stop")
             self.run_(x,"pair","start")
         self.until(lambda:self.online()=={"bot-a","bot-b","bot-c"})
-        self.assertEqual(ask("b","c",key).stdout,done.stdout)
-        self.assertEqual(self.run_("b","delegation","bot-b",key),done.stdout)
+        self.assertEqual(ask("b","c","--key",key).stdout,again)
+        self.assertEqual(self.run_("b","delegation","bot-b",key),again)
+        # Another conversation on B, with the same credential and even the same number.
+        talk(other)
+        self.assertIn("本对话没有这个编号的委托",self.run_("b","delegation","bot-b",key))
+        self.assertIn("not_yours",ask("b","c","--key",key).stderr)
+        talk(first)
+        self.assertNotIn("上限是 30",json.dumps(self.raw("b",link.view(rooms()["B–C"]["id"])),ensure_ascii=False))
         time.sleep(1)
         request,=requests()
         self.assertEqual((request["who"],len(begun()),[opened(x) for x in "abc"]),("bot-b",1,[0,0,1]))
@@ -385,12 +403,12 @@ class Three(unittest.TestCase):
         # A: nothing arrived, nothing ran, nothing can be looked up, and its own conversations go on.
         self.assertEqual(self.inbox("a"),before["a"])
         self.assertEqual({t:(rooms()[t]["rev"],history(t)["messages"]) for t in untouched},untouched)
-        self.assertEqual(self.raw("a",dict(op="delegation",key=key)),dict(status="unknown"))
+        self.assertEqual(self.raw("a",dict(op="delegation",key=key,open=link.proof(key))),dict(status="unknown"))
         for x,to in ("ab","ba","ac","ca"): self.delivered(x,self.say(x,to,f"复核之后 {x}{to}")["key"])
         # Back to notes only. What was answered stays, nothing new starts.
         self.run_("a","member","B–C","bot-b","advice","--publish")
         self.run_("a","member","B–C","bot-c","advice","--publish")
-        self.assertIn("delegate_denied",ask("b","c",link.gen()).stderr)
+        self.assertIn("delegate_denied",ask("b","c").stderr)
         self.delivered("b",self.say("b","c","只留言")["key"])
         self.assertEqual((len(requests()),len(begun()),opened("c")),(1,1,1))
 

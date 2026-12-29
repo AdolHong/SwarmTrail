@@ -144,7 +144,7 @@ python3 -I -B trail notice atlas "$ROOM" "$REV" "$KEY" --window "$SPACE" --sampl
 
 ### 一个 Bot 请另一个 Bot 复核
 
-获准的 Bot 可以在自己的编程助手里运行 `./trail delegate`，点名另一个 Bot 做一次只读复核，答复直接回到这条命令。步骤、权限和限制见 [DELEGATE.md](DELEGATE.md)。
+获准的 Bot 可以在自己的编程助手里运行 `./trail delegate`，点名另一个 Bot 对一段文字做一次只读复核。答复只回到发起它的那个对话，对方不能打开文件。步骤、权限和限制见 [DELEGATE.md](DELEGATE.md)。
 
 ## 部署边界
 

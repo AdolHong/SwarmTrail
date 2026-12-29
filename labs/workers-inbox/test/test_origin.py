@@ -15,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio import cli,desk,link,mac,notice,pair,provision,ubuntu_device
 from studio.brain import READS,declare
-from studio.delegate import Asker
+from studio.delegate import Asker,keys
 from studio.link import Error,Link,gen
 from studio.owner import WRITES,Owner
 from studio.runner import Runner
@@ -443,6 +443,7 @@ class Origin(unittest.TestCase):
             key=link.read(path)["key"]
             self.assertEqual((mac.note(self.cfg)["id"],path.exists(),self.sent("notice",key)),(full["id"],False,1))
 
+    @patch.dict("os.environ",CLAUDE_CODE_SESSION_ID="00000000-0000-0000-0000-000000000001",CODEX_THREAD_ID="")
     def test_a_lookup_for_another_device_and_a_delegation_need_their_fields(self):
         room=self.msg["room"]
         for part in (dict(id=gen()),dict(room=room),{}):
@@ -451,28 +452,28 @@ class Origin(unittest.TestCase):
         full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
         link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
         asker=lambda:Asker(Link(self.cfg,"atlas"))
-        key=gen()
+        key=asker().keep("iris","虚构")
         self.fault=dict(view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])),
                         delegation=lambda q:self.ok(q,dict(status="unknown")),delegate=lambda q:self.ok(q,dict(room=room)))
-        with self.cut("delegate"),self.assertRaises(KeyboardInterrupt): asker().ask("iris","虚构",key)
-        self.assertEqual((self.sent("delegate",key),asker().submitted(key)),(0,False))
+        with self.cut("delegate"),self.assertRaises(KeyboardInterrupt): asker().send(key)
+        self.assertEqual((self.sent("delegate",keys(key)[0]),asker().submitted(key)),(0,False))
         seen=[]
         def look(q):
             # Unknown before the request, then stored but cut down.
             seen.append(1)
             return self.ok(q,dict(status="unknown") if len(seen)==1 else {k:v for k,v in full.items() if k!="id"})
         self.fault["delegation"]=look
-        with self.assertRaisesRegex(Error,"incomplete_receipt"): asker().ask("iris","虚构",key)
-        self.assertEqual((self.sent("delegate",key),asker().submitted(key)),(1,True))
+        with self.assertRaisesRegex(Error,"incomplete_receipt"): asker().send(key)
+        self.assertEqual((self.sent("delegate",keys(key)[0]),asker().submitted(key)),(1,True))
         lacking=[{k:v for k,v in full.items() if k!=lost} for lost in ("status","id","room","to","state","answer")]
         for part in [*lacking,dict(full,to="quill"),dict(full,answer=dict(body="虚构")),dict(full,answer=dict(id=gen()))]:
             with self.subTest(part=sorted(part)):
                 self.fault["delegation"]=lambda q:self.ok(q,part)
-                for call in (lambda:asker().look(key),lambda:asker().ask("iris","虚构",key),lambda:asker().wait(key,.1)):
+                for call in (lambda:asker().look(key),lambda:asker().send(key),lambda:asker().wait(key,.1)):
                     with self.assertRaisesRegex(Error,"incomplete_receipt"): call()
         self.fault["delegation"]=lambda q:self.ok(q,full)
-        self.assertEqual(asker().ask("iris","虚构",key)["answer"],full["answer"])
-        self.assertEqual(self.sent("delegate",key),1)
+        self.assertEqual(asker().send(key)["answer"],full["answer"])
+        self.assertEqual(self.sent("delegate",keys(key)[0]),1)
 
     def test_letters_and_signals_stay_open_until_their_own_number_comes_back(self):
         home=link.folder(self.cfg["space"])
