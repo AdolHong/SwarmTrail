@@ -7,7 +7,7 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Link,need,now,settings,view
+from studio.link import DEFAULT,ID,Error,Link,need,now,settings,view
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -46,7 +46,13 @@ def publish(link,room,rev,key,*,text=None,sample=None,run=act):
                     need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
                 packet=dict(op="notice",room=room,rev=rev,key=key,sent=now(),**result)
                 db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
-        return link.api(packet)
+        try: return link.api(packet)
+        except Error as e:
+            # A gateway from before `sent` calls the whole packet malformed, and may not stamp its answer.
+            # Never strip the field or try again here: the saved bytes and number stay valid after an update.
+            if e.status!=400 or str(e) not in ("http_400","invalid_request"): raise
+            raise Error("网关没有接受这条留言，多半是网关版本较旧。请先更新网关，再用原编号 "+key+
+                        " 原样重发。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
     finally:
         db.close()
 

@@ -10,7 +10,7 @@ from contextlib import closing
 
 from studio import provision
 from studio.brain import act,result
-from studio.link import HOME,Error,Link,folder,gen,need,now,save,settings,view
+from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view
 from studio.notice import publish
 
 QUERY=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello Mac)'
@@ -42,7 +42,18 @@ def control(cfg,op,**kw):
 
 def note(cfg):
     r=control(cfg,"open")
-    return publish(Link(cfg,"iris"),r["room"],r["rev"],gen(),text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
+    link=Link(cfg,"iris")
+    # Keep one greeting and its number until the gateway has judged it. A repeat then sends the same one.
+    path=link.home/"greeting"
+    saved=read(path) if path.exists() else dict(room=r["room"],rev=r["rev"],key=gen(),
+                                                text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
+    save(path,saved)
+    try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"])
+    except Error as e:
+        if not e.outside and e.status in (403,404,409): path.unlink()
+        raise
+    path.unlink()
+    return result
 
 
 def launch(minutes):

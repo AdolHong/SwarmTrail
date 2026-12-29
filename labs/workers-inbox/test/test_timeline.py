@@ -65,6 +65,36 @@ class Timeline(unittest.TestCase):
                      "我恢复 atlas（unknownpc）的身份","第 3 次推送到 iris（Mac）的连接","停止投递给 iris（Mac） · 成员移出",
                      "我取消留言","留言过期","在暂停或撤销身份 1 秒后送达"): self.assertIn(part,text)
 
+    def test_delegated_job_reads_claim_revocation_and_no_start(self):
+        text="\n".join(self.lines(entry("claim",T),
+            entry("wake",T+2000,on=False,left=False,by="me",during=dict(step="claim",ms=2000,start="none")),
+            entry("end",T+2000,state="cancelled",reason="policy"),entry("began",None,clock="device",start="none")))
+        self.assertIn("网关时间  atlas（unknownpc）领取，还不是启动",text)
+        self.assertIn("我撤销 atlas（unknownpc）的执行权 · 领取 2 秒后，从未启动",text)
+        self.assertIn("atlas（unknownpc）的任务已取消 · 权限变化",text)
+        self.assertNotIn("未记录",text)
+        self.assertIn("  确认没有  atlas（unknownpc）实际启动。网关从未准许它启动",text)
+
+    def test_start_is_a_device_time_or_openly_missing(self):
+        text="\n".join(self.lines(entry("clear",T),entry("began",T-5000,clock="device",start="began"),
+            entry("submit",T+9000,outcome="done",answered=True),entry("submit",T,outcome="done",answered=False),
+            entry("submit",T,"iris",outcome="failed"),
+            entry("end",T,"iris",state="unknown",reason="timeout",during=dict(step="clear",ms=120000,start="cleared")),
+            entry("end",T,"iris",state="skipped",reason="previous_failed"),
+            entry("clear",None),entry("began",None,clock="device",start="cleared"),
+            entry("began",None,"iris",clock="device",start="unrecorded"),
+            entry("role",T,"iris",to="editor",by="me",**{"from":"review"}),entry("member",T,"iris",on=True,by="me"),
+            entry("wake",T,"iris",on=False,left=True,by="me",during=dict(step="claim",ms=1000,start="unrecorded"))))
+        for part in ("网关准许 atlas（unknownpc）启动，实际启动另计",
+                     "设备时间  atlas（unknownpc）实际启动，不与其他行比先后","atlas（unknownpc）提交结果 · 已回复",
+                     "已答复，没有结论","iris（Mac）提交结果 · 失败",
+                     "iris（Mac）的任务结果未知 · 等待到期 · 获准启动 2 分钟后，可能已经启动",
+                     "iris（Mac）的任务已跳过 · 上一步没有完成",
+                     "未记录  网关准许 atlas（unknownpc）启动","未记录  atlas（unknownpc）实际启动。已获准启动，设备没有上报",
+                     "未记录  iris（Mac）实际启动。设备或当时的网关版本较旧",
+                     "我把 iris（Mac）的角色由复核改为汇总","我把 iris（Mac）加入会话",
+                     "执行权，随移出会话一并撤销 · 领取 1 秒后，是否启动没有记录"): self.assertIn(part,text)
+
     def test_owner_note_uses_the_time_kept_on_this_machine(self):
         with tempfile.TemporaryDirectory() as d:
             transport=type("T",(),dict(home=Path(d),api=lambda self,m:dict(id="a"*32,room="b"*32)))()
@@ -92,6 +122,56 @@ class Timeline(unittest.TestCase):
             for _ in range(2): publish(device,room["id"],1,key,text="虚构留言")
             self.assertEqual(sent[0],sent[1])
             self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
+
+    def test_older_gateway_keeps_the_note_and_asks_for_an_update_first(self):
+        for reply in (link.Error("http_400",400),link.Error("invalid_request",400)):
+            with self.subTest(reply=str(reply)),tempfile.TemporaryDirectory() as d:
+                sent,old=[],[True]
+                room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
+                def api(m):
+                    if m["op"]=="view": return dict(rooms=[room])
+                    sent.append(json.dumps(m,sort_keys=True))
+                    if old: raise reply
+                    return dict(id="a"*32)
+                device=type("T",(),dict(home=Path(d),who="iris"))()
+                device.api=api
+                key=gen()
+                with self.assertRaisesRegex(link.Error,"先更新网关.*"+key+".*gateway_outdated"):
+                    publish(device,room["id"],1,key,text="虚构留言")
+                # One attempt, no silent retry and no stripped copy.
+                self.assertEqual(len(sent),1)
+                old.clear()
+                self.assertEqual(publish(device,room["id"],1,key,text="虚构留言")["id"],"a"*32)
+                self.assertEqual(sent[0],sent[1])
+
+    def test_any_other_refusal_is_passed_on_unchanged(self):
+        for reply in (link.Error("http_403",403),link.Error("publish_denied",403),link.Error("bad_report",400),link.Error("network",503)):
+            with tempfile.TemporaryDirectory() as d:
+                room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
+                def api(m):
+                    if m["op"]=="view": return dict(rooms=[room])
+                    raise reply
+                device=type("T",(),dict(home=Path(d),who="iris"))()
+                device.api=api
+                with self.assertRaises(link.Error) as got: publish(device,room["id"],1,gen(),text="虚构留言")
+                self.assertIs(got.exception,reply)
+
+    def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls,fail=[],[link.Error("network",503)]
+            def send(_,room,rev,key,text):
+                calls.append((room,rev,key,text))
+                if fail: raise fail.pop()
+                return dict(id="a"*32)
+            transport=type("T",(),dict(home=Path(d)))()
+            with patch("studio.mac.Link",return_value=transport),patch("studio.mac.publish",send),\
+                 patch("studio.mac.control",return_value=dict(room="b"*32,rev=2)):
+                from studio import mac
+                with self.assertRaisesRegex(link.Error,"network"): mac.note({})
+                mac.note({})
+                mac.note({})
+            self.assertEqual(calls[0],calls[1])
+            self.assertNotEqual(calls[1][2],calls[2][2])
 
 
 if __name__=="__main__": unittest.main()
