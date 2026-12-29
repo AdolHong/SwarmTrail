@@ -25,6 +25,7 @@
 | 明确拒绝、缺依据、有冲突 | 已答复，没有结论 | 已收到回信 | 已确认 | 看回信里的原因 |
 | 有结论的回信 | 已回复 | 已收到回信 | 已确认 | 无 |
 
+- 签收和答复分开计数，都由网关判断。签收按发送时的全部收件人计，规则见 [OFFLINE-CUSTODY.md](OFFLINE-CUSTODY.md)「多人会话的签收汇总」。答复只按被点名的分支计。例如三人群点名两位，可以同时显示「部分签收 2/3」和「1 / 2 已回复」。
 - 只有全部分支都是「已回复」时，终端汇总才不带「未全部完成」。
 - 迟到回复会被网关以 409 拒绝，分支保持原状态和原时间。原结果留在设备执行库，核对方法见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md)。
 - 通知回执只存在于 `message.created` 来信提醒，不属于委托分支，不会显示为进展。
@@ -38,7 +39,7 @@
 | 一支租约到期，另一支照常完成 | `an expired reviewer cannot renew, take over or invalidate the other reviewer` |
 | 到期后不再执行，也不接受迟到结果 | `lease expiry and offline TTL are final, no late wake or double execution`、`test_old_instance_returns_after_expiry` |
 | 四类请求跨重启仍按原号可查 | `test_waiting_received_invalidated_and_unknown_survive_three_kinds_of_restart` |
-| 两个网页会话逆序完成，互不可读 | `two live web sessions finish in reverse order and keep requests, answers and parents apart` |
+| 两份网页授权逆序完成，互不可读 | `two live grants on separate entries finish in reverse order and keep requests, answers and parents apart` |
 | 撤权、重新登录、到期后旧授权不能读取或提交 | `revoke`、`relogin`、`expiry` 三项 `ends every read and submission of the old grant…` |
 | 移出、暂停或撤销的成员不能读取 | `DM privacy, no retroactive access on late join or rejoin…`、`pausing or revoking one identity blocks its credentials…` |
 | 从迟到回信找回原分支 | `test_trace_late_reply_uses_original_branch_without_mixing_delivery` |
@@ -52,7 +53,8 @@
 | 明确拒绝或缺依据也计为「已回复」 | `test_delivery_a_wait_and_a_refusal_are_not_called_success`、`a refusal and a delivered branch do not count as answered` |
 | 会话记录把多个委托的状态连成一行，看不出归属 | `test_history_names_the_request_each_state_belongs_to` |
 | 工作台加载过更早记录后，迟到回信不更新原委托 | `a late reply updates an original request that sits on an older loaded page, and appears once` |
-| 断开前领取、重连后逆序、重开并重放，未在同一条路径检查 | `test/local_partial.py` 三项 |
+| 签收与答复各自计数，互不顶替 | `a group request partly received and partly answered keeps both counts, each from its own total`、`test_group_request_partly_received_and_partly_answered` |
+| 断开前领取、重连后逆序、重开并重放，未在同一条路径检查 | `test/local_partial.py` |
 
 ## 复跑
 
@@ -75,5 +77,5 @@ python3 -I -B test/local_partial.py -v
 3. **重开并重放**　第 1 项完成后退出并重开工作台和两端进程，重放一份已收完成包。通过条件：网关返回重复和原回信编号，启动次数不变，`trace` 前后一致。
 4. **真实浏览器**　打开一条部分完成的委托，先加载更早记录，再等迟到回信。通过条件：原委托汇总随之更新，每条回信只出现一次，刷新后相同。
 5. **真实 ChatGPT**　设备离线、已签收未领取、处理中、结果未知时各查一次原请求号。通过条件：ChatGPT 说出最后证据、时间和下一步，不说已完成或失败，网关 `requests` 不增加。
-6. **旧连接缩权**　保持成员设备在线，移出会话后由另一成员答复。另用 ChatGPT 重新登录，再用旧对话查原号。通过条件：旧设备连接收不到新内容，旧授权返回未授权，两处都看不到答案。
+6. **旧连接缩权**　保持成员设备在线，移出会话后由另一成员答复。另在 ChatGPT 重新登录，再用被取代的旧授权查原号。隔离单位是授权，不是对话。通过条件：旧设备连接收不到新内容，旧授权返回未授权，两处都看不到答案。
 7. **Cloudflare 重部署**　一支完成、一支待签收时重新部署同一项目。通过条件：两支状态、时间和回信编号不变，待签收的分支随后只启动 1 次。

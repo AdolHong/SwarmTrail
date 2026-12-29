@@ -43,6 +43,8 @@ class Partial(local_lease.Lab):
             self.assertNotIn("atlas "+ids["atlas"],half)
             (self.tmp/"atlas.go").touch()
             self.state(root,"atlas","done")
+            # Each reply is itself delivered to the other member. Let those receipts settle first.
+            self.until(lambda: all(m["receipt"]["state"]=="all" for m in self.trace(root)["answers"]))
             whole=self.trace(root)
             for job,answer in zip(whole["jobs"],whole["answers"],strict=True):
                 # The mark written by each device names the branch it was given.
