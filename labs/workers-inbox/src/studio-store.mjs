@@ -520,7 +520,10 @@ export class Studio {
     const id=nowId()
     if(timed) this.record('sent',m.sent,{msg:id,bot:who})
     this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
-    const result={room:r.id,id}
+    // Legitimate, the owner may be the only reader, but it must never look like a delivery.
+    // Say only that much. A count would tell the device which other members are paused.
+    const nobody=this.one('SELECT total FROM audience WHERE msg=?',id).total===0
+    const result={room:r.id,id,...(nobody?{no_recipient:true}:{})}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
   }

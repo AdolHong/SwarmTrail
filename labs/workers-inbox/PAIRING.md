@@ -1,8 +1,11 @@
 # 两台电脑第一次互发留言
 
-指南版本 2（2026 年 12 月 29 日），适用于和本文件同一份的源码。**这是尚未发布的实验分支，不在 `main` 或 `m1/verified` 里。**
+**指南版本 3**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
 
-全程复制命令，不用写代码，也不用懂协议。走完后，Mac 和 Ubuntu 能通过**你自己的 Cloudflare 账户**互相留言。这一轮不装模型，也不会让任何 AI 开始工作。
+全程复制命令，不用写代码，也不用懂协议。Mac 和 Ubuntu 会通过**你自己的 Cloudflare 账户**联系，分两段完成：
+
+1. [互发第一条留言](#互发第一条留言)，不需要模型，也不会让任何 AI 开始工作。
+2. [拿到第一份查证结果](#拿到第一份查证结果)，Ubuntu 上的 AI 查一批虚构记录，你按原编号取回结果并核对来源。需要另下约 1.1 GB 的模型。
 
 > **只写虚构内容。** 这是限时试验。Cloudflare 和能管理该账户的人都能看到留言明文。
 
@@ -11,19 +14,19 @@
 | 需要 | 说明 |
 | --- | --- |
 | 一台 Mac | Python 3.11 以上、[Node.js](https://nodejs.org/) 22.19 以上。用 `python3 --version` 和 `node --version` 查看 |
-| 一台 Ubuntu | Python 3.11 以上。Ubuntu 24.04 自带的版本够用，22.04 自带的 3.10 不够 |
+| 一台 Ubuntu | Python 3.11 以上。Ubuntu 24.04 自带的版本够用，22.04 自带的 3.10 不够。第二段还要求 x86-64 处理器和约 2 GB 空闲磁盘 |
 | 一个 Cloudflare 账户 | 邮箱已验证。在控制台打开过一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) |
 | 传一个小文件的办法 | U 盘或你信得过的传输方式。两台电脑不必在同一网络，也不需要 SSH |
 
-**下载源码**　公开仓库是 [github.com/AdolHong/SwarmTrail](https://github.com/AdolHong/SwarmTrail)。
+**下载源码**　固定下载地址是 [pairing-3.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-3.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
 
-1. 在网页左上角的分支列表中，选择有 `labs/workers-inbox/PAIRING.md` 这个文件的分支。你若正在 GitHub 上看本页，就已经在这个分支，点顶部的仓库目录回到首页即可。
-2. 点「Code」，再点「Download ZIP」，在 Mac 上解压。
-3. 解压后的文件夹里应有 `labs/workers-inbox/PAIRING.md`。没有就是分支选错了。
+只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。**网关、Mac 和 Ubuntu 三部分必须用同一版本，并且先更新网关。** 按本指南操作时顺序是对的：Mac 用这份源码导出配对包，第 4 步先更新网关，Ubuntu 再上线。
 
-只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。整个过程使用同一份下载，换了版本就要重新导出配对包。
+换了新版本，先在旧窗口执行 `./trail stop`，再从第 2 步重新导出和配对，不要混用旧的解压目录。
 
-**费用**　SwarmTrail 不收费，用量计入你的 Cloudflare 账户。Workers 免费方案每天有 100,000 次请求，本试验用到的 Durable Objects 每天另有 100,000 次请求和 13,000 GB-s 时长，超出后请求会报错（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)，2026 年 12 月 29 日查阅）。按该页 128 MB 的计费口径估算，一小时窗口最多约 450 GB-s。实际用量以控制台为准。已开付费方案的账户，超出包含额度会计费。
+**提前下载模型，可选**　想做第二段，可以现在就在 Ubuntu 上开始[下载模型](#拿到第一份查证结果)，不影响前面的步骤。
+
+**费用**　SwarmTrail 不收费，用量计入你的 Cloudflare 账户。Workers 免费方案每天有 100,000 次请求，本试验用到的 Durable Objects 每天另有 100,000 次请求和 13,000 GB-s 时长，超出后请求会报错（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)，2026 年 12 月 29 日查阅）。按该页 128 MB 的计费口径，**一个对象连续运行一小时**估算约 450 GB-s。这是在上述假设下的单个对象估算，不是总用量的上限。多次开窗、同时运行的其他对象和请求数都另计，以控制台为准。已开付费方案的账户，超出包含额度会计费。
 
 **谁能看到什么**
 
@@ -47,11 +50,15 @@ node_modules/.bin/wrangler login
 
 第二条会打开浏览器，请登录并同意。第三条会说明将新建什么，输入 `yes` 才继续。看到一行以 `{"name":"swarmtrail-lab-` 开头的结果，说明网关已建好，此时它对所有人都是关闭的。以后不用重做这一步。
 
+新建的项目会记在这台 Mac 的 `gateway.json` 里。以后部署和删除前，程序都会核对账户、版本和这份记录，对不上就停下，不会动同名的其他项目。
+
 **2. Mac · 导出配对包**　下面的命令会开出 60 分钟的窗口，从这时开始计时。
 
 ```sh
-./trail pair export --letters --minutes 60
+./trail pair export --ubuntu-model --minutes 60
 ```
+
+这样导出后，Ubuntu 没装模型时只收发留言，装好后重启就能查证，不用重新配对。确定不做第二段，把 `--ubuntu-model` 换成 `--letters`。
 
 把结果里 `file` 指向的 `studio-device.zip` 传到 Ubuntu，并记下 `sha256` 后面的字符。
 
@@ -72,7 +79,12 @@ python3 -I -B trail pair join
 ./trail pair deploy
 ```
 
-粘贴那一整行回执，按回车。只批准你自己刚登记的设备。
+粘贴那一整行回执。**按下回车就会立即部署并开启窗口，没有第二次确认。** 只批准你自己刚登记的设备。
+
+- **有时限**　配对包和回执只在第 2 步开出的窗口内有效，到期作废，要从第 2 步重来。
+- **可以重试，但只认同一份回执**　部署中断或没看到结果，就用原来那份回执重做本步。程序会先核对云端，已经部署的不会再部署一次。换一份回执会被拒绝。
+- **按回车前想放弃**　按 Ctrl+C，此时没有部署任何东西。再到 Ubuntu 的解压目录执行 `python3 -I -B trail pair retire`，删除刚生成的密钥。
+- **按回车后想放弃**　在 Mac 执行 `./trail stop`，看到「窗口已关闭」为止。
 
 **5. Ubuntu · 上线**
 
@@ -86,10 +98,10 @@ python3 -I -B trail pair start
 
 连上只表示认识这台设备。能不能收信、发信、干活，要分别批准。
 
-**Mac 发给 Ubuntu**　先建一个只让 Atlas 收信的会话，再发一条：
+**Mac 发给 Ubuntu**　先建一个有两位成员的会话：Ubuntu 上的 Atlas 和 Mac 上的 Iris，现在都只能收信。再发一条：
 
 ```sh
-./trail new 首次留言 --dm --with atlas=listen
+./trail new 首次留言 --with atlas=listen,iris=listen
 ./trail say "你好，这里是 Mac" -r 首次留言
 ```
 
@@ -99,21 +111,99 @@ python3 -I -B trail pair start
 python3 -I -B trail pair inbox
 ```
 
-**Ubuntu 发给 Mac**　先在 Mac 上批准 Atlas 在这个会话里主动留言：
+**Ubuntu 发给 Mac**　留言只投递给会话里的其他成员，所以会话中必须有 Mac 上的成员，这里是 Iris。先在 Mac 上核对成员，再批准 Atlas 在这个会话里主动留言：
 
 ```sh
+./trail rooms
 ./trail member 首次留言 atlas advice --publish
 ```
 
-再到 Ubuntu 上发：
+第一条应显示「首次留言」有 `atlas、iris` 两位。第二条只给 Atlas 发言的权利，不能让别人干活。Iris 只需能收信。然后到 Ubuntu 上发：
 
 ```sh
-python3 -I -B trail pair say "收到，这里是 Ubuntu"
+python3 -I -B trail pair say "收到，这里是 Ubuntu" -r 首次留言
 ```
 
-回到 Mac 执行 `./trail history 首次留言`，两句话都在就完成了。用 `./trail trace 编号` 可以查某条留言是否签收，编号是每行开头的那串字符。留言应显示「仅留言 · 0 个任务」。
+屏幕会列出会话、收件人数、收件人和原文。核对是「1 位：Iris」后输入 `yes` 发送。**直接回车就是返回，什么都不会提交。** 会话里没有其他能收信的成员时，程序会说明并拒绝，不保存也不发送。设备看不到对方是否被暂停，若发出后才发现没有人能收，程序会写明「没有投递给任何设备」。
 
-**再次使用**　窗口到期前关掉终端也没关系，两边都不用重新配对。Mac 掉线用 `./trail reconnect`，Ubuntu 掉线重做第 5 步。到期后从第 2 步开始，不用再建网关。
+发出后会看到两个编号，`key` 是这次操作的编号，`id` 是留言的编号。回到 Mac，用留言编号确认 Iris 真的收到了：
+
+```sh
+./trail trace 留言编号
+```
+
+看到 `iris` 一行写着「已签收」，以及「仅留言 · 0 个任务」，才算完成。`./trail history 首次留言` 里有这句话，只说明网关存下了，不等于对方收到。
+
+| 编号 | 用来做什么 |
+| --- | --- |
+| 操作编号，`key` | 没看到结果时原样重发，不会重复。Mac 上用 `./trail pending` 查找 |
+| 留言编号，`id` | 用 `./trail trace` 查这条留言到了哪里 |
+| 签收 | 对方设备已保存。只有它能证明送达 |
+
+## 拿到第一份查证结果
+
+这一段让 Ubuntu 上的 Atlas 用本地模型查一批自动生成的虚构实验记录。Mac 不用装模型。
+
+**费用和时间单独算**　模型和推理程序都免费，在你的 Ubuntu 上运行，不产生 Cloudflare 或 AI 服务的费用。要下载约 1.1 GB。按 100 Mbps 的网速约需 2 分钟，按 20 Mbps 约需 8 分钟。只需下载一次。
+
+**1. Ubuntu · 下载并核对**　在任意目录打开终端：
+
+```sh
+umask 077
+mkdir -p ~/swarmtrail-model/llama && cd ~/swarmtrail-model
+curl -fL -o model.gguf https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+curl -fL -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz
+echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  model.gguf
+20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83  llama.tar.gz" | sha256sum -c
+```
+
+最后应显示两个文件都是 `OK` 或「成功」。不是就删掉那个文件重新下载。文件来自 [Qwen 官方模型页](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)和 [llama.cpp 官方发布页](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)。
+
+**2. Ubuntu · 安装**　核对通过后再执行：
+
+```sh
+tar xzf llama.tar.gz -C llama --strip-components=1
+llama/llama-server --version
+mv ~/swarmtrail-model ~/.local/share/swarmtrail/m21-lab
+```
+
+第二条应显示版本。若提示缺少 `libgomp.so.1`，先执行 `sudo apt install libgomp1`。第三条要在完成「连接两台电脑」第 3 步之后执行。
+
+**3. Ubuntu · 重启本机程序**　回到配对包的解压目录。不用重新配对：
+
+```sh
+python3 -I -B trail pair stop
+python3 -I -B trail pair start
+```
+
+**4. Mac · 提问**　新建一个允许 Atlas 查证的会话，再点名委托：
+
+```sh
+./trail new 查证 --dm --with atlas
+./trail ask "昨晚实验得分最高的是哪一项？" -r 查证 --to atlas
+```
+
+先显示「已入库」和这次委托的编号，随后显示结果。
+
+**5. Mac · 按原编号取回**　把编号换成上一步的那个。随时可以再查，不会重新执行：
+
+```sh
+./trail wait 查证 委托编号
+```
+
+结果会写明日期、实验、得分和依据，依据是 `fixture-` 加 12 个字符。
+
+**6. Ubuntu · 核对来源**
+
+```sh
+for f in ~/.local/share/swarmtrail/workers-lab/studio/*/fixture.json; do cat "$f"; head -c -1 "$f" | sha256sum | cut -c1-12; done
+```
+
+会列出三条原始记录和一段 12 个字符的摘要。结果里的实验得分确实最高，摘要也和依据一致，就全部完成了。
+
+## 再次使用
+
+窗口到期前关掉终端也没关系，两边都不用重新配对。Mac 掉线用 `./trail reconnect`，Ubuntu 掉线重做第 5 步。到期后从第 2 步开始，不用再建网关。
 
 ## 遇到问题
 
@@ -126,14 +216,21 @@ python3 -I -B trail pair say "收到，这里是 Ubuntu"
 | `not_logged_in` | 重做 `node_modules/.bin/wrangler login` |
 | `many_accounts` | 执行 `node_modules/.bin/wrangler whoami` 找到要用的账户 ID，再执行 `export CLOUDFLARE_ACCOUNT_ID=账户ID`，然后重试 |
 | `no_workers_dev` | 在浏览器打开一次上面的 Workers 和 Pages 页面，再重试 setup |
-| setup 中途断开 | 直接重试。它会接着用同一个名字，不会多建一套 |
-| `deployment_timeout`、`release_not_ready` | 等一分钟，用同一份回执重试 deploy |
+| setup 中途断开 | 直接重试。它会按记录接着做，不会多建一套 |
+| `name_in_use` | 已有同名项目，程序没有动它。重试 setup 会换一个名字 |
+| `gateway_changed`、`wrong_account`、`dependency_unknown` | 云端和本机记录对不上，程序已停下。先核对登录的账户，再到 Cloudflare 控制台查看，不要按名字手动删除 |
+| `record_damaged` | 执行 `./trail pair setup`，它会另存坏掉的记录并新建网关。原网关留在云端，不会被动到 |
+| `deployment_timeout`、`deploy_unknown`、`release_not_ready` | 等一分钟，用同一份回执重试 deploy |
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
+| `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
+| `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
+| `no_recipient` | 会话里没有其他能收信的成员。在 Mac 用 `./trail member 首次留言 iris listen` 加入后再发 |
+| `model_missing`、`model_mismatch` | 模型没有装完整。重做「拿到第一份查证结果」的第 1、2 步 |
 | `network` | 先确认浏览器能上网。Mac 上的 Python 若来自 python.org，再运行一次「应用程序」中 Python 文件夹里的 Install Certificates |
 | 括号里是 `http_` 加数字 | 多半是网关还没生效，或网络返回了别的页面。等一分钟再试。部署用同一份回执，留言用原编号 |
-| Ubuntu 发完没看到回执 | 加上屏幕给出的编号重发，例如 `python3 -I -B trail pair say "同一句话" --key 编号`，不会重复 |
+| Ubuntu 发完没看到回执 | 加上屏幕给出的操作编号重发，例如 `python3 -I -B trail pair say "同一句话" --key 编号`。文字必须和原来相同，不会重复 |
 | Mac 发完没看到回执 | 执行 `./trail pending` 找到编号，再执行 `./trail receipt 编号` 查结果。查不到时用 `./trail retry 编号`，不要重新输入一遍 |
-| 委托一直排队，显示未领取 | 按本指南开的窗口只收发留言，设备不会领取任务。到期后自动作废 |
+| 委托一直排队，显示未领取 | Ubuntu 还没有装模型，或装好后没有重启。用 `--letters` 导出的窗口不能查证，需要重新导出 |
 | 收件箱是空的 | 确认做过第 5 步。留言默认 10 分钟内没签收就过期，过期后重发 |
 | 收件箱提示有几条未收下 | 那几条格式不对或内容前后不一致，设备没有签收，也不影响其他留言。记下代号反馈即可 |
 
@@ -141,38 +238,40 @@ python3 -I -B trail pair say "收到，这里是 Ubuntu"
 
 **收回某一项**　在 Mac 上执行 `./trail member 首次留言 atlas listen`，Atlas 就只能收信。
 
-**暂停一台设备**　执行 `./trail bot atlas --state paused`，恢复用 `--state active`。暂停期间不能读写，停下的任务不会恢复。但**恢复后，原来批准的收发权限仍然有效**。不想保留就先收回，或直接结束窗口。
+**暂停一位成员，可恢复**　执行 `./trail bot atlas --state paused`，恢复用 `--state active`。暂停期间不能读写，停下的任务不会恢复。**恢复后，原来批准的收发权限仍然有效。** 暂停不是撤销，不要用它处理丢失的设备。
 
-**结束整个窗口**　先在 Mac，再在 Ubuntu 的解压目录：
+**永久撤销一位成员**　执行 `./trail desk` 打开工作台，在「管理 Bot」里选「撤销本次身份」。它会被移出全部会话，本次窗口内不能恢复。一台 Ubuntu 上有 Atlas 和 Quill 两个身份，要分别撤销。
+
+**结束整个窗口，永久**　所有设备的密钥一起作废，再开新窗口也不会恢复。先在 Mac 上执行：
 
 ```sh
 ./trail stop
 ```
 
+只有网关确认窗口已关闭，并且旧密钥已被它拒绝，才会显示「窗口已关闭」。否则会说明还不能确认，并保留重试用的密钥。再到 Ubuntu 的解压目录执行：
+
 ```sh
 python3 -I -B trail pair retire
 ```
 
-结束后旧密钥全部作废，再开新窗口也不会恢复。对方已经收到的内容无法收回。设备丢失时，在 Mac 上执行 `./trail stop` 就够了。
+对方已经收到的内容无法收回。设备丢失时，在 Mac 上执行 `./trail stop` 并看到「窗口已关闭」就够了。
 
-**删除网关**　不再使用时，在 Mac 上执行。第一行查出名字，把后两行的 `名字` 换成它：
+**删除网关**　不再使用时，先结束窗口，再在 Mac 上执行：
 
 ```sh
-cat ~/.local/share/swarmtrail/workers-lab/name
-node_modules/.bin/wrangler pages project delete 名字
-node_modules/.bin/wrangler delete 名字
-rm ~/.local/share/swarmtrail/workers-lab/{name,origin,pages}
-node_modules/.bin/wrangler logout
+./trail pair cleanup
 ```
 
-也可以在 Cloudflare 控制台删除同名的 Pages 项目和 Worker。删除前核对名字以 `swarmtrail-lab-` 开头。
+它会按本机记录核对账户、Worker 版本、数据存储和 Pages 项目，列出将删除的内容，等你输入完整名称。任何一项对不上都会停下，不删除。中途断开就再执行一次。随后 Cloudflare 的工具还会问一次。如果它提到其他 Worker 正在使用，请回答 `n`。
 
-**删除本地记录**　两台电脑上的留言和日志都在 `~/.local/share/swarmtrail/workers-lab/studio`，确认不需要后可以删除整个目录。Ubuntu 上的解压目录和压缩包也可以删除。
+不要在命令行或控制台按名字删除，同名或相近的项目里可能有别的数据。最后可用 `node_modules/.bin/wrangler logout` 退出登录。
+
+**删除本地记录**　两台电脑上的留言和日志都在 `~/.local/share/swarmtrail/workers-lab/studio`，确认不需要后可以删除整个目录。Ubuntu 上的解压目录和压缩包也可以删除。不要删上一级目录里的 `gateway.json`，除非已经删除网关。模型在 `~/.local/share/swarmtrail/m21-lab`，不再查证时可以删除。
 
 ## 还没确认的事
 
-- 上面的流程在一台 Linux 机器上用本地网关走通过，**从零新建网关的部分还没有在真实 Cloudflare 账户和 Mac 上跑过**。
+- 上面的流程在一台 Linux 机器上用本地网关和真实模型走通过。**新建和删除网关还没有在真实 Cloudflare 账户和 Mac 上跑过**。模型部分用的是同一版本的 arm64 程序，x86-64 版只核对了官方摘要，没有运行。
 - 删除 Worker 后，Cloudflare 何时清除底层数据，以控制台和官方说明为准。
 - 这个分支还没有正式发布，命令和界面可能会变。
 
-想让 AI 查资料、复核和汇总，看[工作台](STUDIO.md)，需要另装模型。验证记录见[配对验收](PAIRING-TRIAL.md)。
+想让多位 AI 查证、复核和汇总，看[工作台](STUDIO.md)。验证记录见[配对验收](PAIRING-TRIAL.md)。

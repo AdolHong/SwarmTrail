@@ -212,3 +212,25 @@ test('an expired window refuses every credential and delivers nothing further',{
   await Promise.race([ws.done,wait(18000).then(()=>assert.fail('stream stayed open'))])
   assert.deepEqual(ws.events.map(e=>e.event),['ready'])
 })
+
+test('a stored note says when nobody will get it, on replay too, and never how many are paused',async t=>{
+  const {open,api}=await gateway(t)
+  const {tokens}=await open()
+  const allow=r=>api(tokens.me,{op:'member',key:uid(),...r,bot:'atlas',role:'advice',wake:false,publish:true})
+  const alone=await allow(await api(tokens.me,room('atlas','listen',false)))
+  const pair=await allow(await api(tokens.me,{...room('atlas','listen',false),title:'两台设备',kind:'group',
+    members:['atlas','iris'].map(id=>({id,role:'listen',wake:false}))}))
+  for(const [r,nobody] of [[alone,true],[pair,undefined]]) {
+    const m=notice(r)
+    const first=await api(tokens.atlas,m)
+    assert.equal(first.no_recipient,nobody)
+    assert.deepEqual(await api(tokens.atlas,m),{...first,duplicate:true})
+  }
+  await api(tokens.me,actor('iris','Iris','paused'))
+  const latest=async()=>({room:pair.room,rev:(await api(tokens.me,view())).rooms.find(r=>r.id===pair.room).rev})
+  assert.equal((await api(tokens.atlas,notice(await latest()))).no_recipient,true)
+  // The owner's own path has always refused this before storing.
+  await api(tokens.me,actor('atlas','Atlas','paused'))
+  assert.equal((await api(tokens.me,post(await latest()),403)).error,'inactive')
+  await untouched(api,tokens.me,alone.room,1)
+})

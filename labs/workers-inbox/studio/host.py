@@ -39,6 +39,15 @@ def python_cmd(*args):
     return [sys.executable,"-I","-B",str(PACKAGE/"trail"),*args]
 
 
+def letters(cfg):
+    """True when this machine only carries letters. In "ubuntu" mode Ubuntu turns into the
+    researcher once its model has been installed. A half-installed one is reported, not ignored."""
+    mode=cfg.get("letters")
+    if mode!="ubuntu": return bool(mode)
+    lab=BASE.parent/"m21-lab"
+    return sys.platform=="darwin" or not ((lab/"model.gguf").exists() or (lab/"llama").exists())
+
+
 def model_command(home):
     clean=env()
     if sys.platform=="darwin":
@@ -249,13 +258,13 @@ def serve(cfg):
             socket_path=home/name
             if socket_path.is_socket(): socket_path.unlink()
         # A letters-only window loads no model and creates no records to read.
-        letters=cfg.get("letters")
-        if not letters:
+        quiet=letters(cfg)
+        if not quiet:
             if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
             cmd,clean=model_command(home)
             children["model"]=spawn(home,"model",cmd,clean)
         # llama-server binds the socket before it finishes loading the model.
-        for _ in range(0 if letters else 160):
+        for _ in range(0 if quiet else 160):
             need(children["model"].poll() is None,"model_failed")
             health=Local("localhost", timeout=1)
             health.path=home/"m.sock"
@@ -269,7 +278,7 @@ def serve(cfg):
                 health.close()
             time.sleep(.1)
         else:
-            if not letters: raise Error("model_timeout")
+            if not quiet: raise Error("model_timeout")
         for who in ids: start_bot(who)
         listener.bind(str(home/"ctl"))
         listener.listen(4)

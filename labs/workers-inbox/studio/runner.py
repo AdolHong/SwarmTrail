@@ -11,7 +11,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,ended,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,ended,folder,gen,log,need,now,settings
 
 
 def wellformed(x,*ids):
@@ -250,7 +250,9 @@ def main():
     p.add_argument("who",choices=list(DEFAULT))
     a=p.parse_args()
     cfg=settings(a.space)
-    action=None if cfg.get("letters") else act
+    # The host opens the model socket before it starts any member.
+    waiting=cfg.get("letters")=="ubuntu" and not (folder(cfg["space"])/"m.sock").exists()
+    action=None if cfg.get("letters") is True or waiting else act
     if cfg.get("web"):
         from studio.mac import answer
         action=answer

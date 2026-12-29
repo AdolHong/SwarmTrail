@@ -269,7 +269,15 @@ class Origin(unittest.TestCase):
             self.fault={"close":(410,b'{"error":"closed"}',None,0)}
             self.assertEqual(provision.retire(self.cfg),["gateway"])
             self.assertTrue((link.folder(self.cfg["space"])/"me.token").exists())
-            self.fault={"close":self.verdict(410,"closed")}
+            # Accepted closing, stamped or not, while an old identity can still read: not over yet.
+            for answer in (self.verdict(410,"closed"),(200,b'{"closed":true}',None,0)):
+                self.fault={"close":answer}
+                self.assertEqual(provision.retire(self.cfg),["gateway"])
+                self.assertTrue((link.folder(self.cfg["space"])/"me.token").exists())
+                self.assertTrue((link.folder(self.cfg["space"])/"closing").exists())
+            self.fault={"close":(200,b'{"closed":true}',None,0),"view":(410,b'{"error":"closed"}',None,0)}
+            self.assertEqual(provision.retire(self.cfg),["gateway"])
+            self.fault={"close":self.verdict(410,"closed"),"view":self.verdict(410,"closed")}
             self.assertEqual(provision.retire(self.cfg),[])
             self.assertFalse((link.folder(self.cfg["space"])/"me.token").exists())
 
