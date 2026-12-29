@@ -34,8 +34,10 @@ class Preserve(Lab):
         for cmd in (("--help",),("window-state","--help")):
             with self.subTest(cmd=cmd):
                 help_text="".join(self.cli(*cmd).split())
-                for word in ("window-state","freeze","check","restore","离线","迁移前","不重新上线"):
+                for word in ("window-state","freeze","check","restore","仅离线","旧版仅配迁移前原数据","不重新上线",
+                             "同版可信","持有人独占","未到期","保留可证最新的完整停写原件与登记","不激活授权"):
                     self.assertIn(word,help_text)
+                self.assertRegex(help_text,r"window-statefreeze全新副本.*window-statecheck副本.*window-staterestore副本全新目标.*window-statecheck全新目标")
 
     def test_authorized_target_and_expiry_hints(self):
         self.cfg["end"]=link.now()+5000

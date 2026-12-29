@@ -154,8 +154,14 @@ def stored(link,key):
         return lookup(link,key)
     except Unsure: raise
     except Error as exc:
-        if (link.home/(link.who+"-notes.sqlite3")).exists():
+        path=link.home/(link.who+"-notes.sqlite3")
+        if path.exists():
             settle(link,key,str(exc))
+            if str(exc)=="incomplete_receipt":
+                # A failed lookup says nothing about the outcome already recorded here.
+                with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                    if db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone():
+                        raise Unsure(f"原操作编号 {key} 本机已结案，仅本次查证材料不全。请勿重发，稍后按原号再次查询。（incomplete_receipt）",exc.status) from None
         raise
 
 

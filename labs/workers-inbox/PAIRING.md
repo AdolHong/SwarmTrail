@@ -325,15 +325,17 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 
 ## 遇到问题
 
+**未决或缺证时先保留原件。** 保留原登记、本地批准、双端回执及停用证据，由所有者在原管理端核实原操作和归属。未核实前不要重配、重批、清理或重发。停用待确认时只续核停用结果。本版禁止首建和跨窗发布，登录或重装都不能解除限制。
+
 出错时会用中文说明下一步，括号里是便于求助的代号。求助时只给代号，不要发截图里的回执、网址或密钥。
 
 | 看到的情况 | 怎么办 |
 | --- | --- |
 | `python_version` | 装 Python 3.11 以上，重开终端再试 |
 | `npm: command not found` | 装 Node.js，它自带 npm。重开终端再试 |
-| `not_logged_in` | 重做 `node_modules/.bin/wrangler login` |
+| `not_logged_in` | 仅在核实原管理登录确已失效时，用 `node_modules/.bin/wrangler login` 重新登录原账户，再核对原窗登记与权限 |
 | `many_accounts` | 执行 `node_modules/.bin/wrangler whoami` 找到要用的账户 ID，再执行 `export CLOUDFLARE_ACCOUNT_ID=账户ID`，然后重试 |
-| `no_workers_dev` | 在浏览器打开一次上面的 Workers 和 Pages 页面，再重试 setup |
+| `no_workers_dev` | 请所有者核对原服务登记与归属，缺少原服务时停止 |
 | `unbound_write`、`name_in_use` | 写入目标无法锁定或同名冲突。不要继续，不要换旧版重试 |
 | `gateway_changed`、`wrong_account`、`record_changed` | 目标或登记发生变化。核对原归属，不要按名称删除 |
 | `live_unknown`、`cloudflare_read`、`cloudflare_answer` | 未读到完整的线上状态。保留原记录，稍后只重试原窗恢复 |
@@ -350,19 +352,19 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | `key_kept` | 这台设备没有证实窗口已停用，密钥已保留。先在 Mac 执行 `./trail stop`，再重试 |
 | `socket_path`、`host_unready`、`host_busy`、`model_unusable` | 这台设备的本机程序现在启动不了，已在写入云端之前停下。按提示处理后重试 |
 | `window_open` | 没有证实窗口已关闭，所以不列出可以删除的内容。先执行 `./trail stop` |
-| `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，网关没有收下。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
+| `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，网关没有收下。保留原件，核对原窗版本和原号回执，勿重发 |
 | `reply_unavailable` | 不能回复这个编号。先用 `pair inbox` 核对，只能回复本机收到并签收过的消息 |
-| `three_receipts` | 需要 B 和 C 各一份回执。没有部署，重新执行 deploy 并粘贴两行 |
+| `three_receipts` | 需要 B 和 C 各一份回执。保留原批准，核对原两端回执，不要重新批准或发布 |
 | `no_recipient` | 会话里没有其他能收信的成员。在 Mac 用 `./trail member 首次留言 iris listen` 加入后再发 |
 | `model_missing`、`model_mismatch` | 模型没有装完整。重做「拿到第一份查证结果」的第 1、2 步 |
 | `network` | 先确认浏览器能上网。Mac 上的 Python 若来自 python.org，再运行一次「应用程序」中 Python 文件夹里的 Install Certificates |
-| 括号里是 `http_` 加数字 | 多半是网关还没生效，或网络返回了别的页面。等一分钟再试。部署用同一份回执，留言用原编号 |
+| 括号里是 `http_` 加数字 | 无法确认答复。保留原材料，核对原发布记录，留言按原编号只查，勿重发 |
 | Ubuntu 发完没看到回执，**窗口没有关闭过** | 在 Ubuntu 上用 `python3 -I -B trail pair pending` 找到操作编号。先在 Mac 执行 `./trail receipt 编号 --from atlas` 查询。只有明确查无、未结案且原会话仍允许重试时，才按原号提交，例如 `python3 -I -B trail pair say "同一句话" --key 编号`。文字必须和原来相同，只会有一份 |
-| 没看到回执，**之后关闭窗口并重新配对了** | 旧编号在新窗口无效，不要带过去重发。先查旧窗口留下的记录或问对方是否收到。确认仍需要，再作为新留言发送，不带旧编号。查不到不表示没有送达 |
+| 没看到回执，**之后关闭窗口并重新配对了** | 旧编号在新窗口无效，不要带过去重发。先查旧窗口留下的记录或问对方是否收到。查不到不表示没有送达，不要改用新编号补发 |
 | 提示 `http_200` 或 `http_101` | 答复不能确认来自本窗口的网关，可能是网关版本较旧，也可能是别的页面。编号、原文和首次时间已存在发出的设备上。先核对网关版本并查询，请勿重发，稍后按原号再次查询 |
-| Mac 发完没看到回执 | 执行 `./trail pending` 找到编号，再执行 `./trail receipt 编号` 查结果。查不到时用 `./trail retry 编号`，不要重新输入一遍 |
-| 委托一直排队，显示未领取 | Ubuntu 还没有装模型，或装好后没有重启。用 `--letters` 导出的窗口不能查证，需要重新导出 |
-| 收件箱是空的 | 确认做过第 5 步。留言默认 10 分钟内没签收就过期，过期后重发 |
+| Mac 发完没看到回执 | 执行 `./trail pending` 找到编号，再执行 `./trail receipt 编号` 查结果。缺证时按原号只查。仅在明确查无、未结案且仍获准时确认是否重试 |
+| 委托一直排队，显示未领取 | Ubuntu 还没有装模型，或装好后没有重启。仅留言窗口不能查证，请保留原窗材料，不要重新配对 |
+| 收件箱是空的 | 确认做过第 5 步。按原号核对签收和期限，不要因收件箱为空就重发 |
 | 收件箱提示有几条未收下 | 那几条格式不对或内容前后不一致，设备没有签收，也不影响其他留言。记下代号反馈即可 |
 
 ## 收回权限和清理

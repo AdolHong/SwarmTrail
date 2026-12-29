@@ -312,6 +312,7 @@ class Device(Case):
                                 # Older versions could have left a wrong mapping behind.
                                 with contextlib.closing(notice.book(me)) as db,db:
                                     db.execute("INSERT INTO sent VALUES(?,?)",(link.gen(),key))
+                            incomplete=answer
                             answer=good
                             for _ in range(2):
                                 self.assertIn(good["id"],recover())
@@ -319,6 +320,19 @@ class Device(Case):
                                 with contextlib.closing(notice.book(me)) as db:
                                     self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
 
+                            answer=incomplete
+                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as partial:
+                                recover()
+                            self.assertNotRegex(seen.getvalue(),"再次提交|输入 yes")
+                            self.assertEqual(counts(),(0,1,1,0))
+                            with contextlib.closing(notice.book(me)) as db:
+                                self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
+                            with self.subTest(phase="closed"):
+                                message=str(partial.exception)
+                                for part in (key,"本机已结案","仅本次查证材料不全","请勿重发","incomplete_receipt"):
+                                    self.assertIn(part,message)
+                                self.assertNotRegex(message,"待核|已签|重开|已送达")
+                                self.assertNotIn(good["id"],message)
                             answer={"status":"unknown"}
                             with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as missing:
                                 recover()
@@ -452,6 +466,10 @@ class Rehearsals(unittest.TestCase):
 class Guide(unittest.TestCase):
     def test_commands_in_the_guide_exist(self):
         text=(LAB/"PAIRING.md").read_text()
+        troubleshooting=text.split("## 遇到问题")[1].split("## ")[0]
+        for phrase in ("保留原件","本地批准","停用证据","重新登录","禁止首建和跨窗发布"):
+            self.assertIn(phrase,troubleshooting)
+        self.assertNotRegex(troubleshooting,"重试 setup|重新执行 deploy|重新导出|从第 2 步重新配对")
         used=set(re.findall(r"trail pair ([a-z]+)",text))
         with contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaises(SystemExit), \
                 patch.object(sys,"argv",["trail","--help"]):
