@@ -4,6 +4,7 @@ Three HOMEs, three unpacked folders, three processes, and only the commands a pe
 substituted: the gateway runs in local workerd instead of a deployment, and sys.platform is set for each end.
 No credential is copied between HOMEs, except in the last test, which shows what a copied HOME can do.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -78,7 +79,10 @@ class Three(unittest.TestCase):
         cls.receipts=[]
         cls.marks=[]
         for x,bundle in zip("bc",made["bundles"]):
-            with ZipFile(bundle["file"]) as z: z.extractall(cls.code[x])
+            assert hashlib.sha256(Path(bundle["file"]).read_bytes()).hexdigest()==bundle["sha256"]
+            with ZipFile(bundle["file"]) as z:
+                assert not any(n.endswith(".token") for n in z.namelist())
+                z.extractall(cls.code[x])
             done=cls.call(x,"pair","join")
             assert done.returncode==0,done.stderr
             cls.receipts.append(done.stdout.strip())
@@ -185,6 +189,19 @@ class Three(unittest.TestCase):
         for text in ("A · A 端 · macOS · 在线","B · B 端 · Linux · 在线","C · C 端 · macOS · 在线"): self.assertIn(text,shown)
         self.assertEqual(json.loads(self.run_("a","pair","connect")),dict(connected=[]))
         self.assertEqual(len(json.loads(self.run_("a","--json","rooms"))),3)
+
+    def test_1b_bundles_work_without_the_owners_files_but_cannot_transfer_approval(self):
+        for x in "bc":
+            clean=self.root/{"b":"d","c":"e"}[x]
+            clean.mkdir(mode=0o700)
+            self.refuses("join_first",x,"pair","start",home=clean)
+            fresh=json.loads(self.run_(x,"pair","join",home=clean))
+            prior=next(json.loads(r) for r in self.receipts if json.loads(r)["self"]=="bot-"+x)
+            self.assertNotEqual(fresh["proofs"],prior["proofs"])
+            self.assertEqual({p.stem for p in clean.rglob("*.token")},{"bot-"+x})
+            self.refuses("changed_device","a","pair","deploy",stdin="\n".join([
+                *[r for r in self.receipts if json.loads(r)["self"]!="bot-"+x],json.dumps(fresh),"yes",""]))
+        self.assertEqual(self.online(),{"bot-a","bot-b","bot-c"})
 
     def test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt(self):
         sent={}
@@ -393,6 +410,10 @@ class Three(unittest.TestCase):
             self.assertEqual(self.raw(x,dict(op="delegate",key=link.gen(),room=room["id"],rev=room["rev"],to="bot-"+to,body="x",ttl=60,sent=link.now(),lock=link.proof("x"))),
                 dict(refused=code))
             self.assertEqual((requests(),begun(),[opened(y) for y in "abc"]),([],[],[0,0,0]))
+        self.assertIn("未启用",self.run_("c","reviewer","status","bot-c"))
+        for x in "ab":
+            self.refuses("capability",x,"reviewer","on","bot-"+x,"--claude",str(fake),"--yes","--window",self.space)
+        self.assertEqual(begun(),[])
         on=lambda:self.run_("c","reviewer","on","bot-c","--claude",str(fake),"--yes")
         # C is ready on its own machine throughout, so every zero below comes from a missing right.
         on()

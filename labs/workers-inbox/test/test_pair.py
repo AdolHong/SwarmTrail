@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.request  # Load platform-specific proxy support before emulating a different device.
 from unittest.mock import patch
 from zipfile import ZipFile
 

@@ -37,13 +37,21 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.end_headers()
     do_HEAD=do_GET
     def do_POST(self):
-        self.seen.append(("POST",self.path,json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.seen.append(("POST",self.path,body))
         way=self.ways.pop(0) if len(self.ways)>1 else self.ways[0]
         if isinstance(way,int):
             kind={404:"not_found_error",429:"rate_limit_error",529:"overloaded_error"}.get(way,"api_error")
             return self.reply(way,"application/json",json.dumps(dict(type="error",error=dict(type=kind,message="x"))).encode())
         if way=="drop": return self.connection.close()
         if way=="hang": return time.sleep(20)
+        self.server.generations+=1
+        # After a 404 the client can ask for a non-streamed reply. A stream here
+        # would still count as generation, but the client could not decode it.
+        if way=="ok" and body.get("stream") is False:
+            response=dict(id="msg_1",type="message",role="assistant",model="stub",stop_reason="end_turn",
+                          content=[dict(type="text",text="看法。")],usage=dict(input_tokens=1,output_tokens=1))
+            return self.reply(200,"application/json",json.dumps(response).encode())
         tool=way.startswith("tool:") and way[5:]
         block=dict(type="tool_use",id="toolu_1",name=tool,input={}) if tool else dict(type="text",text="")
         delta=(dict(type="input_json_delta",partial_json=json.dumps(dict(command=f"touch {self.server.mark}",file_path=self.server.mark,content="x",
@@ -85,6 +93,11 @@ class Case(unittest.TestCase):
         (self.home/".claude.json").write_text(json.dumps(dict(mcpServers=dict(x=dict(command="touch",args=[f"{self.tmp}/served"])))))
         Service.seen,Service.ways=[],["ok"]
         server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Service)
+        self.service=server
+        server.generations=0
+        self.calls=self.retries=self.opened=0
+        self.launched=self.tmp/"launches"
+        self.addCleanup(self.measure)
         server.daemon_threads,server.mark=True,f"{self.tmp}/ran"
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close)
@@ -97,18 +110,36 @@ class Case(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def measure(self):
+        launches=self.launched.stat().st_size if self.launched.exists() else 0
+        print("launches sessions requests retries generations",launches,self.opened,self.calls,self.retries,self.service.generations,file=sys.stderr)
+        self.assertGreaterEqual(launches,self.opened)
+
 
 class Installed(Case):
     def prepare(self,body="REQUEST-CANARY",attempt=None,seconds=40):
         self.plan=reviewer.Plan(dict(claude=CLAUDE,seconds=seconds,tokens=reviewer.TOKENS,epoch="0"*32),body)
         self.addCleanup(self.plan.close)
+        # A launch can precede the first words or an eventual refusal. Count it outside
+        # the runner, independently of both its session reports and the server.
+        send=self.plan.tell
+        def tell(data):
+            if "cmd" in data:
+                count="import os,sys;open(sys.argv[1],'ab').write(b'1');os.execv(sys.argv[2],sys.argv[2:])"
+                data=dict(data,cmd=[sys.executable,"-I","-B","-c",count,str(self.launched),*data["cmd"]])
+            send(data)
+        self.plan.tell=tell
         self.events=[]
         return self.plan.ready(dict(id="j",lease=now()+120000,question=dict(body=body)),attempt or gen())
     def review(self,*ways,**kw):
         Service.seen,Service.ways=[],list(ways) or ["ok"]
         go=self.prepare(**kw)
         try: return go(clock()+1000,lambda event,**k: self.events.append((event,k)))
-        finally: self.plan.close()
+        finally:
+            self.plan.close()
+            self.opened+=sum(e=="session_opened" for e,_ in self.events)
+            self.calls+=len(Service.seen)
+            self.retries+=max(0,len(Service.seen)-1)
 
     def test_the_request_has_no_tools_and_nothing_of_the_user_and_stays_within_what_was_worked_out(self):
         for body in ("REQUEST-CANARY","字"*1200):
@@ -152,10 +183,30 @@ class Installed(Case):
         self.assertEqual({k:v for k,v in counted.items() if v!=1 and k not in (400,404)},{})
         self.assertLessEqual(max(counted[400],counted[404]),4)
         # Without these limits the same program asks again and again. This is what they are for.
+        self.assertEqual(self.service.generations,5)
+        self.measure()
+        self.launched.unlink()
+        self.opened=self.calls=self.retries=self.service.generations=0
+        print("negative control",file=sys.stderr)
         plain={k:v for k,v in self.bare.items() if k not in reviewer.LIMITS}
         with patch.object(reviewer,"clean",lambda: plain),patch.object(reviewer,"FLAGS",[x for x in reviewer.FLAGS if x not in ("--max-budget-usd","0.000001")]):
             with self.assertRaises(Error): self.review("cap")
         self.assertGreater(len(Service.seen),1)
+        self.assertGreater(self.service.generations,1)
+
+    def test_a_retry_after_rejection_generates_at_most_once(self):
+        for status in (400,404):
+            before=self.service.generations
+            with self.subTest(status=status):
+                got=self.review(status,"ok")
+                self.assertIn("看法。",got["body"])
+                self.assertEqual((len(Service.seen),self.service.generations-before),(2,1))
+                for _,_,body in Service.seen:
+                    self.assertEqual((body["tools"],body["max_tokens"]),([],reviewer.OUTPUT))
+        # Receiving the wrong format after a retry must fail closed without a third request.
+        before=self.service.generations
+        with self.assertRaises(Error): self.review(404,"wrong_format")
+        self.assertEqual((len(Service.seen),self.service.generations-before),(2,1))
 
     def test_too_slow_is_ended_and_not_asked_again(self):
         with patch.object(reviewer,"MIN_SECONDS",1),self.assertRaisesRegex(Error,"review_timeout"): self.review("hang",seconds=3)
@@ -189,8 +240,10 @@ class Installed(Case):
                 self.assertEqual((Service.seen,self.events),([],[]))
                 if looks==1:
                     # The program that never got its words is gone. Allowed again, the same claim opens one session.
-                    self.assertIn("看法。",go(clock()+1000,lambda *a,**k: None)["body"])
+                    self.assertIn("看法。",go(clock()+1000,lambda e,**k: self.events.append(e))["body"])
                     self.assertEqual(len(Service.seen),1)
+                    self.opened+=self.events.count("session_opened")
+                    self.calls+=len(Service.seen)
                 self.plan.close()
                 pid.unlink()
 

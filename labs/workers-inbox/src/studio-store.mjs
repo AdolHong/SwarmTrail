@@ -746,8 +746,12 @@ export class Studio {
     // The oldest go first, so an original that is still waiting is always in the same push as its reply.
     const beside=rows.map(m=>m.id), rooms=new Map()
     const room=id=>rooms.get(id)??rooms.set(id,this.room(id,who)).get(id)
-    const work=this.all(`SELECT id,root,room,state FROM jobs WHERE bot=? AND state IN ('queued','running')
-      ORDER BY rowid`,who)
+    // The job list spans the entire window, but this delivery contains only the oldest page.
+    // Do not announce a later request by its number before the device gets the request itself.
+    const work=this.all(`SELECT j.id,j.root,j.room,j.state,d.acked FROM jobs j
+      JOIN delivery d ON d.msg=j.root AND d.bot=j.bot
+      WHERE j.bot=? AND j.state IN ('queued','running') ORDER BY j.rowid`,who)
+      .filter(j=>j.acked!==null||beside.includes(j.root)).map(({acked,...job})=>job)
     return {event:'inbox',messages:rows.map(m=>this.shown(room(m.room),m,who,beside)),jobs:work}
   }
   ack(who,m,now) {

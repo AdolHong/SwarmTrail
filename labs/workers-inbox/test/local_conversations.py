@@ -94,6 +94,7 @@ class Conversations(local_delegate.Pair):
         self.addCleanup(server.shutdown)
         self.url=f"http://127.0.0.1:{server.server_port}"
         self.count=0
+        self.addCleanup(lambda: print("asking turns and requests",self.count,len(Service.seen),file=sys.stderr))
     def start(self,program,*args,text=None,look=None):
         """One turn in a conversation. The command carries no number of a conversation. The program has to supply it."""
         self.count+=1

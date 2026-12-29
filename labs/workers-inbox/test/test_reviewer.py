@@ -128,6 +128,45 @@ class Consent(Case):
         link.save(reviewer.consent(self.cfg,"iris"),dict(claude=str(self.fake),folder=str(self.tmp),seconds=75,usd=.5))
         with self.assertRaisesRegex(Error,"review_off"): reviewer.Reviewer(self.cfg,"iris").prepare(self.question(None))
 
+    def test_only_a_complete_matching_confirmation_enables_this_device(self):
+        path=reviewer.consent(self.cfg,"iris")
+        for reply in (None,{},dict(closed=0),dict(epoch=gen(),closed=0),dict(closed=True),dict(closed=-1)):
+            def api(_,m):
+                self.assertFalse(path.exists())
+                if reply and "epoch" not in reply and reply["closed"]!=0: return dict(reply,epoch=m["epoch"])
+                return reply
+            with self.subTest(reply=reply),patch.object(link.Link,"api",api),self.assertRaisesRegex(Error,"没有启用"):
+                self.on()
+            self.assertFalse(path.exists())
+        self.on()
+        with patch.object(link.Link,"api",return_value=dict(epoch=gen(),closed=0)):
+            self.assertIn("网关没有确认",self.run_("off","iris")[0])
+        self.assertFalse(path.exists())
+
+    def test_prepared_work_is_not_launched_after_a_local_stop_or_reopening(self):
+        for reopen in (False,True):
+            self.on()
+            r=reviewer.Reviewer(self.cfg,"iris")
+            p=r.prepare(self.question(self.saved()["epoch"]))
+            self.addCleanup(p.close)
+            go=p.ready(dict(id="j",lease=now()+120000,question=dict(body="问题")),gen())
+            self.fault=Error("network",503)
+            self.run_("off","iris")
+            self.fault=None
+            if reopen: self.on()
+            with self.assertRaises(Unopened): go(link.clock()+500,lambda *a,**kw:self.fail("opened"))
+            p.close()
+            self.assertFalse((self.tmp/"a/starts.log").exists())
+
+    def test_a_saved_setting_cannot_raise_the_limits(self):
+        self.on()
+        original=self.saved()
+        self.assertEqual(original["seconds"],75)
+        r=reviewer.Reviewer(self.cfg,"iris")
+        for fields in (dict(tokens=9001),dict(seconds=76),dict(seconds=True),dict(epoch=None)):
+            link.save(r.path,dict(original,**fields))
+            with self.assertRaisesRegex(Error,"review_off"): r.prepare(self.question(original["epoch"]))
+
     def test_the_receiver_can_only_lower_the_largest_use(self):
         for wrong in ("9001","4000"):
             with self.assertRaisesRegex(Error,"review_limits"): self.on("--tokens",wrong)
@@ -377,6 +416,15 @@ class Answer(Case):
             with self.subTest(why=why),self.assertRaisesRegex(Error,why): self.judge("x",**kw)
         with self.assertRaisesRegex(Error,"review_cut"): self.judge("x",stop_reason="tool_use")
         with self.assertRaisesRegex(Error,"review_output"): self.judge(" \n ")
+
+    def test_mixed_tool_output_or_a_second_answer_is_refused(self):
+        result=dict(type="result",subtype="success",is_error=False,session_id="s",stop_reason="end_turn")
+        text=dict(type="text",text="意见")
+        answer=lambda *items:dict(type="assistant",message=dict(content=items))
+        for rows in ([answer(text,dict(type="tool_use")),result],[answer(text),answer(text),result],
+                     [answer(text),result,result],[answer(text),result,dict(type="extra")]):
+            with self.assertRaises(Error):
+                self.plan().judge(dict(timeout=False,large=False,out="\n".join(map(encoded,rows))),"s",None,"j")
 
     def test_too_little_lease_opens_nothing(self):
         with self.assertRaisesRegex(Error,"lease_ending") as e:

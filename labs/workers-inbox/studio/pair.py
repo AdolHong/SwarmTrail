@@ -232,7 +232,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
     if original:
         # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
-        try: me.api(dict(op="ack",ids=[parent]))
+        try: link.wants(me.api(dict(op="ack",ids=[parent])),acked=1)
         except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
     result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
     if "delivery" in result:

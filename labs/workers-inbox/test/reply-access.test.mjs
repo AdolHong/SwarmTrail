@@ -192,3 +192,17 @@ test('a window and devices from before this rule: references without a receipt a
   // An older device sends neither field.
   assert.equal(x.pushed('atlas',x.note('iris')).parent,null)
 })
+
+test('a job cannot disclose the next page of unreceived mail',t=>{
+  const x=setup(t)
+  const older=Array.from({length:24},()=>x.post())
+  const later=x.post(['atlas'])
+  assert.doesNotMatch(JSON.stringify(x.s.pending('atlas')),new RegExp(later))
+  x.ack('atlas',...older)
+  const page=x.s.pending('atlas')
+  assert.deepEqual([page.messages[0].id,page.jobs[0].root],[later,later])
+  assert.throws(()=>x.note('atlas',later),/reply_unavailable/)
+  x.ack('atlas',later)
+  assert.equal(x.s.pending('atlas').jobs[0].root,later)
+  assert.equal(x.row('me',x.note('atlas',later)).parent,later)
+})

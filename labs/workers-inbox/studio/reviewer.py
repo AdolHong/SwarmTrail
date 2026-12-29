@@ -6,6 +6,7 @@ and no earlier conversation. Its largest use is worked out before anything start
 The program's own login stays where it is.
 """
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -68,22 +69,38 @@ def clean():
     return {**host.env(),"USER":user,"LOGNAME":user,"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1",**LIMITS}
 
 
+def allowed(path):
+    try: allow=read(path)
+    except (OSError,ValueError,Error): raise Error("review_off") from None
+    need(isinstance(allow,dict) and set(allow)=={"claude","seconds","tokens","epoch"} and
+         type(allow["seconds"]) is int and MIN_SECONDS<=allow["seconds"]<=MAX_SECONDS and
+         type(allow["tokens"]) is int and 0<allow["tokens"]<=TOKENS and
+         isinstance(allow["epoch"],str) and re.fullmatch("[0-9a-f]{32}",allow["epoch"]) and
+         isinstance(allow["claude"],str) and os.path.isabs(allow["claude"]),"review_off")
+    return allow
+
+
+def opening(link,epoch,spare):
+    reply=link.api(dict(op="reviews",epoch=epoch,bytes=spare))
+    need(isinstance(reply,dict) and "epoch" in reply and reply["epoch"]==epoch and
+         type(reply.get("closed")) is int and reply["closed"]>=0,"incomplete_receipt")
+    return reply["closed"]
+
+
 class Reviewer:
     most=MOST
     def __init__(self,cfg,who): self.path=consent(cfg,who)
     def prepare(self,question):
-        need(self.path.exists(),"review_off")
-        allow=read(self.path)
-        # Turned on by an older version, which let the session read a folder.
-        need(set(allow)=={"claude","seconds","tokens","epoch"},"review_off")
+        allow=allowed(self.path)
         # Let in while this was off, or before it was last turned on. No clock is involved.
         need(question["data"].get("epoch")==allow["epoch"],"review_older")
-        return Plan(allow,question["body"])
+        return Plan(allow,question["body"],self.path)
 
 
 class Plan:
     """Everything slow happens here, before the gateway is asked for the last time."""
-    def __init__(self,allow,body):
+    def __init__(self,allow,body,path=None):
+        self.path=path
         self.allow=allow
         self.child=None
         self.epoch=allow["epoch"]
@@ -127,6 +144,11 @@ class Plan:
     def go(self,until,report):
         """The action itself. The owner approved its automatic start, and that of no other paid action."""
         job,session=self.order["job"],self.order["session"]
+        # A local stop is authoritative even if its request never reached the gateway.
+        if self.path:
+            try: current=allowed(self.path)
+            except Error: raise Unopened("review_off") from None
+            if current!=self.allow: raise Unopened("review_older")
         self.tell(dict(until=until,text=self.text))
         answer=self.hear(10)
         if answer=="late": raise Late
@@ -169,13 +191,17 @@ class Plan:
         need(not end["large"],"review_output")
         try:
             rows=[json.loads(x) for x in end["out"].splitlines() if x.strip()]
-            row=next(x for x in reversed(rows) if x.get("type")=="result")
+            row,=[x for x in rows if x.get("type")=="result"]
+            need(rows[-1] is row,"review_output")
             need(row["session_id"]==session,"review_session")
             # Over the budget after the first paid answer is how a good session ends, see FLAGS.
             need(row["subtype"]=="error_max_budget_usd" or row["subtype"]=="success" and row["is_error"] is False,"review_failed")
             # Cut off by the output limit, or a call for a tool that does not exist. Half an opinion is none.
             need(row["stop_reason"]=="end_turn","review_cut")
-            text="".join(c["text"] for x in rows if x.get("type")=="assistant" for c in x["message"]["content"] if c.get("type")=="text")
+            answer,=[x for x in rows if x.get("type")=="assistant"]
+            parts=answer["message"]["content"]
+            need(all(c.get("type")=="text" for c in parts),"review_cut")
+            text="".join(c["text"] for c in parts)
         except Error: raise
         except (ValueError,TypeError,KeyError,AttributeError,StopIteration): raise Error("review_output") from None
         lines=[x for x in map(tidy,text.split("\n")) if x]
@@ -288,17 +314,20 @@ def main():
     path=consent(cfg,a.bot)
     if a.op=="status":
         if not path.exists(): return print("未启用。对方现在发不出委托。")
-        now_=read(path)
+        now_=allowed(path)
         return print(f"已启用  {now_['claude']}  ·  单次最坏 {now_.get('tokens')} token  ·  {now_['seconds']} 秒")
     need((folder(cfg["space"])/(a.bot+".token")).exists(),"not_local")
     link=Link(cfg,a.bot)
     if a.op=="off":
         # This device first. Whatever the gateway says, nothing more starts here.
-        path.unlink(missing_ok=True)
-        try: closed=link.api(dict(op="reviews",epoch=None,bytes=None))["closed"]
-        except Error as e:
-            return print("本机已关闭，不会再启动。网关没有确认（"+str(e)+"），对方可能还能发出委托，但不会执行，到期作废。联网后请再运行一次。")
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            path.unlink(missing_ok=True)
+            try: closed=opening(link,None,None)
+            except Error as e:
+                return print("本机已关闭，不会再启动。网关没有确认（"+str(e)+"），对方可能还能发出委托，但不会执行，到期作废。联网后请再运行一次。")
         return print(f"已关闭。{closed} 条还没启动的委托已作废，重新启用也不补跑。已经启动的一次会继续到结束或超时，要立刻停止请关闭本机连接。")
+    need(a.bot not in ("bot-a","bot-b"),"capability")
     need(a.claude and os.path.isabs(a.claude) and os.access(a.claude,os.X_OK) and os.path.isfile(a.claude),"claude_missing")
     # What is left for the words of the request, counted as the gateway counts them.
     spare=a.tokens-worst(encoded(dict(request="")))+2
@@ -310,11 +339,13 @@ def main():
     if not a.yes:
         print(NOTICE.format(who=a.bot,claude=a.claude,seconds=a.seconds,tokens=a.tokens,output=OUTPUT,most=MOST,total=MOST*a.tokens),file=sys.stderr)
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
-    # Saved first, so nothing let in under the new number finds this device unprepared. Without a confirmation it goes again.
-    epoch=gen()
-    save(path,dict(claude=a.claude,seconds=a.seconds,tokens=a.tokens,epoch=epoch))
-    try: closed=link.api(dict(op="reviews",epoch=epoch,bytes=spare))["closed"]
-    except Error as e:
+    # Serialize local switches. A missing, stale or malformed confirmation leaves no consent.
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
         path.unlink(missing_ok=True)
-        raise Error("网关没有确认，没有启用。"+("请先更新网关。" if str(e)=="owner_only" else "请稍后再运行一次。")+"（"+str(e)+"）",e.status) from None
+        epoch=gen()
+        try: closed=opening(link,epoch,spare)
+        except Error as e:
+            raise Error("网关没有确认，没有启用。"+("请先更新网关。" if str(e)=="owner_only" else "请稍后再运行一次。")+"（"+str(e)+"）",e.status) from None
+        save(path,dict(claude=a.claude,seconds=a.seconds,tokens=a.tokens,epoch=epoch))
     print("已启用，只在本窗口有效，只对现在之后收到的委托生效。"+(f"之前 {closed} 条没有启动的已作废，不补跑。" if closed else "")+"用 ./trail reviewer off "+a.bot+" 关闭。")

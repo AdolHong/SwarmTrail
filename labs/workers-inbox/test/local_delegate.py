@@ -110,6 +110,10 @@ class Pair(Lab):
         super().setUp()
         self.fake=stand_in.install(self.tmp/"assistant")
 
+    def tearDown(self):
+        for p in self.procs: self.end(p)
+        print("stand-in",*(len(self.starts(e)) for e in ("begin","read","end")),file=sys.stderr)
+
     def place(self,who,name=None):
         """The home of one device: the window and the credential of its own member, nothing else."""
         d=self.base(name or who)/"studio"/self.cfg["space"]

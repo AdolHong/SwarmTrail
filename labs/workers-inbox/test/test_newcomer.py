@@ -182,6 +182,17 @@ class Device(Case):
             self.say(cfg,"你好",room="另一件事")
         self.assertEqual([m["room"] for m in sent],[rooms[2]["id"]])
 
+    def test_a_reply_waits_for_confirmation_of_its_original(self):
+        cfg=self.window()
+        room,sent=self.room(),[]
+        mail=dict(id=link.gen(),room=room["id"],who="iris",body="原文")
+        with patch.object(pair,"received",return_value=[mail]),self.gateway(cfg,[room],sent):
+            api=link.Link.api
+            for answer in ({},{"acked":True},{"acked":0},{"acked":2}):
+                with patch.object(link.Link,"api",lambda l,m:answer if m["op"]=="ack" else api(l,m)):
+                    self.assertIn("还没有提交",self.say(cfg,"答",reply=mail["id"],yes=True)[0])
+            self.assertEqual(sent,[])
+
     def test_a_reply_kept_before_the_first_read_stays_that_reply(self):
         cfg=self.window()
         room,sent=self.room(),[]

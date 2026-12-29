@@ -254,8 +254,21 @@ class Ownership(Case):
             with patch.object(sys,"stdin",io.StringIO(answer)),patch.object(provision,"trace") as trace:
                 try: return self.finish(cfg)
                 finally: self.shown_text="".join(str(c.args[0]) for c in trace.call_args_list)
-        # Approved, but it fails before the first write: once before the target was read, once right after.
+        # Until the first possible write there is no outstanding approval to resume.
+        home=link.folder(cfg["space"])
+        before={p.name:p.read_bytes() for p in home.iterdir()}
         with patch.object(provision,"deploy",side_effect=link.Error("not_logged_in")): self.sends([],deploy,"yes\n",code="not_logged_in")
+        for answer in ("","no\n"):
+            self.sends([],deploy,answer,code="not_confirmed")
+            for part in ("将批准","bot-b","bot-c",pair.mark(link.proof("bot-c")),cfg["url"]): self.assertIn(part,self.shown_text)
+        with patch.object(gateway,"push",side_effect=link.Error("cloudflare_read")): self.sends([],deploy,"yes\n",code="cloudflare_read")
+        self.assertEqual({p.name:p.read_bytes() for p in home.iterdir()},before)
+        # Interrupt immediately after recording that a write is possible. Recovery must retain
+        # and recheck the complete original scope even if the next lookup fails.
+        def interrupted(*args,begin,**kw):
+            begin()
+            raise link.Error("cloudflare_read")
+        with patch.object(gateway,"push",interrupted): self.sends([],deploy,"yes\n",code="cloudflare_read")
         for answer in ("","no\n"):
             self.sends([],deploy,answer,code="not_confirmed")
             for part in ("不是新的批准","bot-b","bot-c",pair.mark(link.proof("bot-c")),cfg["url"],self.worker()["versions"][-1]["id"]): self.assertIn(part,self.shown_text)
