@@ -129,7 +129,7 @@ def deploy(cfg,device,mode):
             control(cfg,"open")
             return control(cfg,"status")
         except Error as e:
-            if i==7 or e.status not in {404,410,502,503,504}: raise
+            if i==7 or not e.outside and e.status not in {404,410,502,503,504}: raise
             time.sleep(2)
 
 

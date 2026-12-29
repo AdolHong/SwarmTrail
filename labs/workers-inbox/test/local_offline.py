@@ -336,4 +336,6 @@ class Offline(unittest.TestCase):
 
 
 if __name__=="__main__":
+    import versions
+    versions.report()
     unittest.main()

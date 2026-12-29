@@ -124,6 +124,145 @@ class Origin(unittest.TestCase):
                 except Stop: return waits
         return None
 
+    def test_device_keeps_connecting_with_backoff(self):
+        for name,page in self.pages():
+            with self.subTest(page=name):
+                self.fault={"stream":page}
+                self.assertEqual(self.serve(self.runner()),[1,2,4])
+        for status,error in ((410,"closed"),(401,"unauthorized"),(403,"inactive")):
+            with self.subTest(verdict=error):
+                self.fault={"stream":self.verdict(status,error)}
+                self.assertIsNone(self.serve(self.runner()))
+
+    def test_ack_claim_and_submit_survive_and_run_once(self):
+        for op,phase in (("ack",None),("claim","pending"),("finish","ready")):
+            for name,page in self.pages():
+                with self.subTest(op=op,page=name):
+                    self.fresh()
+                    self.starts=0
+                    self.fault={op:page}
+                    frame=dict(event="inbox",messages=[self.msg],jobs=[self.job])
+                    r=self.runner()
+                    self.assertEqual(len(self.serve(r,2,[frame]) or []),2)
+                    row=r.db.execute("SELECT phase FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
+                    self.assertEqual(row and row[0],phase)
+                    self.assertEqual(r.db.execute("SELECT count(*) FROM inbox WHERE id=?",(self.msg["id"],)).fetchone(),(1,))
+                    self.fault={}
+                    self.serve(r,1,[frame])
+                    self.assertEqual(r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
+                                                  (self.job["id"],)).fetchone(),("done",1))
+                    self.assertEqual(self.starts,1)
+                    sent={m["attempt"] for m in self.net.seen if m.get("job")==self.job["id"]}
+                    self.assertEqual(len(sent),1)
+                    r.db.close()
+
+    def test_stamped_refusal_settles_a_task(self):
+        for op,starts in (("claim",0),("finish",1)):
+            for status,error in ((409,"unavailable"),(403,"policy"),(404,"room_unavailable")):
+                with self.subTest(op=op,error=error):
+                    self.fresh()
+                    self.fault={op:self.verdict(status,error)}
+                    r=self.runner()
+                    r.process(self.job)
+                    self.assertEqual(r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
+                                                  (self.job["id"],)).fetchone(),("stopped",starts))
+                    r.db.close()
+
+    def post(self): return link.message(dict(id=self.msg["room"],rev=1),"虚构委托",["iris"])
+    def pending(self): return [p["key"] for p in Owner(self.cfg).pending()]
+
+    def test_owner_keeps_the_number_on_first_send_retry_and_lookup(self):
+        self.kept=gen()
+        for name,page in self.pages():
+            with self.subTest(page=name):
+                cmd=self.post()
+                self.fault={"post":page,"receipt":page}
+                with self.assertRaises(Error): Owner(self.cfg).write(cmd)
+                self.assertIn(cmd["key"],self.pending())
+                with self.assertRaises(Error): Owner(self.cfg).retry(cmd["key"])
+                self.assertIn(cmd["key"],self.pending())
+                with self.assertRaises(Error): Owner(self.cfg).receipt(cmd["key"])
+                self.assertIn(cmd["key"],self.pending())
+                self.fault={}
+                self.assertEqual(Owner(self.cfg).receipt(cmd["key"])["answer"]["id"],self.kept)
+                self.assertEqual(self.pending(),[])
+                bodies=[m for m in self.net.seen if m.get("key")==cmd["key"] and m["op"]=="post"]
+                self.assertEqual(bodies,[cmd,cmd])
+
+    def test_lost_receipt_then_json_403_keeps_the_stored_item_findable(self):
+        """The reviewed case: the gateway has the item, and a non-business 403 answers the next call."""
+        self.kept=gen()
+        for path in ("retry","receipt"):
+            with self.subTest(path=path):
+                cmd=self.post()
+                owner=Owner(self.cfg)
+                send=owner.link.api
+                def lose(m):
+                    send(m)
+                    raise Error("network",503)
+                with patch.object(owner.link,"api",side_effect=lose),self.assertRaisesRegex(Error,"network"):
+                    owner.write(cmd)
+                page=(403,b'{"error":"forbidden"}',None,0)
+                self.fault={"post":page,"receipt":page}
+                with self.assertRaisesRegex(Error,"http_403"): getattr(Owner(self.cfg),path)(cmd["key"])
+                self.assertEqual(self.pending(),[cmd["key"]])
+                self.fault={}
+                getattr(Owner(self.cfg),path)(cmd["key"])
+                self.assertEqual(self.pending(),[])
+
+    def test_stamped_refusal_settles_an_owner_write(self):
+        for status,error in ((409,"room_changed"),(403,"wake_denied"),(429,"busy"),(429,"window_full")):
+            with self.subTest(error=error):
+                self.fault={"post":self.verdict(status,error)}
+                with self.assertRaisesRegex(Error,error): Owner(self.cfg).write(self.post())
+                self.assertEqual(self.pending(),[])
+
+    def test_unrecognised_success_page_does_not_settle_an_owner_write(self):
+        for body in (b"{}",b"[]",b'{"ok":true}'):
+            cmd=self.post()
+            self.fault={"post":(200,body,None,0)}
+            with self.assertRaisesRegex(Error,"http_200"): Owner(self.cfg).write(cmd)
+            self.assertIn(cmd["key"],self.pending())
+
+    def hub(self,tries=3):
+        hub=desk.Hub(Owner(self.cfg))
+        waits=[]
+        def wait(s):
+            waits.append(s)
+            if len(waits)==tries: hub.stopped.set()
+        with patch.object(hub.stopped,"wait",wait): hub._run()
+        return waits
+
+    def test_desk_reconnects_and_reports_an_unknown_origin_as_temporary(self):
+        for name,page in self.pages():
+            with self.subTest(page=name):
+                self.fault={"stream":page,"view":page}
+                self.assertEqual(self.hub(),[1,2,4])
+        self.fault={"stream":self.verdict(410,"closed")}
+        self.assertEqual(self.hub(),[])
+        import http.client
+        with desk.build(self.cfg) as server:
+            thread=Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            def view():
+                con=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+                try:
+                    con.request("POST","/action",'{"op":"view"}',{"Content-Type":"application/json",
+                        "Authorization":"Bearer "+server.secret})
+                    r=con.getresponse()
+                    return r.status,json.loads(r.read())["error"]
+                finally: con.close()
+            try:
+                # The page treats 410 as the end of the window, so an unknown 410 must not reach it.
+                for page in (b"",b'{"error":"closed"}'):
+                    self.fault={"view":(410,page,None,0)}
+                    self.assertEqual(view(),(502,"http_410"))
+                self.fault={"view":self.verdict(410,"closed")}
+                self.assertEqual(view(),(410,"closed"))
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_stop_needs_the_gateway_to_confirm_the_window_is_closed(self):
         with patch.object(provision.host,"stop"),patch.object(provision,"end_emulator"),patch.object(provision,"trace"):
             self.fault={"close":(410,b'{"error":"closed"}',None,0)}

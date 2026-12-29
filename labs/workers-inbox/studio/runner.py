@@ -11,7 +11,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,ended,gen,log,need,now,settings
 
 
 def wellformed(x,*ids):
@@ -102,8 +102,9 @@ class Runner:
             self._process(job)
 
     def recover(self):
-        # A committed finish is absent from the pending feed. Only replay saved results.
-        for jid, in self.db.execute("SELECT id FROM attempts WHERE phase='ready'").fetchall():
+        # Finished and expired work is absent from the pending feed, so ask about every open attempt.
+        # This replays a saved result or closes the record. It never starts anything.
+        for jid, in self.db.execute("SELECT id FROM attempts WHERE phase NOT IN ('done','stopped')").fetchall():
             self.process({"id":jid})
 
     def _process(self,job):
@@ -117,6 +118,7 @@ class Runner:
         try:
             if phase=="pending":
                 task=self.link.api(dict(op="claim",job=jid,attempt=attempt))
+                if "root" not in job: return # Still granted. The feed that follows carries it.
                 need(task["id"]==jid and task["room"]==job["room"] and
                      task["question"]["id"]==job["root"],"wrong_thread")
                 if type(task.get("lease")) is not int or task["lease"]<=now():
@@ -151,10 +153,8 @@ class Runner:
         except Error as exc:
             if str(exc)=="ack_required":
                 return
-            if exc.outside:
-                # Nobody judged this attempt. Keep it for the next connection.
-                raise Error(str(exc),503) from exc
-            if exc.status not in (403,404,409):
+            # Without a verdict from the gateway, keep this attempt for the next connection.
+            if exc.outside or exc.status not in (403,404,409):
                 raise
             self.mark(jid,"stopped",result)
             self.note("not_started_or_stale",job=jid,reason=str(exc))
@@ -181,17 +181,17 @@ class Runner:
                 with self.link.stream() as ws:
                     self.note("connected",tls=ws.socket.version() if not self.link.local else "loopback",proxy=False)
                     self.recover()
-                    delay=1.0
+                    backoff,delay=delay,1.0
                     for frame in ws:
                         try:
                             self.batch(json.loads(frame))
                         except Error as exc:
                             if str(exc)!="inactive":
+                                delay=backoff
                                 raise
             except Error as e:
                 self.note("link",reason=str(e)[:48],status=e.status)
-                if e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"):
-                    return
+                if ended(e): return
             # Connection recovery only, never an inbox poll.
             time.sleep(delay+random.uniform(0,.6))
             delay=min(8,delay*2)

@@ -35,7 +35,7 @@ def enabled(room):
 
 def silent(e):
     # Raised before the gateway looks up the operation. Says nothing about an earlier attempt.
-    return str(e) in ("expired","closed","unauthorized","wrong_key")
+    return str(e) in ("expired","closed","unauthorized","wrong_key","not_private")
 
 
 class Owner:
@@ -57,9 +57,10 @@ class Owner:
             need(old[0]==raw,"key_conflict")
             if old[1]:
                 return dict(json.loads(old[1]),duplicate=True)
-        # Network failure leaves the original request intact, including the room revision.
+        # An answer without a verdict leaves the original request intact, including the room revision.
         try:
             result=self.link.api(m)
+            if not any(isinstance(result.get(k),str) for k in ("id","room","bot")): raise Error("http_200",200)
         except Error as e:
             # A page from outside the gateway judged nothing. An early refusal says nothing about a prior send.
             unresolved=e.outside or retrying and silent(e)

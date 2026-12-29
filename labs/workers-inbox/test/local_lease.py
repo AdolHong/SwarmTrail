@@ -23,6 +23,7 @@ from unittest.mock import patch
 HERE=Path(__file__).resolve()
 sys.path.insert(0,str(HERE.parents[1]))
 sys.path.insert(0,str(HERE.parent))
+import versions
 from studio import link,provision
 from studio.link import Error,Link,gen,now
 from studio.owner import Owner
@@ -245,7 +246,7 @@ class Lease(Lab):
             y=ids["iris"]
             self.device("iris","iris-b")
             self.until(lambda: self.log("iris-b","link"))
-            self.assertEqual(self.log("iris-b","link")[0]["reason"],"http_409")
+            self.assertEqual(self.log("iris-b","link")[0]["reason"],"already_connected")
             self.assertEqual(self.did(y),[])
             self.until(lambda: self.jobs(room,queued)["iris"]["state"]=="done",45)
             print("takeover after",round(time.monotonic()-frozen,1),"s",flush=True)
@@ -258,7 +259,7 @@ class Lease(Lab):
             first[0].send_signal(signal.SIGCONT)
             self.until(lambda: self.jobs(room,held)["iris"]["state"]=="done")
             self.assertEqual(self.jobs(room,held)["iris"]["lease"],lease)
-            self.until(lambda: any(e["reason"]=="http_409" for e in self.log("iris-a","link")))
+            self.until(lambda: any(e["reason"]=="already_connected" for e in self.log("iris-a","link")))
             self.assertEqual((self.did(x),self.did(y)),(["iris-a"],["iris-b"]))
             self.assertEqual(len([m for m in self.facts(room)["messages"] if m["kind"]=="answer"]),2)
 
@@ -336,11 +337,24 @@ class Crash(Lab):
                 self.assertEqual(self.journal(who,ids[who]),("pending",0,None))
             lease=self.jobs(valid,a)["iris"]["lease"]
             self.until(lambda: self.jobs(late,b)["pico"]["state"]=="unknown")
-            self.settle(self.start("iris"),self.start("pico"))
+            pico=self.start("pico")
+            self.settle(self.start("iris"),pico)
             job=self.jobs(valid,a)["iris"]
             self.assertEqual((job["state"],job["lease"],self.did(ia["iris"])),("done",lease,["iris"]))
             self.assertEqual((self.jobs(late,b)["pico"]["state"],self.did(ib["pico"])),("unknown",[]))
             self.assertEqual(self.log("pico","started"),[])
+            # Zero starts is final on the device too: no later connection or new task revives it.
+            self.assertEqual(self.journal("pico",ib["pico"]),("stopped",0,None))
+            c,ic=self.ask(late,["pico"])
+            self.until(lambda: self.jobs(late,c)["pico"]["state"]=="done")
+            self.end(pico[0])
+            self.settle(self.start("pico"))
+            self.assertEqual(self.journal("pico",ib["pico"]),("stopped",0,None))
+            self.assertEqual((self.did(ib["pico"]),self.did(ic["pico"])),([],["pico"]))
+            # One request number leads to its own child task and to no other.
+            for root,ids,state in ((b,ib,"unknown"),(c,ic,"done")):
+                job,=json.loads(self.cli("--json","trace",root))["jobs"]
+                self.assertEqual((job["root"],job["id"],job["state"]),(root,ids["pico"],state))
 
 
 @contextmanager
@@ -420,4 +434,6 @@ class FourStates(Lab):
 
 if __name__=="__main__":
     if sys.argv[1:2]==["device"]: device(json.loads(sys.argv[2]))
-    else: unittest.main()
+    else:
+        versions.report()
+        unittest.main()

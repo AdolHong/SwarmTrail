@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from studio import link,provision
 from studio.owner import Owner
 from studio.runner import Runner
@@ -179,4 +179,6 @@ class Handoff(unittest.TestCase):
 
 
 if __name__=="__main__":
+    import versions
+    versions.report()
     unittest.main()
