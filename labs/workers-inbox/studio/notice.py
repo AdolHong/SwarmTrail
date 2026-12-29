@@ -9,7 +9,7 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,settings,submit,view,wants
+from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,submit,view,wants
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -47,8 +47,16 @@ def forget(link,key):
         db.execute("DELETE FROM firsts WHERE id=? AND id NOT IN (SELECT id FROM notes)",(key,))
 
 
-def settle(link,key,last,done=0):
-    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET last=?,done=max(done,?) WHERE id=?",(last,done,key))
+def settle(link,key,last):
+    # The existing free-text reason holds the first and most recent failures.
+    # Never reopen a completed operation or append an unbounded error history.
+    with closing(book(link)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT last FROM firsts WHERE id=? AND done=0",(key,)).fetchone()
+        if row:
+            if row[0]:
+                last=row[0].partition("，最近原因 ")[0]+"，最近原因 "+last
+            db.execute("UPDATE firsts SET last=? WHERE id=? AND done=0",(last,key))
 
 
 def tried(link,key):
@@ -83,7 +91,7 @@ def shown(link):
     rows=pending(link)
     if not rows: return "本机没有待核的留言。"
     return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '只存在本机，没有发出'}"
-        +(f"（{r['last']}）" if r["last"] else "")+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
+        +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else "")+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
 def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -95,7 +103,7 @@ def unsure(e,link,key,submitted):
     return Unsure(what+("这次提交的结果未知" if submitted else "留言还没有提交")+
         "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发。编号 "+key+
         "、原文和首次时间已存在本机。"+("在本机用 trail pair receipt "+key if link.who.startswith("bot-") else
-        "由所有者用 ./trail receipt "+key+" --from "+link.who)+" 只读查询，确认没有记录后再用原编号和原文提交。（"+str(e)+"）",e.status)
+        "由所有者用 ./trail receipt "+key+" --from "+link.who)+" 只读查询。仍待核对，请勿重发，稍后按原号再次查询。（"+str(e)+"）",e.status)
 
 
 def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
@@ -118,9 +126,12 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
         # This window's gateway or this device said no before anything was sent.
         if new and e.status!=503: forget(link,key)
         raise
+    if submitted:
+        # Lookup failures already carry the current reason. Never offer to
+        # submit on the strength of a refusal or an incomplete response.
+        with receipt_errors(key):
+            if known:=stored(link,key): return dict(known,room=room,duplicate=True)
     try:
-        # Something may have left before. Ask first, and send nothing while that answer is unclear.
-        if submitted and (known:=stored(link,key)): return dict(known,room=room,duplicate=True)
         result=wants(submit(link,packet,lambda: sending(link,key)),"id",room=room)
     except Error as e:
         settle(link,key,str(e))
@@ -139,9 +150,21 @@ DELIVERY={"waiting":"已存网关，等待对方签收。","delivered":"对方�
 
 def stored(link,key):
     """What the gateway holds under this device's own number, or None. Only a complete answer closes the record here."""
+    try:
+        return lookup(link,key)
+    except Unsure: raise
+    except Error as exc:
+        if (link.home/(link.who+"-notes.sqlite3")).exists():
+            settle(link,key,str(exc))
+        raise
+
+
+def lookup(link,key):
     result=link.api(dict(op="receipt",key=key))
     with closing(book(link)) as db:
         if result=={"status":"unknown"}:
+            if db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone():
+                raise Unsure(f"原操作编号 {key} 本机已结案，本次却未查到记录。请勿重发，稍后按原号再次查询。（incomplete_receipt）")
             need(not db.execute("SELECT 1 FROM sent WHERE key=?",(key,)).fetchone(),"incomplete_receipt")
             return None
         saved=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()

@@ -12,7 +12,15 @@ import time
 
 from . import link, host, provision
 
-HOLD="保持封存。请保留原件及全部伴随日志，用原写入版本核对业务状态、唯一来源、期限与停写凭据。勿重建或重发。"
+HELP=("仅供持有人在独占的本地模拟窗口离线复核。window-state freeze 全新副本 停收并等待收尾，"
+      "window-state check 副本 核对停写原件，window-state restore 副本 全新目标 恢复离线副本。"
+      "不重新上线，不恢复授权。旧版只能配合迁移前的原数据使用。")
+HOLD=("保持封存。无法核验授权、材料或一致性时，请持有人找回能证明最新的完整停写原件与登记，"
+      "保留全部伴随日志，用原写入版本核对。仅有备份或证据不足时勿重建或重发。")
+
+
+class Refusal(ValueError):
+    """Public guidance only after verifying the local holder."""
 
 
 def require(ok):
@@ -30,11 +38,12 @@ def current():
     require(cfg["space"]==space)
     require(cfg["local"] is True and not any(cfg.get(k) for k in ("paired","service","ubuntu","web")))
     require(not any(os.path.lexists(home/name) for name in ("closed","closing","retired")))
-    require(link.now()<cfg["end"])
     sandbox=link.read(home/"sandbox.json")
     proofs={who:link.proof(link.read(home/(who+".token"))) for who in link.ids(cfg)}
     shared,core=provision.bindings(cfg,proofs)
     require(sandbox==dict(shared=shared,core=core))
+    if not link.now()<cfg["end"]:
+        raise Refusal("窗口已到期，请保持封存，勿重新启用旧授权。")
     return cfg,home
 
 
@@ -121,7 +130,9 @@ def preserve(action,source,target):
     cfg,home=current()
     if target:
         private_dir(target.parent)
-        require(not os.path.lexists(target) and not target.resolve().is_relative_to(link.BASE.resolve()))
+        if os.path.lexists(target):
+            raise Refusal("目标已存在，请保持封存，另选尚不存在的全新空目标，不要删除或覆盖。")
+        require(not target.resolve().is_relative_to(link.BASE.resolve()))
     if action=="freeze":
         with provision.exclusive():
             require(current()==(cfg,home))
@@ -151,11 +162,16 @@ def preserve(action,source,target):
 
 
 def main(args):
+    if args in (["--help"],["-h"]):
+        print(HELP)
+        return
     if not args or len(args)!={"freeze":2,"check":2,"restore":3}.get(args[0]):
-        raise link.Error("window-state freeze 全新副本 | check 副本 | restore 副本 全新目标")
+        raise link.Error(HELP)
     try:
         action=args[0]
         preserve(action,None if action=="freeze" else Path(args[1]),None if action=="check" else Path(args[-1]))
+    except Refusal as exc:
+        raise link.Error(str(exc)) from None
     except link.Error as exc:
         if str(exc).startswith("已停止接收"):
             raise

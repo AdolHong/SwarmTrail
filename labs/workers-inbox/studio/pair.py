@@ -155,7 +155,7 @@ def receipt(cfg,key):
     """What became of a note this device sent, by its original number. Sends nothing again."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
     with link.receipt_errors(key): result=notice.stored(Link(cfg,actor(cfg)),key)
-    if not result: return "没有找到本机用这个编号发出的留言。没有重发。"
+    if not result: return "原操作编号 "+key+" 未查到记录。没有重发，请先核对本机待核记录与原会话权限。"
     return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 
@@ -180,9 +180,9 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
         original=found[0]
     key=key or gen()
     first,new=notice.keep(me,key,text,original["id"] if original else None)
-    provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时先"+
-                    ("用 trail pair receipt 和这个编号" if cfg.get("self") else "由所有者")+"只读查询，"
-                    "再加 --key 和这个编号提交，不会重复。用 "+("trail" if cfg.get("self") else "python3 -I -B trail")+" pair pending 找回。")
+    if new:
+        provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时请勿重发，"+
+                        "在本机用 trail pair receipt 和这个编号只读查询。用 trail pair pending 找回。")
     try: return post(cfg,me,text,key,room,yes,to,original)
     except Unsure: raise
     except Error as e:
@@ -194,7 +194,13 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
 
 def post(cfg,me,text,key,room,yes,to=None,original=None):
     who=me.who
-    state=provision.snapshot(me)
+    try:
+        state=provision.snapshot(me)
+    except Error as exc:
+        if notice.tried(me,key):
+            notice.settle(me,key,str(exc))
+            with link.receipt_errors(key): raise
+        raise
     named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
                     (to is None or set(r["members"])=={who,to}))
     if original:
@@ -208,8 +214,9 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
         need(all(named(r) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
         # Ask first. A stored note is finished here, also when the conversation has changed since.
-        if known:=notice.stored(me,key):
-            return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
+        with link.receipt_errors(key):
+            if known:=notice.stored(me,key):
+                return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
         rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
         need(rooms,"room_changed")
         need(named(rooms[0]),"key_conflict")
@@ -225,6 +232,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
            if p["id"] in target["members"] and p["id"]!=who]
     need(names,"no_recipient")
     if not yes:
+        if before: provision.trace("原操作编号 "+key+" 已查无记录。仅可按原号、原文和原会话再次提交。")
         provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
@@ -309,8 +317,15 @@ def recover(cfg,shown,rec,build,needed,proofs,again,*,resume=False):
         need(isinstance(prior,dict),"approval_changed")
         initial=prior.pop("versions",None)
         need(prior==scope and isinstance(initial,dict) and set(initial)==set(versions),"approval_changed")
+        incomplete=False
         for kind,current in versions.items():
             if resume:
+                # A side still at its approved starting point is not evidence
+                # of an approval change. It can never authorize a restart.
+                known=rec.get(kind) or {}
+                if initial[kind]==current and (known.get("space"),known.get("digest"))!=(scope["space"],build):
+                    incomplete=True
+                    continue
                 # For an untouched release the previous successful run is
                 # exactly the version the owner saw before approving.
                 landed=[r.get("version") for r in rec["runs"] if r.get("kind")==kind and r.get("state")=="done"]
@@ -321,12 +336,15 @@ def recover(cfg,shown,rec,build,needed,proofs,again,*,resume=False):
             need(any(r.get("kind")==kind and r.get("space")==scope["space"] and r.get("digest")==build
                      and r.get("state")=="done" and current and r.get("version")==current
                      for r in rec.get("runs",[])),"approval_changed")
+        if incomplete:
+            pending=any(r.get("state")=="open" for r in rec["runs"])
+            raise Error("deploy_unknown" if pending else "release_not_ready")
         if cfg.get("self") and (needed or again):
             provision.trace("这不是新的批准。上次批准的范围：\n"+shown+
                 "\n账户  "+scope["account"]+"  项目  "+scope["project"]+"  分支  "+scope["branch"]+
                 "\nWorker  "+scope["identity"]+"  数据存储  "+scope["store"]+"  内容摘要  "+build+
                 "\n现在线上的 Worker 版本  "+rec["worker"]["version"]+
-                "\n会覆盖这个网关的 Worker 和 Pages 线上版本。输入 yes 继续，直接回车返回。")
+                "\n本版禁用发布和重发。输入 yes 继续核对，直接回车返回。")
             need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
         return
     need(not path.exists(),"approval_changed")
@@ -450,8 +468,8 @@ def finish(response,again=False,*,resume=False,original=None):
     ends="\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+mark(x["proofs"][x["self"]]) for x in remote) if cfg.get("self") else ""
     until="\n窗口到期  "+time.strftime("%m-%d %H:%M",time.localtime(cfg["end"]/1000))+"，网关  "+cfg["url"]
     if ends and not approved and not resume:
-        provision.trace("将批准这两端，并开启窗口：\n"+ends+until+
-            "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
+        provision.trace("将批准这两端。本版禁用新建和发布，无法据此开窗：\n"+ends+until+
+            "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并继续核对，其他输入都会放弃。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     if resume:
         provision.resume_three(cfg,proofs,lambda rec,build:recover(cfg,None,rec,build,False,proofs,False,resume=True))
@@ -520,7 +538,7 @@ def connect(yes=False):
 def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
-    sub.add_parser("setup",help="首次使用，在自己的 Cloudflare 账户建立网关")
+    sub.add_parser("setup",help="核对原登记与未决结果，本版不新建网关")
     sub.add_parser("cleanup",help="只读核对网关归属及移除证据")
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
@@ -529,7 +547,7 @@ def run():
     kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
     kind.add_argument("--three",action="store_true",help="三端各一个成员，默认只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
-    sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
+    sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
@@ -542,7 +560,7 @@ def run():
     note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
     note.add_argument("--to",choices=[p["id"] for p in link.ENDS],help="三端窗口中的收件人，选用你们的两人会话")
     note.add_argument("--reply",help="回复收件箱里的一条消息，填它的编号或开头至少 4 位。收件人就是那条消息所在的会话")
-    note.add_argument("--key",help="重发同一条留言时沿用的编号，内容必须相同")
+    note.add_argument("--key",help="沿用原号和原文，先查回执")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
     with provision.exclusive():
@@ -560,8 +578,8 @@ def run():
             need(sys.platform=="darwin","mac_required")
             response=None
             three=PENDING.exists() and settings(read(PENDING)).get("self")
-            if three and not args.again and sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。")
-            elif not args.again and sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行。按回车后立即部署并开启窗口。\n想放弃，现在按 Ctrl+C，此时还没有部署。")
+            if three and not args.again and sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。本版禁用发布。")
+            elif not args.again and sys.stdin.isatty(): provision.trace("请粘贴 Ubuntu 上 join 输出的一整行。按回车核对材料。本版禁用发布。\n想放弃，现在按 Ctrl+C，此时还没有部署。")
             if not args.again:
                 try:
                     response=json.loads(sys.stdin.readline(1024))
@@ -575,6 +593,9 @@ def run():
     print(result if isinstance(result,str) else encoded(result))
 
 
+NO_WINDOW="找不到原活动窗口。本版禁用新建和发布。请在原管理端核对登记，已有同版有效原窗才可用 ./trail pair resume 恢复。"
+PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发。先由所有者核对双方发布记录，再用 ./trail pair setup 核对未决项。只有确认未生效才能结清，结清后仍不能重发。"
+BLOCKED="本版禁用新建和发布，不能重发。重复安装、登录或重新批准都不能解除限制。请保留原登记，已有同版有效原窗才可用 ./trail pair resume 恢复。"
 RECOVERY_HINTS={
     "stop_incomplete":"停用请求尚未获网关确认。保留原密钥，在 A 执行 ./trail stop 重试核验，不要重新开窗。",
     "invalid_sent":"没有有效的原发送时间记录。保留原文件，核对本次开窗记录，不要补写或重新部署。",
@@ -596,9 +617,9 @@ RECOVERY_HINTS={
     "cloudflare_read":"未能读到原网关的完整状态。请核对管理授权和网络，稍后重试恢复。",
     "release_not_ready":"未证实两侧原发布均已就绪。请保留原记录，核对发布结果，勿重发。",
     "wrong_window":"原目标、身份或窗口不符。请核对当初的管理设备和原批准记录。",
-    "deploy_unknown":"原发布结果尚未确认。请保留原记录，稍后用 ./trail pair resume 只核对原发布并恢复。",
+    "deploy_unknown":PENDING_RELEASE,
     "three_only":"仅 A 能恢复已批准的三端窗口。普通成员请在原配对包中使用 pair start。",
-    "not_started":"找不到原活动窗口。请核对是否在开窗的管理设备和原用户下操作。",
+    "not_started":NO_WINDOW,
     "recovery_unavailable":"原文件或依赖不可用。请核对开窗时的目录、权限和依赖，不要重新部署。",
 }
 
@@ -613,7 +634,7 @@ HINTS={
     "invalid_sent":RECOVERY_HINTS["invalid_sent"],
     "mac_required":"这一步在 Mac 上执行。",
     "reply_unavailable":"不能回复这个编号。只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
-    "three_only":"这条命令只用于三端窗口。先用 ./trail pair export --three 导出。",
+    "three_only":"这条命令只用于已有的三端原窗。请在原管理端核对登记，勿新建。",
     "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
     "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",
     "host_unready":"本机程序在这台设备上启动不了，没有写入云端。请核对 python3 能否运行、磁盘空间和主目录的权限，再重试。",
@@ -621,70 +642,70 @@ HINTS={
     "model_unusable":"推理程序在这台设备上运行不了，没有写入云端。请按 PAIRING.md 的模型一节重新安装。",
     "owner_stop":"这台设备持有窗口的管理密钥，不能用设备的退出命令，没有删除任何密钥。要结束窗口，执行 ./trail stop。只想暂停本机程序，执行 ./trail pair stop。",
     "key_kept":"密钥已保留，未做任何改动。先由 A 或 Mac 执行 ./trail stop，再重试。",
-    "not_started":"还没有开启的窗口。先完成 ./trail pair deploy。",
+    "not_started":NO_WINDOW,
     "need_key":"请提供发送时显示的完整操作编号。",
     "linux_required":"这一步在 Ubuntu 的解包目录中执行。",
-    "npm_ci_needed":"缺少部署工具。先在本目录执行 npm ci --ignore-scripts --no-fund --no-audit。",
-    "not_logged_in":"没有读到 Cloudflare 登录。先执行 node_modules/.bin/wrangler login，并确认网络可用。",
+    "npm_ci_needed":"缺少部署工具。核对原窗时可用 npm ci --ignore-scripts --no-fund --no-audit 补齐依赖。安装不能解除首建限制。",
+    "not_logged_in":"未登录或无法确认原管理授权。仅在核验原窗时检查原管理端登录状态。登录不能解除首建限制。",
     "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试，做法见 PAIRING.md。",
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
-    "project_missing":"缺少原网关登记。本版已禁用新建，请核对原管理设备。",
+    "project_missing":"缺少原网关登记。"+BLOCKED,
     "wrong_project":"登记的网关与当前 Cloudflare 账户对不上，未做改动。请核对登录账户。",
     "missing_worker":"没有找到登记的 Worker，未做改动。请在 Cloudflare 控制台核对。",
     "record_missing":"本机只登记过旧网关的名称，不能证明它属于你。执行 ./trail pair setup 核对并确认一次。",
     "record_damaged":"网关记录已损坏。请保留原件并核对原登记，不要重建或降级。",
-    "setup_unfinished":"上次建立网关没有完成。执行 ./trail pair setup 继续。",
+    "setup_unfinished":"上次建立网关没有完成。保留原登记，请所有者核对原操作，勿重新安装或重发。",
     "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
     "name_in_use":"同名项目不能证明是本次创建的。已停止，请保留原登记，不要使用或删除同名项目。",
     "gateway_changed":"目标发生变化或与登记不符。已停止，请核对原归属，不要按同名目标继续或删除。",
     "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
-    "unbound_write":"当前接口不能按不可变身份限制写入，已停用新建和发布。请保留原登记，不要按同名目标重试。",
+    "unbound_write":"当前接口不能按不可变身份限制写入。"+BLOCKED,
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
-    "deploy_unknown":"有一次部署的结果未知，没有重复发送。稍等几分钟原样重试，只会先查询。仍查不到时，先看 Cloudflare 控制台，再执行 ./trail pair setup，由你确认它没有生效。",
+    "deploy_unknown":PENDING_RELEASE,
     "create_unknown":"新建 Pages 项目的结果未知，没有重复发送。稍后重新执行 ./trail pair setup，会先查询。",
     "identity_missing":"网关登记缺少归属证据，没有写入。执行 ./trail pair setup，核对后由你确认补全。",
     "unexpected_write":"部署工具要发送一个计划之外的写请求，已在本机拦下。请反馈这个代号。",
     "approval_changed":"原批准缺失或与当前材料不符。请保留记录并核对原设备和批准范围，不要重发。",
     "cleanup_unknown":"清单未确认。保留登记和剩余资源，请所有者核对原始移除凭据。暂时查不到不能证明已移除，不要删除下一项或换旧版继续。",
     "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
-    "window_open":"没有证实窗口已关闭，所以不列出可以删除的内容。先执行 ./trail stop，看到「窗口已关闭」再试。已过到期时间的窗口，会按 Cloudflare 的时间核对，不看本机时钟。",
+    "window_open":"没有证实窗口已关闭，所以不提供核对清单。先执行 ./trail stop，看到「窗口已关闭」再试。已过到期时间的窗口，会按 Cloudflare 的时间核对，不看本机时钟。",
     "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",
     "dependency_unknown":"依赖检查被拒绝或不完整，已停止。没有删除任何内容，请在 Cloudflare 控制台核对。",
     "dependency_found":"还有其他项目在使用这个 Worker，或它有不止一个数据存储。没有删除任何内容，请在 Cloudflare 控制台核对。",
     "live_unknown":"不能确认哪个版本正在线上运行，已停止，未做改动。请在 Cloudflare 控制台核对。",
-    "deploy_pending":"有一次部署还没有结束，未做改动。稍等几分钟再原样重试。",
-    "deploy_failed":"这次部署没有生效，原来的版本仍在线上，记录未变。稍后用同一份回执重试。",
+    "deploy_pending":PENDING_RELEASE,
+    "deploy_failed":"发布没有生效。"+BLOCKED,
     "cloudflare_read":"没有读到完整的 Cloudflare 状态，已停止，未做改动。稍后原样重试。",
-    "wheel_missing":"缺少通信组件。在 Mac 上重新执行 ./trail pair setup，它会补齐。",
+    "wheel_missing":"缺少通信组件。请从原安装包核对并补齐匹配组件。"+BLOCKED,
     "wheel_download":"通信组件下载失败。检查网络和 python3 -m pip 是否可用，再重试。",
     "wheel_mismatch":"通信组件与核对过的版本不符，已停止。请重新传输配对包。",
     "model_missing":"模型文件或推理程序不完整。请按 PAIRING.md 的模型一节补齐。只收发留言不需要模型。",
     "model_mismatch":"模型文件不完整或版本不对。请按 PAIRING.md 重新下载。",
     "pair_duration":"配对窗口为 5 到 120 分钟。",
-    "another_window":"已有一个窗口在运行。先执行 ./trail stop。",
-    "prepare_first":"还没有待配对的设备包。先执行 ./trail pair export。",
+    "another_window":"已有一个窗口在运行。请核对原窗，勿为重新导出而关窗。",
+    "prepare_first":"未找到原配对材料。"+BLOCKED,
     "invalid_pair":"没有读到完整的配对回执。请粘贴 join 输出的一整行。",
     "enrollment_failed":"回执与本次配对包不符。请使用同一个包在 Ubuntu 上 join 的输出。",
-    "changed_device":"这个包已配给另一份设备身份。要换设备，请重新导出并配对。",
-    "expired_or_changed":"配对包已过期或程序版本变了。请重新执行 ./trail pair export。",
-    "expired":"窗口已到期。请在 Mac 重新导出并配对。",
-    "closed":"窗口已关闭。请在 Mac 重新导出并配对。",
+    "changed_device":"这个包已配给另一份设备身份。请核对原设备与批准记录，勿重新批准。",
+    "expired_or_changed":"配对包已过期或程序版本变了。请核对原窗期限及原版材料。",
+    "expired":"窗口已到期。保留记录，勿换窗或重发。",
+    "closed":"窗口已关闭。保留记录，勿换窗或重发。",
     "missing_manifest":"当前目录没有配对信息。请进入解压 studio-device.zip 的目录再执行。",
-    "window_exists":"这个包在本机的登记已停用或对不上。请在 Mac 重新导出并配对。",
+    "window_exists":"这个包在本机的登记已停用或对不上。保留记录，勿换窗或重发。",
     "join_first":"这台设备还没有登记。先执行 python3 -I -B trail pair join。",
     "wrong_window":"配对信息与本机登记不符。请使用本次配对包的目录。",
-    "unauthorized":"网关还不认识这台设备。请先在 Mac 完成 ./trail pair deploy。",
-    "http_410":"网关上的窗口未开启或已结束。请先在 Mac 完成 ./trail pair deploy。",
-    "http_401":"网关还不认识这台设备。请先在 Mac 完成 ./trail pair deploy。",
+    "unauthorized":"网关还不认识这台设备。请在原管理端核对原窗和批准记录，不要重发。",
+    "http_410":"网关上的窗口未开启或已结束。请在原管理端核对原窗和批准记录，不要重发。",
+    "http_401":"网关还不认识这台设备。请在原管理端核对原窗和批准记录，不要重发。",
     "inactive":"这个成员已被暂停或撤销。请在 Mac 查看成员状态。",
     "publish_denied":"还没有获准在这个会话发留言。请在 Mac 用 ./trail member 加 --publish 单独授权。",
     "choose_room":"获准发言的会话不止一个，或名称对不上。请加 -r 和会话名。",
     "no_recipient":"这个会话里没有其他能收信的成员，留言没有保存，也没有发出。请在 Mac 把收信的成员加进会话。",
     "not_sent":"已返回，没有提交任何内容。",
     "pair_not_online":"网关已开启，但 Mac 成员没有全部上线。执行 ./trail reconnect。",
-    "release_not_ready":"网关还没有生效。稍等一分钟，用同一份回执重试 deploy。",
-    "deployment_timeout":"部署超时。用同一份回执重试 deploy。",
+    "release_not_ready":"未证实两侧发布均已生效。保留登记，核对双方发布结果，勿重发。",
+    "deployment_timeout":PENDING_RELEASE,
     "network":"连接中断。检查网络后重试。发留言时请沿用原编号。",
     "key_conflict":"这个编号已用于另一段内容或另一个会话，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询原来那条是否已送达。要重试时，编号和原文都不要改。",
     "room_changed":"会话授权刚有变化，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询是否已送达，再由所有者决定下一步。不要改用别的编号重发。",
@@ -696,7 +717,7 @@ def main():
     try: run()
     except ModuleNotFoundError as exc:
         if exc.name!="websockets": raise
-        raise Error("缺少通信组件。请在 Mac 重新执行 ./trail pair setup 并导出。（wheel_missing）") from None
+        raise Error("缺少通信组件。请核对原安装包。重复安装不能解除首建限制。（wheel_missing）") from None
     except (ConnectionRefusedError,FileNotFoundError):
         raise Error("本机程序没有在运行，或缺少文件。先执行 trail pair start。（not_running）") from None
     except Error as exc:
@@ -705,6 +726,6 @@ def main():
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
         if not hint and code.startswith("http_"):
-            hint="答复来自网关以外的页面，这一步的结果还不清楚。稍等一分钟，部署用同一份回执、留言用原编号重试。"
+            hint="答复来自网关以外的页面，这一步的结果还不清楚。请保留原记录并只读核对，勿重发。"
         if not hint: raise
         raise Error(hint+"（"+code+"）",exc.status) from None

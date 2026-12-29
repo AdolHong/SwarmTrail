@@ -284,8 +284,8 @@ class Device(Case):
                     with self.gateway(cfg,[room],sent):
                         api=link.Link.api
                         def recover():
-                            if retry: return pair.say(cfg,"虚构",key,yes=True)["id"]
-                            with patch.object(sys,"argv",["pair","receipt",key]),patch.object(pair,"manifest",return_value=cfg), \
+                            argv=["pair","say","虚构","--key",key,"--yes"] if retry else ["pair","receipt",key]
+                            with patch.object(sys,"argv",argv),patch.object(pair,"manifest",return_value=cfg), \
                                     contextlib.redirect_stdout(io.StringIO()) as output:
                                 pair.main()
                                 return output.getvalue()
@@ -296,12 +296,17 @@ class Device(Case):
                             if m["verify"]!=expected: raise link.Error("incomplete_receipt",409)
                             return dict(status="verified")
                         with patch.object(link.Link,"api",check):
-                            with self.assertRaises(link.Error) as refused: recover()
-                            if not retry:
-                                for part in (key,"仍待核对，请勿重发，稍后按原号再次查询","incomplete_receipt"):
-                                    self.assertIn(part,str(refused.exception))
-                                for private in ("虚构",answer.get("id"),good["id"],other):
-                                    if private: self.assertNotIn(private,str(refused.exception))
+                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as refused:
+                                recover()
+                            self.assertNotRegex(seen.getvalue(),"再加|再次提交|输入 yes|原样提交")
+                            listed=notice.shown(me)
+                            self.assertIn("首次原因 http_502",listed)
+                            self.assertIn("最近原因 incomplete_receipt",listed)
+                            self.assertIn("请勿重发",listed)
+                            for part in (key,"仍待核对，请勿重发，稍后按原号再次查询","incomplete_receipt"):
+                                self.assertIn(part,str(refused.exception))
+                            for private in ("虚构",answer.get("id"),good["id"],other):
+                                if private: self.assertNotIn(private,str(refused.exception))
                             self.assertEqual(counts(),(1,0,0,0))
                             if value:
                                 # Older versions could have left a wrong mapping behind.
@@ -313,6 +318,39 @@ class Device(Case):
                                 self.assertEqual(counts(),(0,1,1,0))
                                 with contextlib.closing(notice.book(me)) as db:
                                     self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
+
+                            answer={"status":"unknown"}
+                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as missing:
+                                recover()
+                            self.assertNotRegex(seen.getvalue(),"再次提交|输入 yes")
+                            self.assertIn("本机已结案",str(missing.exception))
+                            self.assertNotIn("仍待核对",str(missing.exception))
+                            self.assertIn("请勿重发",str(missing.exception))
+                            self.assertEqual(counts(),(0,1,1,0))
+
+    def test_only_an_eligible_miss_can_offer_a_retry(self):
+        cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
+        with self.gateway(cfg,[room],sent,refuse="http_502"):
+            self.say(cfg,"虚构",key)
+        self.assertEqual(len(sent),1)
+        with self.gateway(cfg,[dict(room,rev=3)],sent):
+            result,text=self.say(cfg,"虚构",key)
+            self.assertEqual(result,"room_changed")
+            self.assertNotRegex(text,"再次提交|输入 yes")
+            self.assertEqual(len(sent),1)
+        with self.gateway(cfg,[room],sent):
+            api=link.Link.api
+            def observe(client,m):
+                if m["op"]=="receipt": print("查询",file=sys.stderr)
+                return api(client,m)
+            with patch.object(link.Link,"api",observe):
+                result,text=self.say(cfg,"虚构",key,answer="")
+                self.assertEqual(result,"not_sent")
+                self.assertEqual(len(sent),1)
+                self.assertLess(text.index("查询"),text.index("再次提交"))
+                self.assertLess(text.index("再次提交"),text.index("输入 yes"))
+                self.assertEqual(self.say(cfg,"虚构",key)[0]["key"],key)
+                self.assertEqual(sent,[sent[0],sent[0]])
 
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()

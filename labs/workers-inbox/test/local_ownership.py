@@ -128,6 +128,33 @@ class Ownership(Case):
 
     # Setup
 
+    def test_first_install_hints_do_not_send_people_in_a_loop(self):
+        self.enterContext(patch.object(Gate,"require_binding",staticmethod(DENY)))
+        def check(reason,*args):
+            self.cloud.requests.clear()
+            with patch.object(sys,"argv",["pair",*args]),patch.object(sys,"stdin",io.StringIO("yes\n")), \
+                    self.assertRaises(link.Error) as error:
+                pair.main()
+            message=str(error.exception)
+            self.assertIn(reason,message)
+            self.assertNotIn("pair setup",message)
+            self.assertNotIn("pair deploy",message)
+            self.assertNotIn("pair export",message)
+            self.assertEqual(self.cloud.writes(),[])
+            self.assertFalse(gateway.path().exists() or pair.PENDING.exists())
+            return message
+        with patch.object(link,"BASE",self.base/"empty"):
+            self.assertIn("通信组件",check("wheel_missing","export","--three"))
+        with patch.object(provision,"WRANGLER",self.base/"absent"):
+            self.assertIn("部署工具",check("npm_ci_needed","setup"))
+        with patch.object(provision,"worker",return_value='{"loggedIn":false}'):
+            self.assertIn("登录",check("not_logged_in","setup"))
+        for reason,args in (("project_missing",["export","--three"]),("unbound_write",["setup"]),
+                            ("not_started",["connect"]),("prepare_first",["deploy","--again"])):
+            message=check(reason,*args)
+            for tip in ("禁用新建和发布","pair resume","原窗"):
+                self.assertIn(tip,message)
+
     def test_default_setup_and_two_valid_receipts_leave_no_release_or_owner_grants(self):
         with patch.object(Gate,"require_binding",staticmethod(DENY)):
             self.sends([],self.setup,code="unbound_write")
@@ -317,6 +344,41 @@ class Ownership(Case):
         # The same two again need no second approval. Another key for an approved end is refused.
         self.sends([],deploy,[b,c],"")
         self.sends([],deploy,[b,one("bot-c","other")],code="changed_device")
+
+    def test_partial_release_reports_pending_without_changing_approval(self):
+        self.ready()
+        self.signed_in()
+        pair.export(30,three=True)
+        cfg=link.settings(link.read(pair.PENDING))
+        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
+                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
+        push=gateway.push
+        def cut(rec,kind,args,space,build,**kw):
+            if kind=="worker": return push(rec,kind,args,space,build,**kw)
+            rec["runs"].append(dict(kind=kind,run="a"*40,space=space,digest=build,state="open",version=None))
+            link.save(gateway.path(),rec)
+            raise link.Error("deploy_unknown")
+        with patch.object(gateway,"push",cut),patch.object(sys,"stdin",io.StringIO("yes\n")):
+            self.sends(WORKER,self.finish,cfg,code="deploy_unknown")
+        home=link.folder(cfg["space"])
+        original=(home/"approved").read_bytes()
+        self.enterContext(patch.object(Gate,"require_binding",staticmethod(DENY)))
+        for _ in range(2):
+            with patch.object(sys,"stdin",io.StringIO("yes\n")):
+                self.sends([],self.finish,cfg,code="deploy_unknown")
+            self.sends([],pair.resume_owner,cfg,code=re.escape(str(pair.recovery_error("deploy_unknown"))))
+        self.assertEqual(len(gateway.unresolved(gateway.load())),1)
+        self.sends([],self.setup,"",code="deploy_unknown")
+        with patch.object(provision,"trace") as trace:
+            self.sends([],self.setup,NAME+"\n")
+        self.assertNotIn("允许再发送",str(trace.call_args_list))
+        self.assertIn("不能重发",str(trace.call_args_list))
+        rec=gateway.load()
+        self.assertEqual((len(gateway.unresolved(rec)),rec["runs"][-1]["state"]),(0,"dropped"))
+        self.sends([],pair.resume_owner,cfg,code=re.escape(str(pair.recovery_error("release_not_ready"))))
+        with patch.object(sys,"stdin",io.StringIO("yes\n")):
+            self.sends([],self.finish,cfg,True,code="unbound_write")
+        self.assertEqual((home/"approved").read_bytes(),original)
 
     def test_partial_deploy_never_rebuilds_missing_approval_even_when_forced(self):
         self.ready()
@@ -719,7 +781,7 @@ class Ownership(Case):
         self.closed_gateway()
         store=self.worker()["store"]
         result,text=self.shown()
-        self.assertEqual(result,dict(remove="pages",name=NAME))
+        self.assertEqual(result,dict(review_only="pages",name=NAME))
         self.assertIn(self.project()["id"],text)
         self.assertIn("不要手动删除",text)
         self.assertNotIn(store,text)
@@ -732,7 +794,7 @@ class Ownership(Case):
         removed={("pages",project)}
         self.enterContext(patch.object(cloud,"removed",lambda _,kind,identity:(kind,identity) in removed))
         result,text=self.shown()
-        self.assertEqual(result,dict(remove="worker",name=NAME))
+        self.assertEqual(result,dict(review_only="worker",name=NAME))
         for part in (store,self.worker()["versions"][-1]["id"]): self.assertIn(part,text)
         kept=self.cloud.workers.pop(NAME)
         self.sends([],gateway.cleanup,code="cleanup_unknown")
@@ -742,7 +804,7 @@ class Ownership(Case):
         self.assertTrue(gateway.path().exists())
         # It comes back: the waiting starts over.
         self.cloud.workers[NAME]=kept
-        self.assertEqual(self.shown()[0],dict(remove="worker",name=NAME))
+        self.assertEqual(self.shown()[0],dict(review_only="worker",name=NAME))
         del self.cloud.workers[NAME]
         self.assertEqual(self.shown()[0],dict(unconfirmed=NAME))
         now=link.now()
@@ -770,10 +832,10 @@ class Ownership(Case):
         self.cloud.references=dict(durable_objects=[dict(service=NAME),dict(service="other")])
         blocked("dependency_found")
         self.cloud.references={}
-        self.assertEqual(self.shown()[0]["remove"],"pages")
+        self.assertEqual(self.shown()[0]["review_only"],"pages")
         with self.hiding("/pages/projects/[^/]+$",times=2):
             for _ in range(2): blocked("cleanup_unknown")
-        self.assertEqual(self.shown()[0]["remove"],"pages")
+        self.assertEqual(self.shown()[0]["review_only"],"pages")
         self.assertEqual(gateway.load()["shown"],["pages"])
 
     def test_cleanup_never_calls_hidden_things_gone(self):
@@ -784,7 +846,7 @@ class Ownership(Case):
             for times in (1,99):
                 with self.subTest(hidden=hidden,times=times),self.hiding(*hidden,times=times):
                     self.sends([],gateway.cleanup,code="cleanup_unknown")
-        self.assertEqual(self.shown()[0],dict(remove="pages",name=NAME))
+        self.assertEqual(self.shown()[0],dict(review_only="pages",name=NAME))
         self.assertNotIn("absent",gateway.load())
         # Listed, then hidden on direct requests while the complete lists still have them.
         rec=gateway.load()
@@ -848,7 +910,7 @@ class Ownership(Case):
         with patch.object(cloud,"clock",lambda:cfg["end"]+30_000): refused()
         with patch.object(link,"now",fast):
             with patch.object(cloud,"clock",lambda:cfg["end"]+30_000): refused()
-            with patch.object(cloud,"clock",lambda:cfg["end"]+61_000): self.assertEqual(self.shown()[0],dict(remove="pages",name=NAME))
+            with patch.object(cloud,"clock",lambda:cfg["end"]+61_000): self.assertEqual(self.shown()[0],dict(review_only="pages",name=NAME))
 
     def test_cleanup_stops_when_the_dependency_check_is_refused_incomplete_or_positive(self):
         self.closed_gateway()
@@ -856,7 +918,7 @@ class Ownership(Case):
         kept=copy.deepcopy(self.cloud.kv)
         for item in ("pages","worker"):
             if item=="worker":
-                self.assertEqual(self.shown()[0],dict(remove="pages",name=NAME))
+                self.assertEqual(self.shown()[0],dict(review_only="pages",name=NAME))
                 project=self.project()["id"]
                 self.cloud.projects.clear()
                 self.enterContext(patch.object(cloud,"removed",lambda _,k,i:(k,i)==("pages",project)))

@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -27,6 +28,43 @@ class Preserve(Lab):
         self.assertEqual(out.returncode,1)
         self.assertRegex(out.stderr,"保持封存|仍有在途")
         self.assertFalse(self.target.exists())
+        return out.stderr
+
+    def test_help_is_offline_only(self):
+        for cmd in (("--help",),("window-state","--help")):
+            with self.subTest(cmd=cmd):
+                help_text="".join(self.cli(*cmd).split())
+                for word in ("window-state","freeze","check","restore","离线","迁移前","不重新上线"):
+                    self.assertIn(word,help_text)
+
+    def test_authorized_target_and_expiry_hints(self):
+        self.cfg["end"]=link.now()+5000
+        link.save(self.home/"config",self.cfg)
+        sandbox=link.read(self.home/"sandbox.json")
+        sandbox["shared"]["END"]=str(self.cfg["end"])
+        link.save(self.home/"sandbox.json",sandbox)
+        with self.gateway():
+            self.dm("iris","review")
+            self.run_state("freeze",self.copy)
+        occupied=self.tmp/"occupied"
+        occupied.mkdir(mode=0o700)
+        (occupied/"held").write_bytes(b"sample")
+        with self.subTest(reason="occupied"):
+            text=self.reject("restore",self.copy,occupied)
+            self.assertIn("另选",text)
+            self.assertIn("不要删除或覆盖",text)
+        token=self.home/"me.token"
+        token.rename(self.home/"held")
+        try:
+            self.assertNotRegex(self.reject("restore",self.copy,occupied),"目标已|到期|另选")
+        finally:
+            (self.home/"held").rename(token)
+        self.assertEqual((occupied/"held").read_bytes(),b"sample")
+        self.assertEqual(len(list(occupied.iterdir())),1)
+        time.sleep(max(0,(self.cfg["end"]-link.now())/1000))
+        for args in (("check",self.copy),("restore",self.copy,self.target)):
+            with self.subTest(reason="expired",op=args[0]):
+                self.assertIn("已到期",self.reject(*args))
 
     def test_default_four_states(self):
         packets=[]
@@ -111,8 +149,9 @@ class Preserve(Lab):
                 if name=="no-proof": (source/"frozen").rename(source/"held")
                 if name=="backup-only": (self.home/"frozen").rename(self.home/"held")
                 try:
-                    self.reject("check",source)
-                    self.reject("restore",source,self.target)
+                    for args in (("check",source),("restore",source,self.target)):
+                        with self.subTest(op=args[0]):
+                            self.assertIn("能证明最新的完整停写原件与登记",self.reject(*args))
                 finally:
                     if name=="backup-only": (self.home/"held").rename(self.home/"frozen")
                 self.assertEqual(preserve.inventory(self.home),inventory)

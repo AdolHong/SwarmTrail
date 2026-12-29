@@ -162,6 +162,7 @@ def submit(link,packet,mark,**kw):
 def receipt_errors(key):
     """For explicit read-only lookups. Report only the caller's own number and the reason."""
     try: yield
+    except Unsure: raise  # Already explained, including a lookup after local completion.
     except Error as exc:
         if not exc.outside and str(exc)!="network": raise
         reason="回执缺少必要证据或与原操作不符" if str(exc)=="incomplete_receipt" else "未获得可核实的网关答复"

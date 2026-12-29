@@ -15,8 +15,9 @@ def clock(t):
 
 
 def parser():
+    from studio.preserve import HELP
     p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 按事情组队，明确点名才执行。当前仅限虚构资料。")
-    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。Bot 委托复核见 ./trail delegate --help。"
+    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。Bot 委托复核见 ./trail delegate --help。"+HELP
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
@@ -285,12 +286,12 @@ HINTS={
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
     "draining":"已停收，请等待在途工作结束后再执行保全，勿重发。",
     "window_frozen":"已进入停写保全流程。保留原件和伴随日志，用离线检查核对，勿重发。",
-    "not_started":"还没有会话。用 ./trail start 启动双机工作台，或 ./trail start --local 仅在本机体验。",
+    "not_started":"找不到原活动窗口。三端禁用新建和发布，已有同版有效原窗才可在原管理端用 ./trail pair resume 恢复。仅在本机体验可用 ./trail start --local。",
     "closed":"这个试用窗口已结束。执行 ./trail start 新开一个窗口。",
     "expired":"试用已到期。执行 ./trail start 新开窗口。",
     "another_window":"另一个模式已在运行。用 ./trail status 查看，切换前请先保存记录再 ./trail stop。",
     "mac_window":"当前是 ChatGPT 与 Mac 的独立窗口。执行 ./trail web check 核对回执或 ./trail web stop 关闭。",
-    "project_missing":"此处还没有配好的测试项目。已备好模型时可先用 ./trail start --local。",
+    "project_missing":"缺少原网关登记。请在原管理端核对登记。三端首建不可用，重复安装或批准无法解决。",
     "npm_ci_needed":"缺少本地依赖。请参阅 STUDIO.md 的准备说明。",
     "already_starting":"另一次启动或停止仍在进行，请等待这次操作完成。",
     "unknownpc_unavailable":"未能连接已登记的 unknownpc。只想在本机体验可执行 ./trail start --local。",

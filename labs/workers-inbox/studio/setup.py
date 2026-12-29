@@ -134,8 +134,8 @@ def setup():
             rec["branch"]="trial-"+secrets.token_hex(8)
             # Never take over something that merely has the same name, nor a store that an earlier one left behind.
             free(rec)
-            confirm("将在当前登录的 Cloudflare 账户里新建一个 Worker 和一个 Pages 项目，名称均为 "+rec["name"]+"。\n"
-                    "用量计入该账户。不会改动其他项目、域名或套餐。")
+            confirm("本版禁用新建和发布，不能重发。已有同版有效原窗请在原管理端用 ./trail pair resume 恢复。待核对的名称为 "+rec["name"]+"。\n"
+                    "确认不会解除禁写。")
             Gate.require_binding()
             write(rec,damaged)
             create(rec)

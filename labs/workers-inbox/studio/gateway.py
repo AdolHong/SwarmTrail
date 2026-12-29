@@ -245,7 +245,7 @@ def look(rec):
 def decide(rec,what):
     """Only the owner can say that something which cannot be found was really never made."""
     provision.trace(what+"查不到不等于没有写入，所以没有重发。\n请先在 Cloudflare 控制台核对 "+rec["name"]+
-                    "。确认它确实没有生效，才输入完整名称 "+rec["name"]+"，之后允许再发送一次。直接回车则保持未决。")
+                    "。确认它确实没有生效，才输入完整名称 "+rec["name"]+"。仅结清未决记录，仍不能重发。直接回车则保持未决。")
     need(sys.stdin.readline(80).strip()==rec["name"],"deploy_unknown")
     unchanged(rec)
 
@@ -256,6 +256,7 @@ def resolve(rec):
     decide(rec,"有 "+str(len(unresolved(rec)))+" 次部署的结果未知。")
     for run in unresolved(rec): run["state"]="dropped"
     save(path(),rec)
+    provision.trace("已记录人工确认。未决 0，保留发布历史，不能重发。")
 
 
 def over(space,end,clock):
@@ -286,7 +287,7 @@ def closed(rec,seen):
 
 
 def cleanup():
-    """Say exactly what to remove by hand, one item at a time. This program never sends a deletion:
+    """Show one verified item for inspection only. This program never sends a deletion:
     wrangler's delete goes ahead when its dependency check is refused, and also removes other stores by name."""
     rec=load()
     need(not open_window(),"window_open")
@@ -341,8 +342,8 @@ def cleanup():
         save(path(),rec)
         if p: provision.trace("第 1 项核对 Pages 项目  "+name+"\n  项目编号  "+p["id"]+"\n  地址  https://"+p["subdomain"]+where)
         else: provision.trace("第 2 项核对 Worker  "+name+"\n  线上版本  "+rec["worker"]["version"]+
-            "\n  数据存储  "+rec["worker"]["store"]+"，会随 Worker 一起永久删除"+where)
-        return dict(remove=item,name=name)
+            "\n  数据存储  "+rec["worker"]["store"]+where)
+        return dict(review_only=item,name=name)
     if not cloud.gone(base(rec),name):
         if rec.pop("absent",None): save(path(),rec)
         raise Error("cleanup_unknown")
