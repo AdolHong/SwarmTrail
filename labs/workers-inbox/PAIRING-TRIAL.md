@@ -133,7 +133,7 @@ python3 -I -B test/local_three.py -v
 
 **参与者**　由负责人决定人选。没用过 SwarmTrail，不要求会编程。已有 Cloudflare 账户、Mac、Ubuntu，以及指南「开始前」列出的工具。准备账户和工具的时间单独记录。
 
-**开始前核对**　两台电脑都没有 `~/.local/share/swarmtrail` 和 `~/swarmtrail-model`，账户里没有 `swarmtrail-lab-` 开头的项目。源码从指南的固定地址下载，记录指南版本和提交号。两台电脑在不同网络。五人使用同一版本。网关、Mac 和 Ubuntu 三部分也用同一版本，先更新网关。
+**开始前核对**　指南的固定地址尚未开放，开放前不能开始这项试用。两台电脑都没有 `~/.local/share/swarmtrail` 和 `~/swarmtrail-model`，账户里没有 `swarmtrail-lab-` 开头的项目。源码从指南的固定地址下载，记录指南版本和提交号。两台电脑在不同网络。五人使用同一版本。网关、Mac 和 Ubuntu 三部分也用同一版本，先更新网关。
 
 **计时**　两个时间分开记录，都从打开指南开始。部署、授权、传文件、下载模型和排错都计入。
 

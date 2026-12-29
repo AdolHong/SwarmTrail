@@ -10,7 +10,11 @@
 
 ## 第一次试用
 
-已配好实验环境的 Mac 上，双击本目录的 `SwarmTrail.command`。也可在终端进入 `labs/workers-inbox` 执行 `./trail start`。启动程序核对已登记的隔离项目，必要时更新这个 Worker 和 Pages，给两端各自生成临时身份，最后在浏览器打开本机工作台。
+**正式首装尚未开放。** 没有合格原窗时请停止，不能通过重新安装、再次批准或下载旧版开窗。只有获准的验收者可按[本机隔离演练](LOCAL-ISSUER.md#从干净副本复跑本机演练)使用虚构材料，首装由替身模拟。
+
+已有原窗时，先按[原窗核验指南](PAIRING.md)核对原批准、两端回执、原身份、版本、归属、有效期、发送时间和停用记录。全部通过才可续用原窗，不重新发布。未决或缺证时保留原件及批准、停用证据，请所有者只读核实。
+
+以下为早期工作台功能记录，不能据此进行安装、发布或发起真实委托。
 
 1. 想快速看一遍，打开默认的「选一个实验继续」，点「按得分选择下一项复验」，确认点名顺序后按「发起委托」。
 2. 想看多人交叉复核，点「新建会话」，填写题目，选「查证后双人复核」，核对四位成员，再创建。点得分示例并发送。右栏显示谁已签收、轮到谁处理、谁已经答完。
@@ -22,16 +26,7 @@
 
 ### 两台机器不在同一网络时配对
 
-第一次配对、还没有网关或模型时，请先按[两台电脑第一次互发留言](PAIRING.md)操作。本节针对两端都已备好模型的工作台。
-
-Mac 和 Ubuntu 都只需主动出站，不要求互通 SSH。适用于下方模型、依赖和自有 Cloudflare 实验项目已准备好的环境。目前仍需一条可信的文件交接渠道，仅用于交付配对包和回执。使用既有项目会更新对应的 Worker 和 Pages，流量与存储计入自己的 Cloudflare 账户。不要使用生产项目。只在可信设备上操作。
-
-1. 在 Mac 进入本目录运行 `./trail pair export --minutes 60`。将输出路径中的 `studio-device.zip` 传到 Ubuntu，另行核对输出的 SHA-256。包内只有设备程序、固定版本的 `websockets` 组件和本轮地址、版本、窗口等配置。拒绝来源不明或校验不符的包。
-2. 在 Ubuntu 的私有空目录中执行 `umask 077`，用 `sha256sum studio-device.zip` 核对，再执行 `python3 -I -m zipfile -e studio-device.zip .` 和 `python3 -I -B trail pair join`。将输出的单行配对回执原样交还 Mac。回执含设备凭据摘要，不要公开。设备密钥留在生成它的机器。
-3. Mac 执行 `./trail pair deploy`，粘贴该行并回车。仅从本人核过的设备接收回执。配对包过期、版本变化或换设备时停止。每个窗口只认第一台设备，要换设备请先 `./trail stop`，再重新导出和配对。部署超时可用原回执重试。已创建窗口但本机成员离线时运行 `./trail reconnect`，不需要重新配对。
-4. Ubuntu 在原解包目录执行 `python3 -I -B trail pair start`。Mac 执行 `./trail status`，确认 Atlas、Quill、Iris、Pico 均在线。首次可执行 `./trail new 查证 --dm --with atlas`，再运行 `./trail desk`。在「查证」里选 Atlas，按下节核对来源。只想留言时选「只留言」。
-5. 窗口内可关闭再打开工作台。Mac 的重连只恢复 Mac。Ubuntu 可用 `python3 -I -B trail pair stop` 暂停本轮设备服务，在原目录用 `python3 -I -B trail pair start` 恢复。点名权限和留言权限在工作台成员页分别设置。
-6. 结束时 Mac 执行 `./trail stop` 关闭网关窗口，再在 Ubuntu 执行 `python3 -I -B trail pair retire` 清退本机身份。两个命令分别负责本端进程。过期窗口不可复用。收件记录和本地日志会留在本机，配对包和解包目录可在停止后清理。网页研究窗口独立管理。
+仅可按[原窗核验指南](PAIRING.md)恢复已获准的同版有效原窗。旧服务不会自动转为隔离单服务。配对包过期、换设备或无法确认关闭时请停下，保留原件，不重发、不清退。
 
 ### 查昨晚的虚构实验
 
@@ -179,6 +174,6 @@ python3 -I -B -m unittest discover -s test -p 'test_*.py' -v
 
 已配好 `websockets` 的机器还可运行 `python3 -I -B test/local_handoff.py -v`。这个检查在临时目录启动回环网关，分别丢弃提交回执、在收件落盘后断开，再重启网关核对原号、签收和执行次数。它不启动模型，也不修改已有试验窗口。
 
-真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。流程与模型选择分两项报告：`test_rank_followup_and_readback` 通过只说明流程正确，指标可能由规则补上；`test_model_chose_the_metric` 会逐题打印模型的答复、实际采用的指标和选择者，三题都由模型选出才通过。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `gateway.json` 记录本机网关的账户、版本和数据存储，部署和清理前都会核对。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。以前只有 `name`、`origin` 和 `pages` 三个文件的，也用这条命令核对并确认一次，之后才能部署。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
+真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。流程与模型选择分两项报告：`test_rank_followup_and_readback` 通过只说明流程正确，指标可能由规则补上；`test_model_chose_the_metric` 会逐题打印模型的答复、实际采用的指标和选择者，三题都由模型选出才通过。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `gateway.json` 记录本机网关的账户、版本和数据存储，部署和清理前都会核对。这些前提不提供正式首装资格，旧登记缺证时不能靠重新确认补齐。
 
 [实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办或有人共用的窗口运行，`--isolated` 只是确认，不会新建窗口。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。
