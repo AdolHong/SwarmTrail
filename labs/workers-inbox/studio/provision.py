@@ -15,7 +15,7 @@ from contextlib import contextmanager
 
 from agents.agent import WHEEL,encoded
 from studio import host
-from studio.link import (ACTORS, BASE, HOME, IDS, PACKAGE, Error, Link, gen, need, now, secure,
+from studio.link import (ACTORS, BASE, HOME, IDS, PACKAGE, Error, Link, closed, gen, need, now, secure,
                          folder,prepare,save,read,settings,remove_tokens,room_spec,view)
 
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
@@ -268,12 +268,15 @@ def launch(local=False,minutes=120,service=False):
             cfg["name"],cfg["origin"],cfg["url"]=existing_project()
             install_remote(cfg)
         proofs=control(cfg,"Mac","prepare")
+        deployed=False
         try:
             if local:
+                deployed=True
                 emulator(cfg,proofs)
             else:
                 proofs.update(control(cfg,"unknownpc","prepare"))
                 trace("正在向原有 Worker 和 Pages 部署限时收件箱…")
+                deployed=True
                 deploy(cfg,proofs)
             me=Link(cfg,"me")
             # Bounded wait for the new release. This never polls for messages.
@@ -297,17 +300,18 @@ def launch(local=False,minutes=120,service=False):
             return cfg
         except BaseException:
             trace("启动未完成，正在关闭本次窗口。")
-            retire(cfg)
+            # Nothing to confirm with the gateway if it never heard of this window.
+            retire(cfg,deployed)
             raise
 
 
-def retire(cfg):
+def retire(cfg,deployed=True):
     failures=[]
-    if now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
+    if deployed and now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
         try:
             Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
         except Error as e:
-            if e.status!=410: failures.append("gateway")
+            if not closed(e): failures.append("gateway")
     if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
         try: control(cfg,"unknownpc","retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
