@@ -39,6 +39,7 @@ def main():
     def write(row):
         with (HERE/"starts.log").open("a") as f: f.write(json.dumps(row)+"\n")
     write(begin)
+    while (HERE/"before-read").exists(): time.sleep(.005)
     text=sys.stdin.read()
     # The real program without words asks nothing, and with them it needs longer than this before it asks the model.
     if not text: return

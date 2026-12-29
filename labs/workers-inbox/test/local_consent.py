@@ -1,0 +1,115 @@
+"""Local consent and both pipes, with a separate switch process and no model."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+HERE=Path(__file__).resolve()
+sys.path[:0]=[str(HERE.parent),str(HERE.parents[1])]
+import local_delegate
+from studio import link,reviewer
+from studio.runner import Unopened
+
+
+def pause(root):
+    (root/"paused").touch()
+    while not (root/"resume").exists(): time.sleep(.005)
+
+
+def supervisor(root,where):
+    # Observe the program's input independently of the runner and the stand-in's read log.
+    spawn=subprocess.Popen
+    def start(*a,**kw):
+        child=spawn(*a,**kw)
+        pipe=child.stdin
+        class Input:
+            def write(self,data):
+                if where=="writing": pause(root)
+                return pipe.write(data)
+            def close(self):
+                pipe.close()
+                with (root/"delivered").open("ab") as f: f.write(b"1")
+        child.stdin=Input()
+        return child
+    subprocess.Popen=start
+    if where=="queued":
+        original=reviewer.delivery
+        @contextmanager
+        def before(*a):
+            pause(root)
+            with original(*a): yield
+        reviewer.delivery=before
+    reviewer.supervise()
+
+
+class Switch(local_delegate.Pair):
+    def counts(self):
+        sent=self.tmp/"delivered"
+        return len(self.starts()),sent.stat().st_size if sent.exists() else 0,len(self.starts("read"))
+
+    def exercise(self,where,reopen=False):
+        with self.gateway():
+            self.enable("iris")
+            path=self.place("iris")/"reviewer-iris"
+            record=link.read(path)
+            plan=reviewer.Plan(record,"虚构问题",path)
+            self.addCleanup(plan.close)
+            cmd=[sys.executable,"-I","-B",str(HERE),"supervise",str(self.tmp),where]
+            with patch.object(reviewer.host,"python_cmd",return_value=cmd):
+                go=plan.ready(dict(id="j",lease=link.now()+120000,question=dict(body="虚构问题")),link.gen())
+            send=plan.tell
+            def at_pipe(data):
+                # Exactly after go's local read, before the first handoff.
+                if where=="runner": pause(self.tmp)
+                send(data)
+            plan.tell=at_pipe
+            wait=self.fake.parent/"before-read"
+            if where in ("writing","sent"): wait.touch()
+            outcome=[]
+            def run():
+                try: outcome.append(go(link.clock()+1000,lambda *a,**kw:None)["data"]["basis"])
+                except Exception as e: outcome.append(type(e))
+            task=threading.Thread(target=run)
+            task.start()
+            off=lambda code=0:self.trail("iris","reviewer","off","iris",code=code)
+            try:
+                if where!="sent": self.until((self.tmp/"paused").exists)
+                if where=="writing":
+                    self.until(lambda:self.counts()==(1,0,0))
+                    self.assertIn("不能确认停用",off(1))
+                    self.assertEqual(self.counts(),(1,0,0))
+                    (self.tmp/"resume").touch()
+                sent=where in ("writing","sent")
+                expected=(1,1,0) if sent else (0,0,0)
+                if sent: self.until(lambda:self.counts()==expected)
+                feedback=off()
+                self.assertIn("已关闭",feedback)
+                stopped=self.counts()
+                if reopen: self.enable("iris")
+            finally:
+                (self.tmp/"resume").touch()
+                wait.unlink(missing_ok=True)
+                task.join(10)
+            self.assertFalse(task.is_alive())
+            print("at stop / resumed",stopped,self.counts(),file=sys.stderr)
+            self.assertEqual(stopped,expected)
+            self.assertEqual(self.counts(),(1,1,1) if sent else (0,0,0))
+            self.assertEqual(outcome,["text" if sent else Unopened])
+            self.assertIn("已经交付的正文仍可能被读取",feedback)
+
+    def test_stop_between_local_read_and_send(self): self.exercise("runner")
+    def test_reopen_does_not_release_old_request(self): self.exercise("runner",True)
+    def test_stop_while_waiting_in_supervisor_pipe(self): self.exercise("queued")
+    def test_reopen_while_waiting_in_supervisor_pipe(self): self.exercise("queued",True)
+    def test_switch_during_actual_write_reports_busy_then_stops(self): self.exercise("writing")
+    def test_already_delivered_can_be_read_after_stop(self): self.exercise("sent")
+
+
+if __name__=="__main__":
+    if sys.argv[1:2]==["supervise"]: supervisor(Path(sys.argv[2]),sys.argv[3])
+    else: unittest.main()

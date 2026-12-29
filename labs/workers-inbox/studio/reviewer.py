@@ -5,6 +5,7 @@ It is the only action that may spend money unattended, see LEASE-DECISIONS.md. T
 and no earlier conversation. Its largest use is worked out before anything starts, and it gets one paid answer.
 The program's own login stays where it is.
 """
+from contextlib import contextmanager
 import argparse
 import fcntl
 import json
@@ -87,6 +88,28 @@ def opening(link,epoch,spare):
     return reply["closed"]
 
 
+@contextmanager
+def delivery(path,expected):
+    """Serialize each pipe handoff with both switches. A queued command is not consent."""
+    if path is None:  # Standalone protocol tests without a paired device.
+        yield
+        return
+    with path.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            current=allowed(path)
+        except (OSError,Error): raise Unopened("review_off") from None
+        if current!=expected: raise Unopened("review_older")
+        yield
+
+
+def switching(lock):
+    # A suspended process may own the handoff. Never wait indefinitely or claim a stop.
+    try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Error("正文正在交付或许可正在切换。本次操作未完成，不能确认停用，可能已经启动。请稍后重试。") from None
+
+
 class Reviewer:
     most=MOST
     def __init__(self,cfg,who): self.path=consent(cfg,who)
@@ -135,7 +158,8 @@ class Plan:
         self.child=subprocess.Popen(host.python_cmd("_review"),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,cwd="/",env=host.env(),start_new_session=True)
         cmd=[self.allow["claude"],"-p",*FLAGS,*TURNS,"--session-id",session,"--system-prompt",SYSTEM]
-        self.tell(dict(cmd=cmd,env=clean(),cwd=str(self.place),seconds=seconds))
+        self.tell(dict(cmd=cmd,env=clean(),cwd=str(self.place),seconds=seconds,
+                       consent=str(self.path) if self.path else None,expected=self.allow))
         need(self.hear(10)=="ready","review_supervisor")
         self.order=dict(job=task["id"],session=session,seconds=seconds)
         return self.go
@@ -152,6 +176,7 @@ class Plan:
         self.tell(dict(until=until,text=self.text))
         answer=self.hear(10)
         if answer=="late": raise Late
+        if answer=="off": raise Unopened("review_off")
         if answer=="failed": raise Unopened("review_failed")
         need(answer=="started","review_supervisor")
         # Only now does the session exist. The runner takes the time of the action from this line.
@@ -166,8 +191,9 @@ class Plan:
 
     def tell(self,data):
         try:
-            self.child.stdin.write(encoded(data).encode()+b"\n")
-            self.child.stdin.flush()
+            with delivery(self.path if "text" in data else None,self.allow):
+                self.child.stdin.write(encoded(data).encode()+b"\n")
+                self.child.stdin.flush()
         except OSError: raise Error("review_supervisor") from None
 
     def hear(self,seconds):
@@ -237,23 +263,29 @@ def supervise():
             line=source.readline()
             if not line: return
             go=json.loads(line)
-            # The runner may have been stopped after its own check. An old go opens nothing.
-            if clock()>=go["until"]:
-                say("late")
-                continue
-            begun=clock()
-            try: child=subprocess.Popen(spec["cmd"],cwd=spec["cwd"],env=spec["env"],stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
-            except OSError: return say("failed")
-            # The program asks the model only once it has its text. Look again, this process may have been stopped too.
-            if clock()<go["until"]: break
-            end_group(child)
-            child=None
-            say("late")
-        try:
-            child.stdin.write(go["text"].encode())
-            child.stdin.close()
-        except OSError: pass
+            # The parent can die after writing the pipe. The supervisor must hold its
+            # own lock from the final permission check through the actual stdin flush.
+            path=Path(spec["consent"]) if spec["consent"] else None
+            try:
+                with delivery(path,spec["expected"]):
+                    if clock()>=go["until"]:
+                        say("late")
+                        continue
+                    begun=clock()
+                    try: child=subprocess.Popen(spec["cmd"],cwd=spec["cwd"],env=spec["env"],stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+                    except OSError: return say("failed")
+                    if clock()>=go["until"]:
+                        end_group(child)
+                        child=None
+                        say("late")
+                        continue
+                    try:
+                        child.stdin.write(go["text"].encode())
+                        child.stdin.close()
+                    except OSError: return say("unsure")
+                    break
+            except Unopened: return say("off")
         # And once more. Stopped just before the text went out, it ends the program before that can have used it.
         # That cannot be proven, so it is neither a start nor the absence of one.
         if clock()>=go["until"]:
@@ -321,12 +353,12 @@ def main():
     if a.op=="off":
         # This device first. Whatever the gateway says, nothing more starts here.
         with path.with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX)
+            switching(lock)
             path.unlink(missing_ok=True)
             try: closed=opening(link,None,None)
             except Error as e:
-                return print("本机已关闭，不会再启动。网关没有确认（"+str(e)+"），对方可能还能发出委托，但不会执行，到期作废。联网后请再运行一次。")
-        return print(f"已关闭。{closed} 条还没启动的委托已作废，重新启用也不补跑。已经启动的一次会继续到结束或超时，要立刻停止请关闭本机连接。")
+                return print("本机已关闭，不会再交付正文。已经交付的正文仍可能被读取和处理。网关没有确认（"+str(e)+"），对方可能还能发出委托，但不会执行，到期作废。联网后请再运行一次。")
+        return print(f"已关闭。{closed} 条还没启动的委托已作废，重新启用也不补跑。已经交付的正文仍可能被读取和处理，直到结束或超时，要立刻停止请关闭本机连接。")
     need(a.bot not in ("bot-a","bot-b"),"capability")
     need(a.claude and os.path.isabs(a.claude) and os.access(a.claude,os.X_OK) and os.path.isfile(a.claude),"claude_missing")
     # What is left for the words of the request, counted as the gateway counts them.
@@ -341,7 +373,7 @@ def main():
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     # Serialize local switches. A missing, stale or malformed confirmation leaves no consent.
     with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        switching(lock)
         path.unlink(missing_ok=True)
         epoch=gen()
         try: closed=opening(link,epoch,spare)
