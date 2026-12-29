@@ -830,6 +830,14 @@ export class Studio {
     if(began) this.sql.exec('UPDATE clearance SET began=coalesce(began,?) WHERE job=?',m.began,m.job)
     this.sql.exec('INSERT OR IGNORE INTO refusals VALUES(?,?,?,?)',m.job,now,reason,
       m.op==='start'?'no':began?'yes':'unknown')
+    // The proof that nothing ran can arrive after the deadline. Then the job expired, its outcome is not unknown.
+    const late=m.op==='start' && this.one("SELECT root FROM jobs WHERE id=? AND state='unknown' AND reason='timeout'",m.job)
+    if(late) {
+      this.sql.exec("UPDATE jobs SET state='expired' WHERE id=?",m.job)
+      this.sql.exec("UPDATE events SET new='expired' WHERE kind='end' AND msg=? AND bot=? AND new='unknown'",late.root,who)
+      if(!this.one("SELECT 1 FROM jobs WHERE root=? AND state='unknown'",late.root))
+        this.sql.exec("UPDATE jobs SET reason='previous_failed' WHERE root=? AND state='skipped' AND reason='previous_unknown'",late.root)
+    }
     return true
   }
   handle(who,m,hash,now,online) {

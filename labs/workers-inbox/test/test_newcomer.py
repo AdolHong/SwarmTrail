@@ -141,10 +141,9 @@ class Device(Case):
         with self.gateway(cfg,[self.room()],sent):
             for answer in ("","\n","no\n","y\n"):
                 result,seen=self.say(cfg,"你好",answer=answer)
-                self.assertEqual(result,"not_sent")
+                self.assertEqual((result,notice.pending(link.Link(cfg,"atlas"))),("not_sent",[]))
                 for shown in ("首次留言","1 位","Iris","离线","你好"): self.assertIn(shown,seen)
             self.assertEqual(sent,[])
-            self.assertFalse((link.folder(cfg["space"])/"atlas-notes.sqlite3").exists())
             result,seen=self.say(cfg,"你好")
             self.assertEqual((result["recipients"],len(sent)),(1,1))
             self.assertIn(result["key"],seen)
@@ -157,8 +156,7 @@ class Device(Case):
         alone=self.room()
         del alone["members"]["iris"]
         with self.gateway(cfg,[alone],sent): self.assertEqual(self.say(cfg,"你好",yes=True)[0],"no_recipient")
-        self.assertEqual(sent,[])
-        self.assertFalse((link.folder(cfg["space"])/"atlas-notes.sqlite3").exists())
+        self.assertEqual((sent,notice.pending(link.Link(cfg,"atlas"))),([],[]))
 
     def test_say_reports_when_every_recipient_turns_out_to_be_paused(self):
         cfg=self.window()
@@ -178,12 +176,37 @@ class Device(Case):
             self.say(cfg,"你好",room="另一件事")
         self.assertEqual([m["room"] for m in sent],[rooms[2]["id"]])
 
+    def test_a_reply_kept_before_the_first_read_stays_that_reply(self):
+        cfg=self.window()
+        room,sent=self.room(),[]
+        mail=[dict(id=x*32,room=room["id"],who="iris",body="问 "+x) for x in "ab"]
+        db=runner.Runner(link.Link(cfg,"atlas"),None,lambda *a,**k:None).db
+        self.addCleanup(db.close)
+        with db: db.executemany("INSERT INTO inbox VALUES(?,?)",[(m["id"],link.encoded(m)) for m in mail])
+        # Not in this inbox: refused from the device's own records, before a number exists.
+        with self.gateway(cfg,[room],sent):
+            result,seen=self.say(cfg,"答",reply="c"*32,yes=True)
+            self.assertEqual((result,seen,notice.pending(link.Link(cfg,"atlas"))),("reply_unavailable","",[]))
+        def lost(_,m): raise link.Error("http_200",200)
+        key="d"*32
+        with patch.object(link.Link,"api",lost): self.assertIn("还没有提交",self.say(cfg,"答",key,reply="a"*8,yes=True)[0])
+        kept,=notice.pending(link.Link(cfg,"atlas"))
+        self.assertEqual((kept["parent"],kept["submitted"]),("a"*32,False))
+        self.assertIn("回复 "+"a"*32,notice.shown(link.Link(cfg,"atlas")))
+        with self.gateway(cfg,[room],sent):
+            for other in (None,"b"*32): self.assertEqual(self.say(cfg,"答",key,reply=other,yes=True)[0],"key_conflict")
+            self.assertEqual(sent,[])
+            self.assertEqual(self.say(cfg,"答",key,reply="a"*8,yes=True)[0]["reply_to"],"a"*32)
+        self.assertEqual([(m["parent"],m["sent"]) for m in sent],[("a"*32,kept["first"])])
+
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()
         sent=[]
         rooms=[self.room()]
         key="b"*32
-        with self.gateway(cfg,rooms,sent,refuse="http_502"): self.assertEqual(self.say(cfg,"再来一句",key)[0],"http_502")
+        with self.gateway(cfg,rooms,sent,refuse="http_502"): self.assertIn("http_502",self.say(cfg,"再来一句",key)[0])
+        kept,=notice.pending(link.Link(cfg,"atlas"))
+        self.assertEqual((kept["key"],kept["text"],kept["last"],kept["submitted"]),(key,"再来一句","http_502",True))
         rooms.append(self.room(title="另一件事"))
         with self.gateway(cfg,rooms,sent):
             self.assertEqual(self.say(cfg,"换了内容",key,yes=True)[0],"key_conflict")
@@ -192,6 +215,7 @@ class Device(Case):
             self.assertEqual(self.say(cfg,"再来一句",key,room="首次留言")[0]["key"],key)
         self.assertEqual(len(sent),2)
         self.assertEqual(sent[0],sent[1])
+        self.assertEqual(notice.pending(link.Link(cfg,"atlas")),[])
         # Whether the first one arrived is looked up by the owner. A fresh number could deliver it twice.
         for code in ("key_conflict","room_changed"):
             self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
@@ -204,7 +228,8 @@ class Device(Case):
         key="d"*32
         with self.gateway(cfg,rooms,sent,refuse="http_400",status=400):
             result,_=self.say(cfg,"你好",key)
-        self.assertIn("gateway_outdated",result)
+        # A bare 400 may come from anywhere, so the old gateway is named as a possibility only.
+        self.assertRegex(result,"可能是网关版本较旧，也可能.*核对网关版本.*先不要重发")
         self.assertIn(key,result)
         with self.gateway(cfg,rooms,sent): self.assertEqual(self.say(cfg,"你好",key)[0]["key"],key)
         self.assertEqual(sent[0],sent[1])

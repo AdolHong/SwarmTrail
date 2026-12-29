@@ -3,9 +3,18 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 HERE=Path(__file__).resolve().parent
+
+
+def runnable():
+    """Say at once why nothing here could work, instead of twelve failures that blame a missing assistant."""
+    with tempfile.TemporaryDirectory() as d:
+        if not os.access(install(Path(d)/"a"),os.X_OK):
+            raise RuntimeError("临时目录 "+tempfile.gettempdir()+" 不允许运行程序，替身助手无法启动，没有执行任何检查。"
+                               "请把 TMPDIR 指向允许运行程序的目录后重跑，例如 TMPDIR=$HOME/.cache/tmp，目录要先建好。")
 
 
 def install(folder,python=sys.executable):

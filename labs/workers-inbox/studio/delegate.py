@@ -39,8 +39,11 @@ class Asker:
 
     def rows(self,sql,*args):
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS asked (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,session TEXT)")
+            # No packet yet means that nothing was submitted. `first` is when the words were saved here.
+            db.execute("CREATE TABLE IF NOT EXISTS asked (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,session TEXT,first INTEGER)")
             return db.execute(sql,args).fetchall()
+
+    def submitted(self,key): return bool(self.rows("SELECT 1 FROM asked WHERE id=? AND packet IS NOT NULL",key))
 
     def look(self,key):
         need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
@@ -53,13 +56,30 @@ class Asker:
         need(re.fullmatch(ID,key),"need_key")
         need(isinstance(body,str) and body.strip() and len(body)<=1200 and 5<=ttl<=3600,"invalid_request")
         intent=encoded(dict(to=to,body=body,ttl=ttl,room=room))
+        # The number, the words and the first time are kept before the first read leaves this device.
         row=self.rows("SELECT intent,packet FROM asked WHERE id=?",key)
         if row: need(row[0][0]==intent,"key_conflict")
+        else: self.rows("INSERT INTO asked VALUES(?,?,NULL,?,?)",key,intent,session(),now())
+        try: seen,packet=self.compose(key,to,body,ttl,room,row and row[0][1])
+        except Error as e:
+            # This window's gateway or this device said no before anything was sent.
+            if not row and not e.outside and e.status!=503: self.rows("DELETE FROM asked WHERE id=?",key)
+            raise
+        if seen: return seen
+        try: self.link.api(packet)
+        except Error as e:
+            # The gateway judged this very number and stored nothing. Anything else keeps the saved bytes.
+            if not e.outside and e.status in (400,403,404,409,429): self.rows("DELETE FROM asked WHERE id=?",key)
+            raise
+        return self.look(key)
+
+    def compose(self,key,to,body,ttl,room,saved):
+        """What the gateway already has under this number, or the exact request to send. Sends nothing itself."""
         seen=self.look(key)
         if seen["status"]=="stored":
-            need(row,"key_conflict")
-            return seen
-        if row: packet=json.loads(row[0][1])
+            need(saved,"key_conflict")
+            return seen,None
+        if saved: packet=json.loads(saved)
         else:
             state=self.link.api(view())
             rooms=[r for r in state["rooms"] if not r["archived"] and set(r["members"])=={self.link.who,to} and
@@ -69,14 +89,10 @@ class Asker:
             granted=[r for r in rooms if r["members"][self.link.who].get("delegate")]
             need(granted,"delegate_denied")
             need(len(granted)==1,"choose_room")
-            packet=dict(op="delegate",key=key,room=granted[0]["id"],rev=granted[0]["rev"],to=to,body=body,ttl=ttl,sent=now())
-            self.rows("INSERT INTO asked VALUES(?,?,?,?)",key,intent,encoded(packet),session())
-        try: self.link.api(packet)
-        except Error as e:
-            # The gateway judged this very number and stored nothing. Anything else keeps the saved bytes.
-            if not e.outside and e.status in (400,403,404,409,429): self.rows("DELETE FROM asked WHERE id=?",key)
-            raise
-        return self.look(key)
+            packet=dict(op="delegate",key=key,room=granted[0]["id"],rev=granted[0]["rev"],to=to,body=body,ttl=ttl,
+                sent=self.rows("SELECT first FROM asked WHERE id=?",key)[0][0])
+            self.rows("UPDATE asked SET packet=? WHERE id=?",encoded(packet),key)
+        return None,packet
 
     def wait(self,key,seconds,data=None):
         """Only looks. A lost connection is retried until the time is up."""
@@ -141,7 +157,9 @@ def main():
         data=asker.wait(key,max(0,a.wait))
     except Error as e:
         hint=HINTS.get(str(e))
-        if e.outside or e.status==503: hint="没有得到网关的确认，结果未知。请用原编号查询："+"./trail delegation "+a.bot+" "+key
+        if e.outside or e.status==503:
+            hint=("没有得到网关的确认，"+("结果未知。" if looking or asker.submitted(key) else "委托还没有提交。编号和原文已存在本机。")+
+                  "可能是网关版本较旧，也可能是别的页面作答，请核对网关版本，先不要重发。用原编号查询："+"./trail delegation "+a.bot+" "+key)
         raise Error(hint+"（"+str(e)+"）" if hint else str(e),e.status) from None
     by=asker.rows("SELECT session FROM asked WHERE id=?",key)
     other=bool(by and by[0][0] and by[0][0]!=session())

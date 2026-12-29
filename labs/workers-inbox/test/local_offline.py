@@ -19,6 +19,7 @@ from unittest.mock import patch
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from local_handoff import gateway
 from studio import cli,link,notice,provision
+from studio.brain import READS,declare
 from studio.owner import Owner
 from studio.runner import Runner
 
@@ -64,6 +65,7 @@ class Offline(unittest.TestCase):
         self.starts=self.home/"starts"
 
     # The action only records that it was started. O_APPEND survives os._exit.
+    @declare(READS)
     def action(self,_,who,task,report):
         with self.starts.open("a") as f: f.write(task["id"]+"\n")
         return dict(body="完成",data={"source":"mock"})
@@ -105,6 +107,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]),KILLED)
 
     @staticmethod
+    @declare(READS)
     def die(*_a,**_kw): os._exit(KILLED)
 
     def cut(self,transport,op,side):

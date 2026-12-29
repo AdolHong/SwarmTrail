@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +14,9 @@ import stand_in
 from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
 from studio.link import Error,gen,now
-from studio.runner import Runner
+from studio.brain import COSTS,READS,declare
+from studio.delegate import Asker
+from studio.runner import Runner,Unopened,counts,verdict
 
 
 class Case(unittest.TestCase):
@@ -130,6 +133,121 @@ class Limit(Case):
         self.assertEqual((events[-2:],calls),(["review_off","review_limit"],["prepared"]))
 
 
+class Start(Case):
+    """The runner judges the action that would really run, and takes its time only from a session that opened."""
+    def setUp(self):
+        super().setUp()
+        self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
+        link.prepare(self.cfg,["iris"])
+    def visit(self,go,do=None):
+        """One delegated review, from the feed to the settled result. Returns the device's record and what it sent."""
+        class Plan:
+            closed=0
+            def ready(self,task,attempt): return self.go
+            def close(self): self.closed+=1
+        plan=Plan()
+        plan.go=go
+        maker=reviewer.Reviewer(self.cfg,"iris")
+        maker.prepare=lambda: plan
+        told,sent=[],[]
+        r=Runner(link.Link(self.cfg,"iris"),do,lambda e,**kw: told.append((e,kw.get("reason"))),reviewer=maker)
+        self.addCleanup(r.db.close)
+        root,jid,room=gen(),gen(),gen()
+        q=dict(id=root,data=dict(mode="delegate"))
+        def api(m,timing=None):
+            sent.append(m)
+            if timing is not None: timing.update(sent=link.clock(),heard=link.clock())
+            if m["op"]=="claim": return dict(id=jid,room=room,question=q,role="review",lease=now()+60000,cleared=None)
+            if m["op"]=="start": return dict(id=jid,left=50000)
+            return dict(state=m["outcome"],**({"id":gen()} if m["outcome"]=="done" else {}))
+        r.link.api=api
+        with r.db: r.db.execute("INSERT INTO inbox VALUES(?,?)",(root,encoded(q)))
+        r.batch(dict(event="inbox",messages=[],jobs=[dict(id=jid,room=room,root=root)]))
+        self.assertEqual(plan.closed,1)
+        path=r.link.home/"iris.sqlite3"
+        return [m["op"] for m in sent],next((m for m in sent if m["op"]=="finish"),None),told,verdict(path,jid),r,jid
+
+    def test_only_the_approved_review_may_start_whatever_else_the_device_does(self):
+        ran=[]
+        def plain(until,report):
+            ran.append(1)
+            report("session_opened")
+            return dict(body="ok",data={})
+        for name,mark in dict(undeclared=lambda f:f,paid=declare(COSTS),other=declare(COSTS,"other"),sensitive=declare("sensitive","readonly_review")).items():
+            # The device's own harmless action must not vouch for it.
+            for do in (None,declare(READS)(lambda *_: None)):
+                with self.subTest(kind=name,own=bool(do)):
+                    ops,_,told,known,*_=self.visit(mark(lambda *a: plain(*a)),do)
+                    self.assertEqual((ops,ran,known),([],[],None))
+                    self.assertIn(("job_skipped","action_not_allowed"),told)
+        # And the approved one needs nothing from the device's own action, allowed or not.
+        for do in (None,lambda *_: None):
+            ops,finish,_,known,*_=self.visit(declare(COSTS,"readonly_review")(lambda *a: plain(*a)),do)
+            self.assertEqual((ops,finish["outcome"],known),(["claim","start","finish"],"done","yes"))
+        self.assertEqual(len(ran),2)
+        self.assertEqual(reviewer.Plan.go.kind,COSTS)
+
+    def test_the_time_is_taken_when_the_session_has_opened_and_never_without_one(self):
+        opened=[]
+        def works(until,report):
+            time.sleep(.03)
+            opened.append(now())
+            report("session_opened")
+            time.sleep(.03)
+            opened.append(now())
+            return dict(body="ok",data={})
+        def breaks(until,report):
+            report("session_opened")
+            raise Error("review_timeout")
+        def silent(until,report): raise Error("review_supervisor")
+        def refused(until,report): raise Unopened("review_failed")
+        for go,outcome,known,starts in ((works,"done","yes",(1,0)),(breaks,"failed","yes",(1,0)),(silent,"unknown","unsure",(0,1)),(refused,"failed","no",(0,0))):
+            with self.subTest(go=go.__name__):
+                before=[counts(p) for p in (link.folder(self.cfg["space"])/"iris.sqlite3",) if p.exists()] or [dict(starts=0,starts_unsure=0)]
+                _,finish,told,seen,r,jid=self.visit(declare(COSTS,"readonly_review")(go))
+                self.assertEqual((finish["outcome"],seen,"began" in finish),(outcome,known,known=="yes"))
+                after=counts(r.link.home/"iris.sqlite3")
+                self.assertEqual((after["starts"]-before[0]["starts"],after["starts_unsure"]-before[0]["starts_unsure"]),starts)
+                saved,=r.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone()
+                self.assertEqual(saved,finish.get("began"))
+                if go is works: self.assertTrue(opened[0]<=saved<opened[1],(opened,saved))
+
+
+class Asking(Case):
+    """The asking side keeps its number, words and first time before it looks at anything."""
+    def test_an_unproven_first_read_loses_nothing_and_a_refusal_leaves_nothing(self):
+        cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
+        link.prepare(cfg,["atlas"])
+        asker=Asker(link.Link(cfg,"atlas"))
+        key,room,sent=gen(),gen(),[]
+        self.fault=Error("http_200",200)
+        members=dict(atlas=dict(delegate=True),iris={})
+        def api(m):
+            if self.fault: raise self.fault
+            if m["op"]=="view": return dict(rooms=[dict(id=room,rev=3,title="t",archived=False,members=members)])
+            if m["op"]=="delegate": sent.append(m)
+            elif sent: return dict(status="stored",state="queued",id=room,to="iris",answer=None)
+            else: return dict(status="unknown")
+        asker.link.api=api
+        before=now()
+        with self.assertRaisesRegex(Error,"http_200"): asker.ask("iris","上限是 30 吗？",key)
+        after=now()
+        (intent,packet,first),=asker.rows("SELECT intent,packet,first FROM asked WHERE id=?",key)
+        self.assertIn("上限是 30 吗？",intent)
+        self.assertEqual((packet,asker.submitted(key),before<=first<=after),(None,False,True))
+        with self.assertRaisesRegex(Error,"key_conflict"): asker.ask("iris","别的问题",key)
+        self.fault=None
+        time.sleep(.01)
+        for _ in range(2): self.assertEqual(asker.ask("iris","上限是 30 吗？",key)["state"],"queued")
+        self.assertEqual([m["sent"] for m in sent],[first])
+        self.assertTrue(asker.submitted(key))
+        # Refused by this window's gateway before anything was sent: nothing is left behind.
+        other=gen()
+        self.fault=Error("inactive",403)
+        with self.assertRaisesRegex(Error,"inactive"): asker.ask("iris","x",other)
+        self.assertEqual(asker.rows("SELECT 1 FROM asked WHERE id=?",other),[])
+
+
 class Answer(Case):
     def judge(self,findings,**kw):
         import json
@@ -158,7 +276,7 @@ class Answer(Case):
 
     def test_too_little_lease_opens_nothing(self):
         with self.assertRaisesRegex(Error,"lease_ending") as e:
-            self.plan().ready(dict(id="j",lease=now()+15000,question=dict(body="x")),gen(),None)
+            self.plan().ready(dict(id="j",lease=now()+15000,question=dict(body="x")),gen())
         self.assertEqual(e.exception.status,409)
 
 

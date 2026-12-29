@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio import desk,link,pair,provision
+from studio.brain import READS,declare
 from studio.link import Error,gen
 from studio.owner import Owner
 from studio.runner import Runner
@@ -37,7 +38,12 @@ class Page(socketserver.StreamRequestHandler):
         m=json.loads(self.rfile.read(size)) if size else dict(op="stream")
         self.server.seen.append(m)
         status,body,stamp,cut=self.server.reply(m)
-        out=f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)+cut}\r\nConnection: close\r\n"
+        # `cut` is how much longer the declared length is, or how the length is given instead.
+        framing={"none":"","chunked":"Transfer-Encoding: chunked\r\n","chunked cut":"Transfer-Encoding: chunked\r\n"}.get(
+            cut) if isinstance(cut,str) else f"Content-Length: {len(body)+cut}\r\n"
+        if cut in ("chunked","chunked cut"):
+            body=b"%x\r\n%s\r\n"%(len(body),body)+(b"0\r\n\r\n" if cut=="chunked" else b"")
+        out=f"HTTP/1.1 {status} X\r\n{framing}Connection: close\r\n"
         window,sent=stamp if isinstance(stamp,tuple) else (stamp,link.proof(link.encoded(m)))
         if window: out+="X-SwarmTrail-Window: "+window+"\r\n"
         if sent: out+="X-SwarmTrail-Request: "+sent+"\r\n"
@@ -105,12 +111,16 @@ class Origin(unittest.TestCase):
         # The stamp is there but the verdict cannot be read.
         yield "stamped, complete verdict, length does not match",(410,b'{"error":"closed"}',link.proof(self.cfg["space"]),40)
         if request: yield "stamped, another request",(410,b'{"error":"closed"}',(link.proof(self.cfg["space"]),link.proof("x")),0)
+        # Nothing says how long the verdict should have been, so nobody can tell that it is all there.
+        yield "stamped, no length given",(410,b'{"error":"closed"}',link.proof(self.cfg["space"]),"none")
+        yield "stamped, chunks end early",(410,b'{"error":"closed"}',link.proof(self.cfg["space"]),"chunked cut")
         yield "stamped, cut short",(403,b'{"error":"room_ch',link.proof(self.cfg["space"]),40)
 
     def verdict(self,status,error):
         return status,json.dumps(dict(error=error)).encode(),link.proof(self.cfg["space"]),0
 
     def runner(self):
+        @declare(READS)
         def action(*_):
             self.starts+=1
             return dict(body="ok",data={})
@@ -178,7 +188,9 @@ class Origin(unittest.TestCase):
             yield "cut short after a complete body",(status,body,(link.proof(space),sent),30)
             yield "other window",(status,body,(link.proof(gen()),sent),cut)
             yield "other request",(status,body,(link.proof(space),link.proof("x")),cut)
-        for which in range(5):
+            yield "no length given",(status,body,(link.proof(space),sent),"none")
+            yield "chunks end early",(status,body,(link.proof(space),sent),"chunked cut")
+        for which in range(7):
             for op,phase,starts in (("ack",None,0),("claim","pending",0),("start","pending",0),("finish","ready",1)):
                 with self.subTest(op=op,copy=which):
                     self.fresh()
@@ -191,7 +203,8 @@ class Origin(unittest.TestCase):
                     self.serve(r,2,[frame])
                     row=r.db.execute("SELECT phase FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
                     self.assertEqual((row and row[0],self.starts),(phase,starts))
-                    self.assertIn("请先更新网关","".join(told))
+                    # A broken transfer is an ordinary lost connection. The rest names both possible reasons.
+                    if which<6: self.assertRegex("".join(told),"可能.*网关版本")
                     self.fault={}
                     self.serve(r,1,[frame])
                     self.assertEqual(r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
@@ -205,13 +218,30 @@ class Origin(unittest.TestCase):
                 self.fault=dict(post=foreign,receipt=foreign,view=foreign,close=foreign)
                 for call in (lambda: Owner(self.cfg).write(cmd),lambda: Owner(self.cfg).retry(cmd["key"]),
                              lambda: Owner(self.cfg).receipt(cmd["key"]),lambda: Owner(self.cfg).snapshot()):
-                    with self.assertRaisesRegex(Error,"http_200"): call()
+                    with self.assertRaisesRegex(Error,"network" if which==6 else "http_200"): call()
                     self.assertIn(cmd["key"],self.pending())
                 with patch.object(provision.host,"stop"),patch.object(provision,"end_emulator"),patch.object(provision,"trace"):
                     self.assertIn("gateway",provision.retire(self.cfg))
                 self.fault={}
                 Owner(self.cfg).receipt(cmd["key"])
                 self.assertEqual(self.pending(),[])
+
+    def test_complete_chunked_answers_still_settle(self):
+        """What a real gateway sends. Good news and a refusal both close the record at once."""
+        self.kept=gen()
+        whole=lambda m: (*self.answer(m)[:3],"chunked")
+        self.fault={op:whole for op in ("ack","claim","start","finish","post","receipt")}
+        r=self.runner()
+        self.serve(r,1,[dict(event="inbox",messages=[self.msg],jobs=[self.job])])
+        self.assertEqual(r.db.execute("SELECT phase,started FROM attempts").fetchone(),("done",1))
+        cmd=self.post()
+        Owner(self.cfg).write(cmd)
+        self.assertEqual(self.pending(),[])
+        no=lambda status,error: (*self.verdict(status,error)[:3],"chunked")
+        self.fault={"post":no(409,"room_changed"),"stream":no(410,"closed")}
+        with self.assertRaisesRegex(Error,"room_changed"): Owner(self.cfg).write(self.post())
+        self.assertEqual(self.pending(),[])
+        self.assertIsNone(self.serve(self.runner()))
 
     def test_stream_from_another_window_is_retried_and_ends_nothing(self):
         class Wire:
@@ -252,7 +282,8 @@ class Origin(unittest.TestCase):
                 self.assertEqual(Owner(self.cfg).receipt(cmd["key"])["answer"]["id"],self.kept)
                 self.assertEqual(self.pending(),[])
                 bodies=[m for m in self.net.seen if m.get("key")==cmd["key"] and m["op"]=="post"]
-                self.assertEqual(bodies,[cmd,cmd])
+                # A retry looks the number up first, and sends nothing while that answer is unclear.
+                self.assertEqual(bodies,[cmd])
 
     def test_lost_receipt_then_json_403_keeps_the_stored_item_findable(self):
         """The reviewed case: the gateway has the item, and a non-business 403 answers the next call."""

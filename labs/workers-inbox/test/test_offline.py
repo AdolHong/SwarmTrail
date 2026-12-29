@@ -19,7 +19,8 @@ class Gateway:
         self.home,self.sent,self.fail=home,[],None
     def api(self,m):
         self.sent.append(m)
-        if self.fail: raise self.fail
+        if self.fail and not (m["op"]=="receipt" and str(self.fail)=="room_changed"): raise self.fail
+        if m["op"]=="receipt": return {"status":"unknown"}
         return {"id":gen()}
 
 

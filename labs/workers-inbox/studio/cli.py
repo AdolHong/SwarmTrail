@@ -4,7 +4,7 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,need,settings,gen
+from studio.link import DEFAULT,Error,Unsure,need,settings,gen
 from studio.owner import Owner,LABEL,execution,may_have_run,roles
 from studio import provision,timeline
 from studio.timeline import outcome,refused
@@ -183,8 +183,10 @@ def run():
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
     if cmd=="pending":
-        pending=owner.pending()
-        return show(pending,*([f"{p['op']}  {p['key']}" for p in pending] or ["没有待核对的提交。"]))
+        # `draft` was kept before its first read and never submitted. Notes a device sent are kept on that device.
+        pending=owner.pending()+[dict(key=d["key"],op="draft",room=None,at=d["at"],text=d["text"]) for d in owner.drafts()]
+        return show(pending,*([f"{p['op']}  {p['key']}"+("  没有提交过  "+p["text"] if p["op"]=="draft" else "") for p in pending] or ["没有待核对的提交。"]),
+                    "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
         result=owner.device_receipt(a.device,a.key)
         if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。")
@@ -225,7 +227,18 @@ def run():
                       for x in state["people"] if cfg.get("self")],
                     "曾要求关闭但没有得到确认，窗口可能仍开着。请执行 ./trail stop。" if closing else hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
-    r=owner.room(a.room)
+    if cmd in ("ask","say"):
+        a.key=a.key or gen()
+        new=owner.keep(a.key,a.body)
+        try: r=owner.room(a.room)
+        except Error as e:
+            if e.outside:
+                raise Unsure("答复不能确认来自本窗口的网关，这次没有提交。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
+                    "编号 "+a.key+"、原文和首次时间已存在本机，用 ./trail pending 查看。"
+                    "核对之后再加 --key 和这个编号提交，时间仍按第一次记录。（"+str(e)+"）",e.status) from None
+            if new and e.status!=503: owner.forget(a.key)
+            raise
+    else: r=owner.room(a.room)
     rid=r["id"]
     if cmd=="minutes":
         from studio.minutes import minutes
@@ -280,7 +293,7 @@ HINTS={
     "delegate_denied":"旁听成员不能发起委托。",
     "key_conflict":"同一编号已用于其他内容，请核对原操作。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
-    "need_key":"请提供 ./trail pending 中的完整操作编号。",
+    "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",
     "stop_incomplete":"还不能确认窗口已关闭，旧凭据可能仍然有效。用来重试的凭据已保留，请稍后再执行 ./trail stop。",
@@ -293,15 +306,16 @@ HINTS={
 def main():
     try:
         return run()
+    except Unsure: raise
     except Error as exc:
         code=str(exc)
         hint=HINTS.get(code)
         if code.startswith("cloudflare_"):
             hint="原 Cloudflare 测试项目未就绪。没有新建项目，仍可尝试 ./trail start --local。"
         if exc.status in (101,200) and exc.outside:
-            hint="答复没有本窗口网关的完整标记，结果未知。原操作编号已保留，用 ./trail receipt 原编号 核对。若一直如此，请先更新网关。"
+            hint="答复不能确认完整并来自本窗口的网关，结果未知。可能是网关版本较旧，也可能是别的页面或窗口作答，请核对网关版本。如果这次是提交，编号已保留，用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if not hint and exc.outside:
-            hint="答复不能确认来自本窗口的网关，结果未知。原操作编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
+            hint="答复不能确认来自本窗口的网关，结果未知。如果这次是提交，编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if hint:
             raise Error(hint+"（"+code+"）",exc.status) from None
         raise

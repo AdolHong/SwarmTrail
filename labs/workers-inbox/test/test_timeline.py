@@ -43,7 +43,7 @@ class Timeline(unittest.TestCase):
         rows=[x for x in text if re.match(r"  \d{4}-",x)]
         self.assertEqual(len(rows),5)
         for row in rows: self.assertRegex(row,r"^  \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0800  (网关|设备)时间  ")
-        self.assertIn("设备时间  atlas（unknownpc）保存并发出",rows[0])
+        self.assertIn("设备时间  atlas（unknownpc）首次保存，设备自报",rows[0])
         self.assertIn("我撤销 atlas（unknownpc）的主动留言权",rows[2])
         self.assertIn("已推送到 iris（Mac）的连接，不代表收到",rows[3])
         self.assertIn("iris（Mac）签收，即已送达 · 在撤销主动留言权 3 分钟后送达",rows[4])
@@ -51,7 +51,7 @@ class Timeline(unittest.TestCase):
     def test_missing_times_are_named_and_never_filled_in(self):
         text=self.lines(entry("stored",T),entry("ack",T,"iris"),entry("sent",None,clock="device"),
             entry("push",None,"iris"),dict(kind="gap",at=None,clock="gateway",until=T+5000))
-        self.assertIn("  未记录  atlas（unknownpc）保存并发出",text)
+        self.assertIn("  未记录  atlas（unknownpc）首次保存，设备自报",text)
         self.assertIn("  未记录  已推送到 iris（Mac）的连接，不代表收到",text)
         self.assertTrue(any("之前的权限变化和推送没有记录" in x and "+0800" in x for x in text))
 
@@ -136,7 +136,7 @@ class Timeline(unittest.TestCase):
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 key=gen()
-                with self.assertRaisesRegex(link.Error,"先更新网关.*"+key+".*gateway_outdated"):
+                with self.assertRaisesRegex(link.Error,"可能是网关版本较旧.*"+key if reply.outside else "先更新网关.*"+key+".*gateway_outdated"):
                     publish(device,room["id"],1,key,text="虚构留言")
                 # One attempt, no silent retry and no stripped copy.
                 self.assertEqual(len(sent),1)
@@ -154,7 +154,8 @@ class Timeline(unittest.TestCase):
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 with self.assertRaises(link.Error) as got: publish(device,room["id"],1,gen(),text="虚构留言")
-                self.assertIs(got.exception,reply)
+                if not reply.outside: self.assertIs(got.exception,reply)
+                else: self.assertEqual((got.exception.outside,got.exception.status,"http_403" in str(got.exception)),(True,403,True))
 
     def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
         with tempfile.TemporaryDirectory() as d:
@@ -163,13 +164,17 @@ class Timeline(unittest.TestCase):
                 calls.append((room,rev,key,text))
                 if fail: raise fail.pop()
                 return dict(id="a"*32)
-            transport=type("T",(),dict(home=Path(d)))()
+            transport=type("T",(),dict(home=Path(d),who="iris"))()
             with patch("studio.mac.Link",return_value=transport),patch("studio.mac.publish",send),\
-                 patch("studio.mac.control",return_value=dict(room="b"*32,rev=2)):
-                from studio import mac
+                 patch("studio.mac.control",side_effect=[link.Error("http_200",200),*[dict(room="b"*32,rev=2)]*3]):
+                from studio import mac,notice
+                # The first read proves nothing. The number, the words and the time are already kept.
+                with self.assertRaisesRegex(link.Error,"http_200"): mac.note({})
+                kept,=notice.pending(transport)
                 with self.assertRaisesRegex(link.Error,"network"): mac.note({})
                 mac.note({})
                 mac.note({})
+            self.assertEqual((calls[0][2],calls[0][3]),(kept["key"],kept["text"]))
             self.assertEqual(calls[0],calls[1])
             self.assertNotEqual(calls[1][2],calls[2][2])
 

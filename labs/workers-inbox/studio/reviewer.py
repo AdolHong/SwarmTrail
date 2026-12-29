@@ -24,7 +24,8 @@ from agents.agent import encoded
 from studio import host,link
 from studio.link import DEFAULT,Error,clock,folder,need,now,read,save
 from studio.delegate import window
-from studio.runner import Late
+from studio.brain import COSTS,declare
+from studio.runner import Late,Unopened
 
 FILES,BYTES=40,256*1024
 OUTPUT=256*1024
@@ -151,7 +152,7 @@ class Plan:
                 self.child.wait()
         drop(self.copy)
 
-    def ready(self,task,attempt,report):
+    def ready(self,task,attempt):
         """Start the supervisor and hand back the one call that lets it open the session."""
         session=str(uuid.UUID(attempt))
         seconds=min(self.allow["seconds"],(task["lease"]-now()-SPARE_MS)/1000)
@@ -167,20 +168,27 @@ class Plan:
              "--json-schema",encoded(SCHEMA),"--system-prompt",SYSTEM]
         self.tell(dict(cmd=cmd,env=clean(),cwd=str(self.copy),seconds=seconds))
         need(self.hear(10)=="ready","review_supervisor")
-        def go(until):
-            self.tell(dict(until=until,text=text))
-            answer=self.hear(10)
-            if answer=="late": raise Late
-            need(answer=="started","review_failed")
-            report("session_opened",job=task["id"],session=session[:8])
-            end=self.hear(seconds+10)
-            reason=None
-            try: return self.judge(end,session,report,task["id"])
-            except Error as e:
-                reason=str(e)
-                raise
-            finally: report("session_ended",job=task["id"],ms=end.get("ms") if isinstance(end,dict) else None,reason=reason)
-        return go
+        self.order=dict(text=text,job=task["id"],session=session,seconds=seconds)
+        return self.go
+
+    @declare(COSTS,"readonly_review")
+    def go(self,until,report):
+        """The action itself. The owner approved its automatic start, and that of no other paid action."""
+        job,session=self.order["job"],self.order["session"]
+        self.tell(dict(until=until,text=self.order["text"]))
+        answer=self.hear(10)
+        if answer=="late": raise Late
+        if answer=="failed": raise Unopened("review_failed")
+        need(answer=="started","review_supervisor")
+        # Only now does the session exist. The runner takes the time of the action from this line.
+        report("session_opened",job=job,session=session[:8])
+        end=self.hear(self.order["seconds"]+10)
+        reason=None
+        try: return self.judge(end,session,report,job)
+        except Error as e:
+            reason=str(e)
+            raise
+        finally: report("session_ended",job=job,ms=end.get("ms") if isinstance(end,dict) else None,reason=reason)
 
     def tell(self,data):
         try:

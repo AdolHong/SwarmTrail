@@ -13,8 +13,8 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,link,provision
-from studio.link import (HOME,ID,PACKAGE,Link,Error,folder,gen,need,now,prepare,
+from studio import host,link,notice,provision
+from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
 
@@ -107,6 +107,7 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     need((folder(cfg["space"])/"config").exists(),"join_first")
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
+    if op=="pending": return notice.shown(Link(cfg,actor(cfg)))
     if op=="say": return say(cfg,text,key,room,yes,to,reply)
     if op=="receipt": return receipt(cfg,key)
     if op=="start":
@@ -146,22 +147,41 @@ def saved_note(cfg,key):
 
 
 def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
-    """A person posts one note as this device's member. Until they confirm recipients and text, nothing is saved or sent."""
-    who=actor(cfg)
-    me=Link(cfg,who)
-    state=provision.snapshot(me)
+    """A person posts one note as this device's member. Number, text and first time are saved here before the first
+    read. Until they confirm recipients and text, nothing is submitted, and going back removes a new number."""
+    me=Link(cfg,actor(cfg))
     need(key is None or re.fullmatch(ID,key),"need_key")
-    named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
-                    (to is None or set(r["members"])=={who,to}))
     original=None
     if reply:
-        # Only mail this device has received can be answered, and the conversation follows from it.
+        # Only mail this device has received can be answered. Judged from its own records, before anything is saved.
         found=[m for m in received(cfg) if re.fullmatch("[0-9a-f]{4,32}",reply) and m["id"].startswith(reply)]
-        original=found[0] if len(found)==1 else None
-        own=next((x for x in state["rooms"] if original and x["id"]==original["room"]),None)
+        need(len(found)==1,"reply_unavailable")
+        original=found[0]
+    key=key or gen()
+    first,new=notice.keep(me,key,text,original["id"] if original else None)
+    provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时先"+
+                    ("用 trail pair receipt 和这个编号" if cfg.get("self") else "由所有者")+"只读查询，"
+                    "再加 --key 和这个编号提交，不会重复。用 "+("trail" if cfg.get("self") else "python3 -I -B trail")+" pair pending 找回。")
+    try: return post(cfg,me,text,key,room,yes,to,original)
+    except Unsure: raise
+    except Error as e:
+        if e.outside: raise notice.unsure(e,me,key,saved_note(cfg,key)) from None
+        # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
+        if new and e.status!=503: notice.forget(me,key)
+        raise
+
+
+def post(cfg,me,text,key,room,yes,to=None,original=None):
+    who=me.who
+    state=provision.snapshot(me)
+    named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
+                    (to is None or set(r["members"])=={who,to}))
+    if original:
+        # The conversation follows from the mail that is answered.
+        own=next((x for x in state["rooms"] if x["id"]==original["room"]),None)
         need(own and named(own),"reply_unavailable")
     parent=original["id"] if original else None
-    before=saved_note(cfg,key) if key else None
+    before=saved_note(cfg,key)
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
@@ -184,8 +204,6 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
-    key=key or gen()
-    provision.trace("本次编号 "+key+"。没看到回执时，加 --key 和这个编号重发，不会重复。")
     result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
     if not isinstance(result.get("id"),str): raise Error("http_200",200)
     if result.get("no_recipient"): provision.trace("收件成员已被暂停或撤销。网关存下了留言，但没有投递给任何设备。")
@@ -345,6 +363,7 @@ def run():
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
     sub.add_parser("inbox",help="查看本机已收到的留言")
+    sub.add_parser("pending",help="查看本机还没有确认回执的留言和编号，不联网")
     sub.add_parser("receipt",help="按原编号查本机发出的留言是否送达，不重发").add_argument("key")
     sub.add_parser("connect",help="在 Mac 上为三端建立两两会话").add_argument("--yes",action="store_true",help="供脚本使用，跳过确认")
     note=sub.add_parser("say",help="向获准的会话发一条留言")
@@ -467,7 +486,7 @@ def main():
         hint=HINTS.get(code)
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
-        if not hint and exc.outside:
+        if not hint and code.startswith("http_"):
             hint="答复来自网关以外的页面，这一步的结果还不清楚。稍等一分钟，部署用同一份回执、留言用原编号重试。"
         if not hint: raise
         raise Error(hint+"（"+code+"）",exc.status) from None

@@ -12,6 +12,7 @@ from live_studio import create,denied,until,job_states
 from studio import host,pair
 from studio.link import Error,Link,folder,gen,now,settings,save,view,message
 from studio.owner import Owner
+from studio.runner import verdict
 
 
 def run(cfg):
@@ -42,8 +43,10 @@ def run(cfg):
         assert jobs[1]["reply"] and not jobs[0]["claimed"]
         if unknown:
             # Commit a real start marker, interrupt the controlled action before saving a result.
+            from studio.brain import READS,declare
             from studio.runner import Runner
             class Interrupted(BaseException): pass
+            @declare(READS)
             def interrupt(*args): raise Interrupted()
             bot=Link(cfg,"iris")
             runner=Runner(bot,interrupt,report=lambda *a,**kw:None)
@@ -62,13 +65,15 @@ def run(cfg):
         assert got["jobs"][1]["reply"]==jobs[1]["reply"]
         assert got["messages"][1]["data"]["type"]=="ranking"
         with closing(sqlite3.connect((home/"iris.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
-            starts,packet=db.execute("SELECT started,result FROM attempts WHERE id=?",(jobs[0]["id"],)).fetchone()
-            assert starts==1
+            packet,=db.execute("SELECT result FROM attempts WHERE id=?",(jobs[0]["id"],)).fetchone()
+        ran=verdict(home/"iris.sqlite3",jobs[0]["id"])
+        # The interrupted one left a bare marker. Whether it acted cannot be read from it.
+        assert ran==("unsure" if unknown else "yes")
         replay=Link(cfg,"iris").api(json.loads(packet))
         assert replay.get("duplicate") and replay["id"]==got["jobs"][0]["reply"]
         assert Owner(cfg).trace(root)["jobs"]==got["jobs"]
         record("partial" if unknown else "reverse",root=root[:12],states=job_states(got,root),
-               iris_starts=starts,replay_duplicate=True,answers=len(got["messages"])-1)
+               iris_ran=ran,replay_duplicate=True,answers=len(got["messages"])-1)
         return root,got["jobs"]
 
     try:

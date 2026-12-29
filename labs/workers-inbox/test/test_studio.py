@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio import brain,cli,link
+from studio.brain import READS,declare
 from studio.runner import Runner
 from studio.owner import Owner
 from studio.link import gen,Error
@@ -128,6 +129,7 @@ class MockLink:
         if m["op"]=="start": return {"id":m["job"],"left":10000}
         if m["op"]=="finish": return {"id":"reply" if m["outcome"]=="done" else None,"state":m["outcome"]}
         if m["op"]=="post": return {"id":self.id}
+        if m["op"]=="receipt": return {"status":"unknown"}
         return {}
 
 
@@ -138,6 +140,7 @@ class Recovery(unittest.TestCase):
         self.transport=MockLink(Path(d.name))
         self.launched=0
         self.batch={"event":"inbox","messages":[self.transport.root],"jobs":[self.transport.job]}
+    @declare(READS)
     def action(self,*_):
         self.launched+=1
         return {"body":"ok","data":{}}
@@ -171,6 +174,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.transport.sent[-1]["outcome"],"unknown")
     def test_overlapping_runner_cannot_report_unknown_or_start_again(self):
         first,second=self.runner(),self.runner()
+        @declare(READS)
         def during(*args):
             with self.assertRaisesRegex(Error,"runner_busy"):
                 second.batch(self.batch)
@@ -233,7 +237,8 @@ class Recovery(unittest.TestCase):
             other=Owner({})
             with self.assertRaisesRegex(Error,'key_conflict'): other.write(dict(cmd,body="edited"))
             self.assertEqual(other.retry(cmd["key"])["id"],self.transport.id)
-            self.assertEqual(self.transport.sent[0],self.transport.sent[1])
+            self.assertEqual([m["op"] for m in self.transport.sent],["post","receipt","post"])
+            self.assertEqual(self.transport.sent[0],self.transport.sent[2])
             self.assertTrue(other.write(cmd)["duplicate"])
             self.assertEqual(other.pending(),[])
 

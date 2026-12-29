@@ -60,6 +60,7 @@ class Three(unittest.TestCase):
         source=link.BASE/"websockets.whl"
         # Not a skip: a run without the fixed websockets wheel has checked nothing and must not look like a pass.
         if not source.is_file(): raise RuntimeError("missing the pinned websockets wheel, place it at "+str(source))
+        stand_in.runnable()
         temp=tempfile.TemporaryDirectory(prefix="st-",dir="/tmp")
         cls.addClassCleanup(temp.cleanup)
         cls.root=Path(temp.name)
@@ -302,6 +303,7 @@ class Three(unittest.TestCase):
         self.assertEqual(len(messages),1,messages)
         self.assertIn("reply_unavailable",messages.pop())
         self.refuses("reply_unavailable","c","pair","say","换收件人","--reply",known["id"],"--to","bot-b","--yes")
+        self.assertIn("没有待核的留言",self.run_("c","pair","pending"))
         # Skipping the command changes nothing: the gateway judges by itself.
         room=next(r for r in json.loads(self.run_("a","--json","rooms")) if set(r["members"])=={"bot-a","bot-c"})
         packet=lambda parent:dict(op="notice",room=room["id"],rev=room["rev"],key=link.gen(),body="x",data=None,parent=parent)

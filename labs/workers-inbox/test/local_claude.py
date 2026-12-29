@@ -86,9 +86,8 @@ class Installed(unittest.TestCase):
         self.plan=reviewer.Plan(dict(dict(claude=CLAUDE,folder=str(self.docs),seconds=40,usd=.5),**limits))
         self.addCleanup(self.plan.close)
         self.events=[]
-        go=self.plan.ready(dict(id="j",lease=now()+120000,question=dict(body="REQUEST-CANARY")),self.attempt,
-                           lambda event,**kw: self.events.append((event,kw)))
-        return go(clock()+1000)
+        go=self.plan.ready(dict(id="j",lease=now()+120000,question=dict(body="REQUEST-CANARY")),self.attempt)
+        return go(clock()+1000,lambda event,**kw: self.events.append((event,kw)))
 
     def test_forbidden_tools_and_places_are_refused_and_nothing_of_the_user_is_loaded(self):
         outside=str(self.tmp/"outside.txt")

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio import cli,link
+from studio.brain import READS,declare
 from studio.link import Error,gen
 from studio.owner import Owner
 from studio.runner import Runner
@@ -65,9 +66,11 @@ class Refusals(unittest.TestCase):
                 question=dict(id=self.job["root"]),lease=link.now()+60000)
         if m["op"]=="start": return 200,dict(id=m["job"],left=60000)
         if m["op"]=="finish": return 200,dict(id=gen(),state=m["outcome"])
+        if m["op"]=="receipt": return 200,dict(status="unknown")
         return 200,dict(id=gen(),room=gen())
 
     def device(self):
+        @declare(READS)
         def action(*_):
             self.starts+=1
             return dict(body="ok",data={})
@@ -146,7 +149,9 @@ class Refusals(unittest.TestCase):
                 with self.assertRaisesRegex(Error,"http_"+str(status)): owner.write(cmd)
                 self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
                 Owner(self.cfg).retry(cmd["key"])
-                self.assertEqual(self.edge.seen[-1],self.edge.seen[-2])
+                # Looked up first, then the same words under the same number.
+                first,look,again=self.edge.seen[-3:]
+                self.assertEqual((look["op"],first),("receipt",again))
                 self.assertEqual(owner.pending(),[])
         self.fault={"post":(409,{"error":"room_changed"})}
         with self.assertRaisesRegex(Error,"room_changed"):

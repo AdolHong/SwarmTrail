@@ -47,7 +47,8 @@ def during(e):
 def describe(e):
     kind,who=e["kind"],name(e.get("who",""),e.get("device"))
     by=name(e["by"]) if e.get("by") else ""
-    if kind=="sent": return who+"保存并发出"
+    # A device names its own first time. It may be long before the gateway received anything.
+    if kind=="sent": return who+("首次保存，设备自报" if e.get("clock")=="device" else "保存并发出")
     if kind=="stored": return f"网关已保存，来自 {who}"
     if kind=="push":
         return (f"第 {e['nth']} 次" if e.get("nth",1)>1 else "已")+f"推送到 {who}的连接，不代表收到"

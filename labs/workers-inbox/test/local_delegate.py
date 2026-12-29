@@ -24,8 +24,9 @@ import versions
 from local_lease import Lab,append
 from studio import link
 from studio.link import Error,Link,gen,now
+from studio.brain import READS,declare
 from studio.owner import Owner
-from studio.runner import Runner
+from studio.runner import Runner,verdict
 
 
 def device(o):
@@ -58,7 +59,7 @@ def device(o):
         append(o["log"],json.dumps(dict(kw,event=event)))
         if event=="session_opened" and crash=="opened": die()
     runner=Runner(client,None,report,**({} if o["old"] else dict(reviewer=Reviewer(cfg,o["who"]))))
-    if o["old"]: runner.asks_review,runner.do=lambda job: False,lambda *a: dict(body="没有实验数据",data={"type":"missing"})
+    if o["old"]: runner.asks_review,runner.do=lambda job: False,declare(READS)(lambda *a: dict(body="没有实验数据",data={"type":"missing"}))
     fresh=runner.fresh
     def check(*a):
         ok=fresh(*a)
@@ -69,6 +70,10 @@ def device(o):
 
 
 class Pair(Lab):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        stand_in.runnable()
     def setUp(self):
         super().setUp()
         self.fake=stand_in.install(self.tmp/"assistant")
@@ -129,6 +134,7 @@ class Pair(Lab):
     def delivered(self,room,mid):
         return self.until(lambda: any(d["msg"]==mid and d["acked"] for d in self.facts(room)["delivery"]))
     def job(self,room,root): return next(iter(self.jobs(room,root).values()))
+    def traced(self,root,jid): return next(j for j in json.loads(self.cli("--json","trace",root))["jobs"] if j["id"]==jid)
     def plan(self,**kw): (self.tmp/"assistant/plan.json").write_text(json.dumps(kw))
     def hold(self,on=True):
         path=self.tmp/"assistant/hold"
@@ -297,6 +303,9 @@ class Delegation(Pair):
                     self.assertLessEqual(len(self.starts())-before,sessions)
                     if crash!="opened": self.assertEqual(len(self.starts())-before,sessions)
                     self.assertEqual(bool(self.look(key)["answer"]),state=="done")
+                    # The time was saved when the session opened, so even the interrupted one is a certain start.
+                    job=self.traced(asked["id"],self.job(room,asked["id"])["id"])
+                    self.assertEqual((job["acted"],verdict(self.place("iris")/"iris.sqlite3",job["id"])),("yes","yes"))
                     self.assertEqual(len(self.requests(room)),list(expected).index(crash)+1)
             self.assertEqual(self.ask(key=key,wait=0)["state"],"done")
         leftovers=[s["cwd"] for s in self.starts("read") if Path(s["cwd"]).exists()]
@@ -332,6 +341,21 @@ class Delegation(Pair):
             self.assertLess(time.monotonic()-begun,16)
             self.assertFalse(self.alive(self.starts()[-1]["pid"]) or self.alive(self.starts("child")[-1]["pid"]))
             self.assertEqual(self.log("iris","session_ended")[-1]["reason"],"review_timeout")
+
+    def test_6_a_program_that_cannot_be_opened_is_not_counted_as_a_session(self):
+        """Allowed first and gone later. The supervisor says so, and no time of an action is made up."""
+        with self.gateway():
+            self.enable("iris")
+            room=self.pair()
+            self.receiver()
+            self.fake.rename(self.fake.with_name("gone"))
+            asked=self.ask()
+            self.assertEqual((asked["state"],asked["answer"],self.log("iris","session_opened")),("failed",None,[]))
+            job=self.traced(asked["id"],self.job(room,asked["id"])["id"])
+            self.assertEqual((job["began"],verdict(self.place("iris")/"iris.sqlite3",job["id"])),(None,"no"))
+            self.assertNotEqual(job["acted"],"yes")
+            self.fake.with_name("gone").rename(self.fake)
+            self.assertEqual((self.ask()["state"],len(self.starts())),("done",1))
 
     def test_7_two_delegations_end_in_reverse_order_and_names_are_unique(self):
         with self.gateway():

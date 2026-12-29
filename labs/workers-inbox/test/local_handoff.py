@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from studio import link,provision
+from studio.brain import READS,declare
 from studio.owner import Owner
 from studio.runner import Runner
 
@@ -123,6 +124,7 @@ class Handoff(unittest.TestCase):
         owner=Owner(cfg)
         counts=[]
         class Interrupted(BaseException): pass
+        @declare(READS)
         def action(_,who,task,report):
             counts.append((who,task["id"]))
             if task["question"]["body"]=="中断" and who=="iris": raise Interrupted()

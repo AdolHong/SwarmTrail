@@ -9,9 +9,9 @@ import time
 from contextlib import closing
 
 from studio import provision
-from studio.brain import act,result
+from studio.brain import READS,act,declare,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view
-from studio.notice import publish
+from studio.notice import keep,publish
 from studio.runner import counts
 
 QUERY=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello Mac)'
@@ -21,6 +21,7 @@ def receipt():
     return "MAC-"+secrets.token_hex(4).upper()
 
 
+@declare(READS)
 def answer(home,who,task,report):
     match=re.fullmatch(QUERY,task["question"]["body"])
     need(match and task["role"]=="research" and who=="iris" and
@@ -42,12 +43,15 @@ def control(cfg,op,**kw):
 
 
 def note(cfg):
-    r=control(cfg,"open")
     link=Link(cfg,"iris")
-    # Keep one greeting and its number until the gateway has judged it. A repeat then sends the same one.
+    # Keep one greeting, its number and first time before the first request, and until the gateway has judged it.
+    # A repeat then sends the same one.
     path=link.home/"greeting"
-    saved=read(path) if path.exists() else dict(room=r["room"],rev=r["rev"],key=gen(),
-                                                text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
+    saved=read(path) if path.exists() else dict(key=gen(),text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
+    save(path,saved)
+    keep(link,saved["key"],saved["text"])
+    r=control(cfg,"open")
+    saved={"room":r["room"],"rev":r["rev"],**saved}
     save(path,saved)
     try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"])
     except Error as e:
