@@ -222,7 +222,7 @@ def reconnect(cfg):
             if not profiles:
                 continue
             host_state=control(cfg,device,"start")
-            if "model" not in host_state["live"]:
+            if not cfg.get("letters") and "model" not in host_state["live"]:
                 control(cfg,device,"stop")
                 host_state=control(cfg,device,"start")
             for p in profiles:

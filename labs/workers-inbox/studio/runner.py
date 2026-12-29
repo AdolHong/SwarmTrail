@@ -26,6 +26,11 @@ def storable(m):
     return True
 
 
+def letters_only(*_,**__):
+    """No model was started for this window. An assigned job ends as failed, never as an answer."""
+    raise Error("letters_only")
+
+
 class Runner:
     def __init__(self,link,run=act,report=log):
         self.link=link
@@ -200,7 +205,7 @@ def main():
     p.add_argument("who",choices=list(DEFAULT))
     a=p.parse_args()
     cfg=settings(a.space)
-    action=act
+    action=letters_only if cfg.get("letters") else act
     if cfg.get("web"):
         from studio.mac import answer
         action=answer

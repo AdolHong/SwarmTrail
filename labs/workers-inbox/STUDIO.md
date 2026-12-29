@@ -20,9 +20,11 @@
 
 ### 两台机器不在同一网络时配对
 
+第一次配对、还没有网关或模型时，请先按[两台电脑第一次互发留言](PAIRING.md)操作。本节针对两端都已备好模型的工作台。
+
 Mac 和 Ubuntu 都只需主动出站，不要求互通 SSH。适用于下方模型、依赖和自有 Cloudflare 实验项目已准备好的环境。目前仍需一条可信的文件交接渠道，仅用于交付配对包和回执。使用既有项目会更新对应的 Worker 和 Pages，流量与存储计入自己的 Cloudflare 账户。不要使用生产项目。只在可信设备上操作。
 
-1. 在 Mac 进入本目录运行 `./trail pair export --minutes 60`。将输出路径中的 `studio-device.zip` 传到 Ubuntu，另行核对输出的 SHA-256。包内只有设备程序和本轮地址、版本、窗口等配置。拒绝来源不明或校验不符的包。
+1. 在 Mac 进入本目录运行 `./trail pair export --minutes 60`。将输出路径中的 `studio-device.zip` 传到 Ubuntu，另行核对输出的 SHA-256。包内只有设备程序、固定版本的 `websockets` 组件和本轮地址、版本、窗口等配置。拒绝来源不明或校验不符的包。
 2. 在 Ubuntu 的私有空目录中执行 `umask 077`，用 `sha256sum studio-device.zip` 核对，再执行 `python3 -I -m zipfile -e studio-device.zip .` 和 `python3 -I -B trail pair join`。将输出的单行配对回执原样交还 Mac。回执含设备凭据摘要，不要公开。设备密钥留在生成它的机器。
 3. Mac 执行 `./trail pair deploy`，粘贴该行并回车。仅从本人核过的设备接收回执。配对包过期、版本变化或换设备时停止。部署超时可用原回执重试。已创建窗口但本机成员离线时运行 `./trail reconnect`，不需要重新配对。
 4. Ubuntu 在原解包目录执行 `python3 -I -B trail pair start`。Mac 执行 `./trail status`，确认 Atlas、Quill、Iris、Pico 均在线。首次可执行 `./trail new 查证 --dm --with atlas`，再运行 `./trail desk`。在「查证」里选 Atlas，按下节核对来源。只想留言时选「只留言」。
@@ -170,6 +172,6 @@ python3 -I -B -m unittest discover -s test -p 'test_*.py' -v
 
 已配好 `websockets` 的机器还可运行 `python3 -I -B test/local_handoff.py -v`。这个检查在临时目录启动回环网关，分别丢弃提交回执、在收件落盘后断开，再重启网关核对原号、签收和执行次数。它不启动模型，也不修改已有试验窗口。
 
-真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
+真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
 
 [实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办的窗口运行。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。

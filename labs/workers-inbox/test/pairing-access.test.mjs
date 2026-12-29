@@ -1,0 +1,214 @@
+/** What a freshly paired device may and may not do. Each refusal also proves that no message or job exists. */
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash,randomBytes} from 'node:crypto'
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {setTimeout as wait} from 'node:timers/promises'
+
+const PAGES='https://team.test',ORIGIN='https://gateway.test'
+const IDS=['me','atlas','iris','quill','pico']
+const uid=()=>randomBytes(16).toString('hex')
+const key=()=>randomBytes(32).toString('base64url')
+const digest=t=>createHash('sha256').update(t).digest('base64url')
+const identities=()=>Object.fromEntries(IDS.map(id=>[id,key()]))
+const people=IDS.slice(1).map(id=>({id,name:id[0].toUpperCase()+id.slice(1),device:id==='iris'||id==='pico'?'Mac':'unknownpc',
+  caps:['research','review','advice','listen']}))
+const view=(room=null)=>({op:'view',room,before:null})
+const post=(r,plan=[])=>({op:'post',key:uid(),...r,body:'虚构留言',plan,mode:'sequence',ttl:300,parent:null})
+const room=(id,role,wake)=>({op:'new',key:uid(),title:'首次留言',kind:'dm',members:[{id,role,wake}]})
+const notice=r=>({op:'notice',...r,key:uid(),body:'虚构来信',data:null})
+const actor=(bot,name,status='active',previous='active')=>({op:'actor',key:uid(),bot,name,status,previous})
+
+async function gateway(t) {
+  const dir=await mkdtemp(join(tmpdir(),'swarm-pair-'))
+  let mf
+  const modules=(...names)=>names.map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
+  // Opening another window redeploys the same Worker over the same storage, as pairing does.
+  const open=async({tokens=identities(),space=uid(),end=Date.now()+600000,access}={})=>{
+    if(mf) await mf.dispose()
+    const env={PAGES,SPACE:space,END:String(end)}
+    access??=Object.fromEntries(Object.entries(tokens).map(([id,v])=>[id,digest(v)]))
+    mf=new Miniflare(convertV4MiniflareOptions({resourcePersistencePath:dir,cf:false,logRequests:false,workers:[
+      {name:'core',compatibilityDate:'2026-08-01',modules:modules('studio','studio-store','shared'),
+        bindings:{...env,ORIGIN,PEOPLE:JSON.stringify(people),ACCESS:JSON.stringify(access)},
+        durableObjects:{MAIL:{className:'AgentMailbox',useSQLite:true}}},
+      {name:'web',routes:['team.test/*'],compatibilityDate:'2026-08-01',modules:modules('studio-pages'),bindings:env,
+        durableObjects:{MAIL:{className:'AgentMailbox',scriptName:'core',useSQLite:true}}}]}))
+    await mf.ready
+    return {tokens,space,end}
+  }
+  t.after(async()=>{await mf?.dispose();await rm(dir,{recursive:true,force:true})})
+  const api=async(token,body,status=200,headers={},path='/v1')=>{
+    const r=await mf.dispatchFetch(PAGES+path,{method:'POST',body:JSON.stringify(body),headers:{
+      'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...headers}})
+    const text=await r.text()
+    assert.equal(r.status,status,`${body.op} ${path} ${text.slice(0,160)}`)
+    try { return JSON.parse(text) } catch { return {} }
+  }
+  const stream=async(token,status=101)=>{
+    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+token}})
+    assert.equal(r.status,status)
+    if(status!==101) return
+    const events=[]
+    let closed
+    const done=new Promise(resolve=>closed=resolve)
+    r.webSocket.addEventListener('message',e=>events.push(JSON.parse(e.data)))
+    r.webSocket.addEventListener('close',e=>closed(e.code))
+    r.webSocket.accept()
+    return {events,done,close:()=>r.webSocket.close(1000,'ok')}
+  }
+  return {open,api,stream}
+}
+async function untouched(api,owner,id,messages=0) {
+  const state=await api(owner,view(id))
+  assert.equal(state.messages.length,messages)
+  assert.deepEqual([state.jobs,state.pending],[[],[]])
+}
+
+test('pairing alone grants no room, wake, publish or readable content',async t=>{
+  const {open,api,stream}=await gateway(t)
+  const {tokens}=await open()
+  assert.deepEqual((await api(tokens.me,view())).rooms,[])
+  for(const id of IDS.slice(1)) {
+    const seen=await api(tokens[id],view())
+    assert.deepEqual([seen.who,seen.rooms,seen.people,seen.messages,seen.jobs],[id,[],[],[],[]])
+    const ws=await stream(tokens[id])
+    await wait(30)
+    assert.deepEqual(ws.events.map(e=>e.event),['ready'])
+    ws.close()
+  }
+  // A listening room delivers mail only. Neither side can turn it into work or a reply.
+  const r=await api(tokens.me,room('atlas','listen',false))
+  await api(tokens.me,post(r,['atlas']),403)
+  await api(tokens.atlas,notice(r),403)
+  await untouched(api,tokens.me,r.room)
+  await api(tokens.me,post(r))
+  await untouched(api,tokens.me,r.room,1)
+})
+
+test('unauthenticated, impersonated and over-scope requests are refused without any message or task',async t=>{
+  const {open,api,stream}=await gateway(t)
+  const {tokens}=await open()
+  const r=await api(tokens.me,room('atlas','research',true))
+  const work=post(r,['atlas'])
+  for(const bad of [null,'short',key(),digest(tokens.me)]) await api(bad,work,401)
+  for(const bad of [key(),digest(tokens.atlas)]) await stream(bad,401)
+  // Claims inside a request never choose the principal. Only the device credential does.
+  for(const claim of [{who:'me'},{from:'Atlas'},{name:'Atlas'}]) await api(tokens.iris,{...notice(r),...claim},400)
+  await api(tokens.iris,notice(r),404,{'X-SwarmTrail-Actor':'atlas'})
+  await api(tokens.iris,view(r.room),404)
+  await api(tokens.atlas,work,403)
+  await untouched(api,tokens.me,r.room)
+  // The same request is accepted from its owner, so the refusals above are about identity.
+  const q=await api(tokens.me,work)
+  const job=(await api(tokens.me,view(r.room))).jobs[0].id
+  await api(tokens.iris,{op:'claim',job,attempt:uid()},403)
+  await api(tokens.iris,{op:'ack',ids:[q.id]},403)
+  assert.equal((await api(tokens.me,view(r.room))).jobs[0].state,'queued')
+})
+
+test('devices sharing one credential are refused instead of merged',async t=>{
+  const {open,api}=await gateway(t)
+  const tokens=identities()
+  await open({tokens:{...tokens,iris:tokens.atlas}})
+  for(const id of ['me','atlas','quill']) await api(tokens[id],view(),401)
+})
+
+test('management is not callable with any device credential or from a public address',async t=>{
+  const {open,api}=await gateway(t)
+  const {tokens,space}=await open()
+  const r=await api(tokens.me,{...room('atlas','research',true)})
+  const stored=await api(tokens.me,post(r))
+  const admin=[room('iris','research',true),{op:'edit',key:uid(),...r,title:'改名',archived:true},
+    {op:'member',key:uid(),...r,bot:'atlas',role:'research',wake:true,publish:true},
+    actor('atlas','Atlas'),actor('iris','Iris','revoked'),post(r,['atlas']),{op:'cancel',key:uid(),...r,id:stored.id},
+    {op:'pin',key:uid(),...r,id:null},{op:'close',space},
+    {op:'receipt',key:uid(),digest:digest('x')}]
+  const before=await api(tokens.me,view(r.room))
+  for(const id of IDS.slice(1)) for(const m of admin) await api(tokens[id],m,403)
+  for(const path of ['/control','/mac-control','/ubuntu/control','/mcp','/authorize','/token'])
+    for(const token of [tokens.atlas,tokens.me]) await api(token,{op:'close',space},404,{},path)
+  assert.deepEqual(await api(tokens.me,view(r.room)),before)
+})
+
+test('the display name of an approved member gives an unapproved entry nothing',async t=>{
+  const {open,api}=await gateway(t)
+  const {tokens}=await open()
+  let r=await api(tokens.me,room('atlas','advice',false))
+  r=await api(tokens.me,{op:'member',key:uid(),...r,bot:'atlas',role:'advice',wake:false,publish:true})
+  for(const name of ['Atlas','atlas']) {
+    await api(key(),{...notice(r),name},401)
+    await api(tokens.iris,actor('iris',name),403)
+  }
+  assert.equal((await api(tokens.me,actor('iris','Atlas'),409)).error,'name_in_use')
+  // Even after Atlas is renamed and Iris takes the old label, rights stay with the identity.
+  await api(tokens.me,actor('atlas','Archive'))
+  await api(tokens.me,actor('iris','Atlas'))
+  await api(tokens.iris,view(r.room),404)
+  await api(tokens.iris,notice(r),404)
+  await untouched(api,tokens.me,r.room)
+  await api(tokens.atlas,notice(r))
+  await untouched(api,tokens.me,r.room,1)
+})
+
+test('closing an entry and opening it again never restores old credentials, grants or queued work',async t=>{
+  const {open,api,stream}=await gateway(t)
+  const first=await open()
+  const r=await api(first.tokens.me,room('atlas','research',true))
+  await api(first.tokens.me,post(r,['atlas']))
+  await api(first.tokens.me,{op:'close',space:first.space})
+  const old=Object.values(first.tokens)
+  for(const token of old) await api(token,view(),410)
+  // The same configuration comes back after a restart. It stays closed.
+  await open(first)
+  for(const token of old) await api(token,view(),410)
+  await stream(first.tokens.atlas,410)
+  const next=await open()
+  for(const token of old) { await api(token,view(),401);await api(token,post(r,['atlas']),401) }
+  await stream(first.tokens.atlas,401)
+  const ws=await stream(next.tokens.atlas)
+  await wait(50)
+  assert.deepEqual(ws.events.map(e=>e.event),['ready'])
+  ws.close()
+  const fresh=await api(next.tokens.me,view())
+  assert.deepEqual([fresh.rooms,fresh.messages,fresh.pending],[[],[],[]])
+  assert.ok(fresh.people.every(p=>p.status==='active'))
+  await api(next.tokens.atlas,notice(r),404)
+})
+
+test('revoking one device leaves no task behind and the others keep working',async t=>{
+  const {open,api,stream}=await gateway(t)
+  const {tokens}=await open()
+  const mine=await api(tokens.me,room('atlas','research',true))
+  const other=await api(tokens.me,room('iris','review',true))
+  await api(tokens.me,post(mine,['atlas']))
+  await api(tokens.me,actor('atlas','Atlas','revoked'))
+  for(const m of [view(),notice(mine)]) await api(tokens.atlas,m,403)
+  await stream(tokens.atlas,403)
+  const state=await api(tokens.me,view(mine.room))
+  assert.deepEqual([state.jobs[0].state,state.jobs[0].started,state.pending],['cancelled',null,[]])
+  await api(tokens.me,post({room:mine.room,rev:mine.rev+1},['atlas']),403)
+  await api(tokens.me,actor('atlas','Atlas','active','revoked'),409)
+  await api(tokens.me,post(other,['iris']))
+  const ws=await stream(tokens.iris)
+  await wait(50)
+  assert.equal(ws.events.at(-1).jobs.length,1)
+  ws.close()
+})
+
+test('an expired window refuses every credential and delivers nothing further',{timeout:30000},async t=>{
+  const {open,api,stream}=await gateway(t)
+  const {tokens,end}=await open({end:Date.now()+3500})
+  const r=await api(tokens.me,room('atlas','research',true))
+  const ws=await stream(tokens.atlas)
+  await wait(Math.max(end-Date.now()+100,0))
+  for(const token of Object.values(tokens)) await api(token,view(),410)
+  await api(tokens.me,post(r,['atlas']),410)
+  await stream(tokens.atlas,410)
+  // Requests stop at the deadline. Local workerd closes the idle socket about ten seconds later.
+  await Promise.race([ws.done,wait(18000).then(()=>assert.fail('stream stayed open'))])
+  assert.deepEqual(ws.events.map(e=>e.event),['ready'])
+})

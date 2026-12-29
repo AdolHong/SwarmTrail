@@ -64,7 +64,7 @@ def need(value, error):
 
 
 def secure(path):
-    path.mkdir(mode=0o700,exist_ok=True)
+    path.mkdir(mode=0o700,parents=True,exist_ok=True)
     info = path.lstat()
     need(info.st_mode == stat.S_IFDIR|0o700 and info.st_uid == os.getuid(),"not_private")
     return path
@@ -128,10 +128,23 @@ def remove_tokens(cfg):
         (d/(who+".token")).unlink(missing_ok=True)
 
 
+def check_wheel(path):
+    need(hashlib.sha256(path.read_bytes()).hexdigest()==WHEEL,"wheel_mismatch")
+
+
+def install_wheel(source):
+    path=secure(BASE)/"websockets.whl"
+    if not path.exists():
+        check_wheel(source)
+        tmp=path.with_suffix(".tmp")
+        tmp.write_bytes(source.read_bytes())
+        os.replace(tmp,path)
+
+
 def wheel():
     path=BASE/"websockets.whl"
     if path.exists() and str(path) not in sys.path:
-        need(hashlib.sha256(path.read_bytes()).hexdigest()==WHEEL,"wheel_mismatch")
+        check_wheel(path)
         sys.path.insert(0,str(path))
     from websockets.sync.client import connect
     return connect

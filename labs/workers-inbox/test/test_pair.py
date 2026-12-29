@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import link,pair,provision
+from studio import host,link,pair,provision
 
 
 class Pair(unittest.TestCase):
@@ -20,17 +20,19 @@ class Pair(unittest.TestCase):
         self.home=home
         for obj,key,value in [(link,"BASE",home),(link,"HOME",home/"studio"),
                               (pair,"HOME",home/"studio"),(pair,"PENDING",home/"studio"/"pair-pending"),
-                              (sys,"platform","darwin")]:
+                              (link,"WHEEL",hashlib.sha256(b"wheel").hexdigest()),(sys,"platform","darwin")]:
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.object(provision,"existing_project",return_value=(
             "test","test","https://swarmtrail-lab-1234567890.pages.dev")))
+        (home/"websockets.whl").write_bytes(b"wheel")
+        self.enterContext(patch.object(host,"model_command"))
         self.enterContext(patch.object(provision,"remote",side_effect=AssertionError("ssh")))
 
     def test_bundle_and_device_binding(self):
         arc=pair.export(30)
         self.assertEqual(hashlib.sha256(Path(arc["file"]).read_bytes()).hexdigest(),arc["sha256"])
         with ZipFile(arc["file"]) as z:
-            self.assertEqual(set(z.namelist()),set(pair.FILES)|{"pair.json"})
+            self.assertEqual(set(z.namelist()),set(pair.FILES)|{"pair.json","websockets.whl"})
             z.extractall(self.home/"client")
         with patch.object(pair,"PACKAGE",self.home/"client"),patch.object(sys,"platform","linux"),patch.object(pair,"wheel"):
             with patch.object(link,"BASE",self.home/"device"),patch.object(link,"HOME",self.home/"device/studio"):

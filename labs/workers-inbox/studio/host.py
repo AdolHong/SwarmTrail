@@ -248,11 +248,14 @@ def serve(cfg):
         for name in ("m.sock","ctl"):
             socket_path=home/name
             if socket_path.is_socket(): socket_path.unlink()
-        if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
-        cmd,clean=model_command(home)
-        children["model"]=spawn(home,"model",cmd,clean)
+        # A letters-only window loads no model and creates no records to read.
+        letters=cfg.get("letters")
+        if not letters:
+            if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
+            cmd,clean=model_command(home)
+            children["model"]=spawn(home,"model",cmd,clean)
         # llama-server binds the socket before it finishes loading the model.
-        for _ in range(160):
+        for _ in range(0 if letters else 160):
             need(children["model"].poll() is None,"model_failed")
             health=Local("localhost", timeout=1)
             health.path=home/"m.sock"
@@ -266,7 +269,7 @@ def serve(cfg):
                 health.close()
             time.sleep(.1)
         else:
-            raise Error("model_timeout")
+            if not letters: raise Error("model_timeout")
         for who in ids: start_bot(who)
         listener.bind(str(home/"ctl"))
         listener.listen(4)
