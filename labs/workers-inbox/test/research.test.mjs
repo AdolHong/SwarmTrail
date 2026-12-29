@@ -66,6 +66,8 @@ async function lab(t,outboundService=()=>{throw Error('unexpected outbound reque
     const res=await get(path,{method:'POST',body:JSON.stringify(packet),
       headers:{'Content-Type':'application/json',...auth(key)}})
     assert.equal(res.status,expected,[path,packet.op||packet.method].join(' '))
+    // Clients accept a success only with the digest of the very request they sent.
+    if(expected===200) assert.equal(res.headers.get('X-SwarmTrail-Request'),hash(JSON.stringify(packet)),path)
     return res.json()
   }
   const form=(path,body,headers={})=>get(path,{method:'POST',body:new URLSearchParams(body).toString(),

@@ -148,7 +148,7 @@ print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
    - 恢复后没有启动时间，或时间晚于冻结时刻的，只能记为「到期后启动 0」或「未触发」，不算通过。
 3. **重开并重放**　分两部分，分开记录。
    - **真机，重放一次已收的完成包**　在专用的空闲配对窗口，于 Mac 运行 `python3 -I -B test/live_pair.py --isolated`。它会短暂停止 Mac 成员、暂停并恢复一个测试成员，要求见 [M2-RECOVERY.md](M2-RECOVERY.md)。通过条件：输出 `PASS reverse`，其中 `iris_starts` 为 1，`replay_duplicate` 为 `True`。它重放的是自己刚完成的那条 Iris 分支，由测试程序直接提交，不经过设备进程。
-   - **真机，重开后再重放：不可测**　没有现成的安全命令能在两端重开后重发指定的旧完成包。不要手工拼装请求，也不要改执行库来触发。真机只做重开：退出并重开工作台和两端进程，再次查询第 1 项的原编号。通过条件：`trace` 和两端启动次数前后一致。这不能证明重放。
+   - **真机，重开后再重放：不可测**　没有现成的安全命令能在两端重开后重发指定的旧完成包。不要手工拼装请求，也不要改执行库来触发。真机只做重开，在第 1 项之后、同一窗口里做：退出并重开工作台和两端进程，再次查询第 1 项的原编号。通过条件：`trace` 和两端启动次数前后一致。这不能证明重放。
    - **本机隔离重放**　`python3 -I -B test/local_partial.py -k test_reverse_replies -v`，使用临时目录、回环网关和虚构成员，不接触真实窗口。它重开网关和两端进程，把 Atlas 执行库里已收的完成包原样再交一次。通过条件：返回重复和原回信编号，启动各 1 次，`trace` 不变。
 4. **真实浏览器**　打开一条部分完成的委托，先加载更早记录，再等迟到回信。通过条件：原委托汇总随之更新，每条回信只出现一次，刷新后相同。
 5. **真实 ChatGPT，五个阶段**　在网页窗口里做，成员是 unknownpc 上的 Atlas。五个阶段各用一条新委托和新标签，**一次只做一个**，查完并恢复后再做下一个。每次先制造阶段，再在 ChatGPT 提交，记下原请求号，然后让它用 `research_status` 按原请求号查一次。
@@ -169,8 +169,8 @@ print(json.dumps(dict(job=job,phase=phase,frozen=hit)))
    - **网页授权，网页窗口**　隔离单位是授权，不是对话。按 [SESSION-ISOLATION.md](SESSION-ISOLATION.md) 撤权和新授权两个实验执行。通过条件：撤权后查原号要求重新连接，新授权查旧请求号返回 `not_found`，两处都看不到答案。重新登录后 ChatGPT 不再持有旧令牌，**被取代的旧令牌在网页上不可测**，只有本机检查 `relogin ends every read and submission of the old grant…`。
 7. **Cloudflare 重部署，回到同一版本**　在配对窗口做，Mac 成员须全部在线，所以待签收的一支放在 unknownpc。
    1. 两人群并行点名 Atlas 和 Iris。提交前在 unknownpc 上 `kill -STOP $P`。等 Iris 已回复、Atlas 待签收，保存 `./trail --json trace 原编号` 和提交号。有效期用 `--ttl 1800`，以免部署时过期。
-   2. 在 Mac 执行 `./trail pair deploy --again`。它把同一窗口的同一内容再部署一次，窗口、成员和记录都保留。再执行 `./trail status` 确认仍是原窗口编号和到期时间。
+   2. 在 Mac 执行 `./trail pair deploy --again`。它把同一窗口的同一内容再部署一次，覆盖本次网关的 Worker 和 Pages 线上版本，窗口、成员和记录都保留。写入前会重新核对账户、项目、线上版本和数据存储，对不上就停下。它不发送任何删除请求。再执行 `./trail status` 确认仍是原窗口编号和到期时间。
    3. 再取一次 `trace` 对比，然后 `kill -CONT $P`，等 Atlas 完成。
-   4. 需要连做第二次时，仍用同一条命令。**不要**切换提交、改动文件，也不要在控制台或用 wrangler 回滚。换了版本会被拒绝并停在 `expired_or_changed`，绕过它部署会停在 `gateway_changed`。退回旧版本不在本项范围，需要另开窗口。
+   4. 需要连做第二次时，仍用同一条命令。**不要**切换提交、改动文件，也不要在控制台或用 wrangler 回滚。换了版本会被拒绝并停在 `expired_or_changed`，绕过它部署会停在 `gateway_changed`。显示 `deploy_unknown` 时不要马上再执行，先在 Cloudflare 控制台看这两项的部署记录，确认没有生效再执行。退回旧版本不在本项范围，需要另开窗口。
 
    通过条件：部署前后两支的状态、时间、子任务编号和回信编号不变，Iris 启动仍为 1。Atlas 随后只启动 1 次。

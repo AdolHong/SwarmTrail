@@ -192,6 +192,10 @@ class Device(Case):
             self.assertEqual(self.say(cfg,"再来一句",key,room="首次留言")[0]["key"],key)
         self.assertEqual(len(sent),2)
         self.assertEqual(sent[0],sent[1])
+        # Whether the first one arrived is looked up by the owner. A fresh number could deliver it twice.
+        for code in ("key_conflict","room_changed"):
+            self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
+            self.assertNotRegex(pair.HINTS[code],"新编号|history")
 
     def test_an_older_gateway_keeps_the_note_and_its_first_time_for_the_retry(self):
         cfg=self.window()

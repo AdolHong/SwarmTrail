@@ -303,8 +303,8 @@ HINTS={
     "release_not_ready":"网关还没有生效。稍等一分钟，用同一份回执重试 deploy。",
     "deployment_timeout":"部署超时。用同一份回执重试 deploy。",
     "network":"连接中断。检查网络后重试。发留言时请沿用原编号。",
-    "key_conflict":"这个编号对应的内容或会话已经变了。先在 Mac 用 ./trail history 查看是否已送达，再决定是否用新编号重发。",
-    "room_changed":"会话授权刚有变化。先在 Mac 用 ./trail history 查看是否已送达，再决定是否重发。",
+    "key_conflict":"这个编号已用于另一段内容或另一个会话，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询原来那条是否已送达。要重试时，编号和原文都不要改。",
+    "room_changed":"会话授权刚有变化，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询是否已送达，再由所有者决定下一步。不要改用别的编号重发。",
     "host_start_failed":"本机程序启动失败。请查看本次窗口目录里的 host.log。",
 }
 
