@@ -454,7 +454,7 @@ export class AgentMailbox extends Mac {
           return {request_id:args.request_id,status:job?.state||'missing',target:meta.target,
             tag:meta.tag,metric:meta.metric,body:msg?.body??meta.body,received:!!ack?.acked,
             claimed:!!job?.claimed,start:job?.start??null,reply,reason:job?.reason||null,
-            ...(job?evidence(job.progress,meta.target.device):{})}
+            ...(job?evidence(job,meta.target.device):{})}
         })
         return output(id,data)
       }

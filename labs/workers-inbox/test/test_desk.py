@@ -167,10 +167,11 @@ class TestNotice(unittest.TestCase):
         if q["op"]=="view":
             return {"rooms":[dict(id=self.rid,rev=3,archived=False,
                  members={"atlas":dict(role="research",publish=self.approved)})]}
+        if q["op"]=="receipt": return {"status":"unknown"}
         self.sent.append(q)
         if len(self.sent)==1:
             raise Error("network",503)
-        return {"id":"reply","duplicate":True}
+        return {"id":gen(),"room":q["room"],"duplicate":True}
 
     def generate(self,*args,**kwargs):
         self.hits+=1

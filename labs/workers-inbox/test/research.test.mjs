@@ -880,8 +880,8 @@ test('status counts requests, jobs, claims, clearances and reported starts apart
   await api({op:'start',...unused},409)
   await check({jobs:5,claims:5,clearances:4,starts_reported:3,starts_unrecorded:1,results_refused:1})
   const lost=await branch(late.job),idle=await branch(unused.job)
-  assert.deepEqual([lost.state,lost.acted,!!lost.refused,lost.progress.last,lost.progress.next],['cancelled','yes',true,'cleared','check_device'])
-  assert.deepEqual([idle.state,idle.start,idle.acted,idle.refused,idle.progress.next],['cancelled','unused','no',null,'not_run'])
+  assert.deepEqual([lost.state,lost.acted,!!lost.refused,lost.progress.last,lost.progress.next],['cancelled','yes',true,'rejected','check_device'])
+  assert.deepEqual([idle.state,idle.start,idle.acted,idle.refused,idle.progress.next,idle.progress.last],['cancelled','unused','no',null,'not_used','unused'])
 })
 
 test('a reply stored before grants were marked is neither sent again nor readable after a new login',async t=>{

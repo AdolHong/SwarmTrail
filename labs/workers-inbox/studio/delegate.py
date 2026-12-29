@@ -13,7 +13,7 @@ import sys
 import time
 
 from agents.agent import encoded
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,need,now,settings,view
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,settings,submit,view,wants
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取","running":"对方已领取，正在复核","done":"已回复","failed":"对方没有完成，没有结果",
@@ -41,15 +41,22 @@ class Asker:
         with closing(sqlite3.connect(self.path)) as db, db:
             # No packet yet means that nothing was submitted. `first` is when the words were saved here.
             db.execute("CREATE TABLE IF NOT EXISTS asked (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,session TEXT,first INTEGER)")
+            # 0 while nothing has left this device, even if the exact request is already composed.
+            grow(db,"asked","tried","packet IS NOT NULL")
             return db.execute(sql,args).fetchall()
 
-    def submitted(self,key): return bool(self.rows("SELECT 1 FROM asked WHERE id=? AND packet IS NOT NULL",key))
+    def submitted(self,key): return bool(self.rows("SELECT 1 FROM asked WHERE id=? AND tried=1",key))
 
     def look(self,key):
         need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
         data=self.link.api(dict(op="delegation",key=key))
         if data=={"status":"unknown"}: return data
-        need(data.get("status")=="stored" and data.get("state") in (*STATE,"waiting","skipped"),"invalid_receipt")
+        wants(data,"id","room",status="stored")
+        answer=data.get("answer")
+        if not (data.get("state") in (*STATE,"waiting","skipped") and data.get("to") in DEFAULT and
+                "answer" in data and (answer is None or isinstance(wants(answer,"id").get("body"),str))): raise Error("incomplete_receipt",200)
+        row=self.rows("SELECT intent FROM asked WHERE id=?",key)
+        if row: wants(data,to=json.loads(row[0][0])["to"])
         return data
 
     def ask(self,to,body,key,ttl=300,room=None):
@@ -59,14 +66,15 @@ class Asker:
         # The number, the words and the first time are kept before the first read leaves this device.
         row=self.rows("SELECT intent,packet FROM asked WHERE id=?",key)
         if row: need(row[0][0]==intent,"key_conflict")
-        else: self.rows("INSERT INTO asked VALUES(?,?,NULL,?,?)",key,intent,session(),now())
+        else: self.rows("INSERT INTO asked(id,intent,session,first) VALUES(?,?,?,?)",key,intent,session(),now())
         try: seen,packet=self.compose(key,to,body,ttl,room,row and row[0][1])
         except Error as e:
             # This window's gateway or this device said no before anything was sent.
             if not row and not e.outside and e.status!=503: self.rows("DELETE FROM asked WHERE id=?",key)
             raise
         if seen: return seen
-        try: self.link.api(packet)
+        # The lookup that follows decides. It reads the same record whether or not this answer is complete.
+        try: submit(self.link,packet,lambda: self.rows("UPDATE asked SET tried=1 WHERE id=?",key))
         except Error as e:
             # The gateway judged this very number and stored nothing. Anything else keeps the saved bytes.
             if not e.outside and e.status in (400,403,404,409,429): self.rows("DELETE FROM asked WHERE id=?",key)
@@ -96,12 +104,16 @@ class Asker:
 
     def wait(self,key,seconds,data=None):
         """Only looks. A lost connection is retried until the time is up."""
-        end=time.monotonic()+seconds
+        end,lost=time.monotonic()+seconds,None
         while True:
-            try: data=self.look(key)
+            try: data,lost=self.look(key),None
             except Error as e:
                 if not e.outside and e.status!=503: raise
-            if data and (data["status"]=="unknown" or data["state"] not in OPEN) or time.monotonic()>=end: return data
+                lost=e
+            if data and (data["status"]=="unknown" or data["state"] not in OPEN) or time.monotonic()>=end:
+                # The gateway did answer, only without what is needed. That is not a lost connection.
+                if not data and lost and str(lost)=="incomplete_receipt": raise lost
+                return data
             time.sleep(min(1.5,max(.05,end-time.monotonic())))
 
 

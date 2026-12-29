@@ -32,7 +32,7 @@ const MAX_DELEGATIONS = 8
 export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS NULL THEN NULL
   WHEN c.began IS NOT NULL THEN 'began' WHEN f.acted='no' THEN 'unused' WHEN c.cleared IS NOT NULL THEN 'cleared'
   WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start,
-  CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,
+  CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,CASE WHEN f.acted='no' THEN f.at END AS unused_at,
   CASE WHEN started IS NULL THEN NULL WHEN c.began IS NOT NULL OR state='done' THEN 'yes'
   WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted`
 const columns = 'id,room,who,role,kind,body,data,parent,root,created'
@@ -75,13 +75,18 @@ CREATE INDEX IF NOT EXISTS sender_events ON events(bot,msg);
 /** Last fact on record for one branch, when it happened, and what to do next.
  * Stored, delivered, claimed and cleared are never outcomes, and a claim is never a start.
  * A refusal is final but neither an answer nor a conclusion. `confirmed` means nothing further can happen.
+ * `refused` is the member declining the work, `rejected` is the gateway turning a late result away. `began` is when
+ * the device wrote its action down, never earlier than the action itself, so it is not offered as the last fact here.
  */
 function progress(j,{sent,acked,answer}) {
   const [last,at]=j.reply?[answer==='refused'?'refused':'replied',j.finished]:j.resultHash?['reported',j.finished]:
+    j.refused?['rejected',j.refused]:j.unused_at?['unused',j.unused_at]:
     j.cleared?['cleared',j.cleared]:j.claimed?['claimed',j.claimed]:acked?['delivered',acked]:['stored',sent]
   const uncertain=j.state==='unknown'||(j.state==='cancelled'&&!!j.claimed&&!['none','unused'].includes(j.start))
+  // Allowed and proven not to have acted is not the same as never allowed.
+  const ended=j.start==='unused'?'not_used':'not_run'
   const next=uncertain?'check_device':({waiting:'await_previous',queued:acked?'await_start':'await_device',
-    running:{none:'await_clearance',unrecorded:'start_unrecorded'}[j.start]??'await_reply',failed:'review_failure',skipped:'see_previous',expired:'not_run',cancelled:'not_run',
+    running:{none:'await_clearance',unrecorded:'start_unrecorded'}[j.start]??'await_reply',failed:'review_failure',skipped:'see_previous',expired:ended,cancelled:ended,
     done:answer==='refused'?'read_refusal':unanswered.has(answer)?'read_reason':null})[j.state]
   return {last,at,confirmed:!uncertain&&!['waiting','queued','running'].includes(j.state),
     answered:j.state==='done'&&!unanswered.has(answer),next}
@@ -204,6 +209,8 @@ export class Studio {
       const reported=['reported','replied','refused'].includes(j.progress.last)
       if(j.claimed&&!seen('claim',j.bot)) rows.push([j.claimed,-1,base(j.claimed,'claim',j.bot)])
       if(j.cleared&&!seen('clear',j.bot)) rows.push([j.cleared,-1,base(j.cleared,'clear',j.bot)])
+      // The gateway's own time. What the device did, and when it wrote that down, is the `began` line.
+      if(j.refused) rows.push([j.refused,Number.MAX_SAFE_INTEGER,base(j.refused,'reject',j.bot,{acted:j.acted})])
       if(j.finished&&!seen('submit',j.bot)&&!seen('end',j.bot)) rows.push([j.finished,-1,reported?
         base(j.finished,'submit',j.bot,{outcome:j.state}):base(j.finished,'end',j.bot,{state:j.state,reason:j.reason})])
     }
@@ -656,7 +663,7 @@ export class Studio {
       // A member learns that another one took the work, not when it was cleared or began.
       out.jobs=mine?this.branches(`j.root IN (${vars})`,...ids):this.all(`SELECT id,root,position,bot,role,state,until,lease,finished,reply,reason,${START}
         FROM jobs LEFT JOIN clearance c ON c.job=jobs.id LEFT JOIN refusals f ON f.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
-        .map(({cleared,began,start,refused,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,acted}:j)
+        .map(({cleared,began,start,refused,unused_at,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,unused_at,acted}:j)
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)

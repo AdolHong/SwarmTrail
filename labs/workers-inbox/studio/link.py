@@ -1,6 +1,7 @@
 """Transport shared by the command line, the local inbox and the two hosts."""
 import base64
 from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import http.client
 import json
@@ -71,11 +72,13 @@ class Error(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+        # Set by Link alone, when the failure came before a single byte of the request had left.
+        self.unsent = False
 
     @property
     def outside(self):
         """No verdict from this window's gateway. Only Link names errors this way, see Link.refusal."""
-        return str(self).startswith("http_")
+        return str(self).startswith("http_") or str(self)=="incomplete_receipt"
 
 
 class Unsure(Error):
@@ -131,6 +134,43 @@ def settings(space=None):
     cfg=read(folder(space)/"config")
     need(space==cfg["space"],"wrong_window")
     return cfg
+
+
+# Called by Link right before the request leaves. Every thread has its own.
+LEAVING=ContextVar("leaving",default=None)
+
+
+def submit(link,packet,mark,**kw):
+    """Send one operation that is already saved here. `mark` notes that from now on its outcome is open.
+    Whoever is cut off earlier has sent nothing, and the saved record keeps saying exactly that."""
+    token=LEAVING.set(mark)
+    try: result=link.api(packet,**kw)
+    except Error as e:
+        if not e.unsent: mark()
+        raise
+    finally: LEAVING.reset(token)
+    mark()
+    return result
+
+
+def wants(value,*ids,rev=False,**same):
+    """The fields without which this operation is not settled. The right origin and length do not make up for them.
+    The caller keeps the number open and never sends again because of this alone."""
+    if not (isinstance(value,dict) and all(isinstance(value.get(k),str) and re.fullmatch(ID,value[k]) for k in ids) and
+            (not rev or type(value.get("rev")) is int and value["rev"]>0) and
+            all(type(value.get(k)) is type(v) and value[k]==v for k,v in same.items())): raise Error("incomplete_receipt",200)
+    return value
+
+
+def grow(db,table,column,known):
+    """Add a 0/1 column to a journal of an older version, whose open rows count as sent: nobody can tell any more."""
+    if any(x[1]==column for x in db.execute("PRAGMA table_info("+table+")")): return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        # Another process may have been faster.
+        if any(x[1]==column for x in db.execute("PRAGMA table_info("+table+")").fetchall()): return
+        db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE "+table+" SET "+column+"=1 WHERE "+known)
 
 
 def log(name,**info):
@@ -234,6 +274,12 @@ class Link:
             path='/ubuntu'+path
         else:
             need(path=='/v1' or (path=='/mac-control' and self.cfg.get('web') and self.who=='me'),'not_allowed')
+        try: return self._api(data,path,timing,left:=[])
+        except Error as e:
+            e.unsent=not left
+            raise
+
+    def _api(self,data,path,timing,left):
         # Body bytes are stable across retries, including retries after reboot.
         text=encoded(data)
         raw=text.encode()
@@ -243,6 +289,8 @@ class Link:
              http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
         try:
             con.connect()
+            if LEAVING.get(): LEAVING.get()()
+            left.append(True)
             sent=clock()
             con.request("POST",path,raw,headers)
             resp=con.getresponse()

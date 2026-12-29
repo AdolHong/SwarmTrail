@@ -21,7 +21,8 @@ class Gateway:
         self.sent.append(m)
         if self.fail and not (m["op"]=="receipt" and str(self.fail)=="room_changed"): raise self.fail
         if m["op"]=="receipt": return {"status":"unknown"}
-        return {"id":gen()}
+        if m["op"]=="ack": return {"acked":len(m["ids"])}
+        return {"id":gen(),"room":m["room"]}
 
 
 class Base(unittest.TestCase):

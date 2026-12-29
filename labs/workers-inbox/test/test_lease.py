@@ -67,7 +67,7 @@ class Refusals(unittest.TestCase):
         if m["op"]=="start": return 200,dict(id=m["job"],left=60000)
         if m["op"]=="finish": return 200,dict(id=gen(),state=m["outcome"])
         if m["op"]=="receipt": return 200,dict(status="unknown")
-        return 200,dict(id=gen(),room=gen())
+        return 200,dict(id=gen(),room=m["room"])
 
     def device(self):
         @declare(READS)
@@ -210,7 +210,7 @@ class Uncertain(unittest.TestCase):
         base=dict(claimed=5,cleared=None,began=None)
         for job,text in ((dict(base,start="none"),"已领取，未启动"),(dict(base,start="unrecorded"),"启动未记录"),
                          (dict(started=5),"启动未记录"),(dict(base,start="cleared",cleared=6),"实际启动未上报"),
-                         (dict(base,start="began",cleared=6,began=7),"启动 "+cli.clock(7))):
+                         (dict(base,start="began",cleared=6,began=7),"动作已发生，设备记录于 "+cli.clock(7))):
             self.assertIn(text,cli.execution(job))
         self.assertEqual(cli.execution(dict(claimed=None,start=None)),"未领取")
 

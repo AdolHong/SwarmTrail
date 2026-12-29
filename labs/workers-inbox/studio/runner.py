@@ -12,7 +12,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act,permitted
-from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
 
 
 def wellformed(x,*ids):
@@ -135,7 +135,7 @@ class Runner:
         if not ids:
             return
         try:
-            self.link.api(dict(op="ack",ids=ids))
+            wants(self.link.api(dict(op="ack",ids=ids)),acked=len(ids))
         except Error as e:
             if str(e)!="not_deliverable":
                 raise
@@ -161,6 +161,10 @@ class Runner:
                 self.note("gateway_outdated",hint="网关不支持启动前核对，任务没有启动。请先更新网关，再重新连接设备。")
             self.outdated=True
             raise Error("gateway_outdated",400) from None
+        # Checked before the claim is noted as held. A cut-down answer settles nothing and is asked for again.
+        wants(task,"room",id=jid)
+        wants(task.get("question"),"id")
+        if not isinstance(task.get("role"),str) or type(task.get("lease")) is not int: raise Error("incomplete_receipt",200)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO moments(job,claimed,lease) VALUES(?,?,?)",(jid,now(),task.get("lease")))
         return task
@@ -186,8 +190,7 @@ class Runner:
     def perform(self,job,attempt,task,waited,go=None):
         """Save the marker, ask, look at the clock, act. Nothing blocks between the yes and the action."""
         jid=job["id"]
-        if type(task.get("lease")) is not int or task["lease"]<=now(): raise Error("stale_lease",409)
-        if not permitted(go or self.do): raise Error("action_not_allowed",409)
+        if task["lease"]<=now(): raise Error("stale_lease",409)
         self.note("starting",job=jid,root=job["root"],role=task["role"])
         self.mark(jid,"started",started=1)
         seen=[]
@@ -205,8 +208,11 @@ class Runner:
         while True:
             timing={}
             try:
+                # Judged again for every repeated question, not only before the first.
+                if not permitted(go or self.do): raise Error("action_not_allowed",409)
                 yes=self.link.api(dict(op="start",job=jid,attempt=attempt),timing=timing)
-                need(yes.get("id")==jid and type(yes.get("left")) is int,"wrong_receipt")
+                wants(yes,id=jid)
+                if type(yes.get("left")) is not int: raise Error("incomplete_receipt",200)
             except Error:
                 # This process knows that it has not acted, so the marker can be taken back.
                 self.mark(jid,"pending",started=-1)
@@ -276,8 +282,23 @@ class Runner:
         finally:
             if plan: plan.close()
 
+    def barred(self,job,plan):
+        """Why no lease may be asked for now, or None. The one rule for the feed, a direct call and every repeated claim."""
+        if self.delegated(job["id"]) or "root" in job and self.asks_review(job):
+            # Consent and folder were judged with the plan. Without one, wait for the feed, which judges them again.
+            return None if plan and permitted(plan.go) else "review_waits_for_feed"
+        return "letters_only" if self.do is None else None if permitted(self.do) else "action_not_allowed"
+
+    def held(self,jid):
+        """The gateway confirmed this claim to this device before. Asking again takes no new lease."""
+        return bool(self.db.execute("SELECT 1 FROM moments WHERE job=?",(jid,)).fetchone())
+
     def _attempt(self,job,plan):
         jid=job["id"]
+        known=self.db.execute("SELECT phase FROM attempts WHERE id=?",(jid,)).fetchone()
+        # Finished work is still submitted, and an interrupted start is still cleared up. Neither takes a new lease.
+        if (known is None or known[0]=="pending") and (why:=self.barred(job,plan)):
+            return self.note("job_skipped",job=jid,reason=why)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO attempts(id,attempt,phase) VALUES(?,?,'pending')",(jid,gen()))
             attempt,phase,result=self.db.execute(
@@ -287,9 +308,11 @@ class Runner:
         try:
             if phase=="started":
                 # Killed between the marker and a saved result. Only the gateway can prove that no yes was given.
-                task=self.claim(jid,attempt)
+                # Without a claim on record here the question itself could take a lease, so it needs the same right.
+                task=self.claim(jid,attempt) if self.held(jid) or not self.barred(job,plan) else {}
                 if "cleared" in task and task["cleared"] is None:
                     self.mark(jid,"pending",started=-1)
+                    if why:=self.barred(job,plan): return self.note("job_skipped",job=jid,reason=why)
                     phase="pending"
             if phase=="pending":
                 timing={}
@@ -299,8 +322,6 @@ class Runner:
                      task["question"]["id"]==job["root"],"wrong_thread")
                 go=None
                 if self.delegated(jid):
-                    # The marker may have been taken back in this same pass, without a prepared plan. Wait for the feed.
-                    if plan is None: return
                     need((task["question"].get("data") or {}).get("mode")=="delegate" and task["role"]=="review","wrong_thread")
                     go=plan.ready(task,attempt)
                 outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0),go)
@@ -317,8 +338,7 @@ class Runner:
             need(packet["op"]=="finish" and packet["job"]==jid and
                  packet["attempt"]==attempt,"corrupt_result")
             receipt=self.link.api(packet)
-            need(receipt.get("state")==packet["outcome"] and
-                 bool(receipt.get("id"))==(packet["outcome"]=="done"),"wrong_receipt")
+            wants(receipt,*(["id"] if packet["outcome"]=="done" else []),state=packet["outcome"])
             with self.db:
                 self.db.execute("INSERT INTO settlements VALUES(?,?,?)",
                                 (jid,receipt["state"],receipt.get("id")))
@@ -343,14 +363,7 @@ class Runner:
             if not wellformed(job,"id","room","root") or job["root"] in refused:
                 self.note("job_skipped",reason="bad_format" if not wellformed(job,"id","room","root") else "original_rejected")
                 continue
-            if self.do is None and not self.asks_review(job):
-                # A letters-only device never claims. The job stays unstarted until it expires or is cancelled.
-                self.note("job_skipped",reason="letters_only")
-                continue
-            if not self.asks_review(job) and not permitted(self.do):
-                # Never claimed either, so the owner sees an unstarted job and not an unknown one.
-                self.note("job_skipped",reason="action_not_allowed")
-                continue
+            # Without the right to act nothing is claimed, so the owner sees an unstarted job and not an unknown one.
             self.process(job)
 
     def serve(self):

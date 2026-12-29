@@ -9,7 +9,7 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,Unsure,need,now,settings,view
+from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,settings,submit,view,wants
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -20,6 +20,8 @@ def book(link):
     db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS firsts (id TEXT PRIMARY KEY, text TEXT NOT NULL, first INTEGER NOT NULL,
         last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)""")
+    # 0 while nothing has left this device, even if the exact note is already composed in `notes`.
+    grow(db,"firsts","tried","id IN (SELECT id FROM notes)")
     # Lets this device show which of its own notes a reply belongs to.
     db.execute("CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY,key TEXT)")
     return db
@@ -46,20 +48,34 @@ def forget(link,key):
 
 
 def settle(link,key,last,done=0):
-    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET last=?,done=? WHERE id=?",(last,done,key))
+    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET last=?,done=max(done,?) WHERE id=?",(last,done,key))
+
+
+def tried(link,key):
+    with closing(book(link)) as db: return bool(db.execute("SELECT 1 FROM firsts WHERE id=? AND tried=1",(key,)).fetchone())
+
+
+def sending(link,key):
+    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET tried=1 WHERE id=?",(key,))
+
+
+def found(link,key,ident):
+    """The gateway holds this note. Finish the record here, also when only a later lookup said so."""
+    settle(link,key,None,1)
+    with closing(book(link)) as db, db: db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
 
 
 def pending(link):
     """Notes without a confirmed receipt, read from this device alone."""
     with closing(book(link)) as db:
-        return [dict(key=k,text=text,first=first,last=last,parent=parent,submitted=bool(sent)) for k,text,first,last,parent,sent in
-                db.execute("SELECT f.id,text,first,last,parent,n.id IS NOT NULL FROM firsts f LEFT JOIN notes n ON n.id=f.id WHERE done=0 ORDER BY first")]
+        return [dict(key=k,text=text,first=first,last=last,parent=parent,submitted=bool(sent),state="unsure" if sent else "saved") for k,text,first,last,parent,sent in
+                db.execute("SELECT id,text,first,last,parent,tried FROM firsts WHERE done=0 ORDER BY first")]
 
 
 def shown(link):
     rows=pending(link)
     if not rows: return "本机没有待核的留言。"
-    return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '没有提交过'}"
+    return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '只存在本机，没有发出'}"
         +(f"（{r['last']}）" if r["last"] else "")+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
@@ -68,7 +84,8 @@ def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-
 
 def unsure(e,link,key,submitted):
     """The answer proves nothing. Say what is known, what it may mean and what to look at before sending again."""
-    return Unsure("答复不能确认来自本窗口的网关，"+("这次提交的结果未知" if submitted else "留言还没有提交")+
+    what="网关的回执缺少必需的内容，" if str(e)=="incomplete_receipt" else "答复不能确认来自本窗口的网关，"
+    return Unsure(what+("这次提交的结果未知" if submitted else "留言还没有提交")+
         "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发。编号 "+key+
         "、原文和首次时间已存在本机。"+("在本机用 trail pair receipt "+key if link.who.startswith("bot-") else
         "由所有者用 ./trail receipt "+key+" --from "+link.who)+" 只读查询，确认没有记录后再用原编号和原文提交。（"+str(e)+"）",e.status)
@@ -87,14 +104,17 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
     reference={"parent":parent} if parent else {}
     intent=encoded(dict(room=room,rev=rev,text=text,sample=sample,**reference))
     first,new=keep(link,key,text if text is not None else "sample:"+sample,parent)
-    with closing(book(link)) as db: submitted=db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone()
+    submitted=tried(link,key)
     try: packet=compose(link,room,rev,key,intent,first,text,sample,reference,run)
     except Error as e:
         if e.outside: raise unsure(e,link,key,submitted) from None
         # This window's gateway or this device said no before anything was sent.
         if new and e.status!=503: forget(link,key)
         raise
-    try: result=link.api(packet)
+    try:
+        # Something may have left before. Ask first, and send nothing while that answer is unclear.
+        if submitted and (known:=stored(link,key)): return dict(known,room=room,duplicate=True)
+        result=wants(submit(link,packet,lambda: sending(link,key)),"id",room=room)
     except Error as e:
         settle(link,key,str(e))
         if e.outside: raise unsure(e,link,key,True) from None
@@ -103,9 +123,22 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
         if e.status!=400 or str(e)!="invalid_request": raise
         raise Error("网关不接受这条留言的格式，需要先更新网关，再用原编号 "+key+
                     " 原样提交。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
-    if isinstance(result.get("id"),str):
-        settle(link,key,None,1)
-        with closing(book(link)) as db, db: db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(result["id"],key))
+    found(link,key,result["id"])
+    return result
+
+
+DELIVERY={"waiting":"已存网关，等待对方签收。","delivered":"对方已签收，即已送达。","stopped":"已存网关，但不再投递，没有全部送达。"}
+
+
+def stored(link,key):
+    """What the gateway holds under this device's own number, or None. Only a complete answer closes the record here."""
+    try: result=link.api(dict(op="receipt",key=key))
+    except Error as e:
+        if str(e)=="owner_only": return None        # An older gateway does not answer a device. The same bytes may follow.
+        raise
+    if result.get("status")=="unknown": return None
+    need(wants(result,"id",status="stored").get("delivery") in DELIVERY,"incomplete_receipt")
+    found(link,key,result["id"])
     return result
 
 

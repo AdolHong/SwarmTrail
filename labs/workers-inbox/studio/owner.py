@@ -9,12 +9,28 @@ import sqlite3
 import time
 
 from agents.agent import encoded
-from studio.link import (DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,view)
+from studio.link import (DEFAULT,Error,Link,gen,grow,message,need,now,proof,room_spec,submit,view,wants)
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 STATES={"waiting":"等上一步","queued":"已入队","done":"已回复","failed":"失败",
         "skipped":"已跳过","expired":"已过期","cancelled":"已取消","unknown":"结果未知"}
 WRITES={"new","edit","member","actor","post","cancel","pin"}
+
+
+def settled(m,answer):
+    """What the gateway's answer to each kind of write has to carry before that write counts as kept."""
+    op=m["op"]
+    if op=="new": return wants(answer,"room",rev=True)
+    if op=="actor": return wants(answer,bot=m["bot"],status=m["status"])
+    if op=="post": return wants(answer,"id",room=m["room"])
+    if op=="cancel": return wants(answer,room=m["room"],id=m["id"])
+    return wants(answer,rev=True,room=m["room"])
+
+
+def kept(body,answer):
+    """The saved answer, if it is one. An older version also saved answers with fields missing."""
+    try: return answer and settled(json.loads(body),json.loads(answer))
+    except Error: return None
 
 
 def prefix(rows,needle):
@@ -56,7 +72,7 @@ def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H
     if start=="none": return "已领取，"+("启动未确认" if job.get("state")=="running" else "未启动")
     refused=" · 结果被拒 "+fmt(job["refused"]) if job.get("refused") else ""
     if start=="unused": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，设备没有执行"
-    if start=="began": return "已领取 · 启动 "+fmt(job["began"])+"（设备时间）"+refused
+    if start=="began": return "已领取 · 动作已发生，设备记录于 "+fmt(job["began"])+"（设备时间，动作不晚于此刻）"+refused
     if start=="cleared": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，"+("设备也不能确定是否执行" if refused else "实际启动未上报")+refused
     return "已领取 · 启动未记录"
 
@@ -73,6 +89,8 @@ class Owner:
         self.db=self.link.home/"outbox.sqlite3"
         with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+            # Open and sent=0: only saved here. Open and sent=1: it may have reached the gateway, the outcome is not known.
+            grow(s,"outbox","sent","1")
             # Words and a number kept before the first read. No operation exists until the room is known.
             s.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, body TEXT, at INTEGER)")
 
@@ -107,20 +125,18 @@ class Owner:
         need(len(raw.encode())<=16384,"too_large")
         with closing(sqlite3.connect(self.db)) as s, s:
             first=s.execute("SELECT at FROM drafts WHERE id=?",(key,)).fetchone()
-            retrying=not s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,first[0] if first else now())).rowcount
+            retrying=not s.execute("INSERT OR IGNORE INTO outbox(id,body,at) VALUES(?,?,?)",(key,raw,first[0] if first else now())).rowcount
             s.execute("DELETE FROM drafts WHERE id=?",(key,))
             old=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
             need(old[0]==raw,"key_conflict")
-            if old[1]:
-                return dict(json.loads(old[1]),duplicate=True)
+            if known:=kept(*old): return dict(known,duplicate=True)
         # Look the number up first. An answer without a verdict leaves the original request intact, including
         # the room revision, and nothing is sent again until the lookup is clear.
         if retrying:
             known=self.receipt(key)
             if known["status"]=="stored": return dict(known["answer"],duplicate=True)
         try:
-            result=self.link.api(m)
-            if not any(isinstance(result.get(k),str) for k in ("id","room","bot")): raise Error("http_200",200)
+            result=settled(m,submit(self.link,m,lambda: self.sending(key)))
         except Error as e:
             # A page from outside the gateway judged nothing. An early refusal says nothing about a prior send.
             unresolved=e.outside or retrying and silent(e)
@@ -133,10 +149,15 @@ class Owner:
             s.execute("UPDATE outbox SET answer=? WHERE id=?",(encoded(result),key))
         return result
 
+    def sending(self,key):
+        with closing(sqlite3.connect(self.db)) as s, s: s.execute("UPDATE outbox SET sent=1 WHERE id=?",(key,))
+
     def pending(self):
+        """`saved`: only on this machine, nothing has left. `unsure`: sent, and no complete answer says what became of it."""
         with closing(sqlite3.connect(self.db)) as s, s:
-            return [{"key":key,"op":json.loads(body)["op"],"room":json.loads(body).get("room"),"at":at}
-                    for key,body,at in s.execute("SELECT id,body,at FROM outbox WHERE answer IS NULL ORDER BY at")]
+            return [{"key":key,"op":json.loads(body)["op"],"room":json.loads(body).get("room"),"at":at,
+                     "state":"unsure" if sent else "saved"}
+                    for key,body,answer,at,sent in s.execute("SELECT id,body,answer,at,sent FROM outbox ORDER BY at") if not kept(body,answer)]
 
     def retry(self,key):
         with closing(sqlite3.connect(self.db)) as s, s:
@@ -154,16 +175,19 @@ class Owner:
         if result.get("status")=="unknown":
             return result
         answer=result.get("answer")
-        need(result.get("status")=="stored" and isinstance(answer,dict),"invalid_receipt")
+        wants(result,status="stored")
+        settled(json.loads(row[0]),answer)
         with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("UPDATE outbox SET answer=? WHERE id=? AND body=? AND answer IS NULL",
-                      (encoded(answer),key,row[0]))
+            # Also over an answer that an older version saved with fields missing.
+            s.execute("UPDATE outbox SET answer=?,sent=1 WHERE id=? AND body=?",(encoded(answer),key,row[0]))
         return result
 
     def device_receipt(self,bot,key):
         """Find a stored device note by its original number, even after its right to publish ended."""
         need(bot in DEFAULT and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
-        return self.link.api(dict(op="receipt",key=key,bot=bot))
+        result=self.link.api(dict(op="receipt",key=key,bot=bot))
+        if result.get("status")!="unknown": wants(wants(result,status="stored").get("answer"),"id","room")
+        return result
 
     def snapshot(self,room=None,before=None):
         data=self.link.api(view(room,before))
@@ -175,8 +199,9 @@ class Owner:
         rows=[(m,e) for m in messages for e in m.get("timeline") or [] if e["clock"]=="owner" and e["at"] is None]
         if not rows: return
         with closing(sqlite3.connect(self.db)) as s, s:
-            saved={json.loads(answer).get("id"):at for answer,at in
-                   s.execute("SELECT answer,at FROM outbox WHERE answer IS NOT NULL")}
+            # Only the post itself. A later cancellation of the same message names the same number.
+            saved={json.loads(answer).get("id"):at for body,answer,at in
+                   s.execute("SELECT body,answer,at FROM outbox WHERE answer IS NOT NULL") if json.loads(body)["op"]=="post"}
         for m,e in rows:
             if m["id"] not in saved: continue
             m["timeline"].remove(e)

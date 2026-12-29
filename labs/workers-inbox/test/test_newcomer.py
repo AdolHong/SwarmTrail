@@ -102,7 +102,7 @@ class Device(Case):
         broken=dict(good,id="ef"*16,body=7)
         job=dict(id="12"*16,room=good["room"],root=good["id"],state="queued")
         calls=[]
-        with patch.object(link.Link,"api",lambda _,m:calls.append(m) or {}):
+        with patch.object(link.Link,"api",lambda _,m:calls.append(m) or dict(acked=1)):
             r.batch(dict(event="inbox",messages=[broken,good],jobs=[job]))
             r.recover()
         self.assertEqual(calls,[dict(op="ack",ids=[good["id"]])])
@@ -130,9 +130,11 @@ class Device(Case):
                 dict(id="iris",name="Iris",device="Mac",online=False)]    # As the gateway shows it to Atlas.
         def api(_,m):
             if m["op"]=="view": return dict(until=cfg["end"],rooms=rooms,people=people)
+            # A number that may have been sent before is looked up first.
+            if m["op"]=="receipt": return dict(status="unknown")
             sent.append(m)
             if refuse: raise link.Error(refuse,status)
-            return dict(id="a"*32,**({} if iris=="active" else dict(no_recipient=True)))
+            return dict(id="a"*32,room=m["room"],**({} if iris=="active" else dict(no_recipient=True)))
         return patch.object(link.Link,"api",api)
 
     def test_say_shows_recipients_and_text_and_going_back_submits_nothing(self):
