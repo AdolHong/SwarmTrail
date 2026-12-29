@@ -9,7 +9,7 @@ import sys
 from contextlib import closing
 
 from studio import host
-from studio.brain import act,result
+from studio.brain import READS,act,declare,result
 from studio.runner import acted,counts
 from studio.link import Error,Link,folder,gen,need,now,prepare,read,remove_tokens,save,settings
 
@@ -17,6 +17,7 @@ RANKING=r'查(昨晚|今天|前天|同批|[0-9]{4}-[0-9]{2}-[0-9]{2})虚构实�
 QUESTION=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello unknownpc|'+RANKING+r')'
 
 
+@declare(READS)
 def answer(home,who,task,report):
     match=re.fullmatch(QUESTION,task["question"]["body"])
     need(match and who=="atlas" and task["role"]=="research" and not task.get("previous"),"invalid_question")

@@ -71,6 +71,24 @@ class Owner:
         self.db=self.link.home/"outbox.sqlite3"
         with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+            # Words and a number kept before the first read. No operation exists until the room is known.
+            s.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, body TEXT, at INTEGER)")
+
+    def keep(self,key,body):
+        """Save the number, the words and the first time before anything touches the network."""
+        need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
+        with closing(sqlite3.connect(self.db)) as s, s:
+            if s.execute("SELECT 1 FROM outbox WHERE id=?",(key,)).fetchone(): return False
+            new=s.execute("INSERT OR IGNORE INTO drafts VALUES(?,?,?)",(key,body,now())).rowcount
+            need(s.execute("SELECT body FROM drafts WHERE id=?",(key,)).fetchone()[0]==body,"key_conflict")
+        return bool(new)
+
+    def forget(self,key):
+        with closing(sqlite3.connect(self.db)) as s, s: s.execute("DELETE FROM drafts WHERE id=?",(key,))
+
+    def drafts(self):
+        with closing(sqlite3.connect(self.db)) as s, s:
+            return [dict(key=k,text=b,at=at) for k,b,at in s.execute("SELECT id,body,at FROM drafts ORDER BY at")]
 
     def write(self,m):
         key=m.get("key")
@@ -78,12 +96,18 @@ class Owner:
         raw=encoded(m)
         need(len(raw.encode())<=16384,"too_large")
         with closing(sqlite3.connect(self.db)) as s, s:
-            retrying=not s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,now())).rowcount
+            first=s.execute("SELECT at FROM drafts WHERE id=?",(key,)).fetchone()
+            retrying=not s.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL,?)",(key,raw,first[0] if first else now())).rowcount
+            s.execute("DELETE FROM drafts WHERE id=?",(key,))
             old=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
             need(old[0]==raw,"key_conflict")
             if old[1]:
                 return dict(json.loads(old[1]),duplicate=True)
-        # An answer without a verdict leaves the original request intact, including the room revision.
+        # Look the number up first. An answer without a verdict leaves the original request intact, including
+        # the room revision, and nothing is sent again until the lookup is clear.
+        if retrying:
+            known=self.receipt(key)
+            if known["status"]=="stored": return dict(known["answer"],duplicate=True)
         try:
             result=self.link.api(m)
             if not any(isinstance(result.get(k),str) for k in ("id","room","bot")): raise Error("http_200",200)

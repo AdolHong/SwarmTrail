@@ -7,6 +7,33 @@ from datetime import date,datetime,timedelta,timezone
 from agents.agent import generate, encoded
 from studio.link import Error,save,read,need,log
 
+# What an action may touch decides whether a device may start it without a person. A device cannot close the
+# instant between its last check and the action, so whatever could not be taken back waits for a person.
+READS="reads"               # Reads fictional records or the message and asks the model on this device. Changes nothing.
+CHANGES="changes"           # Alters anything outside its own process and temporary files.
+SENSITIVE="sensitive"       # Reads or passes on real material.
+COSTS="costs"               # Can use up money or a paid allowance.
+KINDS={READS,CHANGES,SENSITIVE,COSTS}
+# Exceptions the owner decided one by one. An entry allows the start of that action and nothing else: the checks
+# before it, the lease, the refusal of late results and the counting stay as they are for every action.
+APPROVED={"readonly_review":COSTS}
+
+
+def declare(kind,name=None):
+    """Name what an action may do. Give the most serious kind when several apply."""
+    need(kind in KINDS,"action_kind")
+    def mark(action):
+        action.kind,action.approval=kind,name
+        return action
+    return mark
+
+
+def permitted(action):
+    """May a device start this without a person? Anything undeclared may not."""
+    kind,name=getattr(action,"kind",None),getattr(action,"approval",None)
+    return kind==READS or kind in KINDS and APPROVED.get(name)==kind
+
+
 METRICS={"score":("得分","分",True),"ms":("耗时"," 毫秒",False),"loss":("损失","",False)}
 NAMES={"score":"按得分","ms":"按耗时","loss":"按损失"}
 VALID={"score":r"分数|得分|评分|最高分|score|哪.*分.*高|跑分",
@@ -310,6 +337,7 @@ def advice(task,model):
     return result(text,"advice",references=[v["id"] for v in selected])
 
 
+@declare(READS)
 def act(home,who,task,report=log,*,web_iris=False):
     task=dict(task,bot=who)
     def model(label,prompt,options):
@@ -318,7 +346,8 @@ def act(home,who,task,report=log,*,web_iris=False):
             field["enum"]=options
         def measured(_,**event):
             report("model",who=who,job=task["id"],task=label,ms=event["ms"],tokens=event["tokens"])
-        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured)
+        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured,
+                        sent=lambda: report("model_sent",who=who,job=task["id"],task=label))
         need(isinstance(answer["choice"],str) and (not options or answer["choice"] in options),"model_output")
         return answer["choice"]
     if re.search(BLOCK,task["question"]["body"],re.I):

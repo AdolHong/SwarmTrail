@@ -197,7 +197,7 @@ class Partial(local_lease.Lab):
                     last=seen(root)["progress"]["last"]
                     frozen=now()
                     began=lambda: self.row("atlas",ids["atlas"])
-                    if got["frozen"]: self.assertIsNone(began())
+                    if got["frozen"]: self.assertEqual(began() is not None,stage=="action")
                     (self.tmp/"atlas.go").touch()
                     p.send_signal(signal.SIGCONT)
                     self.state(root,"atlas","done")

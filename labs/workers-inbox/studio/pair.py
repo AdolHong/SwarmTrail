@@ -12,8 +12,8 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,link,provision
-from studio.link import (HOME,ID,PACKAGE,Link,Error,folder,gen,need,now,prepare,
+from studio import host,link,notice,provision
+from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
 
@@ -77,6 +77,7 @@ def device(op,text=None,key=None,room=None,yes=False):
     need((folder(cfg["space"])/"config").exists(),"join_first")
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
+    if op=="pending": return notice.shown(Link(cfg,"atlas"))
     if op=="say": return say(cfg,text,key,room,yes)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
@@ -96,12 +97,27 @@ def saved_note(cfg,key):
 
 
 def say(cfg,text,key=None,room=None,yes=False):
-    """A person posts one note as Atlas. Until they confirm recipients and text, nothing is saved or sent."""
+    """A person posts one note as Atlas. Number, text and first time are saved here before the first read.
+    Until they confirm recipients and text, nothing is submitted, and going back removes a new number."""
     me=Link(cfg,"atlas")
-    state=provision.snapshot(me)
     need(key is None or re.fullmatch(ID,key),"need_key")
+    key=key or gen()
+    first,new=notice.keep(me,key,text)
+    provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时先由所有者只读查询，"
+                    "再加 --key 和这个编号提交，不会重复。用 python3 -I -B trail pair pending 找回。")
+    try: return post(cfg,me,text,key,room,yes)
+    except Unsure: raise
+    except Error as e:
+        if e.outside: raise notice.unsure(e,me,key,saved_note(cfg,key)) from None
+        # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
+        if new and e.status!=503: notice.forget(me,key)
+        raise
+
+
+def post(cfg,me,text,key,room,yes):
+    state=provision.snapshot(me)
     named=lambda r:room is None or r["title"]==room or r["id"].startswith(room)
-    before=saved_note(cfg,key) if key else None
+    before=saved_note(cfg,key)
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text,"key_conflict")
@@ -121,8 +137,6 @@ def say(cfg,text,key=None,room=None,yes=False):
         provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+"\n内容  "+text+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
-    key=key or gen()
-    provision.trace("本次编号 "+key+"。没看到回执时，加 --key 和这个编号重发，不会重复。")
     result=publish(me,target["id"],target["rev"],key,text=text)
     if not isinstance(result.get("id"),str): raise Error("http_200",200)
     if result.get("no_recipient"): provision.trace("收件成员已被暂停或撤销。网关存下了留言，但没有投递给任何设备。")
@@ -216,6 +230,7 @@ def run():
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在 Ubuntu 解包目录中运行")
     sub.add_parser("inbox",help="在 Ubuntu 查看本机已收到的留言")
+    sub.add_parser("pending",help="在 Ubuntu 查看本机还没有确认回执的留言和编号，不联网")
     note=sub.add_parser("say",help="在 Ubuntu 向获准的会话发一条留言")
     note.add_argument("text")
     note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
@@ -321,7 +336,7 @@ def main():
         hint=HINTS.get(code)
         if not hint and code.startswith("cloudflare_"):
             hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"
-        if not hint and exc.outside:
+        if not hint and code.startswith("http_"):
             hint="答复来自网关以外的页面，这一步的结果还不清楚。稍等一分钟，部署用同一份回执、留言用原编号重试。"
         if not hint: raise
         raise Error(hint+"（"+code+"）",exc.status) from None

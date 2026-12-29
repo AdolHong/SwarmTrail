@@ -11,7 +11,7 @@ import sqlite3
 import time
 
 from agents.agent import encoded
-from studio.brain import act
+from studio.brain import act,permitted
 from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings
 
 
@@ -29,7 +29,7 @@ def storable(m):
 
 def acted(db):
     """SQL for a proven start. The marker is written before the gateway is asked, so alone it proves nothing:
-    either the time of the action or a result has to stand next to it. Anything else stays unsure."""
+    either the time taken after the action or a result has to stand next to it. Anything else stays unsure."""
     kept=db.execute("SELECT 1 FROM sqlite_master WHERE name='moments'").fetchone()
     began="EXISTS(SELECT 1 FROM moments WHERE job=id AND began IS NOT NULL) OR " if kept else ""
     return ("(started>0 AND ("+began+"coalesce(CASE WHEN json_valid(result) THEN json_extract(result,'$.outcome') END"
@@ -50,6 +50,19 @@ def counts(path):
         db.close()
 
 
+def verdict(path,job):
+    """Did this device act on one job? The one rule for scripts, field checks and totals.
+    None: no record here, which says nothing. "no": it never held a yes it could act on. "unsure": a bare marker."""
+    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
+    try:
+        row=db.execute(f"SELECT started,{acted(db)[0]} FROM attempts WHERE id=?",(job,)).fetchone()
+        return row and ("yes" if row[1] else "unsure" if row[0] else "no")
+    finally:
+        db.close()
+
+
+# Reported by an action right after something took effect, never before.
+EFFECTS={"model_sent","fixture_read","session_opened"}
 # How long a yes may be held before the action, and the longest wait for one that is accepted at all.
 # They keep the gap before the action small. They cannot close it.
 HOLD_MS=50
@@ -149,9 +162,19 @@ class Runner:
         """Save the marker, ask, look at the clock, act. Nothing blocks between the yes and the action."""
         jid=job["id"]
         if type(task.get("lease")) is not int or task["lease"]<=now(): raise Error("stale_lease",409)
+        if not permitted(self.do): raise Error("action_not_allowed",409)
         self.note("starting",job=jid,root=job["root"],role=task["role"])
         self.mark(jid,"started",started=1)
-        go=partial(self.do,self.link.home,self.link.who,task,self.report)
+        seen=[]
+        def effect():
+            # Taken after the fact, so it is never earlier than the action. It can be later, by any pause in between.
+            if seen: return
+            seen.extend((now(),clock()<timing["sent"]+yes["left"]))
+            with self.db: self.db.execute("UPDATE moments SET began=? WHERE job=?",(seen[0],jid))
+        def told(event,**fields):
+            if event in EFFECTS: effect()
+            self.report(event,**fields)
+        go=partial(self.do,self.link.home,self.link.who,task,told)
         limit=min(WAIT_MS,max(100,2*waited))
         while True:
             timing={}
@@ -162,14 +185,16 @@ class Runner:
                 # This process knows that it has not acted, so the marker can be taken back.
                 self.mark(jid,"pending",started=-1)
                 raise
-            began=now()
             if self.fresh(timing,yes["left"],limit):
                 try: data,outcome=go(),"done"
                 except Exception as e:
                     self.note("model_error",job=jid,kind=type(e).__name__)
                     data,outcome=None,"failed"
-                self.note("started",job=jid,root=job["root"],role=task["role"],began=began)
-                return outcome,data,began
+                # Without a report from inside, all that is known is that it happened before this line.
+                effect()
+                # `in_lease` compares on this device's own running clock. False means only: not proven in time.
+                self.note("started",job=jid,root=job["root"],role=task["role"],began=seen[0],in_lease=seen[1])
+                return outcome,data,seen[0]
             limit=min(WAIT_MS,2*limit)
 
     def lapse(self,every=False):
@@ -224,7 +249,8 @@ class Runner:
                 self.mark(jid,"ready",result,began=began)
             elif phase=="started":
                 # An interruption after the durable marker is ambiguous. Never relaunch.
-                result=self.packet(jid,attempt,"unknown")
+                began,=self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,)
+                result=self.packet(jid,attempt,"unknown",began=began)
                 self.mark(jid,"ready",result)
             else:
                 need(phase=="ready" and result is not None,"corrupt_result")
@@ -262,6 +288,10 @@ class Runner:
                 # A letters-only device never claims. The job stays unstarted until it expires or is cancelled.
                 self.note("job_skipped",reason="letters_only")
                 continue
+            if not permitted(self.do):
+                # Never claimed either, so the owner sees an unstarted job and not an unknown one.
+                self.note("job_skipped",reason="action_not_allowed")
+                continue
             self.process(job)
 
     def serve(self):
@@ -282,7 +312,7 @@ class Runner:
                                 raise
             except Error as e:
                 self.note("link",reason=str(e)[:48],status=e.status,**(
-                    {"hint":"答复没有本窗口网关的完整标记，不能据此结案。原号和结果已保留，会自动重试。若一直如此，请先更新网关。"}
+                    {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是网关版本较旧，也可能是别的页面或窗口作答。若一直如此，请核对网关版本。"}
                     if e.status in (101,200) else {}))
                 if ended(e): return self.lapse(True)
             # Connection recovery only, never an inbox poll.

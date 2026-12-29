@@ -1,5 +1,7 @@
 """Single outbound note from a local bot. Does not ask another bot to do any work."""
 import argparse
+from contextlib import closing
+from datetime import datetime
 import json
 import re
 import sqlite3
@@ -7,9 +9,67 @@ import sys
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,need,now,settings,view
+from studio.link import DEFAULT,ID,Error,Link,Unsure,need,now,settings,view
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
+
+
+def book(link):
+    """This device's own notes. The owner's ./trail pending never lists them."""
+    db=sqlite3.connect(link.home/(link.who+"-notes.sqlite3"))
+    db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
+    db.execute("""CREATE TABLE IF NOT EXISTS firsts (id TEXT PRIMARY KEY, text TEXT NOT NULL, first INTEGER NOT NULL,
+        last TEXT, done INTEGER NOT NULL DEFAULT 0)""")
+    return db
+
+
+def keep(link,key,text):
+    """Save the number, the words and the first time before anything touches the network.
+    Returns the first time, and whether it is new."""
+    with closing(book(link)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        # A note saved by an older version has its time in the packet, if anywhere.
+        old=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
+        first=(json.loads(old[0]).get("sent") if old else None) or now()
+        new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first) VALUES(?,?,?)",(key,text,first)).rowcount
+        saved,first=db.execute("SELECT text,first FROM firsts WHERE id=?",(key,)).fetchone()
+        need(saved==text,"key_conflict")
+        return first,bool(new and not old)
+
+
+def forget(link,key):
+    """Drop a number that was never submitted, once the person went back or this window's gateway ruled it out."""
+    with closing(book(link)) as db, db:
+        db.execute("DELETE FROM firsts WHERE id=? AND id NOT IN (SELECT id FROM notes)",(key,))
+
+
+def settle(link,key,last,done=0):
+    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET last=?,done=? WHERE id=?",(last,done,key))
+
+
+def pending(link):
+    """Notes without a confirmed receipt, read from this device alone."""
+    with closing(book(link)) as db:
+        return [dict(key=k,text=text,first=first,last=last,submitted=bool(sent)) for k,text,first,last,sent in
+                db.execute("SELECT f.id,text,first,last,n.id IS NOT NULL FROM firsts f LEFT JOIN notes n ON n.id=f.id WHERE done=0 ORDER BY first")]
+
+
+def shown(link):
+    rows=pending(link)
+    if not rows: return "本机没有待核的留言。"
+    return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '没有提交过'}"
+        +(f"（{r['last']}）" if r["last"] else "")+"\n  "+r["text"] for r in rows)
+
+
+def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+
+
+def unsure(e,link,key,submitted):
+    """The answer proves nothing. Say what is known, what it may mean and what to look at before sending again."""
+    return Unsure("答复不能确认来自本窗口的网关，"+("这次提交的结果未知" if submitted else "留言还没有提交")+
+        "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发。编号 "+key+
+        "、原文和首次时间已存在本机。由所有者用 ./trail receipt "+key+" --from "+link.who+
+        " 只读查询，确认没有记录后再用原编号和原文提交。（"+str(e)+"）",e.status)
 
 
 def publish(link,room,rev,key,*,text=None,sample=None,run=act):
@@ -21,44 +81,60 @@ def publish(link,room,rev,key,*,text=None,sample=None,run=act):
     else:
         need(link.who=="atlas" and sample in SAMPLES,"unsupported_sample")
     intent=encoded(dict(room=room,rev=rev,text=text,sample=sample))
-    db=sqlite3.connect(link.home/(link.who+"-notes.sqlite3"))
-    try:
-        db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
-        # Persist the generated note before network submission. Repeating the same command
-        # after a lost response will send identical bytes without running the model again.
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
-            if row:
-                need(row[0]==intent,"key_conflict")
-                packet=json.loads(row[1])
-            else:
-                scope=link.api(view(room))
-                r=next((r for r in scope["rooms"] if r["id"]==room),None)
-                need(r and r["rev"]==rev and not r["archived"],"room_changed")
-                member=r["members"].get(link.who)
-                need(member and member.get("publish") and member["role"]!="listen","publish_denied")
-                result=dict(body=text,data=None)
-                if sample:
-                    need(member["role"]=="research","publish_denied")
-                    task=dict(id=key,role="research",question={"body":SAMPLES[sample]},quote=None,previous=[])
-                    result=run(link.home,link.who,task,report=lambda *a,**kw:None)
-                    need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
-                packet=dict(op="notice",room=room,rev=rev,key=key,sent=now(),**result)
-                db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
-        try: return link.api(packet)
-        except Error as e:
-            # A gateway from before `sent` calls the whole packet malformed, and may not stamp its answer.
-            # Never strip the field or try again here: the saved bytes and number stay valid after an update.
-            if e.status!=400 or str(e) not in ("http_400","invalid_request"): raise
-            raise Error("网关没有接受这条留言，多半是网关版本较旧。请先更新网关，再用原编号 "+key+
-                        " 原样重发。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
-    finally:
-        db.close()
+    first,new=keep(link,key,text if text is not None else "sample:"+sample)
+    with closing(book(link)) as db: submitted=db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone()
+    try: packet=compose(link,room,rev,key,intent,first,text,sample,run)
+    except Error as e:
+        if e.outside: raise unsure(e,link,key,submitted) from None
+        # This window's gateway or this device said no before anything was sent.
+        if new and e.status!=503: forget(link,key)
+        raise
+    try: result=link.api(packet)
+    except Error as e:
+        settle(link,key,str(e))
+        if e.outside: raise unsure(e,link,key,True) from None
+        # This window's gateway answered, but does not know the packet. It is older than `sent`.
+        # Never strip the field or try again here: the saved bytes and number stay valid after an update.
+        if e.status!=400 or str(e)!="invalid_request": raise
+        raise Error("网关不接受这条留言的格式，需要先更新网关，再用原编号 "+key+
+                    " 原样提交。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
+    if isinstance(result.get("id"),str): settle(link,key,None,1)
+    return result
+
+
+def compose(link,room,rev,key,intent,first,text,sample,run):
+    """Persist the exact note before it is sent. Repeating the same command after a lost response
+    will send identical bytes without running the model again."""
+    with closing(book(link)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
+        if row:
+            need(row[0]==intent,"key_conflict")
+            return json.loads(row[1])
+        scope=link.api(view(room))
+        r=next((r for r in scope["rooms"] if r["id"]==room),None)
+        need(r and r["rev"]==rev and not r["archived"],"room_changed")
+        member=r["members"].get(link.who)
+        need(member and member.get("publish") and member["role"]!="listen","publish_denied")
+        result=dict(body=text,data=None)
+        if sample:
+            need(member["role"]=="research","publish_denied")
+            task=dict(id=key,role="research",question={"body":SAMPLES[sample]},quote=None,previous=[])
+            result=run(link.home,link.who,task,report=lambda *a,**kw:None)
+            need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
+        packet=dict(op="notice",room=room,rev=rev,key=key,sent=first,**result)
+        db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
+        return packet
 
 
 def main():
-    p=argparse.ArgumentParser(prog="./trail notice",description="在获准的 Bot 所在设备上向指定会话投递一条虚构消息。")
+    if sys.argv[1:2]==["list"]:
+        p=argparse.ArgumentParser(prog="./trail notice list",description="列出这台设备上还没有确认回执的留言。只读本机，不联网。")
+        p.add_argument("bot",choices=list(DEFAULT))
+        p.add_argument("--window",help="设备上已启动的窗口编号")
+        a=p.parse_args(sys.argv[2:])
+        return print(shown(Link(settings(a.window),a.bot)))
+    p=argparse.ArgumentParser(prog="./trail notice",description="在获准的 Bot 所在设备上向指定会话投递一条虚构消息。没有确认回执的留言用 ./trail notice list BOT 找回。")
     p.add_argument("bot",choices=list(DEFAULT))
     p.add_argument("room",help="完整会话编号")
     p.add_argument("rev",type=int,help="事先核对的成员版本")

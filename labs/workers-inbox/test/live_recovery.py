@@ -13,9 +13,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from live_studio import create,denied,until,job_states
 from studio import provision
 from studio.link import Link,Error,folder,gen,now,save,settings
-from studio.brain import act
+from studio.brain import READS,act,declare
 from studio.owner import Owner
-from studio.runner import Runner
+from studio.runner import Runner,verdict
 
 
 class Interrupted(BaseException):
@@ -38,6 +38,7 @@ def compete(cfg,packet,jid):
             receipt=client.api(m,**kw)
             if m["op"]=="finish": raise Error("lost_receipt",503)
             return receipt
+        @declare(READS)
         def action(_,who,task,report):
             calls.append(index)
             return act(client.home,who,task,report)
@@ -47,12 +48,13 @@ def compete(cfg,packet,jid):
             try: worker.batch(packet)
             except Error as e:
                 if str(e)!="lost_receipt": raise
-            return worker.db.execute("SELECT phase,started,attempt FROM attempts WHERE id=?",(jid,)).fetchone()
+            phase,attempt=worker.db.execute("SELECT phase,attempt FROM attempts WHERE id=?",(jid,)).fetchone()
+            return phase,verdict(dbhome/"pico.sqlite3",jid),attempt
     with ThreadPoolExecutor(2) as pool:
         states=list(pool.map(instance,[0,1]))
     assert len(calls)==1
     winner=calls[0]
-    assert states[winner][:2]==("ready",1) and states[1-winner][:2]==("stopped",0)
+    assert states[winner][:2]==("ready","yes") and states[1-winner][:2]==("stopped","no")
     client=Link(cfg,"pico")
     denied(409,client.api,dict(op="claim",job=jid,attempt=states[1-winner][2]))
     identity=SimpleNamespace(home=tmp/str(winner),who="pico",api=client.api)
@@ -61,8 +63,26 @@ def compete(cfg,packet,jid):
         worker.recover()
         worker.recover()
         answer=worker.db.execute("SELECT reply FROM settlements WHERE job=?",(jid,)).fetchone()[0]
-        assert answer and worker.db.execute("SELECT phase,started FROM attempts WHERE id=?",(jid,)).fetchone()==("done",1)
+        assert answer and worker.db.execute("SELECT phase FROM attempts WHERE id=?",(jid,)).fetchone()==("done",)
+        assert verdict(tmp/str(winner)/"pico.sqlite3",jid)=="yes"
         return answer
+
+
+def interruption(bot,packet,when,run=act):
+    """Cut the process off right before or right after the action. Returns the actions counted outside its journal."""
+    calls=[]
+    @declare(READS)
+    def cut(home,who,task,report):
+        if when=="after":
+            run(home,who,task,lambda *_,**kw:None)      # Its own evidence is lost with the process.
+            calls.append(task["id"])
+        raise Interrupted()
+    runner=Runner(bot,cut,report=lambda *_,**kw:None)
+    try:
+        runner.batch(packet)
+        raise AssertionError("interrupt not reached")
+    except Interrupted: return calls
+    finally: runner.db.close()
 
 
 def exercise(cfg):
@@ -130,27 +150,22 @@ def exercise(cfg):
                     outcome="done",result={"body":"已过时的候选答复","data":{}}))
                 record("late_completion_"+mode,root,state=outcome,rejected=409)
 
-            root,jid=hold("中断后不得擅自重新执行。")
-            def interrupt(*args):
-                raise Interrupted()
-            runner=Runner(bot,interrupt,report=lambda *_,**kw:None)
-            try:
-                runner.batch(batch_for(root))
-                raise AssertionError("interrupt not reached")
-            except Interrupted:
-                assert runner.db.execute("SELECT phase,started FROM attempts WHERE id=?",(jid,)).fetchone()==("started",1)
-            finally:
-                runner.db.close()
+            cut=[]
+            for when in ("before","after"):
+                root,jid=hold("中断后不得擅自重新执行。")
+                calls=interruption(bot,batch_for(root),when)
+                assert calls==([jid] if when=="after" else [])
+                # The journal looks the same both times. That is unsure, neither one start nor none.
+                assert verdict(bot.home/"pico.sqlite3",jid)=="unsure"
+                cut.append((when,root,jid,len(calls)))
     finally:
         online()
-    final=until(o,room,lambda s:job_states(s,root)==["unknown"])
-    assert sum(m["root"]==root for m in final["messages"])==1
-    runner=Runner(bot,report=lambda *_,**kw:None)
-    try:
-        assert runner.db.execute("SELECT started FROM attempts WHERE id=?",(jid,)).fetchone()==(1,)
-    finally:
-        runner.db.close()
-    record("restart_after_start_marker",root,state="unknown",starts=1,answers=0)
+    for when,root,jid,actions in cut:
+        # Ask the gateway for the original request first, then the device. No result does not mean no action.
+        final=until(o,room,lambda s:job_states(s,root)==["unknown"])
+        assert sum(m["root"]==root for m in final["messages"])==1
+        assert verdict(bot.home/"pico.sqlite3",jid)=="unsure"
+        record("interrupted_"+when+"_action",root,state="unknown",device="unsure",actions_counted_by_script=actions,answers=0)
     recovered=o.ask(room,"虚构小组在两种方案间该怎样取舍？",["pico"])["id"]
     assert job_states(o.wait(room["id"],recovered),recovered)==["done"]
     record("fresh_request_after_interruption",recovered,state="done")

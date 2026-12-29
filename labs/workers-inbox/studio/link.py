@@ -66,6 +66,11 @@ class Error(Exception):
         return str(self).startswith("http_")
 
 
+class Unsure(Error):
+    """The same missing verdict, in words for the person who holds the number."""
+    outside=True
+
+
 def closed(e):
     """The window's own gateway confirms it is over. A bare 410 from anything else does not count."""
     return not e.outside and e.status==410
@@ -193,12 +198,16 @@ class Link:
     def ours(self,headers,body,sent=None):
         """The one proof of origin, for good news and bad: this window, this request, nothing missing.
         An edge page, another window or a gateway older than the stamp all count as origin unknown."""
-        size=headers.get("Content-Length")
-        if (headers.get(STAMP)!=proof(self.cfg["space"]) or len(body or b"")>MAX_REPLY or
-                sent is not None and headers.get(REQUEST)!=proof(sent) or
-                size is not None and size!=str(len(body or b""))): return None
-        try: data=json.loads(body)
-        except (ValueError,TypeError,RecursionError): return None
+        try:
+            size=headers.get("Content-Length")
+            # Chunks announce their own end, and a missing one has already failed as a broken connection.
+            # With neither, an answer that stopped halfway looks the same as a finished one.
+            whole=(headers.get("Transfer-Encoding") or "").strip().lower()=="chunked" if size is None else size==str(len(body or b""))
+            if (not whole or headers.get(STAMP)!=proof(self.cfg["space"]) or len(body or b"")>MAX_REPLY or
+                    sent is not None and headers.get(REQUEST)!=proof(sent)): return None
+            data=json.loads(body)
+        # LookupError: a header that came more than once.
+        except (ValueError,TypeError,RecursionError,LookupError): return None
         return data if isinstance(data,dict) else None
 
     def refusal(self,status,headers,body,sent=None):

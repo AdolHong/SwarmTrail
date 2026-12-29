@@ -2,6 +2,7 @@
 
 Every device runs the shipped Runner in its own process and home directory. The action is one
 line appended to a file outside every journal, so the real number of actions can be counted.
+KnownGap asks for what the design cannot give. It is reported on its own and never added to the passes.
 No cloud, model, real network change or second machine is involved.
 """
 from contextlib import contextmanager
@@ -27,8 +28,9 @@ sys.path.insert(0,str(HERE.parent))
 import versions
 from studio import link,provision
 from studio.link import Error,Link,gen,now
+from studio.brain import CHANGES,COSTS,READS,declare,permitted
 from studio.owner import Owner
-from studio.runner import Runner
+from studio.runner import Runner,counts,verdict
 
 
 def append(path,line):
@@ -50,7 +52,9 @@ def device(o):
         flag=Path(o["log"]+"."+point)
         if flag.exists():
             flag.rename(o["log"]+".frozen")
+            t=link.clock()
             os.kill(os.getpid(),signal.SIGSTOP)
+            append(o["log"],json.dumps(dict(event="resumed",ms=link.clock()-t)))
     def api(m,**kw):
         if m["op"]=="finish" and crash=="saved": die()
         if m["op"]=="claim" and o["gate"]:
@@ -71,12 +75,16 @@ def device(o):
         freeze("sent")
         return getresponse(con,*a,**kw)
     http.client.HTTPConnection.getresponse=heard
+    @declare(READS)
     def action(_,who,task,report):
         if crash=="before_action": die()
         if o["hold"]:
+            report("model_sent",job=task["id"])     # The question has left for the model. The answer takes a while.
             Path(o["hold"]+".held").touch()
             while not Path(o["hold"]+".go").exists(): time.sleep(.03)
-        append(o["world"],task["id"]+" "+o["name"])
+        append(o["world"],task["id"]+" "+o["name"]+" "+str(now()))
+        if crash=="after_effect": report("fixture_read",job=task["id"])
+        if crash=="after_effect": die()
         if crash=="after_action": die()
         return dict(body=o["name"]+" "+task["id"],data={})
     runner=Runner(client,action,lambda event,**kw: append(o["log"],json.dumps(dict(kw,event=event))))
@@ -160,6 +168,8 @@ class Lab(unittest.TestCase):
 
     def killed(self,p): self.assertEqual(p.wait(timeout=10),-signal.SIGKILL)
     def did(self,jid): return [x.split()[1] for x in self.world.read_text().splitlines() if x.startswith(jid)]
+    def did_at(self,jid): return [int(x.split()[2]) for x in self.world.read_text().splitlines() if x.startswith(jid)]
+    def book(self,name): return self.base(name)/"studio"/self.cfg["space"]/(name.split("-")[0]+".sqlite3")
     def log(self,name,event):
         path=self.tmp/(name+".log")
         rows=[json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
@@ -359,9 +369,53 @@ class Crash(Lab):
                 for p,_,_ in running: self.end(p)
         # The marker is saved before the question. A start is logged only by a process that lived to tell.
         for who in points: self.assertEqual((len(self.log(who,"starting")),self.journal(who,ids[who])[1]),(1,1))
+        # One rule for both: a bare marker is neither a start nor its absence. The world outside shows 0 and 1.
+        for who,word,ran in (("atlas","unsure",0),("iris","unsure",1),("quill","yes",1),("pico","yes",1)):
+            with self.subTest(verdict=who):
+                self.assertEqual((verdict(self.book(who),ids[who]),len(self.did(ids[who]))),(word,ran))
+                total=counts(self.book(who))
+                self.assertEqual((total["starts"],total["starts_unsure"]),(1,0) if word=="yes" else (0,1))
+                self.assertEqual(jobs[who]["acted"],{"unsure":"unknown"}.get(word,word))
+        self.assertIsNone(verdict(self.book("iris"),gen()))
         # Only a record kept outside the journal can tell the two unknown tasks apart.
         self.assertEqual((self.did(ids["atlas"]),self.did(ids["iris"])),([],["iris"]))
         self.assertEqual(self.journal("atlas",ids["atlas"])[:2],self.journal("iris",ids["iris"])[:2])
+
+    def test_kill_after_the_evidence_was_saved(self):
+        """The action told what took effect, and only then died. That start is certain, its outcome is not."""
+        with self.gateway():
+            room=self.dm("iris","review")
+            root,ids=self.ask(room,["iris"])
+            self.killed(self.device("iris",crash="after_effect"))
+            self.assertEqual((verdict(self.book("iris"),ids["iris"]),len(self.did(ids["iris"]))),("yes",1))
+            self.settle(self.start("iris"))
+            job=self.jobs(room,root)["iris"]
+            self.assertEqual((job["state"],job["acted"],job["start"],len(self.did(ids["iris"]))),("unknown","yes","began",1))
+            self.assertGreaterEqual(job["began"],self.did_at(ids["iris"])[0])
+
+    def test_field_script_counts_both_interruptions_by_the_same_rule(self):
+        import live_recovery
+        with self.gateway():
+            for when,ran in (("before",0),("after",1)):
+                with self.subTest(interrupted=when):
+                    room=self.dm("iris","review")
+                    root,ids=self.ask(room,["iris"])
+                    bot=Link(self.cfg,"iris")
+                    with bot.stream() as ws: packet=json.loads(ws.recv(timeout=5))
+                    calls=live_recovery.interruption(bot,packet,when,lambda *_: dict(body="ok",data={}))
+                    self.assertEqual((len(calls),verdict(bot.home/"iris.sqlite3",ids["iris"])),(ran,"unsure"))
+                    self.until(lambda: self.reconnect(bot))
+                    self.assertEqual(self.jobs(room,root)["iris"]["state"],"unknown")
+                    self.assertEqual(verdict(bot.home/"iris.sqlite3",ids["iris"]),"unsure")
+
+    def reconnect(self,bot):
+        r=Runner(bot,report=lambda *_,**kw:None)
+        try:
+            with bot.stream(): r.recover()
+            return True
+        except Error as e:
+            if str(e)!="already_connected": raise
+        finally: r.db.close()
 
     def test_kill_between_grant_and_start(self):
         """No start marker exists, so nothing ran. Only a grant that is still valid may go on."""
@@ -593,6 +647,12 @@ class BeforeStart(Lab):
                     self.until(lambda: self.jobs(room,root)["iris"]["finished"])
                     p.send_signal(signal.SIGCONT)
                     self.closed(ids["iris"])
+                    # Asked again after the deadline, the device proves that nothing ran. Then it is no longer unknown.
+                    job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["acted"]=="no"),None))
+                    self.assertEqual((job["state"],job["progress"]["next"]),("expired","not_run"))
+                    shown=self.cli("trace",root)
+                    self.assertNotIn("结果未知",shown)
+                    self.assertNotIn(self.HINT,shown)
 
     def test_too_little_lease_is_not_cleared(self):
         """About 1.3 s before the end the gateway says no, so no yes is left to carry across it."""
@@ -607,34 +667,148 @@ class BeforeStart(Lab):
             self.closed(ids["iris"])
             self.assertEqual(self.log("iris","not_started_or_stale")[0]["reason"],"lease_ending")
 
-    def test_known_gap_frozen_between_the_last_check_and_the_action_still_acts(self):
-        """KNOWN GAP, recorded and not accepted as safe. No local check can follow the last local check.
-        What still holds: the result is refused, the owner sees that it ran, and nothing runs again."""
+    def late(self,name,resume_after=None):
+        """Frozen after the last check, the right withdrawn or the lease ended, then resumed. Returns what is on record."""
+        withdraw,undo=dict(self.withdrawals(),lease=(lambda r,x: self.until(lambda: self.jobs(r,x)["iris"]["finished"]),None))[name]
+        room=self.dm("iris","review")
+        self.freeze("check")
+        p=self.device("iris")
+        root,ids=self.ask(room,["iris"],ttl=5 if name=="lease" else 300)
+        self.frozen(p)
+        withdraw(room,root)
+        time.sleep(resume_after or .3)
+        resumed=now()
+        p.send_signal(signal.SIGCONT)
+        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+        if undo: undo()
+        job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["refused"]),None))
+        shown=self.cli("trace",root)
+        self.end(p)
+        self.settle(self.start("iris"))
+        self.end(self.procs[-1])
+        return ids["iris"],job,shown,resumed
+
+    def test_after_the_last_check_the_record_tells_the_truth(self):
+        """What holds when the action could not be stopped: refused, visible, dated after the fact, never repeated."""
         with self.gateway():
-            ways=dict(self.withdrawals(),lease=(lambda r,x: self.until(lambda: self.jobs(r,x)["iris"]["finished"]),None))
-            for name,(withdraw,undo) in ways.items():
+            for name in ("revoke","pause","cancel","lease"):
                 with self.subTest(change=name):
-                    room=self.dm("iris","review")
-                    self.freeze("check")
-                    p=self.device("iris")
-                    root,ids=self.ask(room,["iris"],ttl=5 if name=="lease" else 300)
-                    self.frozen(p)
-                    withdraw(room,root)
-                    time.sleep(.3)
-                    p.send_signal(signal.SIGCONT)
-                    self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
-                    self.assertEqual((self.did(ids["iris"]),self.journal("iris",ids["iris"])[1]),(["iris"],1))
-                    if undo: undo()
-                    job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["refused"]),None))
-                    self.assertEqual((job["state"],job["acted"],job["reply"],job["start"]),("unknown" if name=="lease" else "cancelled","yes",None,"began"))
-                    self.assertTrue(job["claimed"] and job["cleared"] and job["began"])
-                    shown=self.cli("trace",root)
+                    jid,job,shown,resumed=self.late(name,2.35 if name in ("revoke","lease") else None)
+                    self.assertEqual((job["state"],job["acted"],job["reply"],job["start"]),
+                                     ("unknown" if name=="lease" else "cancelled","yes",None,"began"))
                     self.assertIn("结果被拒",shown)
                     self.assertIn(self.HINT,shown)
-                    self.end(p)
-                    self.settle(self.start("iris"))
-                    self.assertEqual(self.did(ids["iris"]),["iris"])
-                    self.end(self.procs[-1])
+                    # Never repeated, also after reopening.
+                    ran,=self.did_at(jid)
+                    self.assertTrue(resumed<=ran<=job["began"],(resumed,ran,job["began"]))
+                    self.assertEqual(self.moments("iris",jid)[1],job["began"])
+                    note=next(e for e in self.log("iris","started") if e["job"]==jid)
+                    self.assertEqual((note["began"],note["in_lease"]),(job["began"],name!="lease"))
+
+    def test_25_and_80_ms_after_the_clearance(self):
+        """The count depends on how long the yes was held, never on what was withdrawn meanwhile."""
+        with self.gateway():
+            device=p,_,_=self.start("iris")
+            self.settle(device)
+            seen={}
+            owner=Owner(self.cfg)
+            for hold in (25,80):
+                for change in ("revoke","lease"):
+                    with self.subTest(hold=hold,change=change):
+                        for _ in range(12):
+                            room=self.dm("iris","review")
+                            self.freeze("start")
+                            root,ids=self.ask(room,["iris"],ttl=5 if change=="lease" else 300)
+                            mark=self.tmp/"iris.log.frozen"
+                            deadline=time.monotonic()+5
+                            while not mark.exists():
+                                self.assertLess(time.monotonic(),deadline)
+                                time.sleep(.0005)
+                            t=link.clock()
+                            if change=="revoke": owner.member(room,"iris","review",False)
+                            else:
+                                # A yes needs 2 s of lease, so the end cannot come 25 ms after it. Wait for the end itself.
+                                lease=self.jobs(room,root)["iris"]["lease"]
+                                time.sleep(max(0,lease-now())/1000)
+                                t=link.clock()
+                            time.sleep(max(0,hold-(link.clock()-t))/1000)
+                            pid,status=os.waitpid(p.pid,os.WNOHANG|os.WUNTRACED)
+                            self.assertTrue(pid and os.WIFSTOPPED(status))
+                            mark.unlink()
+                            p.send_signal(signal.SIGCONT)
+                            self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+                            held=self.log("iris","resumed")[-1]["ms"]
+                            # A busy machine can miss the 25 ms. Only a run that really was that short counts.
+                            if hold!=25 or change=="lease" or held<45: break
+                        else: self.skipTest("never resumed within 45 ms")
+                        seen[hold,change]=len(self.did(ids["iris"])),round(held)
+                        self.assertEqual(len(self.did(ids["iris"])),int((hold,change)==(25,"revoke")))
+            print("held after the clearance:"," · ".join(f"{h} ms/{c}: {n} action(s), stopped {ms} ms" for (h,c),(n,ms) in seen.items()),flush=True)
+
+    def test_only_declared_harmless_actions_start_without_a_person(self):
+        """The limit is in the program: nothing is claimed for an action that could not be taken back."""
+        plain=lambda *_: dict(body="",data={})
+        review=declare(COSTS,"readonly_review")(lambda *_: None)
+        self.assertTrue(permitted(review))
+        self.assertTrue(permitted(declare(READS)(lambda *_: None)))
+        # The owner's one exception fits neither another paid action nor another kind under its name.
+        for other in (plain,declare(COSTS)(lambda *_: None),declare(COSTS,"other")(lambda *_: None),
+                      declare("sensitive","readonly_review")(lambda *_: None),declare(CHANGES,"readonly_review")(lambda *_: None)):
+            self.assertFalse(permitted(other))
+        from studio import brain,mac,ubuntu_device
+        for shipped in (brain.act,mac.answer,ubuntu_device.answer): self.assertEqual(shipped.kind,READS)
+        with self.gateway():
+            for name,mark in dict(undeclared=lambda f:f,changes=declare(CHANGES),sensitive=declare("sensitive"),costs=declare(COSTS)).items():
+                with self.subTest(kind=name):
+                    room=self.dm("iris","review")
+                    root,ids=self.ask(room,["iris"])
+                    ran,told=[],[]
+                    r=Runner(Link(self.cfg,"iris"),mark(lambda *_: ran.append(1)),lambda e,**kw: told.append((e,kw.get("reason"))))
+                    try:
+                        def visit():
+                            try:
+                                with r.link.stream() as ws: r.batch(json.loads(ws.recv(timeout=5)))
+                                return True
+                            except Error as e:
+                                if str(e)!="already_connected": raise
+                        self.until(visit)
+                        self.assertEqual((ran,r.db.execute("SELECT count(*) FROM attempts WHERE id=?",(ids["iris"],)).fetchone()),([],(0,)))
+                        self.assertIn(("job_skipped","action_not_allowed"),told)
+                        self.assertEqual(self.jobs(room,root)["iris"]["claimed"],None)
+                        # Also when a caller skips the feed and goes straight to the job.
+                        r.process(dict(id=ids["iris"],room=room["id"],root=root))
+                        self.assertEqual((ran,r.db.execute("SELECT phase,started FROM attempts WHERE id=?",(ids["iris"],)).fetchone()),([],("stopped",0)))
+                    finally: r.db.close()
+                    Owner(self.cfg).write(dict(op="cancel",key=gen(),room=room["id"],rev=room["rev"],id=root))
+
+    def test_the_approved_exception_keeps_every_other_rule(self):
+        """Same action, same checks. Only the refusal to start it at all is lifted."""
+        with self.gateway():
+            for withdrawn in (False,True):
+                with self.subTest(withdrawn=withdrawn):
+                    room=self.dm("iris","review")
+                    root,ids=self.ask(room,["iris"])
+                    ran=[]
+                    @declare(COSTS,"readonly_review")
+                    def review(*_):
+                        ran.append(1)
+                        return dict(body="ok",data={})
+                    r=Runner(Link(self.cfg,"iris"),review,lambda *_,**kw:None)
+                    send=r.link.api
+                    def api(m,**kw):
+                        if m["op"]=="start" and withdrawn: Owner(self.cfg).member(room,"iris","review",False)
+                        return send(m,**kw)
+                    try:
+                        def visit():
+                            try:
+                                with r.link.stream() as ws: packet=json.loads(ws.recv(timeout=5))
+                                return packet
+                            except Error as e:
+                                if str(e)!="already_connected": raise
+                        packet=self.until(visit)
+                        with patch.object(r.link,"api",api): r.batch(packet)
+                        self.assertEqual((len(ran),verdict(r.link.home/"iris.sqlite3",ids["iris"])),(0,"no") if withdrawn else (1,"yes"))
+                    finally: r.db.close()
 
     def test_killed_around_the_question(self):
         """Never asked is provably not started, so it goes on. Asked and killed is unknown, and is not repeated."""
@@ -685,6 +859,28 @@ class BeforeStart(Lab):
             self.assertEqual(job["start"],"began")
             self.assertTrue(job["claimed"]<job["cleared"]<=job["finished"])
             self.assertIn("启动",self.cli("trace",root))
+
+
+class KnownGap(BeforeStart):
+    """Not passed. The requirement is 0 actions, and this device cannot meet it: no local check can follow the last
+    local check, and only the gateway knows that a right was withdrawn. Each case is an expected failure, so it is
+    counted apart from the passes, and turns into an error if the gap ever closes or if it was not reached."""
+    def gap(self,name):
+        with self.gateway():
+            # Trouble on the way is not the known failure. Report it as not reached.
+            try: jid,*_=self.late(name,2.1)
+            except BaseException as e: self.skipTest("not reached: "+repr(e))
+            print("KNOWN FAILURE",name,"after the last check: actions",len(self.did(jid)),"required 0",flush=True)
+            self.assertEqual(len(self.did(jid)),0)
+    @unittest.expectedFailure
+    def test_revoked(self): self.gap("revoke")
+    @unittest.expectedFailure
+    def test_lease_ended(self): self.gap("lease")
+
+
+# The inherited cases run once, in their own class.
+for name in dir(BeforeStart):
+    if name.startswith("test_"): setattr(KnownGap,name,None)
 
 
 @contextmanager
@@ -766,4 +962,8 @@ if __name__=="__main__":
     if sys.argv[1:2]==["device"]: device(json.loads(sys.argv[2]))
     else:
         versions.report()
-        unittest.main()
+        ran=unittest.main(exit=False).result
+        bad=len({getattr(t,"test_case",t).id() for t,_ in ran.failures+ran.errors}|{t.id() for t in ran.unexpectedSuccesses})
+        print(f"passed {ran.testsRun-bad-len(ran.skipped)-len(ran.expectedFailures)} · failed {bad} · skipped {len(ran.skipped)}"
+              f" · known failures, not passed {len(ran.expectedFailures)}",flush=True)
+        sys.exit(not ran.wasSuccessful())
