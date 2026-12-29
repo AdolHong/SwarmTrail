@@ -16,6 +16,7 @@ from local_handoff import gateway,Owner,Runner,link,provision
 import versions
 from studio import brain,host
 from agents.agent import Local
+import candidate_check as checks
 from choice_probe import MAIN,CONTRASTS,diagnose,variant
 
 
@@ -118,6 +119,10 @@ class LocalResearch(unittest.TestCase):
         self.assertEqual([p["model"] for p in picks],["得分","耗时","得分"],"the rule chose, not the model")
 
 
+def ids_per_job(events,kind):
+    return {e["job"] for e in events if e["event"]=="model" and e["task"]==kind}
+
+
 class Exercise(unittest.TestCase):
     def runTest(self): pass
 
@@ -190,9 +195,13 @@ class Exercise(unittest.TestCase):
             self.assertEqual(len({e["job"] for e in reads}),2)
             self.assertEqual(runner.db.execute("SELECT started FROM attempts").fetchall(),[(1,)]*4)
             calls=[e["task"] for e in events if e["event"]=="model"]
-            self.assertEqual(calls.count("choose_tool"),3)
-            self.assertEqual(calls.count("choose_day"),2)
-            print("model calls",calls,"verified fixture reads",len(reads))
+            tools=ids_per_job(events,"choose_tool")
+            days=ids_per_job(events,"choose_day")
+            self.assertEqual(len(tools),3)
+            self.assertEqual(len(days),2)
+            self.assertEqual(calls.count("choose_tool"),3*(len(brain.QUERY_LABELS) if checks.ACTIVE.get() else 1))
+            self.assertEqual(calls.count("choose_day"),2*(len(brain.DAY_OPTIONS) if checks.ACTIVE.get() else 1))
+            print("model calls",len(calls),"verified fixture reads",len(reads))
             return missing.get("sample_date"),previous.isoformat()
 
 
@@ -203,15 +212,21 @@ def load_tests(loader,_,__):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--variant",choices=("baseline","compact"),default="baseline")
+    parser.add_argument("--variant",choices=("baseline","compact","independent"),default="baseline")
     parser.add_argument("--diagnose",action="store_true")
+    parser.add_argument("--pair",action="store_true")
     args,rest=parser.parse_known_args()
     with variant(args.variant):
-        if args.diagnose:
+        if args.diagnose or args.pair:
+            if args.pair and args.variant!="baseline": raise SystemExit("pair uses baseline and independent")
             if rest: raise SystemExit("unexpected options")
             try:
                 with tempfile.TemporaryDirectory() as temp,local_model(Path(temp)):
-                    ok=diagnose(Path(temp))
+                    if args.pair:
+                        from choice_probe import pair
+                        ok=pair(Path(temp))
+                    else:
+                        ok=diagnose(Path(temp),args.variant)
             except Exception:
                 raise SystemExit("diagnostic unavailable") from None
             raise SystemExit(0 if ok else 1)

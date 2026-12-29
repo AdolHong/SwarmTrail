@@ -93,7 +93,9 @@ def result(text,kind,**data):
     return dict(body=text,data={"type":kind,**data})
 
 
-DAY=r"昨晚|昨天|昨日|今天|今日|前天|同一批|同批|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+RELATIVE_DAY=r"昨晚|昨天|昨日|今天|今日|前天"
+DAY_OPTIONS=["昨天","今天","前天"]
+DAY=RELATIVE_DAY+r"|同一批|同批|[0-9]{4}-[0-9]{2}-[0-9]{2}"
 OTHER_TIME=(r"上周|本周|这周|上个月|上月|今年|去年|明天|后天|前晚|今晚|早上|上午|下午|凌晨|"
             r"\d+月|\d+日|[一二三四五六七八九十0-9]+天前|\d{4}/|\d{4}年|\d+号")
 
@@ -120,8 +122,7 @@ def dated_ranking(path,task,model,metric,report):
         except ValueError: return result("日期无效，无法核实。","missing")
     else:
         offset={"昨晚":1,"昨天":1,"昨日":1,"今天":0,"今日":0,"前天":2}[named]
-        choice=model("choose_day",day_prompt(q),
-                     ["昨天","今天","前天"])
+        choice=model("choose_day",day_prompt(q),DAY_OPTIONS)
         if choice!=["今天","昨天","前天"][offset]:
             return result("日期识别不一致，请改用 YYYY-MM-DD。","missing")
         if not isinstance(question.get("created"),int):
