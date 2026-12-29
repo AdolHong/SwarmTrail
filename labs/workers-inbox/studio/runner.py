@@ -27,6 +27,13 @@ def storable(m):
     return True
 
 
+def same_mail(kept,m):
+    """The same message again. The gateway names an original only while it can prove that this device has it, so the
+    reference may be missing from one of the two copies. The first copy stays."""
+    plain=lambda x:{**x,"parent":None,"root":x["id"]}
+    return kept==m or plain(kept)==plain(m) and any(x.get("parent") in (None,x.get("root")) for x in (kept,m))
+
+
 def acted(db):
     """SQL for a proven start. The marker is written before the gateway is asked, so alone it proves nothing:
     either the time taken after the action or a result has to stand next to it. Anything else stays unsure."""
@@ -123,7 +130,7 @@ class Runner:
                 added=self.db.execute("INSERT OR IGNORE INTO inbox VALUES(?,?)",(m["id"],data)).rowcount
                 if not added:
                     old=self.db.execute("SELECT packet FROM inbox WHERE id=?",(m["id"],)).fetchone()
-                    if old[0]!=data:
+                    if old[0]!=data and not same_mail(json.loads(old[0]),m):
                         self.reject(m,"conflicting_delivery")
                         continue
                 else:

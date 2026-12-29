@@ -286,6 +286,7 @@ test('a device may reply only to a message it was sent, and every other referenc
   const {api,tokens,make,send,latest}=await trio(t)
   const pair=await make('atlas','iris'), other=await make('atlas','quill')
   const first=await send('atlas',pair), second=await send('atlas',pair), secret=await send('atlas',other)
+  await api(tokens.iris,{op:'ack',ids:[first.id,second.id]})
   // Out of order. Each reply keeps its own original, for both ends and for the owner.
   const late=await send('iris',pair,second.id), early=await send('iris',pair,first.id)
   await api(tokens.atlas,{op:'ack',ids:[late.id,early.id]})
@@ -312,6 +313,7 @@ test('a device may reply only to a message it was sent, and every other referenc
   // Somebody who joined later was never a recipient of the earlier message.
   let group=await make('atlas','iris')
   const old=await send('atlas',group)
+  await api(tokens.iris,{op:'ack',ids:[old.id]})
   await api(tokens.me,{op:'member',key:uid(),...group,bot:'quill',role:'advice',wake:false,publish:true})
   group=await latest(group)
   assert.deepEqual(await send('quill',group,old.id,{},404),{error:'reply_unavailable'})
@@ -323,6 +325,7 @@ test('withdrawing or revoking a sender keeps stored messages and references, and
   // The original sender may no longer write. Replies to what it wrote still reach it.
   let pair=await make('atlas','iris')
   const asked=await send('atlas',pair)
+  await api(tokens.iris,{op:'ack',ids:[asked.id]})
   pair=await allow(pair,'atlas',false)
   const reply=await send('iris',pair,asked.id)
   assert.equal(reply.no_recipient,undefined)
@@ -334,6 +337,8 @@ test('withdrawing or revoking a sender keeps stored messages and references, and
   // The original sender is revoked: still a valid reference, for whoever is left.
   let group=await make('atlas','iris','quill'), alone=await make('atlas','quill')
   const last=await send('atlas',group), lone=await send('atlas',alone)
+  await api(tokens.iris,{op:'ack',ids:[last.id]})
+  await api(tokens.quill,{op:'ack',ids:[last.id,lone.id]})
   await api(tokens.me,actor('atlas','Atlas','revoked'))
   group=await latest(group);alone=await latest(alone)
   const after=await send('iris',group,last.id)
@@ -343,4 +348,31 @@ test('withdrawing or revoking a sender keeps stored messages and references, and
   assert.equal((await send('quill',alone,lone.id)).no_recipient,true)
   const state=await api(tokens.me,view(group.room))
   assert.deepEqual([state.jobs,state.pending],[[],[]])
+})
+
+test('live push and catch-up name an original only to a member that has it',async t=>{
+  const {api,tokens,make,send,stream}=await trio(t)
+  const group=await make('atlas','iris','quill')
+  const asked=await send('atlas',group)
+  await api(tokens.iris,{op:'ack',ids:[asked.id]})
+  // Live: quill lost the original with its membership and came back. It gets the reply over an open connection.
+  let now=(await api(tokens.me,{op:'member',key:uid(),...group,bot:'quill',role:null,wake:false}))
+  now=await api(tokens.me,{op:'member',key:uid(),room:group.room,rev:now.rev,bot:'quill',role:'listen',wake:false})
+  const feed=await stream(tokens.quill), other=await stream(tokens.atlas)
+  const reply=await send('iris',now,asked.id), plain=await send('iris',now)
+  const got=async f=>{
+    for(let i=0;i<50&&!f.events.some(e=>e.messages?.some(m=>m.id===plain.id));i++) await wait(20)
+    return f.events.flatMap(e=>e.messages??[])
+  }
+  const live=await got(feed)
+  assert.ok(live.some(m=>m.id===reply.id))
+  assert.doesNotMatch(JSON.stringify(live),new RegExp(asked.id))
+  assert.ok((await got(other)).filter(m=>m.id===reply.id).every(m=>m.parent===asked.id))
+  // Catch-up after a reconnect, and the member's own history, before and after it signed.
+  feed.close()
+  const again=await stream(tokens.quill)
+  assert.doesNotMatch(JSON.stringify(await got(again)),new RegExp(asked.id))
+  await api(tokens.quill,{op:'ack',ids:[reply.id,plain.id]})
+  assert.doesNotMatch(JSON.stringify(await api(tokens.quill,view(group.room))),new RegExp(asked.id))
+  assert.equal(kept(await api(tokens.me,view(group.room)),group).find(m=>m.id===reply.id).parent,asked.id)
 })

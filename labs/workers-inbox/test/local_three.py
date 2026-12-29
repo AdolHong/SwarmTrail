@@ -310,6 +310,41 @@ class Three(unittest.TestCase):
         for bad in (theirs["id"],link.gen(),"zz"): self.assertEqual(self.raw("c",packet(bad)),dict(refused="reply_unavailable"))
         self.assertEqual(len(json.loads(self.run_("a","--json","history","A–C"))["messages"]),before)
 
+    def test_4e_only_a_signed_original_can_be_named_and_others_do_not_learn_of_it(self):
+        self.run_("a","new","签收后引用","--with","bot-a=listen,bot-b=listen,bot-c=listen")
+        for x in "abc": self.run_("a","member","签收后引用","bot-"+x,"advice","--publish")
+        history=lambda:json.loads(self.run_("a","--json","history","签收后引用"))
+        # C is connected but frozen. The gateway has written to it and holds no receipt.
+        frozen=int(subprocess.check_output(["pgrep","-f","_bot "+self.space+" bot-c"],text=True).split()[0])
+        os.kill(frozen,signal.SIGSTOP)
+        try:
+            asked=json.loads(self.run_("a","pair","say","三端问","-r","签收后引用","--yes"))
+            self.until(lambda:self.inbox("b","三端问"))
+            original=next(m for m in history()["messages"] if m["id"]==asked["id"])
+            room=next(r for r in json.loads(self.run_("a","--json","rooms")) if r["title"]=="签收后引用")
+            packet=lambda parent:dict(op="notice",room=room["id"],rev=room["rev"],key=link.gen(),body="绕过",data=None,parent=parent)
+            for bad in (asked["id"],link.gen()): self.assertEqual(self.raw("c",packet(bad)),dict(refused="reply_unavailable"))
+            self.assertEqual(len(history()["messages"]),1)
+            self.reply("b",asked["id"],"B 引用")
+            seen=self.raw("c",link.view(room["id"]))
+            self.assertNotIn(asked["id"],json.dumps(seen))
+            # C has saved the mail, but its receipt never reached the gateway. The command signs first, then replies.
+            fields=("seq","id","room","who","role","kind","body","data","parent","root","created")
+            db=sqlite3.connect(self.at("c")/"bot-c.sqlite3")
+            with db: db.execute("INSERT INTO inbox VALUES(?,?)",(asked["id"],json.dumps({k:original[k] for k in fields})))
+            db.close()
+            sent=self.reply("c",asked["id"],"C 引用")
+            again=self.reply("c",asked["id"],"C 引用","--key",sent["key"])
+            self.assertEqual((again["id"],again["recovered"]),(sent["id"],True))
+        finally: os.kill(frozen,signal.SIGCONT)
+        self.until(lambda:self.inbox("c","B 引用"))
+        self.assertEqual((self.inbox("c","三端问"),self.rows("c","SELECT count(*) FROM rejected")[0][0]),([("bot-a","三端问")],0))
+        self.until(lambda:{"B 引用","C 引用"}<=set(self.parents("a")))
+        self.assertEqual([self.parents("a")[x] for x in ("B 引用","C 引用")],[asked["id"]]*2)
+        rows=[m for m in history()["messages"]]
+        self.assertEqual([m["body"] for m in rows],["三端问","B 引用","C 引用"])
+        self.assertEqual(sum(d["msg"]==asked["id"] and bool(d["acked"]) for d in history()["delivery"]),2)
+
     def test_5_a_third_end_learns_nothing_about_the_other_two(self):
         note=self.say("a","b","只给 B")
         self.delivered("a",note["key"])

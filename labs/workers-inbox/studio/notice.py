@@ -49,6 +49,12 @@ def settle(link,key,last,done=0):
     with closing(book(link)) as db, db: db.execute("UPDATE firsts SET last=?,done=? WHERE id=?",(last,done,key))
 
 
+def found(link,key,ident):
+    """The gateway holds this note. Its answer was lost, so finish the record here without sending anything."""
+    settle(link,key,None,1)
+    with closing(book(link)) as db, db: db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
+
+
 def pending(link):
     """Notes without a confirmed receipt, read from this device alone."""
     with closing(book(link)) as db:
@@ -104,8 +110,7 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
         raise Error("网关不接受这条留言的格式，需要先更新网关，再用原编号 "+key+
                     " 原样提交。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
     if isinstance(result.get("id"),str):
-        settle(link,key,None,1)
-        with closing(book(link)) as db, db: db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(result["id"],key))
+        found(link,key,result["id"])
     return result
 
 

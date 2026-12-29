@@ -1,5 +1,6 @@
 """Offline custody contract, sender and receiver side. No network. See OFFLINE-CUSTODY.md."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -60,6 +61,22 @@ class Receiver(Base):
         self.assertEqual(rows,[(None,"bad_format")]*2+[("../x","bad_format"),(half["id"],"bad_format"),(old["id"],"conflicting_delivery")])
         self.assertEqual([f["reason"] for e,f in self.events if e=="rejected"],
                          ["bad_format"]*4+["conflicting_delivery"])
+
+    def test_a_redelivery_that_no_longer_names_the_original_is_the_same_message(self):
+        r=self.runner()
+        asked=self.note()
+        reply=self.note(parent=asked["id"])
+        reply["root"]=reply["id"]
+        step=dict(self.note(),kind="answer",parent=gen(),root=asked["id"])
+        r.batch(dict(event="inbox",messages=[asked,reply,step],jobs=[]))
+        # The answer to the receipt was lost and the original is gone at the gateway. Nothing else may differ.
+        r.batch(dict(event="inbox",messages=[dict(reply,parent=None),dict(step,parent=None,root=step["id"]),dict(step,parent=asked["id"])],jobs=[]))
+        self.assertEqual(self.net.sent[-1]["ids"],[reply["id"],step["id"],step["id"]])
+        for bad in (dict(reply,parent=None,body="另一段内容"),dict(reply,parent=gen()),dict(reply,parent=None,who="iris")):
+            r.batch(dict(event="inbox",messages=[bad],jobs=[]))
+        self.assertEqual(len(self.net.sent),2)
+        self.assertEqual(r.db.execute("SELECT count(*) FROM rejected WHERE reason='conflicting_delivery'").fetchone()[0],3)
+        self.assertEqual(json.loads(r.db.execute("SELECT packet FROM inbox WHERE id=?",(reply["id"],)).fetchone()[0])["parent"],asked["id"])
 
     def test_work_behind_a_rejected_original_never_starts(self):
         r=self.runner()

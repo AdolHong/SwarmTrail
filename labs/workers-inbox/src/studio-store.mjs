@@ -365,6 +365,20 @@ export class Studio {
     return ref && ref.seq>=r.members[bot].since && (ref.who===bot ||
       !!this.one('SELECT 1 FROM delivery WHERE msg=? AND bot=?',ref.id,bot))
   }
+  // One rule for what a member may name or be shown a number of: its own message, or one its device signed for,
+  // since it joined. An outstanding delivery, or a message written to its connection, is no evidence.
+  holds(r,id,who) {
+    return !!this.one(`SELECT 1 FROM messages m WHERE id=? AND room=? AND seq>=? AND (who=? OR
+      EXISTS (SELECT 1 FROM delivery WHERE msg=m.id AND bot=? AND acked IS NOT NULL))`,id,r.id,r.members[who].since,who,who)
+  }
+  // A message as this member gets it. A reference to something it does not hold is left out, and the row then
+  // looks like one that never had any. `beside` names the originals that travel in the same answer.
+  shown(r,m,who,beside=[]) {
+    const row=msgRow(m), knows=id=>id===m.id||beside.includes(id)||this.holds(r,id,who)
+    if(!knows(row.root)) row.root=row.id
+    if(row.parent && !knows(row.parent)) row.parent=row.root===row.id?null:row.root
+    return row
+  }
   post(r,m,now) {
     check(exact(m,['op','key','room','rev','body','plan','mode','ttl','parent']))
     check(content(m.body,1200) && ['sequence','parallel','panel','audit'].includes(m.mode) &&
@@ -531,9 +545,9 @@ export class Studio {
     // After the replay lookup. A stored note must stay traceable when the room moves on.
     check(r.rev===m.rev,409,'room_changed')
     if(reply) {
-      // Only mail this member was sent, in this conversation, since it joined. One answer for everything else.
-      const ref=isID(m.parent)&&this.one('SELECT id,seq,who FROM messages WHERE id=? AND room=?',m.parent,r.id)
-      check(ref && ref.who!==who && this.canReference(r,ref,who),404,'reply_unavailable')
+      // Only mail this member's device signed for, in this conversation, since it joined. One answer for everything else.
+      check(isID(m.parent) && this.holds(r,m.parent,who) &&
+        !this.one('SELECT 1 FROM messages WHERE id=? AND who=?',m.parent,who),404,'reply_unavailable')
     }
     check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
     const id=nowId()
@@ -643,7 +657,7 @@ export class Studio {
         ...msgs.map(x=>x.id))) noteStates.set(n.msg,n)
     }
     out.messages=msgs.reverse().map(m=>{
-      const row=msgRow(m), note=noteStates.get(m.id)
+      const row=mine?msgRow(m):this.shown(room,m,who), note=noteStates.get(m.id)
       if(note) Object.assign(row,{until:note.until,state:note.state,reason:note.reason})
       return row
     })
@@ -656,7 +670,8 @@ export class Studio {
       // A member learns that another one took the work, not when it was cleared or began.
       out.jobs=mine?this.branches(`j.root IN (${vars})`,...ids):this.all(`SELECT id,root,position,bot,role,state,until,lease,finished,reply,reason,${START}
         FROM jobs LEFT JOIN clearance c ON c.job=jobs.id LEFT JOIN refusals f ON f.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
-        .map(({cleared,began,start,refused,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,acted}:j)
+        .map(({cleared,began,start,refused,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,acted}:
+          {...j,reply:j.reply&&this.holds(room,j.reply,who)?j.reply:null})
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
@@ -691,10 +706,13 @@ export class Studio {
   }
   pending(who) {
     const rows=this.all(`SELECT m.* FROM delivery d JOIN messages m ON d.msg=m.id
-      WHERE d.bot=? AND d.acked IS NULL ORDER BY m.seq LIMIT 24`,who).map(msgRow)
+      WHERE d.bot=? AND d.acked IS NULL ORDER BY m.seq LIMIT 24`,who)
+    // The oldest go first, so an original that is still waiting is always in the same push as its reply.
+    const beside=rows.map(m=>m.id), rooms=new Map()
+    const room=id=>rooms.get(id)??rooms.set(id,this.room(id,who)).get(id)
     const work=this.all(`SELECT id,root,room,state FROM jobs WHERE bot=? AND state IN ('queued','running')
       ORDER BY rowid`,who)
-    return {event:'inbox',messages:rows,jobs:work}
+    return {event:'inbox',messages:rows.map(m=>this.shown(room(m.room),m,who,beside)),jobs:work}
   }
   ack(who,m,now) {
     check(exact(m,['op','ids']) && Array.isArray(m.ids) && m.ids.length>0 && m.ids.length<=24 && m.ids.every(isID))
@@ -774,8 +792,9 @@ export class Studio {
         WHERE j.root=? AND j.position<? AND j.state='done' AND m.seq>=?
         AND (?=0 OR j.id=?) ORDER BY j.position`,j.root,j.position,member.since,+paired,j.depends)
       const quote=q.parent?this.one('SELECT * FROM messages WHERE id=? AND room=? AND seq>=?',q.parent,r.id,member.since):null
-      return {id:j.id,role:j.role,room:j.room,question:msgRow(q),quote:this.canReference(r,quote,who)?msgRow(quote):null,
-        previous:j.depends?before.map(msgRow):[],lease:j.lease??Math.min(j.until,now+120000),
+      const given=this.canReference(r,quote,who)?quote:null, beside=[q,given,...before].filter(Boolean).map(x=>x.id)
+      return {id:j.id,role:j.role,room:j.room,question:this.shown(r,q,who,beside),quote:given?this.shown(r,given,who,beside):null,
+        previous:j.depends?before.map(x=>this.shown(r,x,who,beside)):[],lease:j.lease??Math.min(j.until,now+120000),
         ...(guard?{cleared:guard.cleared}:{})}
     }
     check(j.state==='running' && j.lease>now,409,'unavailable')
@@ -817,7 +836,7 @@ export class Studio {
     const {state}=this.receipt(id,null,this.all('SELECT acked FROM delivery WHERE msg=?',id),
       this.all('SELECT reason FROM stopped WHERE msg=?',id))
     // Why a delivery stopped would tell the sender that another member was paused, removed or revoked.
-    const {parent}=this.one('SELECT parent FROM messages WHERE id=?',id)
+    const {parent}=this.shown(this.room(prior.room),this.one('SELECT * FROM messages WHERE id=?',id),who)
     return {status:'stored',id,delivery:{waiting:'waiting',all:'delivered'}[state]??'stopped',...(parent?{parent}:{})}
   }
   refused(who,m,reason,now) {
