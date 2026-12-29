@@ -1,10 +1,10 @@
 # 新人配对的验收记录与待办
 
-对应[配对指南](PAIRING.md)版本 5。本机演练和真人试用分开记录，**本机演练不计入新人通过率**。
+对应[配对指南](PAIRING.md)版本 6。本机演练和真人试用分开记录，**本机演练不计入新人通过率**。
 
 ## 本机演练，2026 年 12 月 29 日
 
-环境为 Linux aarch64 容器、Python 3.14.11、Node 24.22.3、wrangler 4.177.0、miniflare 5.20261217.1。旧说明的卡点在提交 `0df4d5e` 上记录，本页结果在版本 5 的改动之后重跑。从 `git archive` 导出的干净源码和空的 HOME 开始。没有登录 Cloudflare，没有 Mac。
+环境为 Linux aarch64 容器、Python 3.14.11、Node 24.22.3、wrangler 4.177.0、miniflare 5.20261217.1。旧说明的卡点在提交 `0df4d5e` 上记录，本页结果在版本 6 的改动之后重跑。从 `git archive` 导出的干净源码和空的 HOME 开始。没有登录 Cloudflare，没有 Mac。
 
 ### 按旧说明会卡在哪里
 
@@ -47,7 +47,7 @@
 
 ### 怎样重跑
 
-在 `labs/workers-inbox` 执行。第三条需要 `~/.local/share/swarmtrail/workers-lab/websockets.whl`，摘要见 `agents/requirements.txt`。没有按指南装好模型时，查证那一项会跳过。
+在 `labs/workers-inbox` 执行。第三条需要 `~/.local/share/swarmtrail/workers-lab/websockets.whl`，摘要见 `agents/requirements.txt`。没有按指南装好模型时，查证那一项会跳过。缺少这个文件时，`local_pairing` 和 `local_three` 直接失败，不会跳过。
 
 ```sh
 node --test test/pairing-access.test.mjs
@@ -67,6 +67,7 @@ python3 -I -B test/local_three.py -v
 | 窗口到期后的旧连接 | 到期即拒绝请求，随后断开 | 请求立即得到 410。本地 workerd 在约 10 秒后断开连接，其间没有送达内容 |
 | 收到格式不对的一条 | 只拒收这一条并留下原因，其余照常签收 | 一致 |
 | 部署后先遇到非网关页面 | 继续等待，不重新部署，不丢窗口 | 403、530 和无法识别的 200 之后仍完成，部署一次 |
+| 三端引用回复 | 逆序回复各归其主，断线和网关重启后不重复，引用别人的消息与不存在的编号显示相同 | 一致 |
 | 首版网关配置 | 官方工具接受 | `wrangler deploy --dry-run` 通过。没有真实部署 |
 
 演练唯一的替换是网关地址，改成了本机回环。它不能证明真实网络、TLS、macOS 或 Cloudflare 上的结果。`pair setup` 的测试用录制的命令输出代替 Cloudflare。
@@ -110,6 +111,8 @@ python3 -I -B test/local_three.py -v
 | T6 | 会永久撤销 C。先返回一次，再确认 | 返回时没有变化。确认后 C 的 `start` 和 `say` 分别被拒，不能恢复。A 与 B 再各发一条成功 |
 | T7 | 会清空本次窗口的业务记录和 Mac 上的密钥。Mac 执行 `stop` 后，在 B 和 C 上分别执行 `start` 和 `say` | 逐次被拒。只有 Mac 的提示不算 |
 | T8 | 在一台真实 Mac 上完成 B 或 C 的全部步骤 | 与 Linux 相同，`pair start` 后关闭终端仍在线 |
+| T9 | A 先后向 B 发两条，B 先回第二条，再回第一条。A 再向 B、C 各发一条，C 先回，B 后回 | A 的收件箱里四条回复各写明对应的原消息。回复方用 `pair receipt` 能查到同一个原消息编号 |
+| T10 | C 用 A 发给 B 的消息编号回复。B 对已回复的那条用原编号重发一次，再换一个 `--reply` 重发一次 | C 被拒，显示 `reply_unavailable`，没有新增。原样重发只有一份，换了引用被拒绝 |
 
 全程没有人工转发，三端执行记录中的实际启动都是 0。
 

@@ -129,6 +129,7 @@ def trace_lines(data):
         lines.append("网关版本较旧，不支持启动前核对，新版设备不会启动任务。请先更新网关。")
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
+    if msg["kind"]=="note" and msg.get("parent"): lines.append("回复原消息 "+msg["parent"])
     if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")
     history=timeline.lines(msg)
     if history: lines.extend(["时间线",*["  "+x for x in history]])
@@ -174,7 +175,7 @@ def run():
         return serve(cfg)
     owner=Owner(cfg)
     def conversation(data):
-        lines=[f"{m['id'][:8]}  {m['who']}  {m['body']}" for m in data["messages"]]
+        lines=[f"{m['id'][:8]}  {m['who']}  "+(f"回复 {m['parent'][:8]}  " if m.get("parent") and m["kind"]=="note" else "")+m["body"] for m in data["messages"]]
         for root in dict.fromkeys(j["root"] for j in data["jobs"]):
             lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j) for j in data["jobs"] if j["root"]==root))
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")

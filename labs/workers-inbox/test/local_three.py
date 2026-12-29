@@ -57,7 +57,8 @@ class Three(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source=link.BASE/"websockets.whl"
-        if not source.is_file(): raise unittest.SkipTest("place the pinned wheel at "+str(source))
+        # Not a skip: a run without the fixed websockets wheel has checked nothing and must not look like a pass.
+        if not source.is_file(): raise RuntimeError("missing the pinned websockets wheel, place it at "+str(source))
         temp=tempfile.TemporaryDirectory(prefix="st-",dir="/tmp")
         cls.addClassCleanup(temp.cleanup)
         cls.root=Path(temp.name)
@@ -199,6 +200,7 @@ class Three(unittest.TestCase):
         self.delivered("b",note["key"])
         self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
         self.refuses("key_conflict","b","pair","say","换了内容","--to","bot-c","--yes","--key",note["key"])
+        answer=self.reply("c",note["id"],"只答一次")
         for x in "bc":
             self.run_(x,"pair","stop")
             self.run_(x,"pair","start")
@@ -211,7 +213,9 @@ class Three(unittest.TestCase):
         pid.write_text(str(self.gateway.pid)+"\n")
         self.until(lambda:self.call("a","status").returncode==0 and self.online()=={"bot-a","bot-b","bot-c"},40)
         self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
+        self.assertEqual(self.reply("c",note["id"],"只答一次","--key",answer["key"])["id"],answer["id"])
         time.sleep(1)
+        self.assertEqual((len(self.inbox("b","只答一次")),self.parents("b")["只答一次"]),(1,note["id"]))
         self.assertEqual(len(self.inbox("c","只有一份")),1)
         self.assertIn("即已送达",self.status("b",note["key"]))
 
@@ -227,6 +231,79 @@ class Three(unittest.TestCase):
         self.delivered("a",first["key"])
         self.assertIn("所有启用的成员均已连接",self.run_("a","reconnect"))
         self.assertEqual((len(self.inbox("b","先发后收")),len(self.inbox("c","后发先收"))),(1,1))
+
+    def reply(self,x,original,text,*more): return json.loads(self.run_(x,"pair","say",text,"--reply",original,"--yes",*more))
+
+    def parents(self,x):
+        return {m["body"]:m.get("parent") for m in (json.loads(r[0]) for r in self.rows(x,"SELECT packet FROM inbox"))}
+
+    def test_4b_replies_in_reverse_order_name_their_own_original_at_both_ends(self):
+        one=self.say("a","b","第一问")
+        two=self.say("a","b","第二问")
+        both={x:self.say("a",x,"同时问 "+x) for x in "bc"}
+        for x,note in [("b",one),("b",two),*both.items()]: self.delivered("a",note["key"])
+        # The number shown in the inbox is enough. The conversation follows from it.
+        self.assertIn(two["id"][:8],self.run_("b","pair","inbox"))
+        done=self.call("b","pair","say","答二","--reply",two["id"][:8],stdin="yes\n")
+        self.assertEqual(done.returncode,0,done.stderr)
+        for text in ("1 位：A","第二问","答二"): self.assertIn(text,done.stderr)
+        second=json.loads(done.stdout)
+        first=self.reply("b",one["id"][:8],"答一")
+        self.assertEqual((second["reply_to"],first["reply_to"]),(two["id"],one["id"]))
+        self.reply("c",both["c"]["id"],"C 先答")
+        self.reply("b",both["b"]["id"],"B 后答")
+        self.until(lambda:{"答一","答二","C 先答","B 后答"}<=set(self.parents("a")))
+        got=self.parents("a")
+        self.assertEqual([got[x] for x in ("答一","答二","C 先答","B 后答")],[one["id"],two["id"],both["c"]["id"],both["b"]["id"]])
+        shown=self.run_("a","pair","inbox")
+        for answer,question in (("答一","第一问"),("答二","第二问"),("C 先答","同时问 c"),("B 后答","同时问 b")):
+            line=next(l for l in shown.splitlines() if answer in l)
+            self.assertIn("回复 "+got[answer][:8],line)
+            self.assertIn(question,line)
+        self.assertIn("回复原消息 "+two["id"],self.status("b",second["key"]))
+        self.assertIn("回复 "+two["id"][:8],self.run_("a","history","A–B"))
+
+    def test_4c_replies_in_a_shared_conversation_and_after_a_break(self):
+        self.run_("a","new","三端一起","--with","bot-a=listen,bot-b=listen,bot-c=listen")
+        for x in "abc": self.run_("a","member","三端一起","bot-"+x,"advice","--publish")
+        asked=[json.loads(self.run_("a","pair","say",text,"-r","三端一起","--yes")) for text in ("群一","群二")]
+        for note in asked: self.delivered("a",note["key"])
+        self.run_("a","pair","stop")
+        replies={}
+        for x,note,text in (("c",asked[1],"C 答群二"),("b",asked[0],"B 答群一"),("c",asked[0],"C 答群一"),("b",asked[1],"B 答群二")):
+            replies[text]=(x,note,self.reply(x,note["id"],text))
+        # Lost answer, then the same number again, before and after A returns.
+        x,note,sent=replies["B 答群一"]
+        self.assertEqual(self.reply(x,note["id"],"B 答群一","--key",sent["key"])["id"],sent["id"])
+        self.run_("a","pair","start")
+        self.until(lambda:set(replies)<=set(self.parents("a")))
+        self.assertEqual(self.reply(x,note["id"],"B 答群一","--key",sent["key"])["id"],sent["id"])
+        for args in (("改了正文","--reply",note["id"]),("B 答群一","--reply",asked[1]["id"]),("B 答群一","-r","三端一起")):
+            self.refuses("key_conflict","b","pair","say",*args,"--yes","--key",sent["key"])
+        got=self.parents("a")
+        for text,(x,note,_) in replies.items():
+            self.assertEqual(got[text],note["id"])
+            self.assertEqual(len(self.inbox("a",text)),1)
+
+    def test_4d_a_reference_that_is_not_ones_own_mail_is_refused_alike_and_saves_nothing(self):
+        theirs=self.say("a","b","C 看不到")
+        self.delivered("a",theirs["key"])
+        known=self.say("a","c","给 C 的")
+        self.delivered("a",known["key"])
+        before=len(json.loads(self.run_("a","--json","history","A–C"))["messages"])
+        messages=set()
+        for bad in (theirs["id"],theirs["id"][:8],link.gen(),"abcd1234","zz"):
+            done=self.call("c","pair","say","试试","--reply",bad,"--yes")
+            self.assertEqual(done.returncode,1)
+            messages.add(done.stderr)
+        self.assertEqual(len(messages),1,messages)
+        self.assertIn("reply_unavailable",messages.pop())
+        self.refuses("reply_unavailable","c","pair","say","换收件人","--reply",known["id"],"--to","bot-b","--yes")
+        # Skipping the command changes nothing: the gateway judges by itself.
+        room=next(r for r in json.loads(self.run_("a","--json","rooms")) if set(r["members"])=={"bot-a","bot-c"})
+        packet=lambda parent:dict(op="notice",room=room["id"],rev=room["rev"],key=link.gen(),body="x",data=None,parent=parent)
+        for bad in (theirs["id"],link.gen(),"zz"): self.assertEqual(self.raw("c",packet(bad)),dict(refused="reply_unavailable"))
+        self.assertEqual(len(json.loads(self.run_("a","--json","history","A–C"))["messages"]),before)
 
     def test_5_a_third_end_learns_nothing_about_the_other_two(self):
         note=self.say("a","b","只给 B")
@@ -279,6 +356,7 @@ class Three(unittest.TestCase):
         # C is connected, but frozen: the gateway holds a note that C has not acknowledged.
         frozen=int(subprocess.check_output(["pgrep","-f","_bot "+self.space+" bot-c"],text=True).split()[0])
         os.kill(frozen,signal.SIGSTOP)
+        stored=json.loads(self.run_("c","pair","say","撤销前问","--to","bot-b","--yes"))
         self.addCleanup(lambda:self.gone(frozen) or os.kill(frozen,signal.SIGCONT))
         waiting=self.say("a","c","还没签收")
         before=self.run_("a","--json","people")
@@ -294,6 +372,9 @@ class Three(unittest.TestCase):
         self.until(lambda:self.gone(frozen))
         self.assertIn("不再投递",self.status("a",waiting["key"]))
         for args in (("start",),("say","还在吗","--to","bot-a","--yes")): self.refuses("inactive","c","pair",*args)
+        # What C had already handed over still arrives. Nobody is left to receive a reply to it.
+        self.until(lambda:self.inbox("b","撤销前问"))
+        self.refuses("no_recipient","b","pair","say","还听得到吗","--reply",stored["id"],"--yes")
         self.refuses("choose_room","a","pair","say","给 C","--to","bot-c","--yes")
         for state in ("active","paused"): self.refuses("actor_changed","a","bot","bot-c","--state",state)
         self.assertEqual(json.loads(self.run_("a","pair","connect","--yes")),dict(connected=[]))

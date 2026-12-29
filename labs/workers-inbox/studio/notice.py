@@ -12,7 +12,7 @@ from studio.link import DEFAULT,ID,Error,Link,need,now,settings,view
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
 
-def publish(link,room,rev,key,*,text=None,sample=None,run=act):
+def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
     need(link.who in DEFAULT and re.fullmatch(ID,room) and re.fullmatch(ID,key) and
          type(rev) is int and rev>0,"invalid_request")
     need((text is None)!=(sample is None),"invalid_request")
@@ -20,7 +20,10 @@ def publish(link,room,rev,key,*,text=None,sample=None,run=act):
         need(isinstance(text,str) and text.strip() and len(text)<=1200,"invalid_request")
     else:
         need(link.who=="atlas" and sample in SAMPLES,"unsupported_sample")
-    intent=encoded(dict(room=room,rev=rev,text=text,sample=sample))
+    need(parent is None or re.fullmatch(ID,parent),"reply_unavailable")
+    # Left out unless it is a reply, so requests saved by older versions still compare equal.
+    reference={"parent":parent} if parent else {}
+    intent=encoded(dict(room=room,rev=rev,text=text,sample=sample,**reference))
     db=sqlite3.connect(link.home/(link.who+"-notes.sqlite3"))
     try:
         db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
@@ -44,9 +47,16 @@ def publish(link,room,rev,key,*,text=None,sample=None,run=act):
                     task=dict(id=key,role="research",question={"body":SAMPLES[sample]},quote=None,previous=[])
                     result=run(link.home,link.who,task,report=lambda *a,**kw:None)
                     need(result["data"].get("metric")==sample and result["data"].get("type")=="facts","missing")
-                packet=dict(op="notice",room=room,rev=rev,key=key,sent=now(),**result)
+                packet=dict(op="notice",room=room,rev=rev,key=key,sent=now(),**reference,**result)
                 db.execute("INSERT INTO notes VALUES(?,?,?)",(key,intent,encoded(packet)))
-        try: return link.api(packet)
+        try:
+            result=link.api(packet)
+            if isinstance(result.get("id"),str):
+                with db:
+                    # Lets this device show which of its own notes a reply belongs to.
+                    db.execute("CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY,key TEXT)")
+                    db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(result["id"],key))
+            return result
         except Error as e:
             # A gateway from before `sent` calls the whole packet malformed, and may not stamp its answer.
             # Never strip the field or try again here: the saved bytes and number stay valid after an update.

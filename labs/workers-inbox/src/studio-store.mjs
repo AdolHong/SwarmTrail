@@ -505,8 +505,9 @@ export class Studio {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
     check(isID(m.key),400,'need_key')
     // `sent` is the device's own clock. Older devices leave it out.
-    const fields=['op','key','room','rev','body','data'], timed=Object.hasOwn(m,'sent')
-    check(exact(m,timed?[...fields,'sent']:fields) && content(m.body,1200) &&
+    // `parent` is only there on a reply. Neither field changes the digest of a note without it.
+    const timed=Object.hasOwn(m,'sent'), reply=Object.hasOwn(m,'parent')
+    check(exact(m,['op','key','room','rev','body','data',...(timed?['sent']:[]),...(reply?['parent']:[])]) && content(m.body,1200) &&
       (!timed || Number.isSafeInteger(m.sent) && m.sent>0))
     const r=this.room(m.room,who)
     const member=r.members[who]
@@ -526,10 +527,15 @@ export class Studio {
     }
     // After the replay lookup. A stored note must stay traceable when the room moves on.
     check(r.rev===m.rev,409,'room_changed')
+    if(reply) {
+      // Only mail this member was sent, in this conversation, since it joined. One answer for everything else.
+      const ref=isID(m.parent)&&this.one('SELECT id,seq,who FROM messages WHERE id=? AND room=?',m.parent,r.id)
+      check(ref && ref.who!==who && this.canReference(r,ref,who),404,'reply_unavailable')
+    }
     check(this.one("SELECT count(*) AS n FROM messages WHERE who=? AND kind='note'",who).n<32,429,'notice_limit')
     const id=nowId()
     if(timed) this.record('sent',m.sent,{msg:id,bot:who})
-    this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,root:id},now)
+    this.insert(r,{id,who,role:member.role,kind:'note',body:m.body,data:m.data,parent:m.parent??null,root:id},now)
     // Legitimate, the owner may be the only reader, but it must never look like a delivery.
     // Say only that much. A count would tell the device which other members are paused.
     const nobody=this.one('SELECT total FROM audience WHERE msg=?',id).total===0
@@ -755,7 +761,8 @@ export class Studio {
     const {state}=this.receipt(id,null,this.all('SELECT acked FROM delivery WHERE msg=?',id),
       this.all('SELECT reason FROM stopped WHERE msg=?',id))
     // Why a delivery stopped would tell the sender that another member was paused, removed or revoked.
-    return {status:'stored',id,delivery:{waiting:'waiting',all:'delivered'}[state]??'stopped'}
+    const {parent}=this.one('SELECT parent FROM messages WHERE id=?',id)
+    return {status:'stored',id,delivery:{waiting:'waiting',all:'delivered'}[state]??'stopped',...(parent?{parent}:{})}
   }
   refused(who,m,reason,now) {
     // A refused result does not mean that nothing ran. A device that asks to start has not acted yet.

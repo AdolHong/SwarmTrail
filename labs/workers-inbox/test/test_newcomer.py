@@ -210,6 +210,25 @@ class Device(Case):
         self.assertEqual(sent[0],sent[1])
         self.assertIsInstance(sent[0]["sent"],int)
 
+    def test_an_older_device_record_retries_unchanged_and_a_reply_needs_received_mail(self):
+        cfg=self.window()
+        sent=[]
+        room=self.room()
+        key="e"*32
+        home=link.folder(cfg["space"])
+        # Written by a version that knew neither replies nor message numbers.
+        old=dict(op="notice",room=room["id"],rev=2,key=key,sent=5,body="旧留言",data=None)
+        db=sqlite3.connect(home/"atlas-notes.sqlite3")
+        db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
+        db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(dict(room=room["id"],rev=2,text="旧留言",sample=None)),link.encoded(old)))
+        db.commit();db.close()
+        with self.gateway(cfg,[room],sent):
+            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0]["key"],key)
+            self.assertEqual(self.say(cfg,"回一句",reply="ab"*4,yes=True)[0],"reply_unavailable")
+            self.say(cfg,"普通留言",yes=True)
+        self.assertEqual(sent[0],old)
+        self.assertNotIn("parent",sent[1])
+
     def test_bot_notice_never_asks_for_input(self):
         cfg=self.window()
         sent=[]
@@ -238,6 +257,18 @@ class Device(Case):
         text=pair.inbox(cfg)
         self.assertIn("abababab",text)
         self.assertIn("第一行\n",text)
+
+
+class Rehearsals(unittest.TestCase):
+    setUp=EmptyHome.setUp
+
+    def test_a_missing_wheel_can_not_look_like_a_pass(self):
+        for name in ("local_three","local_pairing"):
+            r=subprocess.run([sys.executable,"-I","-B",str(LAB/"test"/(name+".py"))],text=True,capture_output=True,timeout=60,
+                env={"PATH":os.environ["PATH"],"HOME":str(self.home),"LANG":"C.UTF-8"})
+            self.assertNotEqual(r.returncode,0,(name,r.stderr[-300:]))
+            self.assertNotRegex(r.stderr,r"(?m)^OK")
+            self.assertIn("websockets",r.stdout+r.stderr)
 
 
 class Guide(unittest.TestCase):

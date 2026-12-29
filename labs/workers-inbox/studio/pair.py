@@ -91,7 +91,7 @@ def manifest():
     return cfg
 
 
-def device(op,text=None,key=None,room=None,yes=False,to=None):
+def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     cfg=manifest()
     if op=="join":
         need((PACKAGE/"pair.json").exists(),"missing_manifest")
@@ -107,7 +107,7 @@ def device(op,text=None,key=None,room=None,yes=False,to=None):
     need((folder(cfg["space"])/"config").exists(),"join_first")
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
-    if op=="say": return say(cfg,text,key,room,yes,to)
+    if op=="say": return say(cfg,text,key,room,yes,to,reply)
     if op=="receipt": return receipt(cfg,key)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
@@ -134,7 +134,7 @@ def receipt(cfg,key):
     text={"waiting":"已存网关，等待对方签收。","delivered":"对方已签收，即已送达。",
           "stopped":"已存网关，但不再投递，没有全部送达。"}.get(result.get("delivery"))
     if result.get("status")!="stored" or not isinstance(result.get("id"),str) or not text: raise Error("http_200",200)
-    return text+" 留言编号 "+result["id"]
+    return text+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 
 def saved_note(cfg,key):
@@ -145,7 +145,7 @@ def saved_note(cfg,key):
     return json.loads(row[0]) if row else None
 
 
-def say(cfg,text,key=None,room=None,yes=False,to=None):
+def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
     """A person posts one note as this device's member. Until they confirm recipients and text, nothing is saved or sent."""
     who=actor(cfg)
     me=Link(cfg,who)
@@ -153,16 +153,26 @@ def say(cfg,text,key=None,room=None,yes=False,to=None):
     need(key is None or re.fullmatch(ID,key),"need_key")
     named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
                     (to is None or set(r["members"])=={who,to}))
+    original=None
+    if reply:
+        # Only mail this device has received can be answered, and the conversation follows from it.
+        found=[m for m in received(cfg) if re.fullmatch("[0-9a-f]{4,32}",reply) and m["id"].startswith(reply)]
+        original=found[0] if len(found)==1 else None
+        own=next((x for x in state["rooms"] if original and x["id"]==original["room"]),None)
+        need(own and named(own),"reply_unavailable")
+    parent=original["id"] if original else None
     before=saved_note(cfg,key) if key else None
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
-        need(before["text"]==text,"key_conflict")
+        need(before["text"]==text and before.get("parent")==parent,"key_conflict")
         rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
         need(rooms,"room_changed")
         need(named(rooms[0]),"key_conflict")
     else:
-        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"][who].get("publish") and named(r)]
-        need(rooms or room or to,"publish_denied")
+        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"][who].get("publish") and
+               (r["id"]==original["room"] if original else named(r))]
+        if to and not original: rooms=own_room(rooms,(who,to))
+        need(rooms or not original and (room or to),"publish_denied")
         need(len(rooms)==1,"choose_room")
     target=rooms[0]
     # A device is never told whether another member is paused. The gateway reports if nobody was left.
@@ -170,30 +180,46 @@ def say(cfg,text,key=None,room=None,yes=False,to=None):
            if p["id"] in target["members"] and p["id"]!=who]
     need(names,"no_recipient")
     if not yes:
-        provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+"\n内容  "+text+
+        provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
+                        ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
     key=key or gen()
     provision.trace("本次编号 "+key+"。没看到回执时，加 --key 和这个编号重发，不会重复。")
-    result=publish(me,target["id"],target["rev"],key,text=text)
+    result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
     if not isinstance(result.get("id"),str): raise Error("http_200",200)
     if result.get("no_recipient"): provision.trace("收件成员已被暂停或撤销。网关存下了留言，但没有投递给任何设备。")
-    return dict(id=result["id"],key=key,recipients=0 if result.get("no_recipient") else len(names))
+    return dict(id=result["id"],key=key,recipients=0 if result.get("no_recipient") else len(names),
+                **({"reply_to":parent} if parent else {}))
+
+
+def received(cfg):
+    path=folder(cfg["space"])/(actor(cfg)+".sqlite3")
+    return [json.loads(x[0]) for x in rows(path,"inbox","SELECT packet FROM inbox ORDER BY rowid")]
+
+
+def rows(path,table,query):
+    if not path.exists(): return []
+    with closing(sqlite3.connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone(): return []
+        return db.execute(query).fetchall()
+
+
+def short(text): return "「"+" ".join(text.split())[:40]+"」"
 
 
 def inbox(cfg):
     """Read what this device has already saved. Does not contact the gateway."""
-    path=folder(cfg["space"])/(actor(cfg)+".sqlite3")
-    rows=[]
-    refused=[]
-    if path.exists():
-        with closing(sqlite3.connect(path)) as db:
-            tables={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "inbox" in tables:
-                rows=[json.loads(x[0]) for x in db.execute("SELECT packet FROM inbox ORDER BY rowid")]
-            if "rejected" in tables:
-                refused=[x[0] for x in db.execute("SELECT reason FROM rejected ORDER BY at")]
-    lines=[m["id"][:8]+"  "+m["who"]+"  "+m["body"] for m in rows] or ["本机还没有收到留言。"]
+    home=folder(cfg["space"])
+    mail=received(cfg)
+    refused=[x[0] for x in rows(home/(actor(cfg)+".sqlite3"),"rejected","SELECT reason FROM rejected ORDER BY at")]
+    known={m["id"]:m["body"] for m in mail}
+    for ident,packet in rows(home/(actor(cfg)+"-notes.sqlite3"),"sent","SELECT sent.id,body FROM sent JOIN notes ON notes.id=sent.key"):
+        known[ident]=json.loads(packet)["body"]
+    def about(m):
+        ref=m.get("parent")
+        return "回复 "+ref[:8]+(short(known[ref]) if ref in known else "")+"  " if isinstance(ref,str) else ""
+    lines=[m["id"][:8]+"  "+m["who"]+"  "+about(m)+m["body"] for m in mail] or ["本机还没有收到留言。"]
     if refused: lines.append("另有 "+str(len(refused))+" 条未收下，也没有签收（"+"、".join(sorted(set(refused)))+"）。")
     return "\n".join(lines)
 
@@ -267,6 +293,14 @@ def finish(response,again=False):
     return start_mac(cfg,me)
 
 
+def title(pair): return "–".join(p["name"] for p in link.ENDS if p["id"] in pair)
+
+
+def own_room(rooms,pair):
+    """A shared conversation shrinks to the same two members when a third is revoked. The pair's own one goes first."""
+    return [r for r in rooms if r["title"]==title(pair)] or rooms
+
+
 def connect(yes=False):
     """One conversation per pair of ends, where both may write to the other. Nobody may start work."""
     cfg=settings()
@@ -274,10 +308,10 @@ def connect(yes=False):
     from studio.owner import Owner
     owner=Owner(cfg)
     state=owner.snapshot()
-    name={p["id"]:p["name"] for p in state["people"] if p["status"]=="active"}
+    active=sorted(p["id"] for p in state["people"] if p["status"]=="active")
     want=[]
-    for pair in combinations(sorted(name),2):
-        found=[r for r in state["rooms"] if not r["archived"] and r["kind"]=="group" and set(r["members"])==set(pair)]
+    for pair in combinations(active,2):
+        found=own_room([r for r in state["rooms"] if not r["archived"] and r["kind"]=="group" and set(r["members"])==set(pair)],pair)
         need(len(found)<2,"choose_room")
         room=found[0] if found else None
         missing=[who for who in pair if not room or not room["members"][who].get("publish")]
@@ -285,14 +319,14 @@ def connect(yes=False):
     if not want: return dict(connected=[])
     if not yes:
         provision.trace("将建立或补全这些两人会话，双方可以互相留言，不能让对方执行任务：\n"+
-            "\n".join("  "+name[a]+"–"+name[b] for (a,b),_,_ in want)+"\n输入 yes 继续，直接回车返回。")
+            "\n".join("  "+title(pair) for pair,_,_ in want)+"\n输入 yes 继续，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     for (a,b),room,missing in want:
         if not room:
-            made=owner.create(name[a]+"–"+name[b],[(a,"listen"),(b,"listen")])
+            made=owner.create(title((a,b)),[(a,"listen"),(b,"listen")])
             room=dict(id=made["room"],rev=made["rev"])
         for who in missing: room=dict(room,rev=owner.member(room,who,"advice",False,True)["rev"])
-    return dict(connected=[name[a]+"–"+name[b] for (a,b),_,_ in want])
+    return dict(connected=[title(pair) for pair,_,_ in want])
 
 
 def run():
@@ -317,6 +351,7 @@ def run():
     note.add_argument("text")
     note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
     note.add_argument("--to",choices=[p["id"] for p in link.ENDS],help="三端窗口中的收件人，选用你们的两人会话")
+    note.add_argument("--reply",help="回复收件箱里的一条消息，填它的编号或开头至少 4 位。收件人就是那条消息所在的会话")
     note.add_argument("--key",help="重发同一条留言时沿用的编号，内容必须相同")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
@@ -345,12 +380,13 @@ def run():
         elif args.op=="connect":
             need(sys.platform=="darwin","mac_required")
             result=connect(args.yes)
-        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to")))
+        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to","reply")))
     print(result if isinstance(result,str) else encoded(result))
 
 
 HINTS={
     "mac_required":"这一步在 Mac 上执行。",
+    "reply_unavailable":"不能回复这个编号。只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
     "three_only":"这条命令只用于三端窗口。先用 ./trail pair export --three 导出。",
     "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
     "socket_path":"主目录的路径太长，本机程序无法启动。请换一个名称较短的系统用户。",

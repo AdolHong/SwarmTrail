@@ -1,6 +1,6 @@
 # 两台电脑第一次互发留言
 
-**指南版本 5**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
+**指南版本 6**（2026 年 12 月 29 日），适用于和本文件同一份的源码。这是实验版，不在 `main` 或 `m1/verified` 里。
 
 全程复制命令，不用写代码，也不用懂协议。Mac 和 Ubuntu 会通过**你自己的 Cloudflare 账户**联系，分两段完成：
 
@@ -18,7 +18,7 @@
 | 一个 Cloudflare 账户 | 邮箱已验证。在控制台打开过一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) |
 | 传一个小文件的办法 | U 盘或你信得过的传输方式。两台电脑不必在同一网络，也不需要 SSH |
 
-**下载源码**　固定下载地址是 [pairing-5.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-5.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
+**下载源码**　固定下载地址是 [pairing-6.zip](https://github.com/AdolHong/SwarmTrail/archive/refs/heads/pairing-6.zip)，末尾的数字就是指南版本。打不开说明这一版还没有发布，请不要改用其他分支。在 Mac 上解压，里面应有 `labs/workers-inbox/PAIRING.md`。
 
 只有 Mac 需要下载源码。Ubuntu 用的文件会由 Mac 生成。**网关、Mac 和 Ubuntu 三部分必须用同一版本，并且先更新网关。** 按本指南操作时顺序是对的：Mac 用这份源码导出配对包，第 4 步先更新网关，Ubuntu 再上线。
 
@@ -263,6 +263,19 @@ python3 -I -B trail pair receipt 操作编号
 
 核对收件人和原文后输入 `yes`。操作编号在发送前显示。最后一条只查询，不重发：「等待对方签收」表示对方还没收到，「即已送达」表示对方设备已保存，「不再投递」表示不会送达，不说明原因。别人的编号和不存在的编号显示相同。没看到结果时，用原文加 `--key 操作编号` 重发，不会重复。
 
+**回复某一条**　收件箱每行开头是消息编号的前 8 位。用 `--reply` 填这个编号，不用再写 `--to`：
+
+```sh
+python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
+```
+
+发送前会显示你在回复哪一条。对方的收件箱会写明「回复」和原文开头，先回哪一条都不会混。引用只是标明对应关系，不会启动任何任务。
+
+- 只能回复本机收到过、你仍在的会话里的消息。其他编号一律显示 `reply_unavailable`，不说明原因，也不会发送。
+- 重发时正文、`--reply` 和 `--key` 都要与原来相同，否则会被拒绝。
+- 对方只是不能再发言时，仍能收到你的回复。对方已被撤销时，两人会话里没有收件人，不会发送。三人会话里，其余成员仍会收到。
+- 你被撤销或不能再发言之前已存进网关的回复，会继续送达。
+
 | 情况 | 会怎样 |
 | --- | --- |
 | 一端离线 | 留言存在网关，等它回来签收一次。另两端照常收发 |
@@ -296,6 +309,7 @@ python3 -I -B trail pair receipt 操作编号
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
 | `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
 | `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
+| `reply_unavailable` | 不能回复这个编号。先用 `pair inbox` 核对，只能回复本机收到过的消息 |
 | `three_receipts` | 需要 B 和 C 各一份回执。没有部署，重新执行 deploy 并粘贴两行 |
 | `no_recipient` | 会话里没有其他能收信的成员。在 Mac 用 `./trail member 首次留言 iris listen` 加入后再发 |
 | `model_missing`、`model_mismatch` | 模型没有装完整。重做「拿到第一份查证结果」的第 1、2 步 |

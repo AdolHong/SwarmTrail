@@ -88,7 +88,8 @@ class Rehearsal(unittest.TestCase):
 
     def mac_home(self):
         source=link.BASE/"websockets.whl"
-        if not source.is_file(): self.skipTest("run ./trail pair setup first, or place the pinned wheel at "+str(source))
+        # Not a skip: without the fixed wheel nothing has been checked.
+        self.assertTrue(source.is_file(),"missing the pinned websockets wheel. Run ./trail pair setup first, or place it at "+str(source))
         base=self.mac/".local/share/swarmtrail/workers-lab"
         for obj,key,value in ((link,"BASE",base),(link,"HOME",base/"studio"),(pair,"HOME",base/"studio"),
                               (pair,"PENDING",base/"studio/pair-pending")): self.enterContext(patch.object(obj,key,value))

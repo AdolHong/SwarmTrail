@@ -265,3 +265,82 @@ test('a sender learns the fate of its own notes only, never why one stopped or t
   await api(tokens.me,{op:'member',key:uid(),room:r.room,rev:latest.rev,bot:'atlas',role:null,wake:false})
   assert.deepEqual(await mine('atlas',m.key),unknown)
 })
+
+const kept=(state,r)=>state.messages.filter(m=>m.room===r.room)
+async function trio(t) {
+  const g=await gateway(t)
+  const {tokens}=await g.open()
+  const {api}=g
+  const allow=(r,bot,publish=true)=>api(tokens.me,{op:'member',key:uid(),...r,bot,role:'advice',wake:false,publish})
+  const make=async(...ids)=>{
+    let r=await api(tokens.me,{...room(ids[0],'listen',false),title:ids.join('-'),kind:'group',members:ids.map(id=>({id,role:'listen',wake:false}))})
+    for(const id of ids) r=await allow(r,id)
+    return r
+  }
+  const send=(who,r,parent,more={},status=200)=>api(tokens[who],{...notice(r),...(parent===undefined?{}:{parent}),...more},status)
+  const latest=async r=>({room:r.room,rev:(await api(tokens.me,view())).rooms.find(x=>x.id===r.room).rev})
+  return {...g,tokens,allow,make,send,latest}
+}
+
+test('a device may reply only to a message it was sent, and every other reference looks the same',async t=>{
+  const {api,tokens,make,send,latest}=await trio(t)
+  const pair=await make('atlas','iris'), other=await make('atlas','quill')
+  const first=await send('atlas',pair), second=await send('atlas',pair), secret=await send('atlas',other)
+  // Out of order. Each reply keeps its own original, for both ends and for the owner.
+  const late=await send('iris',pair,second.id), early=await send('iris',pair,first.id)
+  await api(tokens.atlas,{op:'ack',ids:[late.id,early.id]})
+  for(const who of ['me','atlas','iris']) {
+    const seen=kept(await api(tokens[who],view(pair.room)),pair)
+    for(const [reply,original] of [[late,second],[early,first]]) assert.equal(seen.find(m=>m.id===reply.id).parent,original.id)
+  }
+  const mine=async key=>api(tokens.iris,{op:'receipt',key})
+  const m={...notice(pair),parent:first.id}
+  const once=await api(tokens.iris,m)
+  assert.deepEqual(await api(tokens.iris,m),{...once,duplicate:true})
+  assert.equal((await mine(m.key)).parent,first.id)
+  for(const change of [{parent:second.id},{body:'换了正文'}]) assert.equal((await api(tokens.iris,{...m,...change},409)).error,'key_conflict')
+  const {parent,...bare}=m
+  assert.equal((await api(tokens.iris,bare,409)).error,'key_conflict')
+  // Unknown, another conversation, its own message, not a number at all: one answer, and nothing is stored.
+  const before=await api(tokens.me,view(pair.room))
+  const answers=[]
+  for(const [who,bad] of [['iris',uid()],['iris',secret.id],['iris',late.id],['atlas',first.id],['iris','short'],['iris',null],['iris',7]])
+    answers.push(await send(who,pair,bad,{},404))
+  for(const a of answers) assert.deepEqual(a,{error:'reply_unavailable'})
+  assert.deepEqual(await api(tokens.me,view(pair.room)),before)
+  assert.deepEqual([before.jobs,before.pending],[[],[]])
+  // Somebody who joined later was never a recipient of the earlier message.
+  let group=await make('atlas','iris')
+  const old=await send('atlas',group)
+  await api(tokens.me,{op:'member',key:uid(),...group,bot:'quill',role:'advice',wake:false,publish:true})
+  group=await latest(group)
+  assert.deepEqual(await send('quill',group,old.id,{},404),{error:'reply_unavailable'})
+  assert.equal((await send('iris',group,old.id)).room,group.room)
+})
+
+test('withdrawing or revoking a sender keeps stored messages and references, and stops only new ones',async t=>{
+  const {open,api,tokens,make,send,allow,latest}=await trio(t)
+  // The original sender may no longer write. Replies to what it wrote still reach it.
+  let pair=await make('atlas','iris')
+  const asked=await send('atlas',pair)
+  pair=await allow(pair,'atlas',false)
+  const reply=await send('iris',pair,asked.id)
+  assert.equal(reply.no_recipient,undefined)
+  await send('atlas',pair,undefined,{},403)
+  // The replier may no longer write. The reply that was already stored is still delivered.
+  pair=await allow(pair,'iris',false)
+  assert.equal((await send('iris',pair,asked.id,{},403)).error,'publish_denied')
+  await api(tokens.atlas,{op:'ack',ids:[reply.id]})
+  // The original sender is revoked: still a valid reference, for whoever is left.
+  let group=await make('atlas','iris','quill'), alone=await make('atlas','quill')
+  const last=await send('atlas',group), lone=await send('atlas',alone)
+  await api(tokens.me,actor('atlas','Atlas','revoked'))
+  group=await latest(group);alone=await latest(alone)
+  const after=await send('iris',group,last.id)
+  assert.equal(after.no_recipient,undefined)
+  await api(tokens.quill,{op:'ack',ids:[last.id,after.id]})
+  assert.equal(kept(await api(tokens.quill,view(group.room)),group).find(m=>m.id===after.id).parent,last.id)
+  assert.equal((await send('quill',alone,lone.id)).no_recipient,true)
+  const state=await api(tokens.me,view(group.room))
+  assert.deepEqual([state.jobs,state.pending],[[],[]])
+})
