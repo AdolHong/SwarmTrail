@@ -32,9 +32,22 @@ const tools=[
     annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false,idempotentHint:true},
     securitySchemes:read,_meta:{securitySchemes:read}}
 ]
-// Fixed text. It names the device to check and nothing about the work or any other grant.
-export const checkFirst=device=>`The outcome is unknown. The action may already have run on ${device}. `+
-  `Ask the user to look up this request_id in the execution record on ${device}. Do not send it again, even under a new tag, until that is settled.`
+// Fixed text. It names the device and nothing about the work or any other grant.
+const wait='Read this request_id again later. Do not send it again, even under a new tag.'
+const steps={
+  await_device:d=>`Stored by the gateway. ${d} has not received it. ${wait}`,
+  await_start:d=>`${d} received it but has not started. Delivery is not an answer. ${wait}`,
+  await_reply:d=>`${d} accepted the work. No answer yet, which is not a failure. ${wait}`,
+  check_device:d=>`The outcome is unknown. The action may already have run on ${d}. `+
+    `Ask the user to look up this request_id in the execution record on ${d}. Do not send it again, even under a new tag, until that is settled.`,
+  review_failure:d=>`${d} reported a failure. Ask the user to review the execution record on ${d} before deciding on a new request.`,
+  not_run:()=>'This request ended before any device was allowed to start it. Only the user can decide on a new request.',
+  read_reason:d=>`${d} answered without a result. Give the user the reason in the reply and do not present it as a success.`
+}
+export function evidence({last,at,confirmed,next},device){
+  return {last_evidence:{step:last,at:new Date(at).toISOString()},confirmed,
+    ...(next?{next_step:steps[next](device)}:{})}
+}
 function fresh(){return {pairs:{},log:[],revision:0,requests:{}}}
 function valid(s,hash){return s.grant?.expires>Date.now() && equal(hash,s.grant.hash)}
 function required(s,hash){check(valid(s,hash),401,'unauthorized')}
@@ -154,7 +167,7 @@ export class AgentMailbox extends Base {
     const r=this.room(s,db)
     const item=Object.values(s.requests).find(x=>x.id===root&&x.epoch===s.grant.epoch)
     if(!item) return {status:'not_found'}
-    const job=db.one('SELECT state,reply FROM jobs WHERE room=? AND root=? AND bot=?',r.id,root,this.actor)
+    const [job]=db.branches('j.room=? AND j.root=? AND j.bot=?',r.id,root,this.actor)
     check(job,404)
     const receipt=db.one("SELECT acked FROM delivery WHERE msg=? AND bot=?",root,this.actor)
     const res={request_id:root,status:job.state,[this.actor==='iris'?'mac_received':'device_received']:!!receipt?.acked,tag:item.tag,metric:item.metric}
@@ -162,7 +175,7 @@ export class AgentMailbox extends Base {
       const {day,rank,parent_request_id}=item.query
       Object.assign(res,{day,rank,parent_request_id})
     }
-    if(job.state==='unknown') res.next_step=checkFirst(this.device)
+    Object.assign(res,evidence(job.progress,this.device))
     if(job.state==='done'){
       const m=db.one("SELECT id,body,data FROM messages WHERE id=? AND root=? AND room=? AND who=? AND kind='answer'",job.reply,root,r.id,this.actor)
       check(m,404)

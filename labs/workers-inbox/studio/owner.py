@@ -33,6 +33,12 @@ def enabled(room):
     return [k for k,p in room["members"].items() if p["wake"] and p["role"]!="listen"]
 
 
+def outcome(job):
+    # The gateway judges whether a reply is an answer, as it does for receipts.
+    empty=job["state"]=="done" and (job.get("progress") or {}).get("answered") is False
+    return "已答复，没有结论" if empty else STATES[job["state"]]
+
+
 def silent(e):
     # Raised before the gateway looks up the operation. Says nothing about an earlier attempt.
     return str(e) in ("expired","closed","unauthorized","wrong_key")
@@ -155,10 +161,20 @@ class Owner:
                 data=self.snapshot(room["id"],data["next"])
             need(any(j.get("reply")==msg["id"] and j["root"]==msg["root"]
                      for j in data["jobs"]),"missing_origin")
+        jobs=[j for j in data["jobs"] if j["root"]==msg["id"] or j.get("reply")==msg["id"]]
+        # Replies are newer than the request, so they may sit on later pages.
+        wanted={j["reply"] for j in jobs if j.get("reply")}-{msg["id"]}
+        answers,page={},data
+        before=None
+        while True:
+            answers.update((m["id"],m) for m in page["messages"] if m["id"] in wanted and m["root"]==msg["id"])
+            if len(answers)==len(wanted) or page is not data and not before: break
+            page=self.snapshot(room["id"],before)
+            before=page.get("next")
         return {"room":room["id"],"message":msg,
                 "delivery":delivery,
                 "stopped":[d for d in data.get("stopped",[]) if d["msg"]==msg["id"]],
-                "jobs":[j for j in data["jobs"] if j["root"]==msg["id"] or j.get("reply")==msg["id"]]}
+                "jobs":jobs,"answers":[answers[j["reply"]] for j in jobs if j.get("reply") in answers]}
 
     def wait(self,room,root,timeout=90):
         deadline=time.monotonic()+timeout

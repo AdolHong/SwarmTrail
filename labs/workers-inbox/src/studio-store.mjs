@@ -16,6 +16,8 @@ const pack = JSON.stringify
 const parse = JSON.parse
 const roomRow = r => ({...r, archived: !!r.archived, members: parse(r.members)})
 const msgRow = m => ({...m, data: m.data ? parse(m.data) : null})
+// An answer of these types arrived, but carries no result.
+const unanswered = new Set(['missing','refused','conflict'])
 const writable = new Set(['new','edit','member','actor','post','cancel','pin'])
 const columns = 'id,room,who,role,kind,body,data,parent,root,created'
 const tables = `
@@ -44,6 +46,20 @@ CREATE TABLE IF NOT EXISTS journal (
   id TEXT PRIMARY KEY, digest TEXT, op TEXT, room TEXT, reply TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, value TEXT);
 `
+
+/** Last fact on record for one branch, when it happened, and what to do next.
+ * Stored, delivered and claimed are never outcomes. `confirmed` means nothing further can happen.
+ */
+function progress(j,{sent,acked,answer}) {
+  const [last,at]=j.reply?['replied',j.finished]:j.resultHash?['reported',j.finished]:
+    j.started?['claimed',j.started]:acked?['delivered',acked]:['stored',sent]
+  const uncertain=j.state==='unknown'||(j.state==='cancelled'&&!!j.started)
+  const next=uncertain?'check_device':({waiting:'await_previous',queued:acked?'await_start':'await_device',
+    running:'await_reply',failed:'review_failure',skipped:'see_previous',expired:'not_run',cancelled:'not_run',
+    done:unanswered.has(answer)?'read_reason':null})[j.state]
+  return {last,at,confirmed:!uncertain&&!['waiting','queued','running'].includes(j.state),
+    answered:j.state==='done'&&!unanswered.has(answer),next}
+}
 
 export class Studio {
   constructor(sql, space, end, people) {
@@ -309,7 +325,7 @@ export class Studio {
         check(exact(m,['op','key','room','rev','id']) && (m.id===null || isID(m.id)),400,'bad_pin')
         if(m.id!==null) {
           const candidate=this.one("SELECT data FROM messages WHERE room=? AND id=? AND kind='answer'",r.id,m.id)
-          check(candidate && !['missing','refused','conflict'].includes(parse(candidate.data).type),400,'bad_pin')
+          check(candidate && !unanswered.has(parse(candidate.data).type),400,'bad_pin')
         }
         r.pinned=m.id
       } else {
@@ -420,7 +436,7 @@ export class Studio {
     if(msgs.length) {
       const ids=msgs.map(x=>x.id)
       const vars=ids.map(()=>'?').join(',')
-      out.jobs=this.all(`SELECT id,root,position,bot,role,state,until,started,lease,finished,reply,reason
+      out.jobs=mine?this.branches(`j.root IN (${vars})`,...ids):this.all(`SELECT id,root,position,bot,role,state,until,started,lease,finished,reply,reason
         FROM jobs WHERE root IN (${vars}) ORDER BY rowid`,...ids)
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
@@ -430,6 +446,16 @@ export class Studio {
       }
     }
     return out
+  }
+  branches(where,...args) {
+    return this.all(`SELECT j.id,j.root,j.position,j.bot,j.role,j.state,j.until,j.started,j.lease,j.finished,
+      j.reply,j.reason,j.resultHash,q.created AS sent,d.acked,json_extract(a.data,'$.type') AS answer
+      FROM jobs j JOIN messages q ON q.id=j.root LEFT JOIN delivery d ON d.msg=j.root AND d.bot=j.bot
+      LEFT JOIN messages a ON a.id=j.reply WHERE ${where} ORDER BY j.rowid`,...args)
+      .map(({sent,acked,answer,...j})=>{
+        const {resultHash,...job}=j
+        return {...job,progress:progress(j,{sent,acked,answer})}
+      })
   }
   pending(who) {
     const rows=this.all(`SELECT m.* FROM delivery d JOIN messages m ON d.msg=m.id
@@ -502,7 +528,7 @@ export class Studio {
     } else check(m.result===null)
     this.sql.exec('UPDATE jobs SET state=?,finished=?,reply=?,resultHash=? WHERE id=?',
       m.outcome,now,reply,hash,j.id)
-    const noBasis=reply && ['missing','refused','conflict'].includes(m.result.data.type)
+    const noBasis=reply && unanswered.has(m.result.data.type)
     if(!reply || noBasis) {
       // Keep independent siblings running. No model should be woken to repeat an absence of evidence.
       this.sql.exec("UPDATE jobs SET state='skipped',reason=?,finished=? WHERE root=? AND state='waiting'",

@@ -1,0 +1,126 @@
+"""One request, separate branches, across a cut, a reopened client and a replayed receipt.
+
+Loopback workerd and real device processes from local_lease.py. The cut is a stopped gateway, not a
+real network. No cloud, model, ChatGPT or second machine. Run: python3 -I -B test/local_partial.py -v
+"""
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import local_lease
+from local_lease import Error,Link,Owner,desk
+
+
+class Partial(local_lease.Lab):
+    def group(self,*who):
+        role=dict(atlas="research",iris="review",quill="editor",pico="advice")
+        owner=Owner(self.cfg)
+        return owner.room(owner.create("虚构分支",[(w,role[w]) for w in who])["room"])
+    def trace(self,mid): return json.loads(self.cli("--json","trace",mid))
+    def seen(self,root):
+        return {j["bot"]:(j["state"],j["progress"]["last"],j["progress"]["confirmed"]) for j in self.trace(root)["jobs"]}
+    def state(self,root,bot,wanted):
+        return self.until(lambda: self.seen(root)[bot][0]==wanted)
+
+    def test_reverse_replies_after_a_cut_survive_reopening_and_a_replayed_receipt(self):
+        with self.gateway():
+            room=self.group("atlas","iris")
+            for who in ("atlas","iris"): self.start(who,hold=who)
+            root,ids=self.ask(room,["atlas","iris"],parallel=True)
+            for who in ids: self.until((self.tmp/(who+".held")).exists)
+            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","claimed",False)))
+        with self.gateway():
+            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","claimed",False)))
+            (self.tmp/"iris.go").touch()
+            self.state(root,"iris","done")
+            half=self.cli("trace",root)
+            self.assertIn("未全部完成",half)
+            self.assertIn("iris "+ids["iris"],half)
+            self.assertNotIn("atlas "+ids["atlas"],half)
+            (self.tmp/"atlas.go").touch()
+            self.state(root,"atlas","done")
+            whole=self.trace(root)
+            for job,answer in zip(whole["jobs"],whole["answers"],strict=True):
+                # The mark written by each device names the branch it was given.
+                self.assertEqual((answer["id"],answer["who"],answer["body"]),
+                                 (job["reply"],job["bot"],job["bot"]+" "+ids[job["bot"]]))
+            for p in self.procs: self.end(p)
+        with self.gateway():
+            with closing(sqlite3.connect(self.base("atlas")/"studio"/self.cfg["space"]/"atlas.sqlite3")) as db:
+                packet=json.loads(db.execute("SELECT result FROM attempts WHERE id=?",(ids["atlas"],)).fetchone()[0])
+            again=Link(self.cfg,"atlas").api(packet)
+            self.assertTrue(again["duplicate"])
+            self.assertEqual(again["id"],whole["jobs"][0]["reply"])
+            self.settle(self.start("atlas"),self.start("iris"))
+            self.assertEqual(self.trace(root),whole)
+            with desk(self.cfg) as view:
+                self.assertEqual([m["who"] for m in view(room["id"])["messages"]],["me","iris","atlas"])
+            self.assertEqual({w:len(self.did(j)) for w,j in ids.items()},dict(atlas=1,iris=1))
+
+    def test_silent_expired_and_undelivered_branches_beside_a_finished_one(self):
+        with self.gateway():
+            room=self.group("atlas","iris","quill")
+            iris=self.start("iris")
+            atlas=self.device("atlas",crash="after_action")
+            root,ids=self.ask(room,["atlas","iris","quill"],parallel=True)
+            old,_=self.ask(room,["quill"],ttl=5)
+            self.killed(atlas)
+            self.state(root,"iris","done")
+            # The device is gone. Only the wait runs out, not the work.
+            with self.assertRaisesRegex(Error,"wait_timeout"): Owner(self.cfg).wait(room["id"],root,timeout=.5)
+            silent=dict(atlas=("running","claimed",False),iris=("done","replied",True),quill=("queued","stored",False))
+            self.assertEqual(self.seen(root),silent)
+            self.assertIn("不代表执行失败",self.cli("trace",root))
+            self.state(old,"quill","expired")
+            self.assertEqual(self.seen(old)["quill"],("expired","stored",True))
+            self.assertEqual(self.seen(root),silent)
+            # Back online, the device cannot tell whether its action finished. It reports that and stops.
+            self.settle(self.start("atlas"))
+            self.state(root,"atlas","unknown")
+            text=self.cli("trace",root)
+            self.assertIn("分支 3 · 1 结果未知 · 1 已回复 · 1 已入队 · 未全部完成",text)
+            self.assertIn("未查明前不要重派",text)
+            last=self.trace(root)
+        with self.gateway():
+            self.assertEqual(self.trace(root),last)
+            self.assertEqual([len(self.did(ids[w])) for w in ("atlas","iris","quill")],[1,1,0])
+
+    def test_group_request_partly_received_and_partly_answered(self):
+        with self.gateway():
+            owner=Owner(self.cfg)
+            room=self.group("atlas","iris")
+            root,ids=self.ask(room,["atlas","iris"],parallel=True)
+            self.start("atlas")
+            self.state(root,"atlas","done")
+            self.assertIn("等待签收 · 1/2 已签收",self.cli("trace",root))
+            owner.member(owner.room(room["id"]),"iris",None,False)
+            text=self.cli("trace",root)
+            self.assertIn("部分签收 · 成员移出 · 1/2 已签收",text)
+            self.assertIn("分支 2 · 1 已回复 · 1 已取消 · 未全部完成",text)
+            self.assertIn("atlas "+ids["atlas"],text)
+            for wrong in ("1/1","已全部签收"): self.assertNotIn(wrong,text)
+            record=self.cli("minutes",room["id"])
+            self.assertIn("已签收 1/2。",record)
+            self.assertIn("@atlas 查证 已回复 / @iris 复核 已取消",record)
+
+    def test_open_connection_gets_no_result_after_its_member_is_removed(self):
+        with self.gateway():
+            owner=Owner(self.cfg)
+            room=self.group("atlas","iris")
+            link=Link(self.cfg,"iris")
+            with link.stream() as old:
+                owner.member(owner.room(room["id"]),"iris",None,False)
+                self.start("atlas")
+                root,ids=self.ask(owner.room(room["id"]),["atlas"])
+                self.state(root,"atlas","done")
+                with self.assertRaises(TimeoutError): old.recv(timeout=.8)
+                with self.assertRaisesRegex(Error,"room_unavailable"): link.api(local_lease.link.view(room["id"]))
+                reply=self.trace(root)["jobs"][0]["reply"]
+                with self.assertRaisesRegex(Error,"not_deliverable"): link.api(dict(op="ack",ids=[reply]))
+
+
+if __name__=="__main__": unittest.main()

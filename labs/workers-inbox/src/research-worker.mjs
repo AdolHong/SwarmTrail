@@ -1,5 +1,5 @@
 /** One Pages origin, independent resources, grants, device credentials and SQLite objects. */
-import {AgentMailbox as Mac,checkFirst} from './mac-worker.mjs'
+import {AgentMailbox as Mac,evidence} from './mac-worker.mjs'
 import {authorize,challenge,discovery,token} from './oauth.mjs'
 import {rpc} from './mcp.mjs'
 import {claim,complete,deliver,queue} from './events.mjs'
@@ -41,7 +41,7 @@ const tools=[
     rank:{type:'integer',minimum:1,maximum:3},
     parent_request_id:{type:['string','null'],pattern:'^[a-f0-9]{32}$'}
   },['research.read','research.submit'],false),
-  tool('research_status','Read the original unknownpc answer by request_id. Never starts a task. If the status is unknown, follow next_step. This cannot read an incoming event. For message.created use read_message.',{
+  tool('research_status','Read the original unknownpc answer by request_id. Never starts a task. Report last_evidence and its time, and follow next_step when present. Delivery is not an answer. This cannot read an incoming event. For message.created use read_message.',{
     request_id:{type:'string',pattern:'^[a-f0-9]{32}$'}
   },['research.read'],true),
   tool('list_inbox','List synthetic letters from the approved unknownpc contact for this trial window. Read a letter by message_id with read_message; list_inbox never starts a task.',{},['desk.read'],true),
@@ -64,7 +64,7 @@ const tools=[
   tool('confirm_delegation','Send one prepared directed delegation only after the user explicitly confirms its recipient and exact body. Repeat the same confirmation_id without starting another execution; revoked, hidden or unauthorized targets are refused again.',{
     confirmation_id:{type:'string',pattern:'^[a-f0-9]{32}$'}
   },['research.submit'],false),
-  tool('delegation_status','Read the original directed delegation request by request_id: target, delivery acknowledgement, execution state and the original reply. Starts no task.',{
+  tool('delegation_status','Read the original directed delegation request by request_id: target, delivery acknowledgement, execution state and the original reply. Report last_evidence and its time, and follow next_step when present. Starts no task.',{
     request_id:{type:'string',pattern:'^[a-f0-9]{32}$'}
   },['research.read'],true)
 ]
@@ -443,8 +443,7 @@ export class AgentMailbox extends Mac {
           check(s.grant&&equal(s.grant.hash,hash),401,'unauthorized')
           const meta=s.delegations?.[args.request_id]
           check(meta&&meta.epoch===s.grant.epoch,404,'not_found')
-          const job=db.one('SELECT id,state,reply,reason,started,finished FROM jobs WHERE root=? AND bot=?',
-            args.request_id,meta.target.id)
+          const [job]=db.branches('j.root=? AND j.bot=?',args.request_id,meta.target.id)
           const msg=db.one('SELECT body FROM messages WHERE id=?',args.request_id)
           const ack=db.one('SELECT acked FROM delivery WHERE msg=? AND bot=?',args.request_id,meta.target.id)
           let reply=null
@@ -455,7 +454,7 @@ export class AgentMailbox extends Mac {
           return {request_id:args.request_id,status:job?.state||'missing',target:meta.target,
             tag:meta.tag,metric:meta.metric,body:msg?.body??meta.body,received:!!ack?.acked,
             started:!!job?.started,reply,reason:job?.reason||null,
-            ...(job?.state==='unknown'?{next_step:checkFirst(meta.target.device)}:{})}
+            ...(job?evidence(job.progress,meta.target.device):{})}
         })
         return output(id,data)
       }

@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from studio.link import need
-from studio.owner import LABEL,STATES
+from studio.owner import LABEL,outcome
 
 
 def _text(body):
@@ -65,7 +65,7 @@ def minutes(owner,rid):
         lines.extend([_text(msg["body"]),""])
         jobs=[j for j in data["jobs"] if j["root"]==ident]
         if jobs:
-            lines.extend([" / ".join(f"@{j['bot']} {LABEL[j['role']]} {STATES[j['state']]}" for j in jobs),""])
+            lines.extend([" / ".join(f"@{j['bot']} {LABEL[j['role']]} {outcome(j)}" for j in jobs),""])
         ds=[d for d in data["delivery"] if d["msg"]==ident]
         receipt=msg.get("receipt") or dict(acked=sum(1 for d in ds if d["acked"]),total=None)
         if receipt["total"]:

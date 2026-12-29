@@ -1,0 +1,100 @@
+/** The shipped desk.js against a stub page. Checks generated markup only, not a real browser. */
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import vm from 'node:vm'
+import {webcrypto} from 'node:crypto'
+
+const script=await readFile(new URL('../desk/desk.js',import.meta.url),'utf8')
+const ROOM='a'.repeat(32),hex=n=>n.toString(16).padStart(32,'0')
+
+async function desk(view) {
+  const nodes={},events={}
+  const element=()=>({innerHTML:'',textContent:'',value:'',hidden:false,open:false,dataset:{},
+    scrollHeight:0,clientHeight:0,scrollTop:0,classList:{add(){},remove(){},toggle(){}},
+    querySelector:()=>null,insertAdjacentHTML(){},setAttribute(){},focus(){},showModal(){this.open=true},close(){this.open=false}})
+  const $=id=>nodes[id]??=element()
+  const context=vm.createContext({console,AbortSignal,TextDecoderStream,setTimeout:()=>0,clearTimeout(){},
+    requestAnimationFrame(){},crypto:webcrypto,history:{replaceState(){}},location:{hash:'#t'},
+    sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    document:{getElementById:$,querySelectorAll:()=>[],querySelector:()=>null,body:element(),activeElement:null,
+      addEventListener:(name,fn)=>{events[name]=fn}},
+    fetch:async(path,o)=>path==='/changes'?new Promise(()=>{}):
+      {ok:true,status:200,json:async()=>structuredClone(view(JSON.parse(o.body)))}})
+  vm.runInContext(script,context)
+  const idle=()=>new Promise(r=>setTimeout(r,20))
+  await idle()
+  const click=async(act,id)=>{
+    await events.click({target:{closest:()=>({dataset:{do:act,id},disabled:false})}})
+    await idle()
+  }
+  return {$,click,refresh:()=>click('refresh')}
+}
+const page=(messages,jobs,next=null)=>({who:'me',room:ROOM,messages,jobs,delivery:[],stopped:[],next,until:9e12,pending:[],
+  uncertain:[],local:true,
+  rooms:[{id:ROOM,title:'分支',kind:'group',rev:1,archived:false,pinned:null,
+    members:{atlas:{role:'research',wake:true},iris:{role:'review',wake:true}}}],
+  people:['atlas','iris'].map(id=>({id,name:id,device:'sandbox',status:'active',caps:['research','review'],online:true}))})
+const message=(seq,kind='note',extra={})=>({id:hex(seq),seq,room:ROOM,who:'me',role:'owner',kind,body:'虚构 '+seq,data:null,
+  parent:null,root:hex(seq),created:1000+seq,...extra})
+const job=(n,bot,state,progress,extra={})=>({id:hex(n),root:hex(1),position:0,bot,role:'review',state,until:9e12,
+  started:null,lease:null,finished:null,reply:null,reason:null,...extra,
+  progress:{last:'stored',at:60_000,confirmed:false,answered:false,next:null,...progress}})
+const article=(html,seq)=>html.split('id="msg-'+hex(seq)+'"')[1].split('</article>')[0]
+
+test('the original request names each branch, its last evidence and next step',async()=>{
+  const jobs=[job(901,'atlas','unknown',{last:'claimed',next:'check_device'},{started:60_000,finished:180_000}),
+    job(902,'iris','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(2)})]
+  const x=await desk(()=>page([message(1,'request'),message(2,'answer',{who:'iris',parent:hex(1),root:hex(1)})],jobs))
+  assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 结果未知/)
+  // A lease running out is not a measured run time.
+  assert.doesNotMatch(x.$('detail').innerHTML,/120\.0 秒/)
+  await x.click('trace',hex(1))
+  const [,atlas,iris]=x.$('fields').innerHTML.split(/(?=<p class="hint">(?:atlas|iris) · 复核)/)
+  assert.match(atlas,/最后证据.*已领取，之后未确认/)
+  assert.match(atlas,/未查明前不要重派/)
+  assert.match(iris,/最后证据.*已收到回信/)
+  assert.doesNotMatch(iris,/未确认|下一步/)
+})
+
+test('a refusal and a delivered branch do not count as answered',async()=>{
+  const x=await desk(()=>page([message(1,'request')],[
+    job(901,'atlas','done',{last:'replied',confirmed:true,answered:false,next:'read_reason'},{started:1,finished:2,reply:hex(2)}),
+    job(902,'iris','queued',{last:'delivered',next:'await_start'})]))
+  assert.match(article(x.$('messages').innerHTML,1),/0 \/ 2 已回复 · 1 已答复，没有结论 · 1 已入队/)
+  assert.match(x.$('detail').innerHTML,/签收不等于完成/)
+})
+
+test('a late reply updates an original request that sits on an older loaded page, and appears once',async()=>{
+  let done=false
+  const all=()=>{
+    const list=[message(1,'request'),...Array.from({length:62},(_,i)=>message(i+2))]
+    if(done) list.push(message(64,'answer',{who:'atlas',parent:hex(1),root:hex(1)}))
+    return list
+  }
+  const x=await desk(({before})=>{
+    const list=all().filter(m=>m.seq<(before??1e9)),shown=list.slice(-60)
+    return page(shown,shown.some(m=>m.seq===1)?[done?
+      job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(64)}):
+      job(901,'atlas','running',{last:'claimed',next:'await_reply'},{started:1})]:[],list.length>60?shown[0].seq:null)
+  })
+  await x.click('older')
+  assert.match(article(x.$('messages').innerHTML,1),/0 \/ 1 已回复 · 1 处理中/)
+  done=true
+  await x.refresh()
+  const html=x.$('messages').innerHTML
+  assert.match(article(html,1),/1 \/ 1 已回复/)
+  assert.doesNotMatch(article(html,1),/处理中|取消委托/)
+  assert.equal(html.split('id="msg-'+hex(64)+'"').length,2)
+  assert.equal(html.split('<article').length-1,64)
+})
+
+test('receipts and answers of one group request are counted separately',async()=>{
+  const receipt={state:'partial',acked:2,total:3,reasons:['removed']}
+  const x=await desk(()=>page([message(1,'request',{receipt})],[
+    job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(2)}),
+    job(902,'iris','cancelled',{confirmed:true,next:'not_run'})]))
+  assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 已取消 · 2\/3 已签收/)
+  await x.click('trace',hex(1))
+  assert.match(x.$('fields').innerHTML,/部分签收 · 成员移出 · 2\/3 已签收/)
+})

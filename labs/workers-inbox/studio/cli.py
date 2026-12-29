@@ -4,7 +4,7 @@ import datetime
 import json
 
 from studio.link import DEFAULT,Error,need,settings,gen
-from studio.owner import Owner,LABEL,STATES,roles
+from studio.owner import Owner,LABEL,outcome,roles
 from studio import provision
 
 
@@ -69,6 +69,22 @@ def parser():
     return p
 
 
+EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","reported":"执行端已上报","replied":"已收到回信"}
+# check_device keeps its own warning below, which also covers records without progress.
+NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
+      "await_reply":"等待回信。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
+      "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
+      "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
+      "not_run":"没有设备获准开始。如仍需要，由本人新开委托。"}
+
+
+def tally(jobs):
+    names=[outcome(j) for j in jobs]
+    parts=[f"{names.count(n)} {n}" for n in dict.fromkeys(names)]
+    whole=all(n=="已回复" for n in names)
+    return f"分支 {len(jobs)} · "+" · ".join(parts)+("" if whole else " · 未全部完成")
+
+
 def trace_lines(data):
     msg=data["message"]
     labels={"waiting":"等待签收","all":"已全部签收","partial":"部分签收","expired":"已过期","cancelled":"已取消",
@@ -77,7 +93,7 @@ def trace_lines(data):
              "owner":"发起人取消","expired":"等待过期"}
     stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
-    if msg["kind"]=="note":
+    if msg["kind"]=="note" or msg["kind"]=="request" and msg.get("receipt"):
         # Judged by the gateway against the original recipients. An older one sends no such summary.
         r=msg.get("receipt")
         if not r:
@@ -89,9 +105,18 @@ def trace_lines(data):
     for d in data["delivery"]:
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
     for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
+    answers={m["id"]:m["body"] for m in data.get("answers",[])}
+    if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"]))
     for job in data["jobs"]:
-        lines.append(job["bot"]+" · "+STATES[job["state"]]+(" · 已领取" if job.get("started") else " · 未领取")+
+        lines.append(job["bot"]+" · "+outcome(job)+(" · 已领取" if job.get("started") else " · 未领取")+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
+        progress=job.get("progress")
+        if progress:
+            lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE[progress["last"]]+
+                         ("" if progress["confirmed"] else "，之后未确认"))
+            if progress["next"] in NEXT: lines.append("  下一步 "+NEXT[progress["next"]])
+        if job.get("reply") in answers:
+            lines.extend("    "+line for line in answers[job["reply"]].split("\n"))
         if job["state"]=="unknown" or (job["state"]=="cancelled" and job.get("started")):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
     if msg.get("root") and msg["root"]!=msg["id"]:
@@ -134,8 +159,8 @@ def run():
     owner=Owner(cfg)
     def conversation(data):
         lines=[f"{m['id'][:8]}  {m['who']}  {m['body']}" for m in data["messages"]]
-        if data["jobs"]:
-            lines.append(" · ".join(j["bot"]+" "+STATES[j["state"]] for j in data["jobs"]))
+        for root in dict.fromkeys(j["root"] for j in data["jobs"]):
+            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j) for j in data["jobs"] if j["root"]==root))
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
     if cmd=="pending":
@@ -223,7 +248,7 @@ HINTS={
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "key_conflict":"同一编号已用于其他内容，请核对原操作。",
-    "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail wait 会话编号 委托编号 查原委托。",
+    "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
     "need_key":"请提供 ./trail pending 中的完整操作编号。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",

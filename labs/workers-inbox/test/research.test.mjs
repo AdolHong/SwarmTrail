@@ -227,7 +227,9 @@ test('queued request reaches a reconnecting unknownpc once and returns by origin
     const settled=await api(finish)
     assert.equal((await api(finish)).duplicate,true)
     const read=async()=> (await call(key,'research_status',{request_id})).structuredContent
-    assert.deepEqual(await read(),{request_id,status:'done',device_received:true,tag:'WEB-234518',
+    const {last_evidence,...seen}=await read()
+    assert.equal(last_evidence.step,'replied')
+    assert.deepEqual(seen,{request_id,status:'done',device_received:true,confirmed:true,tag:'WEB-234518',
       metric:'score',sender:'unknownpc',message_id:settled.id,body:result.body,winner:result.data.winner,source:result.data.source})
     assert.equal((await ask()).structuredContent.duplicate,true)
     assert.equal((await ctl('status')).requests,1)
@@ -868,7 +870,7 @@ test('an unknown outcome tells ChatGPT to check first, only under the grant that
     ['/v1',mac,iris,await onMac('send_to_mac',args),
       request_id=>onMac('read_mac_message',{request_id}),()=>onMac('send_to_mac',args)]]
   for(const [path,boss,bot,{request_id},read,again] of cases){
-    assert.equal('next_step' in await read(request_id),false)
+    assert.doesNotMatch((await read(request_id)).next_step,/may already have run/)
     const all=async()=>(await Promise.all((await post(path,boss,{op:'view',room:null,before:null})).rooms.map(r=>
       post(path,boss,{op:'view',room:r.id,before:null})))).flatMap(v=>v.jobs)
     const count=(await all()).length
@@ -890,4 +892,42 @@ test('an unknown outcome tells ChatGPT to check first, only under the grant that
   const next=await login()
   assert.deepEqual((await call(next,'research_status',{request_id:cases[0][3].request_id})).structuredContent,{status:'not_found'})
   assert.equal('next_step' in (await call(next,'delegation_status',{request_id:sent.request_id})).structuredContent,false)
+})
+
+test('the original request shows its last evidence, time and next step without calling delivery or a wait a result',async t=>{
+  const {login,call,api,owner}=await lab(t)
+  const web=await login()
+  const ask=async(name,args)=>(await call(web,name,args)).structuredContent
+  const delegate=async tag=>(await ask('confirm_delegation',{confirmation_id:
+    (await ask('prepare_delegation',{target_id:'atlas',tag,metric:'score'})).confirmation_id})).request_id
+  const direct=async tag=>(await ask('ask_unknownpc',{tag,metric:'score'})).request_id
+  for(const [n,[send,tool]] of [[delegate,'delegation_status'],[direct,'research_status']].entries()){
+    const read=request_id=>ask(tool,{request_id})
+    const [root,refused]=[await send('WEB-64000'+n),await send('WEB-65000'+n)]
+    const {rooms}=await api({op:'view',room:null,before:null},200,owner)
+    const jobs=(await Promise.all(rooms.map(r=>api({op:'view',room:r.id,before:null},200,owner)))).flatMap(v=>v.jobs)
+    const work=r=>({job:jobs.find(j=>j.root===r).id,attempt:id()})
+    const at=[]
+    const expect=async(r,step,confirmed,next)=>{
+      const seen=await read(r)
+      assert.deepEqual([seen.last_evidence.step,seen.confirmed],[step,confirmed])
+      assert.equal(new Date(seen.last_evidence.at).toISOString(),seen.last_evidence.at)
+      at.push(seen.last_evidence.at)
+      if(next) assert.match(seen.next_step,next)
+      else assert.equal('next_step' in seen,false)
+      return seen
+    }
+    await expect(root,'stored',false,/not received.*Do not send it again/)
+    await api({op:'ack',ids:[root,refused]})
+    await expect(root,'delivered',false,/has not started.*Do not send it again/)
+    const [a,b]=[work(root),work(refused)]
+    await api({op:'claim',...a})
+    await expect(root,'claimed',false,/No answer yet.*not a failure.*Do not send it again/)
+    await api({op:'claim',...b})
+    await api({op:'finish',...b,outcome:'done',result:{body:'缺少依据',data:{type:'refused'}}})
+    await expect(refused,'replied',true,/without a result/)
+    await api({op:'finish',...a,outcome:'done',result:{body:'ok',data:{type:'facts',source:'mock',winner:'LAB-001'}}})
+    assert.equal((await expect(root,'replied',true)).status,'done')
+    assert.deepEqual(at.slice(0,3),[...at.slice(0,3)].sort())
+  }
 })

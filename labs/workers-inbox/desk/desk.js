@@ -23,6 +23,13 @@ const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分
   none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
   archived:'会话归档',removed:'成员移出',policy:'权限变化'}
+const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',reported:'执行端已上报',replied:'已收到回信'}
+// check_device has its own warning, which names the step to check.
+const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
+  await_reply:'等待回信。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
+  review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
+  read_reason:'请看回信里的原因。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
+  check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
   room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
@@ -43,6 +50,20 @@ const samples=[
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
+// The gateway judges whether a reply is an answer, as it does for receipts.
+const outcome=j=>j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':phase[j.state]
+function tally(jobs){
+  const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
+  return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
+    ...others.map(n=>names.filter(x=>x===n).length+' '+n)].join(' · ')
+}
+function progress(j){
+  const p=j.progress
+  // A window opened before this version sends no progress. Keep the warning either way.
+  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&j.started)?nextStep.check_device:''
+  return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
+    (p.next?`<br>下一步 ${nextStep[p.next]}`:'')
+}
 const name=id=>id==='me'?'我':byId(id)?.name||id
 const badge=id=>`<span aria-hidden="true" class="badge ${esc(id)}">${esc(Array.from(name(id))[0])}</span>`
 const keyFor=r=>({key:uid(),room:r.id,rev:r.rev})
@@ -131,7 +152,7 @@ function message(m){
   const jobs=data.jobs.filter(j=>j.root===m.id)
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
   const receipt=receiptOf(m)
-  const status=jobs.length?jobs.filter(j=>j.state==='done').length+' / '+jobs.length+' 已回复':
+  const status=jobs.length?tally(jobs):
     m.kind==='note'?(m.who==='me'?'只留言':'主动留言')+' · '+noteStatus(receipt):''
   const ref=m.parent&&findMsg(m.parent)
   const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
@@ -192,12 +213,12 @@ function detail(){
     <p class="hint">${room.kind==='dm'?'私聊内容只对你和这位成员可见。':'全体成员能看到入群后的消息。只有被点名的成员会执行委托。'}</p></section>`+
    (latest?`<section><div class="row"><h3>最近的委托</h3><button class="link" data-do="jump" data-id="${latest.id}">定位</button></div>
     <p class="hint">${esc(latest.body.slice(0,95))}</p>
-    <ol class="track">${steps.map(j=>`<li class="${j.state}"><i>${j.state==='done'?svg('check'):''}</i><div class="row">
+    <ol class="track">${steps.map(j=>`<li class="${j.state}"><i>${outcome(j)===phase.done?svg('check'):''}</i><div class="row">
       ${j.reply?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
         `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
-      <span>${phase[j.state]}</span></div>
-      <div class="meta">${j.started&&j.finished?((j.finished-j.started)/1000).toFixed(1)+' 秒':
-        j.state==='queued'&&!byId(j.bot)?.online?'离线，等待重连':j.state==='skipped'?'上一步缺少有效结果':''}</div></li>`).join('')}</ol>
+      <span>${outcome(j)}</span></div>
+      <div class="meta">${outcome(j)===phase.done?((j.finished-j.started)/1000).toFixed(1)+' 秒':
+        (j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
     ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
     '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
    (data.messages.length?' <section><button class="link" data-do="minutes">保存会话纪要</button><p class="hint">仅下载这件事的结论、依据和全部对话。</p></section>':'')+
@@ -275,14 +296,15 @@ async function refresh(id=active,older=false){
   if(older){
     for(const k of ['messages','delivery','stopped','jobs']) state[k]=state[k].concat(data[k])
   } else if(!fresh && data?.messages.length>60) {
-    const cut=state.messages[0]?.seq??0
-    const previous=data.messages.filter(m=>m.seq<cut)
-    const ids=new Set(previous.map(x=>x.id))
-    state.messages=previous.concat(state.messages)
-    state.jobs=data.jobs.filter(j=>ids.has(j.root)).concat(state.jobs)
-    state.delivery=data.delivery.filter(d=>ids.has(d.msg)).concat(state.delivery)
-    state.stopped=data.stopped.filter(d=>ids.has(d.msg)).concat(state.stopped)
-    state.next=data.next
+    // Reread the older pages on screen. A late reply also changes the request it belongs to.
+    const oldest=data.messages[0].seq
+    while(state.next && state.messages[0].seq>oldest){
+      const page=await api({op:'view',room:state.room,before:state.next})
+      if(n!==serial||ended) return
+      page.stopped??=[]
+      for(const k of ['messages','delivery','stopped','jobs']) state[k]=page[k].concat(state[k])
+      state.next=page.next
+    }
   }
   active=state.room
   data=state
@@ -422,13 +444,13 @@ function trace(id){
     <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
-    ${m.kind==='note'?`<p class="hint">${esc([noteStatus(receiptOf(m)),signed(receiptOf(m))].filter(Boolean).join(' · '))}</p>`:''}
+    ${m.kind==='note'||m.receipt&&m.kind==='request'?`<p class="hint">${esc([noteStatus(receiptOf(m)),signed(receiptOf(m))].filter(Boolean).join(' · '))}</p>`:''}
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
-    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${phase[j.state]}${j.started?' · '+short(j.started)+' 领取':''}</p>
-      <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>
-      ${j.state==='unknown'||(j.state==='cancelled'&&j.started)?'<p class="hint">请按子任务编号核对接收端执行记录，未查明前不要重派。</p>':''}`).join('')}
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${outcome(j)}${j.started?' · '+short(j.started)+' 领取':''}</p>
+      <p class="hint">${progress(j)}</p>
+      <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`)
 }
 function suggest(index){
