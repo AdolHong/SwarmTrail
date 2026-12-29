@@ -15,6 +15,7 @@ const redirect='https://chatgpt.com/connector_platform_oauth_redirect'
 const scopes='research.read research.submit desk.notify desk.read'
 
 // The unchanged production worker behind an adjustable clock, so a one-hour grant expires for real.
+// The probe counts whole tables, not the 64 latest events. "unmark" stores replies as the older version did.
 const clocked=`export * from './research-worker.mjs'
 export {default} from './research-worker.mjs'
 import {AgentMailbox as Base} from './research-worker.mjs'
@@ -24,7 +25,18 @@ Date.now=()=>real()+skew
 export class AgentMailbox extends Base {
   fetch(req){
     skew=Number(req.headers.get('X-Test-Skew')||skew)
-    return super.fetch(req)
+    const probe=req.headers.get('X-Test-Probe')
+    if(!probe) return super.fetch(req)
+    const sql=this.ctx.storage.sql,one=q=>[...sql.exec(q)][0]
+    const s=JSON.parse(one("SELECT value FROM flags WHERE id='mac_web'").value)
+    if(probe==='unmark'){
+      for(const reply of Object.values(s.replies)) delete reply.epoch
+      sql.exec("UPDATE flags SET value=? WHERE id='mac_web'",JSON.stringify(s))
+    }
+    return Response.json({requests:Object.keys(s.requests).length,delegations:Object.keys(s.delegations).length,
+      replies:Object.keys(s.replies).length,
+      ...one('SELECT count(*) AS jobs,count(attempt) AS attempts,count(started) AS starts FROM jobs'),
+      ...one('SELECT count(*) AS messages FROM messages'),...one('SELECT count(*) AS deliveries FROM delivery')})
   }
 }`
 
@@ -90,7 +102,9 @@ async function lab(t,outboundService=()=>{throw Error('unexpected outbound reque
   // Applies to every later request in this lab.
   const skew=async ms=>assert.equal((await get('/ubuntu/control',{method:'POST',body:'{"op":"status"}',
     headers:{'Content-Type':'application/json','X-Test-Skew':String(ms),...auth(owner)}})).status,200)
-  return {skew,room,owner,mac,device,iris,env,get,post,ctl,rpc,call,api,login,letter,tokens:extraTokens}
+  const probe=async(mode='count')=>(await get('/ubuntu/control',{method:'POST',body:'{}',
+    headers:{'Content-Type':'application/json','X-Test-Probe':mode}})).json()
+  return {skew,probe,room,owner,mac,device,iris,env,get,post,ctl,rpc,call,api,login,letter,tokens:extraTokens}
 }
 
 test('Mac and Ubuntu use distinct discovery, grants, rooms and device identities on one origin',async t=>{
@@ -604,7 +618,7 @@ for(const action of ['revoke','relogin']){
   })
 }
 
-test('two live web sessions finish in reverse order and keep requests, answers and parents apart',async t=>{
+test('two live grants on separate entries finish in reverse order and keep requests, answers and parents apart',async t=>{
   const {login,call,api,post,ctl,rpc,owner,mac,device,iris}=await lab(t)
   await post('/mac-control',mac,{op:'open'})
   const [ubuntu,laptop]=[await login(),await login(true)]
@@ -630,7 +644,8 @@ test('two live web sessions finish in reverse order and keep requests, answers a
       result:{body:side+' answer '+selected_id,data}})
     return {task,reply:reply.id}
   }
-  // Both sessions use the same tags at the same time. A tag is private to its session.
+  // Both grants use the same tags at the same time. Each entry keeps its own tags.
+  // This says nothing about two ChatGPT conversations that share one grant.
   const [u1,m1,u2,m2]=await Promise.all([sides.ubuntu.ask('WEB-620001'),sides.laptop.ask('WEB-620001'),
     sides.ubuntu.ask('WEB-620002'),sides.laptop.ask('WEB-620002')])
   const asked=[['ubuntu',u1,'LAB-101'],['laptop',m1,'LAB-201'],['ubuntu',u2,'LAB-102'],['laptop',m2,'LAB-202']]
@@ -677,7 +692,7 @@ test('two live web sessions finish in reverse order and keep requests, answers a
     assert.deepEqual(await sides.laptop.read(f.request_id),{status:'not_found'})
   }
   await check()
-  // Ending one session leaves the other readable.
+  // Ending one grant leaves the other readable.
   await ctl('revoke')
   await rpc(ubuntu,'tools/call',{name:'research_status',arguments:{request_id:u1.request_id}},401)
   assert.equal((await sides.laptop.read(m1.request_id)).body,'laptop answer LAB-201')
@@ -687,7 +702,7 @@ test('two live web sessions finish in reverse order and keep requests, answers a
 for(const action of ['revoke','relogin','expiry']){
   test(action+' ends every read and submission of the old grant and hides its work from the next login',
     {timeout:20000},async t=>{
-    const {login,get,call,api,rpc,ctl,letter,skew,owner,device}=await lab(t,undefined,{clock:true})
+    const {login,get,call,api,rpc,ctl,letter,skew,probe,owner,device}=await lab(t,undefined,{clock:true})
     const old=await login(),secret='LAB-777'
     // Leave one minute so that queued and running work is still live when the grant ends.
     if(action==='expiry') await skew(3540000)
@@ -742,6 +757,8 @@ for(const action of ['revoke','relogin','expiry']){
       ended=true
       const total=(await jobs()).length
       assert.equal(total,5)
+      const before=await probe()
+      assert.deepEqual([before.requests,before.delegations,before.jobs,before.attempts,before.starts],[4,1,5,2,2])
       if(action==='expiry'){
         // Only the grant ran out. The window has most of its second hour left, so this is not the 410 path.
         const {end,grantUntil:left}=await ctl('status')
@@ -760,6 +777,7 @@ for(const action of ['revoke','relogin','expiry']){
       for(const r of refusals)assert.deepEqual(r,{error:'unauthorized'})
       // The device cannot complete work that belonged to the ended grant.
       await api(late,409)
+      assert.deepEqual(await probe(),before)
       next??=await login()
       const refused=[]
       for(const root of [done,running,queued].map(r=>r.request_id)){
@@ -787,6 +805,9 @@ for(const action of ['revoke','relogin','expiry']){
       }
       refused.push(inbox)
       assert.ok(!JSON.stringify(refused).includes(secret))
+      // No refusal added a request, message, task, execution record or start, or reached the device.
+      assert.deepEqual(await probe(),before)
+      assert.deepEqual(pushed.flatMap(p=>p.jobs),[])
       const settled=await jobs()
       assert.equal(settled.length,total)
       assert.ok(settled.every(j=>j.root===done.request_id?j.state==='done':['cancelled','expired','unknown'].includes(j.state)))
@@ -804,7 +825,33 @@ for(const action of ['revoke','relogin','expiry']){
   })
 }
 
-test('an unknown outcome tells ChatGPT to check first, only in the session that asked',async t=>{
+test('a reply stored before grants were marked is neither sent again nor readable after a new login',async t=>{
+  const {login,call,letter,probe}=await lab(t,undefined,{clock:true})
+  const mail={id:id(),body:'虚构来信 QA-10002'},body='升级前的虚构回复'
+  await letter(mail)
+  const old=await login()
+  const {confirmation_id}=(await call(old,'prepare_reply',{message_id:mail.id,body})).structuredContent
+  const {reply_id}=(await call(old,'confirm_reply',{confirmation_id})).structuredContent
+  const before=await probe('unmark')
+  assert.equal(before.replies,1)
+  for(const relogin of [false,true]){
+    const key=relogin?await login():old
+    const seen=[await call(key,'confirm_reply',{confirmation_id})]
+    assert.deepEqual(seen[0].structuredContent,{status:'refused',reason:'confirmation_expired'})
+    seen.push(await call(key,'prepare_reply',{message_id:mail.id,body:'再次回复'}))
+    assert.equal(seen[1].structuredContent.reason,'already_replied')
+    for(const message_id of [mail.id,reply_id]){
+      seen.push(await call(key,'message_status',{message_id}))
+      const {status,reply}=seen.at(-1).structuredContent
+      assert.deepEqual([status,reply.reply_id,reply.body],['replied',reply_id,null])
+    }
+    seen.push(await call(key,'list_inbox',{}))
+    assert.ok(!JSON.stringify(seen).includes(body))
+    assert.deepEqual(await probe(),before)
+  }
+})
+
+test('an unknown outcome tells ChatGPT to check first, only under the grant that asked',async t=>{
   const {login,call,api,post,mac,iris,owner,device}=await lab(t)
   await post('/mac-control',mac,{op:'open'})
   const [web,laptop]=[await login(),await login(true)]
@@ -837,7 +884,7 @@ test('an unknown outcome tells ChatGPT to check first, only in the session that 
     }
     assert.equal((await all()).length,count)
   }
-  // Another live session and a later login learn neither the outcome nor the hint.
+  // A grant on the other entry and a later login learn neither the outcome nor the hint.
   assert.deepEqual(await onMac('read_mac_message',{request_id:cases[0][3].request_id}),{status:'not_found'})
   assert.deepEqual(await onWeb('research_status',{request_id:cases[2][3].request_id}),{status:'not_found'})
   const next=await login()

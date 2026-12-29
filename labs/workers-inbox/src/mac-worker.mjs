@@ -32,7 +32,7 @@ const tools=[
     annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false,idempotentHint:true},
     securitySchemes:read,_meta:{securitySchemes:read}}
 ]
-// Fixed text. It names the device to check and nothing about the work or any other session.
+// Fixed text. It names the device to check and nothing about the work or any other grant.
 export const checkFirst=device=>`The outcome is unknown. The action may already have run on ${device}. `+
   `Ask the user to look up this request_id in the execution record on ${device}. Do not send it again, even under a new tag, until that is settled.`
 function fresh(){return {pairs:{},log:[],revision:0,requests:{}}}
