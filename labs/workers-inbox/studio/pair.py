@@ -161,8 +161,15 @@ def mark(proof):
 def receipt(cfg,key):
     """What became of a note this device sent, by its original number. Sends nothing again."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
-    with link.receipt_errors(key): result=notice.stored(Link(cfg,actor(cfg)),key)
-    if not result: return "原操作编号 "+key+" 未查到记录。没有重发，请先核对本机待核记录与原会话权限。"
+    me=Link(cfg,actor(cfg))
+    with link.receipt_errors(key): result=notice.stored(me,key)
+    if not result:
+        # A local draft may predate its packet, and legacy packets may predate the draft journal.
+        path=me.home/(me.who+"-notes.sqlite3")
+        with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+            local=db.execute("SELECT 1 FROM firsts WHERE id=? UNION ALL SELECT 1 FROM notes WHERE id=?",(key,key)).fetchone()
+        if not local: return "未查到这台设备的发送记录。请核对原发送设备和操作编号，请勿重发。"
+        return "原操作编号 "+key+" 未查到记录。没有重发，请先核对本机待核记录与原会话权限。"
     return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 
