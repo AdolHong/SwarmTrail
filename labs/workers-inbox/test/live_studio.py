@@ -149,9 +149,11 @@ def live(cfg,base_id=None):
     response=done(dm,valid)
     assert job_states(response,valid)==["done"] and response["messages"][-1]["data"]["metric"]=="loss"
     received=until(user,dm,lambda s:receipt(s,n["id"],"atlas"))
-    assert [x["root"] for x in received["jobs"] if x['claimed']]==[valid]
+    # A claim is not a start. This one was reported by the device together with its result.
+    ran=[x for x in received["jobs"] if x["claimed"]]
+    assert [(x["root"],x["start"]) for x in ran]==[(valid,"began")]
     assert len([x for x in received["messages"] if x["root"]==valid])==2
-    passed("offline_recovery",root=valid[:12],note=n["id"][:12],started=1,submitted_duplicates=2)
+    passed("offline_recovery",root=valid[:12],note=n["id"][:12],claims=len(ran),starts_reported=1,submitted_duplicates=2)
 
     panel=create(user,"意见交叉复核 · "+suffix,[("iris","advice"),("pico","advice"),("quill","editor")])
     denied(403,user.ask,panel,"跨私聊引用",["iris"],parent=valid)

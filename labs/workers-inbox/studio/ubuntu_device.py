@@ -10,6 +10,7 @@ from contextlib import closing
 
 from studio import host
 from studio.brain import act,result
+from studio.runner import counts
 from studio.link import Error,Link,folder,gen,need,now,prepare,read,remove_tokens,save,settings
 
 RANKING=r'查(昨晚|今天|前天|同批|[0-9]{4}-[0-9]{2}-[0-9]{2})虚构实验，按(得分|耗时|损失)排名第([123])。'
@@ -135,7 +136,7 @@ def evidence(cfg):
         if pkt.get("kind")=="note" and pkt.get("who")=="me":
             replies.append(dict(id=pkt["id"],parent=pkt.get("parent"),
                                 root=pkt.get("root"),body=pkt["body"]))
-    return dict(attempts=attempts,signal=read(signal) if signal.exists() else None,
+    return dict(counts=counts(home/"atlas.sqlite3"),attempts=attempts,signal=read(signal) if signal.exists() else None,
                 direct=any(e.get("event")=="connected" and e.get("proxy") is False for e in logs),
                 letters=letters,replies=replies)
 

@@ -96,5 +96,9 @@ class MacTrial(unittest.TestCase):
         lines=list(mac.checked(self.home,snapshot,events))
         self.assertEqual(len(lines),1)
         self.assertIn(result["data"]["receipt"],lines[0])
+        status=dict(requests=2,work=dict(jobs=2,claims=2,clearances=1,starts_reported=1,starts_unrecorded=0))
+        self.assertEqual(mac.tally(self.home,status),
+                         "累计  请求 2 · 任务 2 · 网关领取 2 · 获准启动 1 · 设备实际启动 1")
+        self.assertIn("任务 未记录",mac.tally(self.home,dict(requests=2)))
         reply["body"]="changed"
         with self.assertRaises(Error): list(mac.checked(self.home,snapshot,events))

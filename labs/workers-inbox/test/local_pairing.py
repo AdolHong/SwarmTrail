@@ -22,6 +22,7 @@ from zipfile import ZipFile
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from studio import link,pair,provision
 from studio.owner import Owner
+from studio.runner import counts
 
 LAB=link.PACKAGE
 NAME="swarmtrail-lab-1234567890"
@@ -124,9 +125,8 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(gateway.stdout.readline().strip(),"ready")
 
     def attempts(self):
-        db=sqlite3.connect(self.far/"atlas.sqlite3")
-        try: return db.execute("SELECT count(*) FROM attempts").fetchone()[0]
-        finally: db.close()
+        total=counts(self.far/"atlas.sqlite3")
+        return total["records"],total["starts"]
 
     def first_notes(self):
         """The two notes of the guide. Each one has to be saved and acknowledged on the other device."""
@@ -155,7 +155,7 @@ class Rehearsal(unittest.TestCase):
         history=json.loads(cli("--json","history","首次留言"))
         self.assertEqual([m["who"] for m in history["messages"]],["me","atlas"])
         self.assertEqual(history["jobs"],[])
-        self.assertEqual(self.attempts(),0)
+        self.assertEqual(self.attempts(),(0,0))
 
     def test_first_message_each_way_then_stop(self):
         self.pair_up(True)
@@ -177,7 +177,7 @@ class Rehearsal(unittest.TestCase):
         asked=json.loads(cli("--json","ask","虚构委托","-r","首次留言","--to","atlas","--wait","0"))["id"]
         trace=self.until(lambda:(t:=cli("trace",asked)) and "已签收" in t and t)
         self.assertIn("未领取",trace)
-        self.assertEqual(self.attempts(),0)
+        self.assertEqual(self.attempts(),(0,0))
         self.assertFalse(list(self.ubuntu.rglob("fixture.json")))
         self.assertIn("窗口已关闭",cli("stop"))
         self.assertRegex(self.device("say",text="关闭之后",ok=False),"closed|http_410")
@@ -321,7 +321,7 @@ class Rehearsal(unittest.TestCase):
         best=max(rows,key=lambda x:x["score"])
         self.assertEqual((reply["data"]["selected_id"],reply["data"]["value"]),(best["id"],best["score"]))
         for text in (best["id"],reply["data"]["source"]): self.assertIn(text,shown)
-        self.assertEqual(self.attempts(),1)
+        self.assertEqual(self.attempts(),(1,1))
         print("model start to checked answer",round(time.monotonic()-started,1),"s\n"+shown,flush=True)
 
 

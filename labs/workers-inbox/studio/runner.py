@@ -26,6 +26,19 @@ def storable(m):
     return True
 
 
+def counts(path):
+    """Whole-journal totals. A record or a claim is not a start; only the start marker is."""
+    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
+    try:
+        records,starts=db.execute("SELECT count(*),coalesce(sum(started),0) FROM attempts").fetchone()
+        kept=db.execute("SELECT 1 FROM sqlite_master WHERE name='moments'").fetchone()
+        # Journals from before claims were kept cannot say how many there were.
+        claims=db.execute("SELECT count(*) FROM moments").fetchone()[0] if kept else None
+        return dict(records=records,claims=claims,starts=starts)
+    finally:
+        db.close()
+
+
 # A clearance older than this is asked for again. It bounds the gap before a start, it cannot close it.
 FRESH_MS=3000
 
