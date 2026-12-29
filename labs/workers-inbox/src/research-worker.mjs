@@ -1,5 +1,5 @@
 /** One Pages origin, independent resources, grants, device credentials and SQLite objects. */
-import {AgentMailbox as Mac} from './mac-worker.mjs'
+import {AgentMailbox as Mac,checkFirst} from './mac-worker.mjs'
 import {authorize,challenge,discovery,token} from './oauth.mjs'
 import {rpc} from './mcp.mjs'
 import {claim,complete,deliver,queue} from './events.mjs'
@@ -41,7 +41,7 @@ const tools=[
     rank:{type:'integer',minimum:1,maximum:3},
     parent_request_id:{type:['string','null'],pattern:'^[a-f0-9]{32}$'}
   },['research.read','research.submit'],false),
-  tool('research_status','Read the original unknownpc answer by request_id. Never starts a task. This cannot read an incoming event. For message.created use read_message.',{
+  tool('research_status','Read the original unknownpc answer by request_id. Never starts a task. If the status is unknown, follow next_step. This cannot read an incoming event. For message.created use read_message.',{
     request_id:{type:'string',pattern:'^[a-f0-9]{32}$'}
   },['research.read'],true),
   tool('list_inbox','List synthetic letters from the approved unknownpc contact for this trial window. Read a letter by message_id with read_message; list_inbox never starts a task.',{},['desk.read'],true),
@@ -454,7 +454,8 @@ export class AgentMailbox extends Mac {
           }
           return {request_id:args.request_id,status:job?.state||'missing',target:meta.target,
             tag:meta.tag,metric:meta.metric,body:msg?.body??meta.body,received:!!ack?.acked,
-            started:!!job?.started,reply,reason:job?.reason||null}
+            started:!!job?.started,reply,reason:job?.reason||null,
+            ...(job?.state==='unknown'?{next_step:checkFirst(meta.target.device)}:{})}
         })
         return output(id,data)
       }

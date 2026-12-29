@@ -32,6 +32,9 @@ const tools=[
     annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false,idempotentHint:true},
     securitySchemes:read,_meta:{securitySchemes:read}}
 ]
+// Fixed text. It names the device to check and nothing about the work or any other session.
+export const checkFirst=device=>`The outcome is unknown. The action may already have run on ${device}. `+
+  `Ask the user to look up this request_id in the execution record on ${device}. Do not send it again, even under a new tag, until that is settled.`
 function fresh(){return {pairs:{},log:[],revision:0,requests:{}}}
 function valid(s,hash){return s.grant?.expires>Date.now() && equal(hash,s.grant.hash)}
 function required(s,hash){check(valid(s,hash),401,'unauthorized')}
@@ -159,6 +162,7 @@ export class AgentMailbox extends Base {
       const {day,rank,parent_request_id}=item.query
       Object.assign(res,{day,rank,parent_request_id})
     }
+    if(job.state==='unknown') res.next_step=checkFirst(this.device)
     if(job.state==='done'){
       const m=db.one("SELECT id,body,data FROM messages WHERE id=? AND root=? AND room=? AND who=? AND kind='answer'",job.reply,root,r.id,this.actor)
       check(m,404)

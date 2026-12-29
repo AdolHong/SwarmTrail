@@ -803,3 +803,44 @@ for(const action of ['revoke','relogin','expiry']){
     }finally{ws.close(1000,'ok')}
   })
 }
+
+test('an unknown outcome tells ChatGPT to check first, only in the session that asked',async t=>{
+  const {login,call,api,post,mac,iris,owner,device}=await lab(t)
+  await post('/mac-control',mac,{op:'open'})
+  const [web,laptop]=[await login(),await login(true)]
+  const onMac=async(name,args)=>(await post('/mcp',laptop,
+    {jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})).result.structuredContent
+  const onWeb=async(name,args)=>(await call(web,name,args)).structuredContent
+  const args={tag:'WEB-630001',metric:'score'}
+  const draft=await onWeb('prepare_delegation',{target_id:'atlas',...args,tag:'WEB-630002'})
+  const sent=await onWeb('confirm_delegation',{confirmation_id:draft.confirmation_id})
+  const cases=[
+    ['/ubuntu/v1',owner,device,await onWeb('ask_unknownpc',args),
+      request_id=>onWeb('research_status',{request_id}),()=>onWeb('ask_unknownpc',args)],
+    ['/ubuntu/v1',owner,device,sent,request_id=>onWeb('delegation_status',{request_id})],
+    ['/v1',mac,iris,await onMac('send_to_mac',args),
+      request_id=>onMac('read_mac_message',{request_id}),()=>onMac('send_to_mac',args)]]
+  for(const [path,boss,bot,{request_id},read,again] of cases){
+    assert.equal('next_step' in await read(request_id),false)
+    const all=async()=>(await Promise.all((await post(path,boss,{op:'view',room:null,before:null})).rooms.map(r=>
+      post(path,boss,{op:'view',room:r.id,before:null})))).flatMap(v=>v.jobs)
+    const count=(await all()).length
+    const work={job:(await all()).find(j=>j.root===request_id).id,attempt:id()}
+    await post(path,bot,{op:'ack',ids:[request_id]})
+    await post(path,bot,{op:'claim',...work})
+    await post(path,bot,{op:'finish',...work,outcome:'unknown',result:null})
+    for(const look of [read,...again?[again]:[]]){
+      const seen=await look(request_id)
+      assert.equal(seen.status,'unknown')
+      assert.match(seen.next_step,/may already have run.*Do not send it again/)
+      assert.ok(!seen.next_step.includes(work.job))
+    }
+    assert.equal((await all()).length,count)
+  }
+  // Another live session and a later login learn neither the outcome nor the hint.
+  assert.deepEqual(await onMac('read_mac_message',{request_id:cases[0][3].request_id}),{status:'not_found'})
+  assert.deepEqual(await onWeb('research_status',{request_id:cases[2][3].request_id}),{status:'not_found'})
+  const next=await login()
+  assert.deepEqual((await call(next,'research_status',{request_id:cases[0][3].request_id})).structuredContent,{status:'not_found'})
+  assert.equal('next_step' in (await call(next,'delegation_status',{request_id:sent.request_id})).structuredContent,false)
+})
