@@ -309,7 +309,11 @@ class Trial(local_three.Three):
         self.inspect(n,"closed",n==2)
         if self.faults:
             self.refuses("closed","a","pair","resume")
-            self.refuses("closed" if n==1 else "service_retired","a","pair","handoff","bot-c")
+            # A lost seal reply leaves the local service record unchanged. Both
+            # rounds have direct local close evidence. inspect checked the book.
+            denied=self.call("a","pair","handoff","bot-c")
+            assert denied.returncode==1 and not denied.stdout and "（closed）" in denied.stderr
+            assert "pair inspect" in denied.stderr and "导出" not in denied.stderr
         print("轮次",n,"三端在线 六向单签 逆序归号 补收去重 任务与启动零 已关窗",self.totals(),round(time.monotonic()-start,2),flush=True)
 
     def rehearse(self,root):

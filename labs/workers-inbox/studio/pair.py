@@ -778,6 +778,10 @@ def main():
             elif code=="mac_required": hint="此操作只限所有者端。"+DRILL
             elif code=="not_started": hint="没有已确认的原窗，不能领取。"+DRILL
             elif code=="node_missing": hint="缺少离线 Node.js 组件。"+DRILL
+        if code=="closed" and (issued.bundled() or op=="handoff"):
+            hint="本轮已关闭或本端已退出，不能再领取。请所有者用 pair inspect 核对关窗和永久停用登记。"
+        if code=="stop_incomplete" and op=="handoff":
+            hint="关窗尚未确认，不能领取。保留材料，由所有者用 stop 核验。"
         if code=="expired" and (issued.bundled() or op=="handoff"):
             hint="本轮凭证已到期。请核对时钟，由所有者查看登记，确认到期且未停用后，B、C 用原程序包分别 pair join，重新核对指纹、批准并领取新凭证。"
         if not hint and code.startswith("cloudflare_"):
