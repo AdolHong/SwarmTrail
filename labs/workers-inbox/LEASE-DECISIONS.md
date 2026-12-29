@@ -55,7 +55,7 @@
 | `began` | 设备上报了实际启动时间 | 启动时间 |
 | `unrecorded` | 由旧版设备领取，或领取于升级之前 | 启动未记录。不用领取时间代替 |
 
-设备与网关各用自己的时钟，不要拿两边的时间相减。
+设备与网关各用自己的时钟，不要拿两边的时间相减。所有者在 `./trail trace` 和工作台详情里能看到这些时刻与权限变化的先后，见 [OFFLINE-CUSTODY.md](OFFLINE-CUSTODY.md)「委托的时间线」。
 
 用例为 `test/local_lease.py` 的 `BeforeStart`，用 SIGSTOP 冻结原进程再恢复。
 

@@ -453,7 +453,7 @@ function trace(id){
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
-    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${outcome(j)}${execution(j)}</p>
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]}${j.state==='running'&&execution(j)||' · '+outcome(j)+execution(j)}</p>
       <p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}

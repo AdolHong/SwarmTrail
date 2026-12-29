@@ -110,7 +110,7 @@ def trace_lines(data):
     answers={m["id"]:m["body"] for m in data.get("answers",[])}
     if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"]))
     for job in data["jobs"]:
-        lines.append(job["bot"]+" · "+outcome(job)+" · "+execution(job)+
+        lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
         progress=job.get("progress")
         if progress:

@@ -425,6 +425,10 @@ class BeforeStart(Lab):
                         shown=self.cli("trace",root)
                         self.assertIn("已领取，未启动",shown)
                         self.assertNotIn(self.HINT,shown)
+                        if name in ("wake","role","pause","remove","identity"):
+                            self.assertRegex(shown,r"网关时间  我.*iris（Mac）.* · 领取 \d+ 秒后，从未启动")
+                        else: self.assertRegex(shown,r"iris（Mac）的任务已取消 · .* · 领取 \d+ 秒后，从未启动")
+                        self.assertNotRegex(shown,"设备时间.*实际启动")
                         if restore:
                             # The withdrawn request stays closed. Only a new one runs, and only once.
                             again,new=self.ask(fresh(room),["iris"])

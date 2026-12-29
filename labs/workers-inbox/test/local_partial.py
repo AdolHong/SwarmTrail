@@ -42,6 +42,14 @@ class Partial(local_lease.Lab):
             self.state(root,"iris","done")
             half=self.cli("trace",root)
             self.assertIn("未全部完成",half)
+            # The other branch runs alongside, so read one branch at a time.
+            own=[x for x in half.split("时间线\n")[1].splitlines() if "iris（Mac）" in x and "推送" not in x and "签收" not in x]
+            for row,part in zip(own,("网关时间  iris（Mac）领取，还不是启动","网关时间  网关准许 iris（Mac）启动",
+                                     "设备时间  iris（Mac）实际启动","网关时间  iris（Mac）提交结果 · 已回复"),strict=True): self.assertIn(part,row)
+            self.assertRegex(half,"未记录  atlas（unknownpc）实际启动。已获准启动，设备没有上报")
+            for who in ids:
+                seen=json.dumps(Link(self.cfg,who).api(local_lease.link.view(room["id"])))
+                for hidden in ("timeline","receipt","progress"): self.assertNotIn(hidden,seen)
             self.assertIn("iris "+ids["iris"],half)
             self.assertNotIn("atlas "+ids["atlas"],half)
             (self.tmp/"atlas.go").touch()

@@ -153,7 +153,31 @@ export class Studio {
       this.record('push',now,{msg,bot,to:String(Number(prior.at(-1)?.new??0)+1)})
     }
   }
-  timeline(m,{events,rights,delivery,stopped,note,since}) {
+  ended(root,now) {
+    // Every branch that ended without its own report, whoever ended it. Written once per branch.
+    this.sql.exec(`INSERT INTO events(at,kind,msg,bot,device,old,new)
+      SELECT ?,'end',root,bot,(SELECT device FROM people WHERE id=bot),reason,state FROM jobs
+      WHERE root=? AND finished=? AND state IN ('unknown','skipped','expired','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.msg=root AND e.bot=jobs.bot AND e.kind IN ('submit','end'))
+      ORDER BY jobs.rowid`,now,root,now)
+  }
+  changes(e,request,cause) {
+    // One saved change can touch several rights. For a note only the sender's right to post matters.
+    const row={at:e.at,clock:'gateway',who:e.bot,device:e.device,by:e.by}
+    if(e.kind==='status') return [{...row,kind:'status',from:e.old,to:e.new}]
+    const [old,now]=[e.old,e.new].map(parse), left=now===null, out=[]
+    const flip=right=>{if(!!old?.[right]!==!!now?.[right]) out.push({...row,kind:right,on:!!now?.[right],left})}
+    if(!request) flip('publish')
+    else {
+      flip('wake')
+      if(old&&now&&old.role!==now.role) out.push({...row,kind:'role',from:old.role,to:now.role})
+      if(!out.length&&!old!==!now) out.push({...row,kind:'member',on:!!now})
+      if(!out.length&&cause) {flip('publish');if(!out.length) out.push({...row,kind:'kept'})}
+    }
+    return out
+  }
+  timeline(m,{events,rights,delivery,stopped,note,since,jobs}) {
+    const request=m.kind==='request'
     const seen=(kind,bot)=>events.some(e=>e.kind===kind&&(!bot||e.bot===bot))
     const device=id=>this.one('SELECT device FROM people WHERE id=?',id)?.device??null
     const base=(at,kind,bot,rest={})=>({at,clock:'gateway',kind,who:bot,device:device(bot),...rest})
@@ -163,35 +187,66 @@ export class Studio {
     if(!seen('stored')) rows.push([m.created,-2,base(m.created,'stored',m.who)])
     for(const d of delivery) if(d.acked&&!seen('ack',d.bot)) rows.push([d.acked,-1,base(d.acked,'ack',d.bot)])
     for(const d of stopped) if(!seen('stop',d.bot)) rows.push([d.at,-1,base(d.at,'stop',d.bot,{reason:d.reason})])
-    for(const e of [...events,...rights.filter(e=>e.bot===m.who&&e.at>=Math.min(m.created,sent?.at??m.created))]) {
+    for(const j of jobs) {
+      // The same for work, in the order one branch goes through them.
+      const reported=['reported','replied'].includes(j.progress.last)
+      if(j.claimed&&!seen('claim',j.bot)) rows.push([j.claimed,-1,base(j.claimed,'claim',j.bot)])
+      if(j.cleared&&!seen('clear',j.bot)) rows.push([j.cleared,-1,base(j.cleared,'clear',j.bot)])
+      if(j.finished&&!seen('submit',j.bot)&&!seen('end',j.bot)) rows.push([j.finished,-1,reported?
+        base(j.finished,'submit',j.bot,{outcome:j.state}):base(j.finished,'end',j.bot,{state:j.state,reason:j.reason})])
+    }
+    // A change for any member stops the work in a room. Name it when it did, otherwise keep to those asked.
+    const ends=events.filter(e=>e.kind==='end'&&['policy','removed'].includes(e.old))
+    const causes=new Set(ends.map(e=>rights.findLast(r=>r.seq<e.seq&&r.at===e.at)))
+    const from=events.find(e=>e.kind==='stored')?.seq
+    const concerns=e=>request?causes.has(e)||jobs.some(j=>j.bot===e.bot)&&(from?e.seq>from:e.at>=m.created):
+      e.bot===m.who&&e.at>=Math.min(m.created,sent?.at??m.created)
+    for(const e of rights.filter(concerns)) for(const row of this.changes(e,request,causes.has(e))) rows.push([e.at,e.seq,row])
+    for(const e of events) {
       if(e.kind==='sent') continue
       const row={at:e.at,clock:'gateway',kind:e.kind,who:e.bot??'gateway',device:e.device}
       if(e.kind==='push') row.nth=Number(e.new)
       if(e.kind==='stop') row.reason=e.new
-      if(e.kind==='status') Object.assign(row,{from:e.old,to:e.new,by:e.by})
-      if(e.kind==='rights') {
-        const [old,now]=[e.old,e.new].map(x=>!!parse(x)?.publish)
-        if(old===now) continue
-        Object.assign(row,{kind:'publish',on:now,left:parse(e.new)===null,by:e.by})
-      }
+      if(e.kind==='submit') row.outcome=e.new
+      if(e.kind==='end') Object.assign(row,{state:e.new,reason:e.old})
       if(e.kind==='cancelled') Object.assign(row,{who:e.by,by:e.by})
       rows.push([e.at,e.seq,row])
     }
     const out=rows.sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2])
-    const lost={}
+    const lost={}, open={}
     for(const e of out) {
+      const j=jobs.find(j=>j.bot===e.who)
+      if(e.kind==='submit') e.answered=j?.progress.answered
+      if(['claim','clear'].includes(e.kind)) open[e.who]={step:e.kind,at:e.at}
+      const loss=['wake','role','member'].includes(e.kind)&&!e.on||e.kind==='status'&&e.to!=='active'
+      if(open[e.who]&&(loss||e.kind==='end')) {
+        const {step,at}=open[e.who]
+        e.during={step,ms:e.at-at,start:j.start}
+      }
+      if(loss||['submit','end'].includes(e.kind)) delete open[e.who]
+      if(request) continue
       if(e.kind==='publish') e.on?delete lost.publish:lost.publish??=e.at
       if(e.kind==='status') e.to==='active'?delete lost.status:lost.status??=e.at
       const [first]=Object.entries(lost).sort((a,b)=>a[1]-b[1])
       if(e.kind==='ack'&&first) e.after={right:first[0],ms:e.at-first[1]}
     }
-    // Every note repeats later rights changes. Cut a long list openly to keep one page small.
-    const changes=out.filter(e=>['publish','status'].includes(e.kind)).slice(40)
+    // Every message repeats later rights changes. Cut a long list openly to keep one page small.
+    const changes=out.filter(e=>['publish','status','wake','role','member','kept'].includes(e.kind)&&!e.during).slice(40)
     for(const e of changes) out.splice(out.indexOf(e),1)
     // Another machine's clock is shown, never sorted against ours.
     const own={kind:'sent',who:m.who,device:sent?.device??device(m.who),clock:m.who==='me'?'owner':'device'}
     if(sent) out.unshift({at:sent.at,...own})
     else unknown.push({at:null,...own})
+    for(const j of jobs) if(j.claimed) {
+      // Placed behind the clearance it followed. Its own clock proves no order against the lines around it.
+      const start={at:j.start==='began'?j.began:null,clock:'device',kind:'began',who:j.bot,device:device(j.bot),start:j.start}
+      if(j.start==='began') out.splice(out.findLastIndex(e=>e.kind==='clear'&&e.who===j.bot)+1,0,start)
+      // Still running without a clearance: nothing is missing yet, and nothing is ruled out.
+      else if(j.state!=='running'||j.start!=='none') {
+        if(j.start==='unrecorded') unknown.push(base(null,'clear',j.bot))
+        unknown.push(start)
+      }
+    }
     for(const d of [...delivery,...stopped]) if(!seen('push',d.bot)&&(d.acked||m.created<since))
       unknown.push(base(null,'push',d.bot))
     if(['cancelled','expired'].includes(note?.state)&&!seen(note.state)&&!stopped.length) unknown.push(base(null,note.state,'gateway'))
@@ -213,6 +268,7 @@ export class Studio {
     this.sql.exec(`UPDATE jobs SET state=CASE WHEN state='running' AND ?='timeout' AND NOT ${UNSTARTED} THEN 'unknown'
       ELSE ? END,finished=?,reason=? WHERE root=? AND state IN ${ACTIVE}`,
       reason,reason==='timeout'?'expired':'cancelled',now,reason,root)
+    this.ended(root,now)
     this.stopDelivery(reason==='timeout'?'expired':reason,now,'msg=?',root)
   }
   stopRoom(r,now,reason,bot=null) {
@@ -242,6 +298,7 @@ export class Studio {
         // A panel or audit summary requires every branch to have succeeded.
         this.sql.exec(`UPDATE jobs SET state='skipped',reason='previous_unknown',finished=?
           WHERE root=? AND state='waiting' AND depends='all'`,now,root)
+        this.ended(root,now)
       }
     }
     const notes=this.all(`SELECT msg FROM note_state n WHERE state='queued' AND until<=?
@@ -539,7 +596,7 @@ export class Studio {
         const rights=this.all(`SELECT * FROM events WHERE msg IS NULL AND (room=? OR kind='status') ORDER BY seq`,room.id)
         const since=Number(this.one("SELECT value FROM flags WHERE id='events_since'").value)
         const of=(rows,m)=>rows.filter(x=>x.msg===m.id)
-        for(const m of out.messages) if(m.kind==='note') m.timeline=this.timeline(m,{events:of(events,m),rights,
+        for(const m of out.messages) if(m.kind!=='answer') m.timeline=this.timeline(m,{events:of(events,m),rights,jobs:out.jobs.filter(j=>j.root===m.id),
           delivery:of(out.delivery,m),stopped:of(out.stopped,m),note:noteStates.get(m.id),since})
         for(const m of out.messages) m.receipt=this.receipt(m.id,noteStates.get(m.id),
           out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id))
@@ -606,7 +663,10 @@ export class Studio {
     if(m.op==='start') {
       // The right was checked again above, for this claim. The lease is neither renewed nor extended.
       check(guard && j.state==='running' && j.attempt===m.attempt,409,'unavailable')
-      this.sql.exec('UPDATE clearance SET cleared=coalesce(cleared,?) WHERE job=?',now,j.id)
+      if(guard.cleared===null) {
+        this.sql.exec('UPDATE clearance SET cleared=? WHERE job=?',now,j.id)
+        this.record('clear',now,{msg:j.root,bot:who})
+      }
       return {id:j.id,lease:j.lease}
     }
     // Once promised, no start may skip the question.
@@ -616,6 +676,7 @@ export class Studio {
       if(j.state==='queued') {
         this.sql.exec("UPDATE jobs SET state='running',attempt=?,started=?,lease=? WHERE id=?",
           m.attempt,now,Math.min(j.until,now+120000),j.id)
+        this.record('claim',now,{msg:j.root,bot:who})
       }
       // In the two-reviewer plan each review receives only the original research.
       // Even after a reconnect the other review will not enter its model input.
@@ -641,12 +702,14 @@ export class Studio {
     } else check(m.result===null)
     this.sql.exec('UPDATE jobs SET state=?,finished=?,reply=?,resultHash=? WHERE id=?',
       m.outcome,now,reply,hash,j.id)
+    this.record('submit',now,{msg:j.root,bot:who,to:m.outcome})
     if(m.began) this.sql.exec('UPDATE clearance SET began=? WHERE job=?',m.began,j.id)
     const noBasis=reply && unanswered.has(m.result.data.type)
     if(!reply || noBasis) {
       // Keep independent siblings running. No model should be woken to repeat an absence of evidence.
       this.sql.exec("UPDATE jobs SET state='skipped',reason=?,finished=? WHERE root=? AND state='waiting'",
         noBasis?'no_evidence':'previous_failed',now,j.root)
+      this.ended(j.root,now)
     } else {
       this.sql.exec("UPDATE jobs SET state='queued' WHERE depends=? AND state='waiting'",j.id)
       if(!this.one("SELECT 1 FROM jobs WHERE root=? AND (depends IS NULL OR depends!='all') AND state!='done'",j.root)) {

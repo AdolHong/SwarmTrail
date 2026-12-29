@@ -80,7 +80,7 @@ class Partial(unittest.TestCase):
         self.assertIn("未全部完成",text)
         self.assertNotIn("已回复",text)
         self.assertNotIn("失败",text.replace("不代表执行失败",""))
-        self.assertIn("quill · 已领取，启动未确认",text)
+        self.assertIn("quill · 已领取，启动未确认 · 子任务",text)
         for part in ("已签收，之后未确认","已存网关，之后未确认","已领取，之后未确认","已答复，没有结论","缺少依据"):
             self.assertIn(part,text)
         self.assertEqual(text.count("下一步"),4)
