@@ -140,11 +140,12 @@ def run_wrangler(args,at,quiet,gate):
     return out
 
 
-def existing_project():
+def existing_project(three=False):
     need(WRANGLER.exists(),"npm_ci_needed")
     # Confirm credentials, Worker and Pages still are this record's own. No login, creation or DNS changes.
     from studio import gateway
     rec=gateway.own()
+    if three: return rec["name"],rec["origin"],rec["pages"],gateway.three_check(rec)
     return rec["name"],rec["origin"],rec["pages"]
 
 
@@ -165,8 +166,13 @@ def publish(cfg,cmd,stage,pages=True,again=False,approve=None):
     rec=gateway.own()
     need(rec["name"]==cfg["name"] and rec["pages"]==cfg["url"],"wrong_project")
     build=gateway.digest(stage)
+    if cfg.get("self"):
+        need(not again,"three_again")
+        gateway.three_check(rec,cfg,build)
     # The first approval and a later recovery both end here, with the target as it is now.
-    if approve: approve(rec,build,not all(gateway.matches(rec.get(k),cfg["space"],build) for k in gateway.KINDS))
+    ready=all(gateway.matches(rec.get(k),cfg["space"],build) for k in gateway.KINDS)
+    if approve: approve(rec,build,not ready)
+    if cfg.get("self") and ready: return
     gateway.push(rec,"worker",cmd,cfg["space"],build,again=again,begin=lambda:begin(cfg))
     if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch="+rec.get("branch","trial"),
         "--commit-dirty=true","--commit-message=SwarmTrail temporary studio"],cfg["space"],build,at=stage/"ingress",again=again)
@@ -209,11 +215,31 @@ def preserve_research(cfg,shared,core):
 def deploy(cfg,proofs,dry=False,again=False,approve=None):
     shared,core=bindings(cfg,proofs)
     entry="mac-worker" if cfg.get("web") else "studio"
-    if preserve_research(cfg,shared,core): entry="research-worker"
+    if preserve_research(cfg,shared,core):
+        need(not cfg.get("self"),"dedicated_required")
+        entry="research-worker"
     cmd=build_project(cfg,shared,core,STAGE,entry)
     worker([*cmd,"--dry-run"])
     if dry: return
     publish(cfg,cmd,STAGE,again=again,approve=approve)
+
+
+def resume_three(cfg,proofs,approve):
+    """Verify the original build and both live versions without ever entering a deployment or its recovery."""
+    from studio import gateway
+    import tempfile
+    from pathlib import Path
+    rec=gateway.load()
+    need(rec["step"]=="ready","release_not_ready")
+    gateway.proven(rec)
+    gateway.use(rec["account"])
+    gateway.same(rec,gateway.project(rec))
+    shared,core=bindings(cfg,proofs)
+    with tempfile.TemporaryDirectory() as temp:
+        build_project(cfg,shared,core,Path(temp)/"check","studio")
+        build=gateway.digest(Path(temp)/"check")
+    approve(rec,build)
+    gateway.three_check(rec,cfg,build,resume=True)
 
 
 def bindings(cfg,proofs):

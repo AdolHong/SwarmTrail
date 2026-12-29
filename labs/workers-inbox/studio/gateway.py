@@ -156,6 +156,48 @@ def own():
     return rec
 
 
+def three_target(rec):
+    """Pin the dedicated project before the two devices are invited. Only the owner retains this."""
+    need(not unresolved(rec),"deploy_unknown")
+    need(not rec.get("adopted") and rec.get("branch") and rec["worker"].get("store") and rec.get("project"),
+         "dedicated_required")
+    code=hashlib.sha256(b"\0".join(f.read_bytes() for f in sorted((link.PACKAGE/"src").glob("*.mjs")))).hexdigest()
+    return dict(account=rec["account"],project=rec["project"],branch=rec["branch"],store=rec["worker"]["store"],code=code)
+
+
+def three_check(rec,cfg=None,build=None,resume=False):
+    """Either the expired setup placeholder, or this exact approved window. Never rotate an existing release."""
+    target=three_target(rec)
+    if cfg:
+        need(cfg.get("target")==target and (cfg["name"],cfg["origin"],cfg["url"])==
+             (rec["name"],rec["origin"],rec["pages"]),"approval_changed")
+    for kind in KINDS:
+        known=rec.get(kind)
+        seen=live(rec,kind)
+        need((known and known["version"])==(seen and seen["id"]),"gateway_changed")
+        if not known:
+            need(kind=="ingress" and not resume,"release_not_ready")
+            need(not cloud.rows(base(rec)+"/pages/projects/"+rec["name"]+"/deployments"),"dedicated_required")
+            continue
+        need(any(r["kind"]==kind and r["state"]=="done" and r["version"]==known["version"] and
+                 matches(known,r["space"],r["digest"]) and label(kind,r["run"])==seen["run"]
+                 for r in rec["runs"]),"gateway_changed")
+        current=cfg and matches(known,cfg["space"],build)
+        if kind=="worker":
+            need(seen["store"]==target["store"],"gateway_changed")
+            if not current:
+                need(not resume and not rec.get("ingress") and seen["windows"]==[(known["space"],1)] and
+                     not any(r["state"]=="done" and r["version"]!=known["version"] for r in rec["runs"]),
+                     "dedicated_required")
+            else: need(seen["windows"]==[(cfg["space"],cfg["end"])],"wrong_window")
+        else: need(current,"dedicated_required")
+    if cfg:
+        clock=cloud.clock()
+        need(clock and clock<cfg["end"]<=clock+120*60000+1000 and link.now()<cfg["end"],"expired_or_changed")
+    unchanged(rec)
+    return target
+
+
 def patiently(ask):
     """Right after a write a read can fail for a moment. A real mismatch is not retried."""
     for left in range(WAITS,-1,-1):

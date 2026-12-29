@@ -134,10 +134,21 @@ def stored(link,key):
     """What the gateway holds under this device's own number, or None. Only a complete answer closes the record here."""
     try: result=link.api(dict(op="receipt",key=key))
     except Error as e:
-        if str(e)=="owner_only": return None        # An older gateway does not answer a device. The same bytes may follow.
+        if str(e)=="owner_only" and not link.cfg.get("self"): return None
+        if str(e)=="owner_only": raise Error("incomplete_receipt",e.status) from None
         raise
-    if result.get("status")=="unknown": return None
-    need(wants(result,"id",status="stored").get("delivery") in DELIVERY,"incomplete_receipt")
+    if link.cfg.get("self"):
+        with closing(book(link)) as db:
+            saved=db.execute("SELECT parent FROM firsts WHERE id=?",(key,)).fetchone()
+            prior=db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchone()
+        if result.get("status")=="unknown":
+            need(not prior and result=={"status":"unknown"},"incomplete_receipt")
+            return None
+        need(not saved or saved[0]==result.get("parent"),"incomplete_receipt")
+        need(not prior or prior[0]==result.get("id"),"incomplete_receipt")
+    elif result.get("status")=="unknown": return None
+    delivery=wants(result,"id",status="stored").get("delivery")
+    need(isinstance(delivery,str) and delivery in DELIVERY,"incomplete_receipt")
     found(link,key,result["id"])
     return result
 

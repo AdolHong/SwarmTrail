@@ -332,7 +332,8 @@ class Link:
                     ready=json.loads(ws.recv(timeout=12))
                     # Naming the window is the proof of origin here. Without it nobody we know has answered.
                     if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
-                            ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
+                            ready.get("space")==self.cfg["space"] and
+                            (not self.cfg.get("self") or ready.get("until")==self.cfg["end"])): raise Error("http_101",101)
                     if self.who=="me" or ready.get("heartbeat")!=8000:
                         yield ws
                         return

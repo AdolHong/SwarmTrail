@@ -47,10 +47,11 @@ def export(minutes,letters=False,three=False):
     letters=letters or three
     if not letters: host.model_command(link.BASE)
     revision,files=provision.release(FILES)
-    name,origin,url=provision.existing_project()
+    if three: name,origin,url,target=provision.existing_project(three=True)
+    else: name,origin,url=provision.existing_project()
     cfg=dict(space=gen(),name=name,origin=origin,url=url,revision=revision,
              end=now()+minutes*60000,local=False,paired=True,letters=letters)
-    if three: cfg["self"]="bot-a"
+    if three: cfg.update(self="bot-a",target=target)
     directory=folder(cfg["space"])
     try: host.check(cfg)
     except BaseException:
@@ -134,6 +135,7 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
         # Do not launch local models until the cloud has accepted a device identity.
         state=provision.snapshot(Link(cfg,actor(cfg)))
         need(state["until"]==cfg["end"],"wrong_window")
+        if cfg.get("self"): need(state.get("who")==actor(cfg),"wrong_window")
         if not ready_model(cfg) and cfg["letters"]=="ubuntu":
             provision.trace("还没有装模型，这次只收发留言。")
     return host.command([op,cfg["space"]])
@@ -191,6 +193,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
 def post(cfg,me,text,key,room,yes,to=None,original=None):
     who=me.who
     state=provision.snapshot(me)
+    if cfg.get("self"): need(state.get("who")==who and state["until"]==cfg["end"],"wrong_window")
     named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
                     (to is None or set(r["members"])=={who,to}))
     if original:
@@ -204,12 +207,8 @@ def post(cfg,me,text,key,room,yes,to=None,original=None):
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
         need(all(named(r) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
         # Ask first. A stored note is finished here, also when the conversation has changed since.
-        try: known=me.api(dict(op="receipt",key=key))
-        except Error as e:
-            if str(e)!="owner_only": raise                      # An older gateway does not answer a device.
-            known={}
-        if known.get("status")=="stored" and isinstance(known.get("id"),str):
-            notice.found(me,key,known["id"])
+        known=notice.stored(me,key)
+        if known:
             return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
         rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
         need(rooms,"room_changed")
@@ -296,11 +295,14 @@ def start_mac(cfg,me):
     raise Error("pair_not_online")
 
 
-def recover(cfg,shown,rec,build,needed):
+def recover(cfg,shown,rec,build,needed=False,*,resume=False):
     """The approval covers one target and one content. `shown` is set when an earlier run stopped before its end."""
     path=folder(cfg["space"])/"approved"
     scope=dict(account=rec["account"],name=rec["name"],project=rec["project"],store=rec["worker"]["store"],
                url=cfg["url"],end=cfg["end"],digest=build)
+    if resume:
+        need(path.exists() and read(path)==scope,"approval_changed")
+        return
     if path.exists(): need(read(path)==scope,"approval_changed")
     if shown and needed and cfg.get("self"):
         provision.trace("这不是新的批准，而是继续上次没有完成的部署。上次批准的范围：\n"+shown+
@@ -324,15 +326,21 @@ def activate(cfg,keys,response,start):
         raise
 
 
-def finish(response,again=False):
+def finish(response,again=False,*,resume=False):
     need(sys.platform=="darwin","mac_required")
-    need(PENDING.exists(),"prepare_first")
-    cfg=settings(read(PENDING))
+    if resume: cfg=settings()
+    else:
+        need(PENDING.exists(),"prepare_first")
+        cfg=settings(read(PENDING))
     available(cfg["space"])
     home=folder(cfg["space"])
     need(cfg.get("paired") and cfg["revision"]==provision.release(FILES)[0] and
          cfg["end"]>now() and not (home/"retired").exists(),"expired_or_changed")
-    if again:
+    if resume: need(cfg.get("self")=="bot-a" and cfg.get("letters") is True and not cfg["local"],"three_only")
+    if cfg.get("self"):
+        need(not again,"three_again")
+        need(not any((home/k).exists() for k in ("closing","closed")),"closed")
+    if again or resume:
         # Same window, same devices, same content. Only an already approved device can be deployed again.
         need((home/"enrolled").exists() and (HOME/"active").exists() and read(HOME/"active")==cfg["space"],"prepare_first")
         response=read(home/"enrolled")
@@ -350,6 +358,8 @@ def finish(response,again=False):
              all(isinstance(v,str) for v in x["proofs"].values()),"enrollment_failed")
     approved=(home/"enrolled").exists()
     if approved: need(read(home/"enrolled")==response,"changed_device")
+    if cfg.get("self") and (approved or (home/"sent").exists() or (home/"approved").exists()):
+        need(all((home/k).is_file() for k in ("me.token","bot-a.token","enrolled","approved","sent")),"approval_changed")
     provision.control(cfg,"Mac","check")
     # In memory only. Receipts that do not fit, or a no, must leave no new key behind.
     own=cfg
@@ -362,8 +372,18 @@ def finish(response,again=False):
     until="\n窗口到期  "+time.strftime("%m-%d %H:%M",time.localtime(cfg["end"]/1000))+"，网关  "+cfg["url"]
     if ends and not approved:
         provision.trace("将批准这两端，并开启窗口：\n"+ends+until+
-            "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
+            "\n系统名称由对方自报。请和两端 join 时显示的指纹核对。首次部署会更新专用网关的占位 Worker，并首次发布 Pages。输入 yes 批准并部署，其他输入都会放弃。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
+    if resume:
+        provision.resume_three(cfg,proofs,lambda rec,build:recover(cfg,None,rec,build,resume=True))
+        me=Link(cfg,"me")
+        state=provision.snapshot(me)
+        need(state.get("who")=="me" and state["until"]==cfg["end"] and len(state["people"])==3 and
+             all(any(p["id"]==who for p in state["people"]) for who in ("bot-a","bot-b","bot-c")),"wrong_window")
+        need(any(p["id"]=="bot-a" and p["status"]=="active" for p in state["people"]),"inactive")
+        member=provision.snapshot(Link(cfg,"bot-a"))
+        need(member.get("who")=="bot-a" and member["until"]==cfg["end"],"wrong_window")
+        return start_mac(cfg,me)
     def start():
         provision.deploy(cfg,proofs,again=again,approve=lambda *now:recover(cfg,ends+until if approved and not again else None,*now))
     activate(own,keys,response,start)
@@ -427,7 +447,8 @@ def run():
     kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
     kind.add_argument("--three",action="store_true",help="三端各一个成员，默认只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
-    sent.add_argument("--again",action="store_true",help="在当前窗口把同一内容重新部署一次，不需要回执。用于验收")
+    sent.add_argument("--again",action="store_true",help="只限两端验收，在当前窗口把同一内容重新部署一次")
+    sub.add_parser("resume",help="A 核对管理授权和两端原批准，恢复同一三端窗口，不部署、不延时")
     for op in ("join","start","status","stop","retire"):
         sub.add_parser(op,help="在设备的解包目录中运行")
     sub.add_parser("inbox",help="查看本机已收到的留言")
@@ -452,6 +473,7 @@ def run():
             from studio import gateway
             result=gateway.cleanup()
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
+        elif args.op=="resume": result=finish(None,resume=True)
         elif args.op=="deploy":
             need(sys.platform=="darwin","mac_required")
             response=None
@@ -472,6 +494,8 @@ def run():
 
 
 HINTS={
+    "dedicated_required":"仅支持首次使用的专用网关。已有发布不能换窗，未覆盖。原三端窗口仍有效时，请在 A 执行 ./trail pair resume。",
+    "three_again":"三端不允许强制重发。原窗口仍有效时，在 A 执行 ./trail pair resume。",
     "mac_required":"这一步在 Mac 上执行。",
     "reply_unavailable":"不能回复这个编号。只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
     "three_only":"这条命令只用于三端窗口。先用 ./trail pair export --three 导出。",
@@ -505,7 +529,7 @@ HINTS={
     "create_unknown":"新建 Pages 项目的结果未知，没有重复发送。稍后重新执行 ./trail pair setup，会先查询。",
     "identity_missing":"网关登记缺少归属证据，没有写入。执行 ./trail pair setup，核对后由你确认补全。",
     "unexpected_write":"部署工具要发送一个计划之外的写请求，已在本机拦下。请反馈这个代号。",
-    "approval_changed":"目标网关或部署内容与上次批准的不同，已停止。请执行 ./trail stop，再重新导出并批准。",
+    "approval_changed":"目标、内容或原批准记录不符，已停止。请先核对本机记录和原网关，保留原窗口的恢复材料。",
     "cleanup_unknown":"暂时不能确认网关的状态，没有列出要删除的内容，记录也没有改动。稍后再执行 ./trail pair cleanup。",
     "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
     "window_open":"没有证实窗口已关闭，所以不列出可以删除的内容。先执行 ./trail stop，看到「窗口已关闭」再试。已过到期时间的窗口，会按 Cloudflare 的时间核对，不看本机时钟。",

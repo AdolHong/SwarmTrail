@@ -60,8 +60,25 @@ async function gateway(t) {
     r.webSocket.accept()
     return {events,done,close:()=>r.webSocket.close(1000,'ok')}
   }
-  return {open,api,stream}
+  return {open,api,stream,core:(path,init)=>mf.dispatchFetch(ORIGIN+path,init)}
 }
+
+test('the core is health-only and the installed forwarder cannot register a second window',async t=>{
+  const {open,api,core}=await gateway(t)
+  const {space,tokens,end}=await open()
+  const headers={Authorization:'Bearer '+tokens.me}
+  assert.equal((await core('/healthz')).status,200)
+  assert.equal((await core('/v1',{method:'POST',headers,body:JSON.stringify(view())})).status,404)
+  assert.equal((await core('/stream',{headers:{...headers,Upgrade:'websocket'}})).status,404)
+  const next=uid(), before=await api(tokens.me,view())
+  assert.equal(before.until,end)
+  await api(tokens.me,{op:'open',key:uid(),space:next,end:end+60000},400)
+  await api(key(),view(),401)
+  assert.deepEqual(await api(tokens.me,view(),200,{'X-SwarmTrail-Window':digest(next)}),before)
+  await api(tokens.me,{op:'close',space})
+  assert.equal((await api(tokens.me,view(),410)).error,'closed')
+  await api(key(),view(),401)
+})
 async function untouched(api,owner,id,messages=0) {
   const state=await api(owner,view(id))
   assert.equal(state.messages.length,messages)

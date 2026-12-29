@@ -335,7 +335,7 @@ class Ready(Approval):
         long.mkdir(mode=0o700)
         with patch.object(link,"BASE",long),patch.object(host,"check",REAL):
             (long/"websockets.whl").write_bytes(WHEEL)
-            with patch.object(provision,"existing_project",return_value=(NAME,"https://x.invalid",self.cfg["url"])), \
+            with patch.object(provision,"existing_project",return_value=(NAME,"https://x.invalid",self.cfg["url"],{})), \
                     self.assertRaisesRegex(Error,"socket_path"): pair.export(30,three=True)
             self.assertEqual(list((long/"studio").iterdir()),[])
             home=link.folder(self.cfg["space"])

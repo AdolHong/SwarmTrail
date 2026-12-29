@@ -260,6 +260,35 @@ class Device(Case):
         self.assertEqual(len(sent),2)
         self.assertEqual(sent[0],sent[1])
         self.assertEqual(notice.pending(link.Link(cfg,"atlas")),[])
+
+    def test_three_end_retry_never_settles_or_resends_on_a_partial_or_legacy_lookup(self):
+        cfg=dict(self.window(),self="bot-b")
+        key=link.gen()
+        me=link.Link(cfg,"bot-b")
+        room=self.room()
+        room["members"]={"bot-b":room["members"]["atlas"],"bot-c":room["members"]["iris"]}
+        sent=[]
+        def api(_,m):
+            if m["op"]=="view":
+                return dict(who="bot-b",until=cfg["end"],rooms=[room],people=[
+                    dict(id="bot-c",name="C",device="C",online=True)])
+            if m["op"]=="receipt":
+                if isinstance(result,link.Error): raise result
+                return result
+            sent.append(m)
+            raise link.Error("http_502",502)
+        with patch.object(link.Link,"api",api):
+            self.assertIn("结果未知",self.say(cfg,"留言",key,yes=True)[0])
+            complete=dict(status="stored",id=link.gen(),delivery="delivered")
+            for result in (dict(status="stored",id=complete["id"]),dict(complete,id="x"),dict(complete,delivery=[]),
+                           dict(complete,parent=link.gen()),dict(complete,status="unknown"),link.Error("owner_only",403)):
+                self.assertIn("incomplete_receipt",self.say(cfg,"留言",key,yes=True)[0])
+                self.assertEqual([p["key"] for p in notice.pending(me)],[key])
+            result=complete
+            self.assertEqual(self.say(cfg,"留言",key,yes=True)[0]["id"],complete["id"])
+            for result in (dict(status="unknown"),dict(complete,id=link.gen())):
+                self.assertIn("incomplete_receipt",self.say(cfg,"留言",key,yes=True)[0])
+            self.assertEqual((notice.pending(me),len(sent)),([],1))
         # Whether the first one arrived is looked up by the owner. A fresh number could deliver it twice.
         for code in ("key_conflict","room_changed"):
             self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
