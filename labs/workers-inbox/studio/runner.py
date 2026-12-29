@@ -11,7 +11,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,gen,log,need,now,settings
+from studio.link import DEFAULT,ID,Error,Link,ended,gen,log,need,now,settings
 
 
 def wellformed(x,*ids):
@@ -26,11 +26,16 @@ def storable(m):
     return True
 
 
+# A clearance older than this is asked for again. It bounds the gap before a start, it cannot close it.
+FRESH_MS=3000
+
+
 class Runner:
     def __init__(self,link,run=act,report=log):
         self.link=link
         self.do=run
         self.report=report
+        self.outdated=False
         self.db=sqlite3.connect(link.home/(link.who+".sqlite3"))
         self.db.executescript("""
         PRAGMA synchronous=FULL;
@@ -40,6 +45,8 @@ class Runner:
           result TEXT, started INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS settlements (job TEXT PRIMARY KEY, state TEXT NOT NULL, reply TEXT);
+        CREATE TABLE IF NOT EXISTS moments (job TEXT PRIMARY KEY, claimed INTEGER NOT NULL, lease INTEGER,
+          began INTEGER, submitted INTEGER);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
 
@@ -91,6 +98,44 @@ class Runner:
         with self.db:
             self.db.execute("UPDATE attempts SET phase=?,result=?,started=started+? WHERE id=?",
                             (phase,value,started,jid))
+            if started: self.db.execute("UPDATE moments SET began=? WHERE job=?",(now() if started>0 else None,jid))
+
+    def claim(self,jid,attempt):
+        try:
+            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True))
+        except Error as e:
+            if e.status!=400: raise
+            # A gateway that cannot check again before the start does not know this field.
+            if not self.outdated:
+                self.note("gateway_outdated",hint="网关不支持启动前核对，任务没有启动。请先更新网关，再重新连接设备。")
+            self.outdated=True
+            raise Error("gateway_outdated",400) from None
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO moments(job,claimed,lease) VALUES(?,?,?)",(jid,now(),task.get("lease")))
+        return task
+
+    def begin(self,jid,attempt,lease):
+        """Return only with a fresh yes from the gateway and the start marker saved. Otherwise nothing starts."""
+        while True:
+            wall,mono=now(),time.monotonic()
+            if type(lease) is not int or lease<=wall: raise Error("stale_lease",409)
+            need(self.link.api(dict(op="start",job=jid,attempt=attempt)).get("id")==jid,"wrong_receipt")
+            self.mark(jid,"started",started=1)
+            # Frozen or asleep since asking? The action has not been entered, so the marker can be taken back.
+            if max(now()-wall,(time.monotonic()-mono)*1000)<FRESH_MS: return
+            self.mark(jid,"pending",started=-1)
+
+    def lapse(self,every=False):
+        """Close claims whose lease ended before a start, even when no gateway answers."""
+        for jid, in self.db.execute("""SELECT id FROM attempts JOIN moments ON job=id
+                WHERE phase='pending' AND (? OR lease<=?)""",(every,now())).fetchall():
+            self.mark(jid,"stopped")
+            self.note("not_started_or_stale",job=jid,reason="lease_ended")
+
+    def packet(self,jid,attempt,outcome,data=None):
+        began,=self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,)
+        return encoded(dict(op="finish",job=jid,attempt=attempt,outcome=outcome,result=data,
+                            **({"began":began} if began else {})))
 
     def process(self,job):
         # A reconnect can overlap a still-running local process. One lock per actor.
@@ -102,8 +147,9 @@ class Runner:
             self._process(job)
 
     def recover(self):
-        # A committed finish is absent from the pending feed. Only replay saved results.
-        for jid, in self.db.execute("SELECT id FROM attempts WHERE phase='ready'").fetchall():
+        # Finished and expired work is absent from the pending feed, so ask about every open attempt.
+        # This replays a saved result or closes the record. It never starts anything.
+        for jid, in self.db.execute("SELECT id FROM attempts WHERE phase NOT IN ('done','stopped')").fetchall():
             self.process({"id":jid})
 
     def _process(self,job):
@@ -116,12 +162,11 @@ class Runner:
             return
         try:
             if phase=="pending":
-                task=self.link.api(dict(op="claim",job=jid,attempt=attempt))
+                task=self.claim(jid,attempt)
+                if "root" not in job: return # Still granted. The feed that follows carries it.
                 need(task["id"]==jid and task["room"]==job["room"] and
                      task["question"]["id"]==job["root"],"wrong_thread")
-                if type(task.get("lease")) is not int or task["lease"]<=now():
-                    raise Error("stale_lease",409)
-                self.mark(jid,"started",started=1)
+                self.begin(jid,attempt,task.get("lease"))
                 self.note("started",job=jid,root=job["root"],role=task["role"])
                 try:
                     data=self.do(self.link.home,self.link.who,task,self.report)
@@ -129,11 +174,11 @@ class Runner:
                 except Exception as e:
                     self.note("model_error",job=jid,kind=type(e).__name__)
                     data,outcome=None,"failed"
-                result=encoded(dict(op="finish",job=jid,attempt=attempt,outcome=outcome,result=data))
+                result=self.packet(jid,attempt,outcome,data)
                 self.mark(jid,"ready",result)
             elif phase=="started":
                 # An interruption after the durable marker is ambiguous. Never relaunch.
-                result=encoded(dict(op="finish",job=jid,attempt=attempt,outcome="unknown",result=None))
+                result=self.packet(jid,attempt,"unknown")
                 self.mark(jid,"ready",result)
             else:
                 need(phase=="ready" and result is not None,"corrupt_result")
@@ -147,14 +192,13 @@ class Runner:
                 self.db.execute("INSERT INTO settlements VALUES(?,?,?)",
                                 (jid,receipt["state"],receipt.get("id")))
                 self.db.execute("UPDATE attempts SET phase='done' WHERE id=?",(jid,))
+                self.db.execute("UPDATE moments SET submitted=? WHERE job=?",(now(),jid))
             self.note("settled",job=jid,state=receipt["state"],id=receipt.get("id"))
         except Error as exc:
             if str(exc)=="ack_required":
                 return
-            if exc.outside:
-                # Nobody judged this attempt. Keep it for the next connection.
-                raise Error(str(exc),503) from exc
-            if exc.status not in (403,404,409):
+            # Without a verdict from the gateway, keep this attempt for the next connection.
+            if exc.outside or exc.status not in (403,404,409):
                 raise
             self.mark(jid,"stopped",result)
             self.note("not_started_or_stale",job=jid,reason=str(exc))
@@ -177,24 +221,26 @@ class Runner:
     def serve(self):
         delay=1.0
         while now()<self.link.cfg["end"]:
+            self.lapse()
             try:
                 with self.link.stream() as ws:
                     self.note("connected",tls=ws.socket.version() if not self.link.local else "loopback",proxy=False)
                     self.recover()
-                    delay=1.0
+                    backoff,delay=delay,1.0
                     for frame in ws:
                         try:
                             self.batch(json.loads(frame))
                         except Error as exc:
                             if str(exc)!="inactive":
+                                delay=backoff
                                 raise
             except Error as e:
                 self.note("link",reason=str(e)[:48],status=e.status)
-                if e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"):
-                    return
+                if ended(e): return self.lapse(True)
             # Connection recovery only, never an inbox poll.
             time.sleep(delay+random.uniform(0,.6))
             delay=min(8,delay*2)
+        self.lapse(True)
 
 
 def main():

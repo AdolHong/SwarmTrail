@@ -17,16 +17,18 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const token=location.hash.slice(1)||sessionStorage.getItem('desk')
 if(location.hash){ history.replaceState(null,'','/'); sessionStorage.setItem('desk',token) }
 const role={owner:'发起人',research:'查证',review:'复核',editor:'汇总',advice:'建议',listen:'旁听'}
-const phase={queued:'已入队',waiting:'等上一步',running:'处理中',done:'已回复',failed:'执行失败',expired:'已过期',
+const phase={queued:'已入队',waiting:'等上一步',done:'已回复',failed:'执行失败',expired:'已过期',
   skipped:'已跳过',cancelled:'已取消',unknown:'结果未知'}
 const receiptPhase={waiting:'等待签收',all:'已全部签收',partial:'部分签收',cancelled:'已取消',expired:'已过期',
   none:'没有收件人',unknown:'收件人记录不全'}
 const noteReason={cancelled:'发起人取消',owner:'发起人取消',expired:'等待过期',timeout:'等待过期',
   archived:'会话归档',removed:'成员移出',policy:'权限变化'}
-const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',reported:'执行端已上报',replied:'已收到回信'}
+const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cleared:'已获准启动',reported:'执行端已上报',replied:'已收到回信'}
 // check_device has its own warning, which names the step to check.
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
-  await_reply:'等待回信。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
+  await_clearance:'设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。',
+  start_unrecorded:'设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。',
+  await_reply:'等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
   review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
   read_reason:'请看回信里的原因。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
   check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
@@ -47,11 +49,15 @@ const samples=[
   ['按得分选择下一项复验','请查三项虚构实验。哪项得分最高？请核对排名，并给出下一步建议。'],
   ['换个角度，按耗时比较','只看耗时，哪项实验最快？请检查它和次优实验的差距。'],
   ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
+// A claim is not a start. The gateway says which one is on record.
+const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',began:j.began?' · '+short(j.began)+' 启动（设备时间）':'',
+  cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
 // The gateway judges whether a reply is an answer, as it does for receipts.
-const outcome=j=>j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':phase[j.state]
+const outcome=j=>j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
+  j.state==='running'?({none:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
   return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
@@ -60,7 +66,7 @@ function tally(jobs){
 function progress(j){
   const p=j.progress
   // A window opened before this version sends no progress. Keep the warning either way.
-  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&j.started)?nextStep.check_device:''
+  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&(j.claimed||j.started)&&j.start!=='none')?nextStep.check_device:''
   return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
     (p.next?`<br>下一步 ${nextStep[p.next]}`:'')
 }
@@ -217,8 +223,7 @@ function detail(){
       ${j.reply?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
         `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
       <span>${outcome(j)}</span></div>
-      <div class="meta">${outcome(j)===phase.done?((j.finished-j.started)/1000).toFixed(1)+' 秒':
-        (j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
+      <div class="meta">${(j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
     ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
     '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
    (data.messages.length?' <section><button class="link" data-do="minutes">保存会话纪要</button><p class="hint">仅下载这件事的结论、依据和全部对话。</p></section>':'')+
@@ -448,7 +453,7 @@ function trace(id){
     ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
-    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${outcome(j)}${j.started?' · '+short(j.started)+' 领取':''}</p>
+    ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]} · ${outcome(j)}${execution(j)}</p>
       <p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>回信</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}

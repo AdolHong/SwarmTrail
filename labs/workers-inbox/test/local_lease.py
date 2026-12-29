@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from unittest.mock import patch
 HERE=Path(__file__).resolve()
 sys.path.insert(0,str(HERE.parents[1]))
 sys.path.insert(0,str(HERE.parent))
+import versions
 from studio import link,provision
 from studio.link import Error,Link,gen,now
 from studio.owner import Owner
@@ -43,13 +45,21 @@ def device(o):
     client=Link(link.settings(o["space"]),o["who"])
     send,crash=client.api,o["crash"]
     die=lambda: os.kill(os.getpid(),signal.SIGKILL)
+    def freeze(point):
+        # Stop the whole process at one exact call. SIGCONT resumes right here.
+        flag=Path(o["log"]+"."+point)
+        if flag.exists():
+            flag.rename(o["log"]+".frozen")
+            os.kill(os.getpid(),signal.SIGSTOP)
     def api(m,**kw):
         if m["op"]=="finish" and crash=="saved": die()
         if m["op"]=="claim" and o["gate"]:
             print("claim",flush=True)
             sys.stdin.readline()
+        freeze(m["op"]+".before")
         receipt=send(m,**kw)
         if m["op"]=="claim" and crash=="claimed": die()
+        freeze(m["op"])
         if m["op"]=="finish" and crash=="committed": die()
         return receipt
     client.api=api
@@ -144,7 +154,12 @@ class Lab(unittest.TestCase):
         doc=(HERE.parents[1]/"LEASE-DECISIONS.md").read_text()
         code=doc.split("python3 -I -c '")[1].split("'")[0]
         out=subprocess.check_output([sys.executable,"-I","-c",code,str(db),jid],text=True,timeout=10)
-        return tuple(json.loads(out)) if out.strip() else None
+        row=json.loads(out) if out.strip() else None
+        return row and tuple(row[:3])
+    def moments(self,name,jid):
+        db=self.base(name)/"studio"/self.cfg["space"]/(name.split("-")[0]+".sqlite3")
+        with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as s:
+            return s.execute("SELECT claimed,began,submitted FROM moments WHERE job=?",(jid,)).fetchone()
     def settle(self,*devices):
         """Wait until each process has connected and dealt with whatever it found."""
         for p,name,before in devices:
@@ -245,7 +260,7 @@ class Lease(Lab):
             y=ids["iris"]
             self.device("iris","iris-b")
             self.until(lambda: self.log("iris-b","link"))
-            self.assertEqual(self.log("iris-b","link")[0]["reason"],"http_409")
+            self.assertEqual(self.log("iris-b","link")[0]["reason"],"already_connected")
             self.assertEqual(self.did(y),[])
             self.until(lambda: self.jobs(room,queued)["iris"]["state"]=="done",45)
             print("takeover after",round(time.monotonic()-frozen,1),"s",flush=True)
@@ -258,7 +273,7 @@ class Lease(Lab):
             first[0].send_signal(signal.SIGCONT)
             self.until(lambda: self.jobs(room,held)["iris"]["state"]=="done")
             self.assertEqual(self.jobs(room,held)["iris"]["lease"],lease)
-            self.until(lambda: any(e["reason"]=="http_409" for e in self.log("iris-a","link")))
+            self.until(lambda: any(e["reason"]=="already_connected" for e in self.log("iris-a","link")))
             self.assertEqual((self.did(x),self.did(y)),(["iris-a"],["iris-b"]))
             self.assertEqual(len([m for m in self.facts(room)["messages"] if m["kind"]=="answer"]),2)
 
@@ -335,12 +350,199 @@ class Crash(Lab):
             for who,ids in (("iris",ia),("pico",ib)):
                 self.assertEqual(self.journal(who,ids[who]),("pending",0,None))
             lease=self.jobs(valid,a)["iris"]["lease"]
-            self.until(lambda: self.jobs(late,b)["pico"]["state"]=="unknown")
-            self.settle(self.start("iris"),self.start("pico"))
+            self.until(lambda: self.jobs(late,b)["pico"]["state"]=="expired")
+            pico=self.start("pico")
+            self.settle(self.start("iris"),pico)
             job=self.jobs(valid,a)["iris"]
             self.assertEqual((job["state"],job["lease"],self.did(ia["iris"])),("done",lease,["iris"]))
-            self.assertEqual((self.jobs(late,b)["pico"]["state"],self.did(ib["pico"])),("unknown",[]))
+            self.assertEqual((self.jobs(late,b)["pico"]["state"],self.did(ib["pico"])),("expired",[]))
             self.assertEqual(self.log("pico","started"),[])
+            # Zero starts is final on the device too: no later connection or new task revives it.
+            self.assertEqual(self.journal("pico",ib["pico"]),("stopped",0,None))
+            c,ic=self.ask(late,["pico"])
+            self.until(lambda: self.jobs(late,c)["pico"]["state"]=="done")
+            self.end(pico[0])
+            self.settle(self.start("pico"))
+            self.assertEqual(self.journal("pico",ib["pico"]),("stopped",0,None))
+            self.assertEqual((self.did(ib["pico"]),self.did(ic["pico"])),([],["pico"]))
+            # One request number leads to its own child task and to no other.
+            for root,ids,state in ((b,ib,"expired"),(c,ic,"done")):
+                job,=json.loads(self.cli("--json","trace",root))["jobs"]
+                self.assertEqual((job["root"],job["id"],job["state"]),(root,ids["pico"],state))
+
+
+class BeforeStart(Lab):
+    """The original process is frozen by SIGSTOP between its claim and its start, then resumed."""
+    HINT="未查明前不要重派"
+
+    def freeze(self,op="claim",who="iris"): (self.tmp/f"{who}.log.{op}").touch()
+    def frozen(self,p,who="iris"):
+        mark=self.tmp/f"{who}.log.frozen"
+        self.until(mark.exists)
+        self.until(lambda: Path(f"/proc/{p.pid}/stat").read_text().rsplit(")",1)[1].split()[0]=="T")
+        mark.unlink()
+    def closed(self,jid,name="iris",claimed=True):
+        self.until(lambda: self.journal(name,jid)[0]=="stopped")
+        self.assertEqual((self.journal(name,jid),self.did(jid)),(("stopped",0,None),[]))
+        self.assertNotIn(jid,[e["job"] for e in self.log(name,"started")])
+        saved=self.moments(name,jid)
+        self.assertEqual(saved and (bool(saved[0]),*saved[1:]),(True,None,None) if claimed else None)
+    def traced(self,root,jid): return next(j for j in json.loads(self.cli("--json","trace",root))["jobs"] if j["id"]==jid)
+
+    def test_every_withdrawn_right_stops_a_claimed_task_before_it_starts(self):
+        def person(status):
+            owner=Owner(self.cfg)
+            owner.actor(next(p for p in owner.snapshot()["people"] if p["id"]=="iris"),status)
+        fresh=lambda room: Owner(self.cfg).room(room["id"])
+        changes=[
+            ("wake",lambda r,x: Owner(self.cfg).member(fresh(r),"iris","review",False),
+                    lambda r: Owner(self.cfg).member(fresh(r),"iris","review",True)),
+            ("role",lambda r,x: Owner(self.cfg).member(fresh(r),"iris","advice",True),None),
+            ("pause",lambda r,x: person("paused"),lambda r: person("active")),
+            ("cancel",lambda r,x: Owner(self.cfg).write(dict(op="cancel",key=gen(),room=r["id"],rev=fresh(r)["rev"],id=x)),None),
+            ("archive",lambda r,x: Owner(self.cfg).edit(fresh(r),archived=True),None),
+            ("remove",lambda r,x: Owner(self.cfg).member(fresh(r),"iris",None,False),None),
+            ("identity",lambda r,x: person("revoked"),None)]
+        with self.gateway():
+            p,_,_=device=self.start("iris")
+            self.settle(device)
+            for name,withdraw,restore in changes:
+                for restored in ((False,True) if restore else (False,)):
+                    with self.subTest(change=name,restored=restored):
+                        owner=Owner(self.cfg)
+                        room=owner.room(owner.create("虚构撤回",[("iris","review"),("pico","advice")])["room"])
+                        self.freeze()
+                        root,ids=self.ask(room,["iris"])
+                        self.frozen(p)
+                        self.assertEqual(self.jobs(room,root)["iris"]["state"],"running")
+                        withdraw(room,root)
+                        if restored: restore(room)
+                        p.send_signal(signal.SIGCONT)
+                        self.closed(ids["iris"])
+                        if restore and not restored: restore(room)
+                        job=self.traced(root,ids["iris"])
+                        self.assertEqual((job["state"],job["start"],job["cleared"],job["began"]),("cancelled","none",None,None))
+                        shown=self.cli("trace",root)
+                        self.assertIn("已领取，未启动",shown)
+                        self.assertNotIn(self.HINT,shown)
+                        if restore:
+                            # The withdrawn request stays closed. Only a new one runs, and only once.
+                            again,new=self.ask(fresh(room),["iris"])
+                            self.until(lambda: self.jobs(room,again)["iris"]["state"]=="done")
+                            self.assertEqual((self.did(ids["iris"]),self.did(new["iris"])),([],["iris"]))
+
+    def test_withdrawn_then_quit_and_reopened(self):
+        with self.gateway():
+            # Killed before the claim's reply was saved, the device has no claim time of its own. The gateway does.
+            for point,saved in (("claim",False),("start.before",True)):
+                with self.subTest(frozen=point):
+                    room=self.dm("iris","review")
+                    self.freeze(point)
+                    p=self.device("iris")
+                    root,ids=self.ask(room,["iris"])
+                    self.frozen(p)
+                    Owner(self.cfg).member(room,"iris","review",False)
+                    self.end(p)
+                    again=self.start("iris")
+                    self.settle(again)
+                    self.closed(ids["iris"],claimed=saved)
+                    self.assertTrue(self.traced(root,ids["iris"])["claimed"])
+                    self.end(again[0])
+
+    def test_lease_ends_while_frozen(self):
+        with self.gateway():
+            room=self.dm("iris","review")
+            self.freeze()
+            p=self.device("iris")
+            root,ids=self.ask(room,["iris"],ttl=5)
+            self.frozen(p)
+            self.until(lambda: self.jobs(room,root)["iris"]["finished"])
+            p.send_signal(signal.SIGCONT)
+            self.closed(ids["iris"])
+            # The gateway never cleared a start, so this is an expiry and not an unknown outcome.
+            self.assertEqual(self.traced(root,ids["iris"])["state"],"expired")
+            self.assertNotIn(self.HINT,self.cli("trace",root))
+
+    def test_gateway_unreachable_at_the_check(self):
+        for back in (True,False):
+            with self.subTest(gateway_returns=back):
+                with self.gateway():
+                    room=self.dm("iris","review")
+                    self.freeze()
+                    p,_,_=self.start("iris")
+                    root,ids=self.ask(room,["iris"],ttl=60 if back else 8)
+                    self.frozen(p)
+                    lease=self.jobs(room,root)["iris"]["lease"]
+                before=len(self.log("iris","link"))
+                p.send_signal(signal.SIGCONT)
+                self.until(lambda: len(self.log("iris","link"))>before+1)
+                self.assertEqual((self.did(ids["iris"]),self.journal("iris",ids["iris"])),([],("pending",0,None)))
+                if back:
+                    with self.gateway():
+                        self.until(lambda: self.jobs(room,root)["iris"]["state"]=="done",20)
+                        self.assertEqual((self.did(ids["iris"]),self.jobs(room,root)["iris"]["lease"]),(["iris"],lease))
+                        self.end(p)
+                else:
+                    # Closed by the device alone, while nothing answers.
+                    self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped",20)
+                    self.assertGreaterEqual(now(),lease)
+                    self.closed(ids["iris"])
+                    with self.gateway():
+                        self.until(lambda: len(self.log("iris","connected"))>1,20)
+                        time.sleep(.5)
+                        self.closed(ids["iris"])
+
+    def test_frozen_after_the_clearance_asks_again(self):
+        """A yes that has gone stale is not used. This bounds the gap, it does not remove it."""
+        with self.gateway():
+            room=self.dm("iris","review")
+            self.freeze("start")
+            p=self.device("iris")
+            root,ids=self.ask(room,["iris"])
+            self.frozen(p)
+            Owner(self.cfg).member(room,"iris","review",False)
+            time.sleep(3.2)
+            p.send_signal(signal.SIGCONT)
+            self.closed(ids["iris"])
+            # The gateway did clear it, so from its side alone the start cannot be ruled out.
+            job=self.traced(root,ids["iris"])
+            self.assertEqual((job["start"],job["began"]),("cleared",None))
+            self.assertIn("实际启动未上报",self.cli("trace",root))
+            self.assertIn(self.HINT,self.cli("trace",root))
+
+    def test_waiting_jobs_are_checked_one_by_one(self):
+        with self.gateway():
+            a,b=self.dm("iris","review"),self.dm("iris","review")
+            self.freeze()
+            p=self.device("iris")
+            first,x=self.ask(a,["iris"])
+            self.frozen(p)
+            second,y=self.ask(b,["iris"])
+            Owner(self.cfg).member(a,"iris","review",False)
+            p.send_signal(signal.SIGCONT)
+            self.until(lambda: self.jobs(b,second)["iris"]["state"]=="done")
+            self.closed(x["iris"])
+            self.assertEqual(self.did(y["iris"]),["iris"])
+
+    def test_approved_request_starts_once_with_three_moments(self):
+        with self.gateway():
+            room=self.dm("iris","review")
+            self.freeze()
+            p=self.device("iris")
+            root,ids=self.ask(room,["iris"])
+            self.frozen(p)
+            time.sleep(.3)
+            p.send_signal(signal.SIGCONT)
+            job=self.until(lambda: next((j for j in self.jobs(room,root).values() if j["state"]=="done"),None))
+            self.assertEqual(self.did(ids["iris"]),["iris"])
+            self.until(lambda: self.journal("iris",ids["iris"])[0]=="done")
+            claimed,began,submitted=self.moments("iris",ids["iris"])
+            self.assertTrue(claimed<=began<=submitted)
+            job=self.traced(root,ids["iris"])
+            self.assertEqual(job["began"],began)
+            self.assertEqual(job["start"],"began")
+            self.assertTrue(job["claimed"]<job["cleared"]<=job["finished"])
+            self.assertIn("启动",self.cli("trace",root))
 
 
 @contextmanager
@@ -420,4 +622,6 @@ class FourStates(Lab):
 
 if __name__=="__main__":
     if sys.argv[1:2]==["device"]: device(json.loads(sys.argv[2]))
-    else: unittest.main()
+    else:
+        versions.report()
+        unittest.main()

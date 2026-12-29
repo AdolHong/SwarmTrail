@@ -30,6 +30,8 @@ ACTORS = [
 DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
 IDS = {"me",*DEFAULT}
 ID = r"[0-9a-f]{32}"
+STAMP = "X-SwarmTrail-Window"
+MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
 MAX_MINUTES = 1500
 MAX_WINDOW_MS = MAX_MINUTES * 60000
@@ -54,8 +56,18 @@ class Error(Exception):
 
     @property
     def outside(self):
-        """No gateway verdict. An edge, proxy or half-deployed page answered instead."""
+        """No verdict from this window's gateway. Only Link names errors this way, see Link.refusal."""
         return str(self).startswith("http_")
+
+
+def closed(e):
+    """The window's own gateway confirms it is over. A bare 410 from anything else does not count."""
+    return not e.outside and e.status==410
+
+
+def ended(e):
+    """This identity has no further business in the window. An unknown origin never proves that."""
+    return not e.outside and (e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"))
 
 
 def need(value, error):
@@ -172,6 +184,16 @@ class Link:
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
         return {"Authorization":"Bearer "+key}
 
+    def refusal(self,status,headers,body):
+        """Trust the reason only when this window's gateway stamped it and it can be read in full.
+        An edge page, another window or a gateway older than the stamp all count as origin unknown."""
+        error=None
+        if headers.get(STAMP)==proof(self.cfg["space"]) and len(body or b"")<=MAX_REPLY:
+            try: error=json.loads(body)["error"]
+            except (ValueError,TypeError,KeyError,RecursionError): pass
+        return Error(error if isinstance(error,str) and re.fullmatch("[a-z_]{1,64}",error) else
+                     "http_"+str(status),status)
+
     def api(self,data,*,path='/v1'):
         if self.cfg.get('ubuntu'):
             need(path=='/v1' or (path=='/control' and self.who=='me') or
@@ -188,14 +210,11 @@ class Link:
             con.request("POST",path,raw,{**self.headers(),"Content-Type":"application/json",
                 "User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"})
             resp=con.getresponse()
-            body=resp.read(2_000_001)
-            need(len(body)<=2_000_000,"too_large")
-            try:
-                result=json.loads(body)
-            except (ValueError,UnicodeError):
-                raise Error("http_"+str(resp.status),resp.status) from None
-            if resp.status!=200:
-                raise Error(result.get("error","http_"+str(resp.status)),resp.status)
+            body=resp.read(MAX_REPLY+1)
+            if resp.status!=200: raise self.refusal(resp.status,resp.headers,body)
+            try: result=json.loads(body)
+            except (ValueError,RecursionError): result=None
+            if len(body)>MAX_REPLY or not isinstance(result,dict): raise Error("http_200",200)
             return result
         except (OSError,http.client.HTTPException) as exc:
             raise Error("network",503) from exc
@@ -238,9 +257,9 @@ class Link:
         except Error:
             raise
         except Exception as exc:
-            status=getattr(getattr(exc,"response",None),"status_code",None)
-            if status:
-                raise Error("http_"+str(status),status) from exc
+            page=getattr(exc,"response",None)
+            if getattr(page,"status_code",None):
+                raise self.refusal(page.status_code,page.headers,page.body) from exc
             raise Error("disconnected",503) from exc
 
 

@@ -124,6 +124,7 @@ class MockLink:
         if m["op"]=="claim":
             return {"id":self.job["id"],"role":"review","room":self.room,"question":self.root,
                     "lease":link.now()+10000}
+        if m["op"]=="start": return {"id":m["job"]}
         if m["op"]=="finish": return {"id":"reply" if m["outcome"]=="done" else None,"state":m["outcome"]}
         if m["op"]=="post": return {"id":self.id}
         return {}

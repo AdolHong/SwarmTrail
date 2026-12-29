@@ -37,7 +37,9 @@ const wait='Read this request_id again later. Do not send it again, even under a
 const steps={
   await_device:d=>`Stored by the gateway. ${d} has not received it. ${wait}`,
   await_start:d=>`${d} received it but has not started. Delivery is not an answer. ${wait}`,
-  await_reply:d=>`${d} accepted the work. No answer yet, which is not a failure. ${wait}`,
+  await_clearance:d=>`${d} claimed the work. A start is not confirmed. ${wait}`,
+  start_unrecorded:d=>`${d} claimed the work. Whether it started was not recorded. No answer yet, which is not a failure. ${wait}`,
+  await_reply:d=>`${d} was allowed to start. The actual start is only reported with the result. No answer yet, which is not a failure. ${wait}`,
   check_device:d=>`The outcome is unknown. The action may already have run on ${d}. `+
     `Ask the user to look up this request_id in the execution record on ${d}. Do not send it again, even under a new tag, until that is settled.`,
   review_failure:d=>`${d} reported a failure. Ask the user to review the execution record on ${d} before deciding on a new request.`,
@@ -294,9 +296,9 @@ export class AgentMailbox extends Base {
       throw e
     }
   }
-  async fetch(req){
+  async answer(req){
     const {origin,pathname:path,search}=new URL(req.url)
-    if(path==='/v1'||path==='/stream')return super.fetch(req)
+    if(path==='/v1'||path==='/stream')return super.answer(req)
     try{
       check(this.env.MAC_WEB==='1'&&origin===this.env.PAGES&&origin.startsWith('https://')&&
         (!search||(path==='/authorize'&&req.method==='GET')),404)

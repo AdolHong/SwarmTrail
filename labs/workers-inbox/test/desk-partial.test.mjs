@@ -38,13 +38,13 @@ const page=(messages,jobs,next=null)=>({who:'me',room:ROOM,messages,jobs,deliver
 const message=(seq,kind='note',extra={})=>({id:hex(seq),seq,room:ROOM,who:'me',role:'owner',kind,body:'虚构 '+seq,data:null,
   parent:null,root:hex(seq),created:1000+seq,...extra})
 const job=(n,bot,state,progress,extra={})=>({id:hex(n),root:hex(1),position:0,bot,role:'review',state,until:9e12,
-  started:null,lease:null,finished:null,reply:null,reason:null,...extra,
+  claimed:null,start:null,lease:null,finished:null,reply:null,reason:null,...extra,
   progress:{last:'stored',at:60_000,confirmed:false,answered:false,next:null,...progress}})
 const article=(html,seq)=>html.split('id="msg-'+hex(seq)+'"')[1].split('</article>')[0]
 
 test('the original request names each branch, its last evidence and next step',async()=>{
-  const jobs=[job(901,'atlas','unknown',{last:'claimed',next:'check_device'},{started:60_000,finished:180_000}),
-    job(902,'iris','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(2)})]
+  const jobs=[job(901,'atlas','unknown',{last:'claimed',next:'check_device'},{claimed:60_000,start:'unrecorded',finished:180_000}),
+    job(902,'iris','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)})]
   const x=await desk(()=>page([message(1,'request'),message(2,'answer',{who:'iris',parent:hex(1),root:hex(1)})],jobs))
   assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 结果未知/)
   // A lease running out is not a measured run time.
@@ -57,9 +57,25 @@ test('the original request names each branch, its last evidence and next step',a
   assert.doesNotMatch(iris,/未确认|下一步/)
 })
 
+test('a claim without a confirmed start is its own state, before and after it ends',async()=>{
+  let state='running',extra={last:'claimed',next:'await_clearance'}
+  const x=await desk(()=>page([message(1,'request')],[
+    job(901,'atlas',state,extra,{claimed:60_000,start:'none'}),
+    job(902,'iris','running',{last:'claimed',next:'start_unrecorded'},{claimed:60_000,start:'unrecorded'})]))
+  assert.match(article(x.$('messages').innerHTML,1),/1 已领取，启动未确认 · 1 已领取，启动未记录/)
+  assert.match(x.$('detail').innerHTML,/启动还没有确认/)
+  assert.doesNotMatch(x.$('detail').innerHTML,/处理中|\d 秒/)
+  state='cancelled';extra={last:'claimed',confirmed:true,next:'not_run'}
+  await x.refresh()
+  await x.click('trace',hex(1))
+  assert.match(x.$('fields').innerHTML,/已取消.*领取 · 未启动/)
+  assert.match(x.$('fields').innerHTML,/没有设备获准开始/)
+  assert.doesNotMatch(x.$('fields').innerHTML,/不要重派/)
+})
+
 test('a refusal and a delivered branch do not count as answered',async()=>{
   const x=await desk(()=>page([message(1,'request')],[
-    job(901,'atlas','done',{last:'replied',confirmed:true,answered:false,next:'read_reason'},{started:1,finished:2,reply:hex(2)}),
+    job(901,'atlas','done',{last:'replied',confirmed:true,answered:false,next:'read_reason'},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)}),
     job(902,'iris','queued',{last:'delivered',next:'await_start'})]))
   assert.match(article(x.$('messages').innerHTML,1),/0 \/ 2 已回复 · 1 已答复，没有结论 · 1 已入队/)
   assert.match(x.$('detail').innerHTML,/签收不等于完成/)
@@ -75,16 +91,16 @@ test('a late reply updates an original request that sits on an older loaded page
   const x=await desk(({before})=>{
     const list=all().filter(m=>m.seq<(before??1e9)),shown=list.slice(-60)
     return page(shown,shown.some(m=>m.seq===1)?[done?
-      job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(64)}):
-      job(901,'atlas','running',{last:'claimed',next:'await_reply'},{started:1})]:[],list.length>60?shown[0].seq:null)
+      job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(64)}):
+      job(901,'atlas','running',{last:'cleared',next:'await_reply'},{claimed:1,cleared:1,start:'cleared'})]:[],list.length>60?shown[0].seq:null)
   })
   await x.click('older')
-  assert.match(article(x.$('messages').innerHTML,1),/0 \/ 1 已回复 · 1 处理中/)
+  assert.match(article(x.$('messages').innerHTML,1),/0 \/ 1 已回复 · 1 已获准启动/)
   done=true
   await x.refresh()
   const html=x.$('messages').innerHTML
   assert.match(article(html,1),/1 \/ 1 已回复/)
-  assert.doesNotMatch(article(html,1),/处理中|取消委托/)
+  assert.doesNotMatch(article(html,1),/获准启动|取消委托/)
   assert.equal(html.split('id="msg-'+hex(64)+'"').length,2)
   assert.equal(html.split('<article').length-1,64)
 })
@@ -98,7 +114,7 @@ test('the detail lists the timeline as inert text in the given order',async()=>{
 test('receipts and answers of one group request are counted separately',async()=>{
   const receipt={state:'partial',acked:2,total:3,reasons:['removed']}
   const x=await desk(()=>page([message(1,'request',{receipt})],[
-    job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{started:1,finished:2,reply:hex(2)}),
+    job(901,'atlas','done',{last:'replied',confirmed:true,answered:true},{claimed:1,cleared:1,began:1,start:'began',finished:2,reply:hex(2)}),
     job(902,'iris','cancelled',{confirmed:true,next:'not_run'})]))
   assert.match(article(x.$('messages').innerHTML,1),/1 \/ 2 已回复 · 1 已取消 · 2\/3 已签收/)
   await x.click('trace',hex(1))

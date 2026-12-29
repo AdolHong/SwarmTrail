@@ -26,7 +26,7 @@ Mac 和 Ubuntu 都只需主动出站，不要求互通 SSH。适用于下方模�
 
 1. 在 Mac 进入本目录运行 `./trail pair export --minutes 60`。将输出路径中的 `studio-device.zip` 传到 Ubuntu，另行核对输出的 SHA-256。包内只有设备程序、固定版本的 `websockets` 组件和本轮地址、版本、窗口等配置。拒绝来源不明或校验不符的包。
 2. 在 Ubuntu 的私有空目录中执行 `umask 077`，用 `sha256sum studio-device.zip` 核对，再执行 `python3 -I -m zipfile -e studio-device.zip .` 和 `python3 -I -B trail pair join`。将输出的单行配对回执原样交还 Mac。回执含设备凭据摘要，不要公开。设备密钥留在生成它的机器。
-3. Mac 执行 `./trail pair deploy`，粘贴该行并回车。仅从本人核过的设备接收回执。配对包过期、版本变化或换设备时停止。部署超时可用原回执重试。已创建窗口但本机成员离线时运行 `./trail reconnect`，不需要重新配对。
+3. Mac 执行 `./trail pair deploy`，粘贴该行并回车。仅从本人核过的设备接收回执。配对包过期、版本变化或换设备时停止。每个窗口只认第一台设备，要换设备请先 `./trail stop`，再重新导出和配对。部署超时可用原回执重试。已创建窗口但本机成员离线时运行 `./trail reconnect`，不需要重新配对。
 4. Ubuntu 在原解包目录执行 `python3 -I -B trail pair start`。Mac 执行 `./trail status`，确认 Atlas、Quill、Iris、Pico 均在线。首次可执行 `./trail new 查证 --dm --with atlas`，再运行 `./trail desk`。在「查证」里选 Atlas，按下节核对来源。只想留言时选「只留言」。
 5. 窗口内可关闭再打开工作台。Mac 的重连只恢复 Mac。Ubuntu 可用 `python3 -I -B trail pair stop` 暂停本轮设备服务，在原目录用 `python3 -I -B trail pair start` 恢复。点名权限和留言权限在工作台成员页分别设置。
 6. 结束时 Mac 执行 `./trail stop` 关闭网关窗口，再在 Ubuntu 执行 `python3 -I -B trail pair retire` 清退本机身份。两个命令分别负责本端进程。过期窗口不可复用。收件记录和本地日志会留在本机，配对包和解包目录可在停止后清理。网页研究窗口独立管理。
@@ -172,6 +172,6 @@ python3 -I -B -m unittest discover -s test -p 'test_*.py' -v
 
 已配好 `websockets` 的机器还可运行 `python3 -I -B test/local_handoff.py -v`。这个检查在临时目录启动回环网关，分别丢弃提交回执、在收件落盘后断开，再重启网关核对原号、签收和执行次数。它不启动模型，也不修改已有试验窗口。
 
-真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
+真人体验还需预置本地推理二进制、匹配摘要的 GGUF 权重和 `websockets` 依赖。精确位置见 [host.py](studio/host.py) 与 [link.py](studio/link.py)。配好后可运行 `python3 -I -B test/local_research.py -v`，在临时目录用本机模型与回环网关验证日期、追问、按号回查和拒绝路径。流程与模型选择分两项报告：`test_rank_followup_and_readback` 通过只说明流程正确，指标可能由规则补上；`test_model_chose_the_metric` 会逐题打印模型的答复、实际采用的指标和选择者，三题都由模型选出才通过。双机模式另需已核验的 `unknownpc` SSH 别名、已认证 Wrangler、已登记的独立 Worker 和 Pages 项目。私有目录 `~/.local/share/swarmtrail/workers-lab` 中的 `name`、`origin` 和 `pages` 指向原隔离项目。新用户可用 `./trail pair setup` 在自己的账户里建立这个项目，执行前会要求确认。启动器不会为新用户自动注册账号、建付费资源、切换 DNS 或接管其他站点。
 
-[实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办的窗口运行。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。
+[实机脚本](test/live_studio.py) 只用于独立测试窗口，会增删成员并暂停测试进程。不要在已有待办或有人共用的窗口运行，`--isolated` 只是确认，不会新建窗口。开发阶段另有 [主动来信](test/live_notice.py)、[故障注入](test/live_recovery.py) 和 [多会话并发](test/live_concurrency.py) 三组可选实测。

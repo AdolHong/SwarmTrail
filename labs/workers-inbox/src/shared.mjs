@@ -71,6 +71,14 @@ export async function limited(body, limit) {
     throw err instanceof Denied ? err : new Denied()
   }
 }
+// Names the window that refused, without revealing it. Clients settle nothing on a refusal
+// that lacks this or carries another window's digest. An edge page can produce neither.
+export async function stamped(res,space) {
+  if(res.status<400) return res
+  const out=new Response(res.body,res)
+  out.headers.set('X-SwarmTrail-Window',await digest(space))
+  return out
+}
 export function audit(s, kind, attrs={}) {
   s.log.push({at:Date.now(), kind, ...attrs})
   if (s.log.length > 64) s.log.shift()

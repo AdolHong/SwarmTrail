@@ -15,8 +15,8 @@ from studio.owner import Owner
 ROOM=gen()
 
 
-def job(root,bot,state,last,next_,confirmed,reply=None,answer=None,started=None):
-    return dict(id=gen(),root=root,bot=bot,role="review",state=state,started=started,reply=reply,
+def job(root,bot,state,last,next_,confirmed,reply=None,answer=None,start=None):
+    return dict(id=gen(),root=root,bot=bot,role="review",state=state,claimed=start and 1,cleared=1,began=1,start=start,reply=reply,
                 progress=dict(last=last,at=1_000_000,confirmed=confirmed,answered=answer=="facts",next=next_))
 
 
@@ -52,8 +52,8 @@ class Partial(unittest.TestCase):
     def test_original_request_shows_every_branch_with_its_own_receipt_time_and_next_step(self):
         root=message("request")
         good=message("answer",root["id"],who="iris",body="标记 B\n第二行")
-        silent=job(root["id"],"atlas","unknown","claimed","check_device",False,started=1)
-        done=job(root["id"],"iris","done","replied",None,True,reply=good["id"],answer="facts",started=1)
+        silent=job(root["id"],"atlas","unknown","claimed","check_device",False,start="unrecorded")
+        done=job(root["id"],"iris","done","replied",None,True,reply=good["id"],answer="facts",start="unrecorded")
         # The reply sits on a newer page than the request.
         self.page([good],next_=1)
         self.page([root],[silent,done])
@@ -74,12 +74,13 @@ class Partial(unittest.TestCase):
         self.page([root,refusal],[
             job(root["id"],"atlas","queued","delivered","await_start",False),
             job(root["id"],"iris","queued","stored","await_device",False),
-            job(root["id"],"quill","running","claimed","await_reply",False,started=1),
-            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"refused",started=1)])
+            job(root["id"],"quill","running","claimed","await_clearance",False,start="none"),
+            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"refused",start="unrecorded")])
         text=self.show("trace",root["id"])
         self.assertIn("未全部完成",text)
         self.assertNotIn("已回复",text)
         self.assertNotIn("失败",text.replace("不代表执行失败",""))
+        self.assertIn("quill · 已领取，启动未确认",text)
         for part in ("已签收，之后未确认","已存网关，之后未确认","已领取，之后未确认","已答复，没有结论","缺少依据"):
             self.assertIn(part,text)
         self.assertEqual(text.count("下一步"),4)
@@ -87,7 +88,7 @@ class Partial(unittest.TestCase):
     def test_all_branches_answered_is_the_only_complete_summary(self):
         root=message("request")
         replies=[message("answer",root["id"],who=w) for w in ("atlas","iris")]
-        self.page([root,*replies],[job(root["id"],m["who"],"done","replied",None,True,m["id"],"facts",1) for m in replies])
+        self.page([root,*replies],[job(root["id"],m["who"],"done","replied",None,True,m["id"],"facts","began") for m in replies])
         text=self.show("trace",root["id"])
         self.assertIn("分支 2 · 2 已回复",text)
         self.assertNotIn("未全部完成",text)
@@ -102,8 +103,8 @@ class Partial(unittest.TestCase):
 
     def test_history_names_the_request_each_state_belongs_to(self):
         a,b=message("request"),message("request")
-        self.page([a,b],[job(a["id"],"atlas","done","replied",None,True,gen(),"facts",1),
-                         job(b["id"],"atlas","unknown","claimed","check_device",False,started=1)])
+        self.page([a,b],[job(a["id"],"atlas","done","replied",None,True,gen(),"facts","began"),
+                         job(b["id"],"atlas","unknown","claimed","check_device",False,start="unrecorded")])
         with patch.object(Owner,"room",return_value=dict(id=ROOM)):
             lines=self.show("history","分支").splitlines()
         self.assertIn(a["id"][:8]+"  atlas 已回复",lines)

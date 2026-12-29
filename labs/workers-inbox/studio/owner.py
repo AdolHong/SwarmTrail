@@ -1,5 +1,6 @@
 """Owner-facing API. A durable outbox preserves the exact operation across uncertain responses."""
 from contextlib import closing
+from datetime import datetime
 import json
 import re
 import sqlite3
@@ -9,7 +10,7 @@ from agents.agent import encoded
 from studio.link import (DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,view)
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
-STATES={"waiting":"等上一步","queued":"已入队","running":"处理中","done":"已回复","failed":"失败",
+STATES={"waiting":"等上一步","queued":"已入队","done":"已回复","failed":"失败",
         "skipped":"已跳过","expired":"已过期","cancelled":"已取消","unknown":"结果未知"}
 WRITES={"new","edit","member","actor","post","cancel","pin"}
 
@@ -36,12 +37,29 @@ def enabled(room):
 def outcome(job):
     # The gateway judges whether a reply is an answer, as it does for receipts.
     empty=job["state"]=="done" and (job.get("progress") or {}).get("answered") is False
-    return "已答复，没有结论" if empty else STATES[job["state"]]
+    if empty: return "已答复，没有结论"
+    if job["state"]!="running": return STATES[job["state"]]
+    # A claim is not a start, so work is never called in progress on a claim alone.
+    return {"none":"已领取，启动未确认","cleared":"已获准启动"}.get(job.get("start"),"已领取，启动未记录")
+
+
+def may_have_run(job):
+    return bool(job.get("claimed") or job.get("started")) and job.get("start")!="none"
+
+
+def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):
+    """A claim is not a start. Say which one is on record, and when nothing is."""
+    if not (job.get("claimed") or job.get("started")): return "未领取"
+    start=job.get("start")
+    if start=="none": return "已领取，"+("启动未确认" if job.get("state")=="running" else "未启动")
+    if start=="began": return "已领取 · 启动 "+fmt(job["began"])+"（设备时间）"
+    if start=="cleared": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，实际启动未上报"
+    return "已领取 · 启动未记录"
 
 
 def silent(e):
     # Raised before the gateway looks up the operation. Says nothing about an earlier attempt.
-    return str(e) in ("expired","closed","unauthorized","wrong_key")
+    return str(e) in ("expired","closed","unauthorized","wrong_key","not_private")
 
 
 class Owner:
@@ -63,9 +81,10 @@ class Owner:
             need(old[0]==raw,"key_conflict")
             if old[1]:
                 return dict(json.loads(old[1]),duplicate=True)
-        # Network failure leaves the original request intact, including the room revision.
+        # An answer without a verdict leaves the original request intact, including the room revision.
         try:
             result=self.link.api(m)
+            if not any(isinstance(result.get(k),str) for k in ("id","room","bot")): raise Error("http_200",200)
         except Error as e:
             # A page from outside the gateway judged nothing. An early refusal says nothing about a prior send.
             unresolved=e.outside or retrying and silent(e)

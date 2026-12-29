@@ -4,7 +4,7 @@ import datetime
 import json
 
 from studio.link import DEFAULT,Error,need,settings,gen
-from studio.owner import Owner,LABEL,outcome,roles
+from studio.owner import Owner,LABEL,execution,may_have_run,outcome,roles
 from studio import provision,timeline
 
 
@@ -69,10 +69,12 @@ def parser():
     return p
 
 
-EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","reported":"执行端已上报","replied":"已收到回信"}
+EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信"}
 # check_device keeps its own warning below, which also covers records without progress.
 NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
-      "await_reply":"等待回信。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
+      "await_clearance":"设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。",
+      "start_unrecorded":"设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。",
+      "await_reply":"等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
       "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
       "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
       "not_run":"没有设备获准开始。如仍需要，由本人新开委托。"}
@@ -108,7 +110,7 @@ def trace_lines(data):
     answers={m["id"]:m["body"] for m in data.get("answers",[])}
     if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"]))
     for job in data["jobs"]:
-        lines.append(job["bot"]+" · "+outcome(job)+(" · 已领取" if job.get("started") else " · 未领取")+
+        lines.append(job["bot"]+" · "+outcome(job)+" · "+execution(job)+
                      " · 子任务 "+job["id"]+(" · 回信 "+job["reply"] if job.get("reply") else ""))
         progress=job.get("progress")
         if progress:
@@ -117,8 +119,10 @@ def trace_lines(data):
             if progress["next"] in NEXT: lines.append("  下一步 "+NEXT[progress["next"]])
         if job.get("reply") in answers:
             lines.extend("    "+line for line in answers[job["reply"]].split("\n"))
-        if job["state"]=="unknown" or (job["state"]=="cancelled" and job.get("started")):
+        if job["state"]=="unknown" or (job["state"]=="cancelled" and may_have_run(job)):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
+    if any("start" not in j and j["state"] in ("queued","running") for j in data["jobs"]):
+        lines.append("网关版本较旧，不支持启动前核对，新版设备不会启动任务。请先更新网关。")
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
     if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")
@@ -268,6 +272,8 @@ def main():
         hint=HINTS.get(code)
         if code.startswith("cloudflare_"):
             hint="原 Cloudflare 测试项目未就绪。没有新建项目，仍可尝试 ./trail start --local。"
+        if not hint and exc.outside:
+            hint="答复不能确认来自本窗口的网关，结果未知。原操作编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if hint:
             raise Error(hint+"（"+code+"）",exc.status) from None
         raise

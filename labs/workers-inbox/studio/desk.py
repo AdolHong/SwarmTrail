@@ -9,7 +9,7 @@ from threading import Condition,Event,Thread
 import webbrowser
 
 from agents.agent import encoded
-from studio.link import Error,PACKAGE,need,now,folder
+from studio.link import Error,PACKAGE,ended,need,now,folder
 from studio.owner import Owner,WRITES
 from studio.minutes import minutes
 from studio import provision,timeline
@@ -48,7 +48,7 @@ class Hub:
                         if self.stopped.is_set(): return
                         self.change("ready")
             except Error as exc:
-                if exc.status in (401,403,410) or str(exc) in ("closed","expired"):
+                if ended(exc):
                     self.change("closed")
                     return
             self.change("offline")
@@ -167,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"unknown_action"},400)
             self.output(data)
         except Error as exc:
-            self.output({"error":str(exc)},exc.status if 400<=exc.status<=599 else 500)
+            # The page ends the session on 410. An unknown origin is only a temporary failure.
+            self.output({"error":str(exc)},502 if exc.outside else exc.status if 400<=exc.status<=599 else 500)
         except (KeyError,TypeError,ValueError,UnicodeError,RecursionError):
             self.output({"error":"invalid_request"},400)
         except (OSError,RuntimeError):

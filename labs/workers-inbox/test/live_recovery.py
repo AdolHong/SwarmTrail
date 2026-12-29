@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
 from types import SimpleNamespace
-from tempfile import TemporaryDirectory
 import os
 from pathlib import Path
 import sys
@@ -27,41 +26,43 @@ def compete(cfg,packet,jid):
     """Two independent local journals compete for one claim on the live gateway."""
     gate=Barrier(2,timeout=25)
     calls=[]
-    with TemporaryDirectory() as tmp:
-        def instance(index):
-            dbhome=Path(tmp)/str(index)
-            dbhome.mkdir()
-            client=Link(cfg,"pico")
-            def submit(m):
-                if m["op"]=="claim": gate.wait()
-                receipt=client.api(m)
-                if m["op"]=="finish": raise Error("lost_receipt",503)
-                return receipt
-            def action(_,who,task,report):
-                calls.append(index)
-                return act(client.home,who,task,report)
-            identity=SimpleNamespace(home=dbhome,who="pico",api=submit)
-            worker=Runner(identity,action,lambda *a,**kw:None)
-            with closing(worker.db):
-                try: worker.batch(packet)
-                except Error as e:
-                    if str(e)!="lost_receipt": raise
-                return worker.db.execute("SELECT phase,started,attempt FROM attempts WHERE id=?",(jid,)).fetchone()
-        with ThreadPoolExecutor(2) as pool:
-            states=list(pool.map(instance,[0,1]))
-        assert len(calls)==1
-        winner=calls[0]
-        assert states[winner][:2]==("ready",1) and states[1-winner][:2]==("stopped",0)
+    # Kept after the run. Both journals are evidence of who started and who was refused.
+    tmp=folder(cfg["space"])/("compete-"+jid[:12])
+    tmp.mkdir(mode=0o700)
+    def instance(index):
+        dbhome=tmp/str(index)
+        dbhome.mkdir()
         client=Link(cfg,"pico")
-        denied(409,client.api,dict(op="claim",job=jid,attempt=states[1-winner][2]))
-        identity=SimpleNamespace(home=Path(tmp)/str(winner),who="pico",api=client.api)
-        worker=Runner(identity,report=lambda *a,**kw:None)
+        def submit(m):
+            if m["op"]=="claim": gate.wait()
+            receipt=client.api(m)
+            if m["op"]=="finish": raise Error("lost_receipt",503)
+            return receipt
+        def action(_,who,task,report):
+            calls.append(index)
+            return act(client.home,who,task,report)
+        identity=SimpleNamespace(home=dbhome,who="pico",api=submit)
+        worker=Runner(identity,action,lambda *a,**kw:None)
         with closing(worker.db):
-            worker.recover()
-            worker.recover()
-            answer=worker.db.execute("SELECT reply FROM settlements WHERE job=?",(jid,)).fetchone()[0]
-            assert answer and worker.db.execute("SELECT phase,started FROM attempts WHERE id=?",(jid,)).fetchone()==("done",1)
-            return answer
+            try: worker.batch(packet)
+            except Error as e:
+                if str(e)!="lost_receipt": raise
+            return worker.db.execute("SELECT phase,started,attempt FROM attempts WHERE id=?",(jid,)).fetchone()
+    with ThreadPoolExecutor(2) as pool:
+        states=list(pool.map(instance,[0,1]))
+    assert len(calls)==1
+    winner=calls[0]
+    assert states[winner][:2]==("ready",1) and states[1-winner][:2]==("stopped",0)
+    client=Link(cfg,"pico")
+    denied(409,client.api,dict(op="claim",job=jid,attempt=states[1-winner][2]))
+    identity=SimpleNamespace(home=tmp/str(winner),who="pico",api=client.api)
+    worker=Runner(identity,report=lambda *a,**kw:None)
+    with closing(worker.db):
+        worker.recover()
+        worker.recover()
+        answer=worker.db.execute("SELECT reply FROM settlements WHERE job=?",(jid,)).fetchone()[0]
+        assert answer and worker.db.execute("SELECT phase,started FROM attempts WHERE id=?",(jid,)).fetchone()==("done",1)
+        return answer
 
 
 def exercise(cfg):
@@ -93,8 +94,8 @@ def exercise(cfg):
         report["checks"].append(dict(name=name,root=root[:12],**details))
         print("PASS",name,flush=True)
 
-    offline()
     try:
+        offline()
         with bot.stream() as ws:
             def batch_for(root):
                 for _ in range(10):
@@ -108,7 +109,7 @@ def exercise(cfg):
             first=o.snapshot(room["id"])
             assert [m["id"] for m in first["messages"] if m["kind"]=="answer"]==[reply]
             assert job_states(first,root)==["done"]
-            record("competing_claims_lost_finish",root,instances=2,starts=1,answers=1,recovered=reply[:12])
+            record("competing_claims_lost_finish",root,evidence="compete-"+jid[:12],instances=2,starts=1,answers=1,recovered=reply[:12])
 
             for mode in ("cancel","ttl"):
                 root,jid=hold("请提出一条虚构实验建议。",ttl=12 if mode=="ttl" else 90)
@@ -160,5 +161,5 @@ def exercise(cfg):
 if __name__=="__main__":
     os.umask(0o077)
     if sys.argv[1:]!=["--isolated"] or not __debug__:
-        raise SystemExit("Requires --isolated on an existing synthetic trial.")
+        raise SystemExit("--isolated does not create a window. Open a synthetic trial that is idle and used by nobody else, then pass it to confirm.")
     exercise(settings())

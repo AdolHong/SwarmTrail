@@ -507,7 +507,8 @@ test('members expose only granted capabilities and directed delegation keeps rev
     result:{body:'Mac 回执 test',data:{type:'facts',winner:'LAB-501'}}},200,tokens.iris)
   const statusIris=await call(key,'delegation_status',{request_id:irisRoot})
   assert.equal(statusIris.structuredContent.status,'done')
-  assert.equal(statusIris.structuredContent.started,true)
+  assert.equal(statusIris.structuredContent.claimed,true)
+  assert.equal(statusIris.structuredContent.start,'unrecorded')
   assert.equal(statusIris.structuredContent.received,true)
   assert.equal(statusIris.structuredContent.reply.reply_id,finishIris.id)
   assert.equal(statusIris.structuredContent.reply.body,'Mac 回执 test')
@@ -541,7 +542,7 @@ test('members expose only granted capabilities and directed delegation keeps rev
   assert.equal(claimQuill.error,'inactive')
   const quillStatus=await call(key,'delegation_status',{request_id:quillRoot})
   assert.equal(quillStatus.structuredContent.status,'cancelled')
-  assert.equal(quillStatus.structuredContent.started,false)
+  assert.equal(quillStatus.structuredContent.claimed,false)
   assert.equal(quillStatus.structuredContent.reply,null)
   const makeDelegation=async(tag,metric)=>{
     const draft=await call(key,'prepare_delegation',{target_id:'atlas',tag,metric})
@@ -612,7 +613,7 @@ for(const action of ['revoke','relogin']){
     assert.ok(after.delivery[0].acked)
     assert.equal(after.jobs.length,2)
     for(const j of after.jobs){
-      assert.deepEqual([j.state,j.reason,j.started],['cancelled','policy',null])
+      assert.deepEqual([j.state,j.reason,j.claimed],['cancelled','policy',null])
       await api({op:'claim',job:j.id,attempt:id()},409)
     }
     await api({op:'ack',ids:[pending]},403)

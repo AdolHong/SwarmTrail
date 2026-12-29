@@ -588,3 +588,43 @@ test('offline batch with expiry, cancellation, revoked contact, lost first ACK a
   await api('atlas',ack(next.id))
   assert.deepEqual((await api('atlas',view(r.room))).messages.map(m=>m.id),[a.id,next.id])
 })
+
+test('a guarded claim cannot be finished unless its start was cleared, and an expired one never started',async t=>{
+  const {owner,api}=await setup(t)
+  const r=await owner(newRoom([team[1]],'dm'))
+  const take=async(ttl=300,guarded=true)=>{
+    const q=await owner(post(r,['iris'],{ttl}))
+    const job=async()=>(await owner(view(r.room))).jobs.find(j=>j.root===q.id)
+    const c={...claim((await job()).id),...(guarded?{guarded:true}:{})}
+    await api('iris',ack(q.id))
+    const {lease}=await api('iris',c)
+    const {guarded:_,...held}=c
+    return {q,c,held,lease,job,start:{...held,op:'start'}}
+  }
+  const a=await take()
+  assert.deepEqual(await a.job().then(j=>[!!j.claimed,j.start,j.cleared,j.began,'started' in j]),[true,'none',null,null,false])
+  assert.equal((await api('iris',reply(a.held),409)).error,'start_required')
+  assert.equal((await api('iris',a.held,409)).error,'start_required')
+  assert.equal((await api('iris',{...a.start,attempt:uid()},409)).error,'claimed')
+  await api('atlas',a.start,403)
+  await api('iris',{...a.start,extra:1},400)
+  assert.equal((await api('iris',a.start)).lease,a.lease)
+  const {cleared}=await a.job()
+  assert.equal((await api('iris',a.start)).lease,a.lease)
+  assert.deepEqual(await a.job().then(j=>[j.cleared,j.lease]),[cleared,a.lease])
+  for(const began of [0,1.5,'1',null]) await api('iris',{...reply(a.held),began},400)
+  const done={...reply(a.held),began:cleared+1}
+  const receipt=await api('iris',done)
+  assert.deepEqual(await api('iris',done),{...receipt,duplicate:true})
+  assert.deepEqual(await a.job().then(j=>[j.start,j.began]),['began',cleared+1])
+  await api('iris',a.start,409)
+
+  // Without the promise, the gateway cannot say that nothing ran.
+  const plain=await take(5,false),never=await take(5),asked=await take(5)
+  await api('iris',plain.start,409)
+  await api('iris',asked.start)
+  await wait(Math.max(0,asked.lease-Date.now())+60)
+  await api('iris',never.start,409)
+  assert.deepEqual([await plain.job(),await never.job(),await asked.job()].map(j=>[j.state,j.start]),
+    [['unknown','unrecorded'],['expired','none'],['unknown','cleared']])
+})

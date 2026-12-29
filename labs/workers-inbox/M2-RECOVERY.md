@@ -44,5 +44,5 @@ Ubuntu 在每轮独立生成两个随机标记，各使用同一编号提交两�
 ## 复验入口与未决项
 
 - 实验目录执行 `npm test`、`python3 -I -B -m unittest discover -s test -p 'test_*.py' -q` 及 `python3 -I -B test/local_handoff.py -v`。
-- 按 [双机指南](STUDIO.md) 配对。在仅含虚构资料的专用空闲窗口分别运行 `python3 -I -B test/live_recovery.py --isolated` 和 `python3 -I -B test/live_pair.py --isolated`。后者会短暂停止本轮 Mac 试验服务、暂停并恢复一个测试成员。两项均不操作整机网络或电源。真实断网和休眠需单独协调。
+- 按 [双机指南](STUDIO.md) 配对。在仅含虚构资料的专用空闲窗口分别运行 `python3 -I -B test/live_recovery.py --isolated` 和 `python3 -I -B test/live_pair.py --isolated`。`--isolated` 只表示已确认窗口空闲且无人共用，不会创建窗口。运行后保留窗口目录中的证据，并用 `./trail status` 确认被停的成员已恢复，步骤见[裁决表](LEASE-DECISIONS.md#真机和真实网络检查)。后者会短暂停止本轮 Mac 试验服务、暂停并恢复一个测试成员。两项均不操作整机网络或电源。真实断网和休眠需单独协调。
 - 未验同版双端全量回归与回退、休眠中撤权及多类队列同轮对照、目标网页重新授权与换身份隔离、本人收发确认、独立首用与七天观察、五人从空环境组网。整机重启和 24 小时长跑延期。没有变更默认网关。

@@ -35,9 +35,9 @@ class Partial(local_lease.Lab):
             for who in ("atlas","iris"): self.start(who,hold=who)
             root,ids=self.ask(room,["atlas","iris"],parallel=True)
             for who in ids: self.until((self.tmp/(who+".held")).exists)
-            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","claimed",False)))
+            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","cleared",False)))
         with self.gateway():
-            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","claimed",False)))
+            self.assertEqual(self.seen(root),dict.fromkeys(ids,("running","cleared",False)))
             (self.tmp/"iris.go").touch()
             self.state(root,"iris","done")
             half=self.cli("trace",root)
@@ -77,7 +77,7 @@ class Partial(local_lease.Lab):
             self.state(root,"iris","done")
             # The device is gone. Only the wait runs out, not the work.
             with self.assertRaisesRegex(Error,"wait_timeout"): Owner(self.cfg).wait(room["id"],root,timeout=.5)
-            silent=dict(atlas=("running","claimed",False),iris=("done","replied",True),quill=("queued","stored",False))
+            silent=dict(atlas=("running","cleared",False),iris=("done","replied",True),quill=("queued","stored",False))
             self.assertEqual(self.seen(root),silent)
             self.assertIn("不代表执行失败",self.cli("trace",root))
             self.state(old,"quill","expired")
