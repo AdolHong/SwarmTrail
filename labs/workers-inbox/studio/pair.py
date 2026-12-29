@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 from itertools import combinations
@@ -51,6 +52,10 @@ def export(minutes,letters=False,three=False):
              end=now()+minutes*60000,local=False,paired=True,letters=letters)
     if three: cfg["self"]="bot-a"
     directory=folder(cfg["space"])
+    try: host.check(cfg)
+    except BaseException:
+        shutil.rmtree(directory)        # Made a moment ago, and nothing is in it yet.
+        raise
     save(directory/"config",cfg)
     made=[bundle(directory/name,{**cfg,**role},files,wheel_path) for name,role in
           ([(who+".zip",{"self":who}) for who in ("bot-b","bot-c")] if three else [("studio-device.zip",{})])]
@@ -91,16 +96,30 @@ def manifest():
     return cfg
 
 
+def leave(cfg):
+    """This end's own part of a stop: ask with its own key, say what the gateway answered, then drop the key."""
+    seen={who:x for who,x in provision.verify(cfg).items() if who in host.actors(cfg)}
+    sure=provision.proven(seen)
+    provision.trace("\n".join(provision.told(cfg,seen)))
+    if not sure and set(seen.values())!={"missing"}:
+        provision.trace("没有证实窗口已停用。删除本机密钥不会停用网关，之后这一端也不能再核验。"
+                        "\n请先由 A 或 Mac 执行 ./trail stop。仍要现在删除，输入 yes，其他输入都会保留密钥。")
+        need(sys.stdin.readline(16).strip()=="yes","key_kept")
+        provision.trace("未核验  "+"、".join(seen)+"  已按你的确认删除密钥，不表示窗口已关闭")
+    host.command(["retire",cfg["space"]])
+    return dict(retired=list(seen),verified=sure)
+
+
 def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
+    if op=="retire" and sys.platform=="darwin" and not (PACKAGE/"pair.json").exists(): raise Error("owner_stop")
     cfg=manifest()
     if op=="join":
         need((PACKAGE/"pair.json").exists(),"missing_manifest")
         if (PACKAGE/WHEEL).is_file(): link.install_wheel(PACKAGE/WHEEL)
         wheel()
-        ready_model(cfg)
+        # Everything this end will need to start, before it has any key.
+        host.check(cfg)
         if not cfg.get("self"): return dict(space=cfg["space"],revision=cfg["revision"],proofs=prepare(cfg,host.actors(cfg)))
-        # Local sockets have a short path limit, and a Mac home starts with a longer one.
-        need(len(os.fsencode(folder(cfg["space"])/"m.sock"))<104,"socket_path")
         proofs=prepare(cfg,host.actors(cfg))
         provision.trace("本机是 "+cfg["self"]+"，指纹 "+mark(proofs[cfg["self"]])+"。请和 Mac 批准时显示的核对。")
         return dict(space=cfg["space"],revision=cfg["revision"],self=cfg["self"],system=system(),proofs=proofs)
@@ -109,6 +128,7 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     if op=="inbox": return inbox(cfg)
     if op=="say": return say(cfg,text,key,room,yes,to,reply)
     if op=="receipt": return receipt(cfg,key)
+    if op=="retire": return leave(cfg)
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
         state=provision.snapshot(Link(cfg,actor(cfg)))
@@ -245,6 +265,21 @@ def start_mac(cfg,me):
     raise Error("pair_not_online")
 
 
+def activate(cfg,keys,response,start):
+    """From the approval on, this machine's keys are on disk. If nothing can have been written outside yet,
+    a failure takes back exactly what this attempt created. Afterwards everything needed to recover stays."""
+    home=folder(cfg["space"])
+    fresh=[home/n for n in (*(who+".token" for who in keys),"enrolled","approved") if not (home/n).exists()]
+    try:
+        prepare(cfg,list(keys),keys)
+        save(home/"enrolled",response)
+        start()
+    except BaseException:
+        if not (home/"sent").exists():
+            for path in fresh: path.unlink(missing_ok=True)
+        raise
+
+
 def finish(response,again=False):
     need(sys.platform=="darwin","mac_required")
     need(PENDING.exists(),"prepare_first")
@@ -271,7 +306,11 @@ def finish(response,again=False):
              all(isinstance(v,str) for v in x["proofs"].values()),"enrollment_failed")
     approved=(home/"enrolled").exists()
     if approved: need(read(home/"enrolled")==response,"changed_device")
-    proofs=dict(provision.control(cfg,"Mac","prepare"))
+    provision.control(cfg,"Mac","check")
+    # In memory only. Receipts that do not fit, or a no, must leave no new key behind.
+    own=cfg
+    keys=link.draft(cfg,["me",*host.actors(cfg)])
+    proofs={who:link.proof(key) for who,key in keys.items()}
     for x in remote: proofs.update(x["proofs"])
     if cfg.get("self"): cfg=dict(cfg,systems={"bot-a":system(),**{x["self"]:x["system"] for x in remote}})
     provision.bindings(cfg,proofs)
@@ -279,8 +318,7 @@ def finish(response,again=False):
         provision.trace("将批准这两端，并开启窗口：\n"+"\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+mark(x["proofs"][x["self"]])
             for x in remote)+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。输入 yes 批准并部署，其他输入都会放弃。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
-    save(home/"enrolled",response)
-    provision.deploy(cfg,proofs,again=again)
+    activate(own,keys,response,lambda:provision.deploy(cfg,proofs,again=again))
     me=Link(cfg,"me")
     for _ in range(15):
         try:
@@ -389,7 +427,12 @@ HINTS={
     "reply_unavailable":"不能回复这个编号。只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
     "three_only":"这条命令只用于三端窗口。先用 ./trail pair export --three 导出。",
     "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
-    "socket_path":"主目录的路径太长，本机程序无法启动。请换一个名称较短的系统用户。",
+    "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",
+    "host_unready":"本机程序在这台设备上启动不了，没有写入云端。请核对 python3 能否运行、磁盘空间和主目录的权限，再重试。",
+    "host_busy":"这个窗口的本机程序正在运行，但没有回应，没有写入云端。先执行 trail pair stop，稍后重试。",
+    "model_unusable":"推理程序在这台设备上运行不了，没有写入云端。请按 PAIRING.md 的模型一节重新安装。",
+    "owner_stop":"这台设备持有窗口的管理密钥，不能用设备的退出命令，没有删除任何密钥。要结束窗口，执行 ./trail stop。只想暂停本机程序，执行 ./trail pair stop。",
+    "key_kept":"密钥已保留，未做任何改动。先由 A 或 Mac 执行 ./trail stop，再重试。",
     "not_started":"还没有开启的窗口。先完成 ./trail pair deploy。",
     "need_key":"请提供发送时显示的完整操作编号。",
     "linux_required":"这一步在 Ubuntu 的解包目录中执行。",
@@ -411,7 +454,7 @@ HINTS={
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
     "deploy_unknown":"部署的结果未知，没有重复发送。稍等几分钟用同一份回执重试，会先核对。仍查不到时，先看 Cloudflare 控制台，再决定是否执行 ./trail pair deploy --again 重新部署。",
     "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
-    "window_open":"还有未关闭的窗口。先执行 ./trail stop，确认关闭后再试。",
+    "window_open":"没有证实窗口已关闭，所以不列出可以删除的内容。先执行 ./trail stop，看到「窗口已关闭」再试。已过到期时间的窗口，会按 Cloudflare 的时间核对，不看本机时钟。",
     "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",
     "dependency_unknown":"依赖检查被拒绝或不完整，已停止。没有删除任何内容，请在 Cloudflare 控制台核对。",
     "dependency_found":"还有其他项目在使用这个 Worker，或它有不止一个数据存储。没有删除任何内容，请在 Cloudflare 控制台核对。",

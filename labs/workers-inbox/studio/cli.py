@@ -4,7 +4,7 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,need,settings,gen
+from studio.link import DEFAULT,Error,folder,need,now,read,settings,gen
 from studio.owner import Owner,LABEL,execution,may_have_run,roles
 from studio import provision,timeline
 from studio.timeline import outcome,refused
@@ -156,7 +156,11 @@ def run():
         else: print("已保存",data.get("room") or data.get("id") or "")
     if cmd in ("start","up"):
         cfg=provision.launch(local=a.local,minutes=a.minutes,service=a.service)
-    else: cfg=settings()
+    else:
+        if cmd=="stop" and not (provision.HOME/"active").exists():
+            pending=provision.HOME/"pair-pending"
+            need(not pending.exists() or (folder(read(pending))/"sent").exists(),"never_published")
+        cfg=settings()
     if cfg.get("web"):
         need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait","trace"),"mac_window")
     if cmd=="reconnect":
@@ -168,8 +172,14 @@ def run():
                     "仍离线 "+"、".join(absent) if absent else "所有启用的成员均已连接。")
     if cmd=="stop":
         with provision.exclusive():
-            need(not provision.retire(cfg),"stop_incomplete")
-        return show({"closed":True},"窗口已关闭。"+(" 再到 "+("B、C 两端" if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，清除那台设备的凭据。" if cfg.get("paired") else ""))
+            left=provision.retire(cfg)
+            need(not left,"stop_no_key" if "gateway" in left and not provision.held(cfg) else
+                 "stop_expired" if now()>=cfg["end"] else "stop_incomplete")
+        seen=provision.stopped(cfg)
+        # An empty finding is a local simulation whose gateway process has ended. Nobody was left to ask.
+        if not seen: return show({"closed":True,"checked":{}},"本机模拟已结束，它的网关进程已停止。")
+        far="" if not cfg.get("paired") else " 再到 "+("B、C 两端" if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，核对并清除那台设备的凭据。"
+        return show({"closed":True,"checked":seen},"窗口已关闭。"+far,*provision.told(cfg,seen))
     if cmd in ("start","desk"):
         from studio.desk import serve
         return serve(cfg)
@@ -257,6 +267,9 @@ HINTS={
     "already_starting":"另一次启动或停止仍在进行，请等待这次操作完成。",
     "unknownpc_unavailable":"未能连接已登记的 unknownpc。只想在本机体验可执行 ./trail start --local。",
     "model_missing":"未找到实验用的本地模型或推理程序。不会自动下载或改用付费模型。",
+    "model_unusable":"推理程序在这台设备上运行不了，没有部署。请重新安装后再试。",
+    "socket_path":"主目录的路径太长，本机程序无法启动，没有部署。请换一个名称较短的系统用户。",
+    "host_unready":"本机程序在这台设备上启动不了，没有部署。请核对 python3、磁盘空间和主目录的权限。",
     "model_mismatch":"模型文件与已核对版本不符，未启动。",
     "not_private":"请检查试用目录归属与权限，目录应仅当前用户可访问。",
     "duration":"试用时间为 5 到 1500 分钟。",
@@ -279,7 +292,10 @@ HINTS={
     "need_key":"请提供 ./trail pending 中的完整操作编号。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",
-    "stop_incomplete":"还不能确认窗口已关闭，旧凭据可能仍然有效。用来重试的凭据已保留，请稍后再执行 ./trail stop。",
+    "stop_expired":"本机时钟认为窗口已到期，但没有证实远端已停用，所以不能说已关闭。密钥已保留。先核对本机时间，再执行一次 ./trail stop。确实过了到期时间的，网关不再给出可核验的答复，可以直接开新窗口，新的部署会取代旧窗口。",
+    "never_published":"配对包还没有发布过，没有开启任何窗口，不需要关闭。",
+    "stop_incomplete":"没有证实窗口停用，旧凭据可能仍然有效。用来重试的凭据已保留，请稍后再执行 ./trail stop。",
+    "stop_no_key":"没有证实窗口停用。本机的密钥已经不在，无法再向网关核验，也不能说已关闭。可以直接开新窗口，新的部署会取代旧窗口。",
     "inactive":"这个会话里没有能收信的成员，或成员已被暂停。没有保存，也没有发出。用 ./trail rooms 查看成员。",
     "host_start_failed":"本地试用进程启动失败。请检查本机模型路径和版本。",
     "release_not_ready":"未等到试用网关启用。请检查该测试项目是否可达。"

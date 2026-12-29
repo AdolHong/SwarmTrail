@@ -74,6 +74,7 @@ def launch(minutes):
                  name=name,origin=origin,url=url,revision=provision.release()[0])
         proofs=provision.control(cfg,"Mac","prepare")
         try:
+            provision.control(cfg,"Mac","check")
             provision.trace("正在为本次测试部署独立会话…")
             provision.deploy(cfg,proofs)
             me=Link(cfg,"me")
@@ -122,7 +123,7 @@ def run_command(a):
     elif a.command=="note":
         data=note(cfg)
     elif now()>=cfg["end"] or (folder(cfg["space"])/"retired").exists():
-        data={"closed":True,"end":cfg["end"]}
+        data={"closed":provision.stopped(cfg) is not None,"expired":now()>=cfg["end"],"end":cfg["end"]}
     else:
         data=control(cfg,a.command)
     if a.command=="approve":

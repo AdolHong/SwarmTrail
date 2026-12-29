@@ -3,6 +3,7 @@
 wrangler's own listings are not enough to decide what is live: they leave out the final stage of a Pages
 deployment, and its delete command goes ahead when the dependency check is refused. See PAIRING-TRIAL.md.
 """
+from email.utils import parsedate_to_datetime
 import http.client
 import json
 import re
@@ -18,6 +19,7 @@ MISSING={10007,10090,8000007}
 ENDED={"failure","canceled","cancelled","skipped"}
 MAX=20_000_000
 held={}
+told={}
 
 
 class Missing(Error): pass
@@ -46,7 +48,9 @@ def fetch(path,**query):
     url=provision.API+path+("?"+urllib.parse.urlencode(query) if query else "")
     request=urllib.request.Request(url,headers={**credential(),"User-Agent":"SwarmTrail-Studio/0.4"},method="GET")
     try:
-        with urllib.request.build_opener(Stay).open(request,timeout=15) as r: raw=r.read(MAX+1)
+        with urllib.request.build_opener(Stay).open(request,timeout=15) as r:
+            raw=r.read(MAX+1)
+            told["date"]=r.headers.get("Date")
         need(len(raw)<=MAX,"cloudflare_answer")
     except urllib.error.HTTPError as e:
         try: codes={x["code"] for x in json.loads(e.read(100_000))["errors"]}
@@ -58,6 +62,12 @@ def fetch(path,**query):
     except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
     need(isinstance(data,dict) and data.get("success") is True and "result" in data,"cloudflare_answer")
     return data
+
+
+def clock():
+    """Cloudflare's own time, in milliseconds, from its latest answer. None if it did not say."""
+    try: return int(parsedate_to_datetime(told["date"]).timestamp()*1000)
+    except (KeyError,TypeError,ValueError): return None
 
 
 def rows(path,**query):

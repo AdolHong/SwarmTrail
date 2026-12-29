@@ -7,7 +7,7 @@
 1. [互发第一条留言](#互发第一条留言)，不需要模型，也不会让任何 AI 开始工作。
 2. [拿到第一份查证结果](#拿到第一份查证结果)，Ubuntu 上的 AI 查一批虚构记录，你按原编号取回结果并核对来源。需要另下约 1.1 GB 的模型。
 
-> **只写虚构内容。** 这是限时试验。Cloudflare 和能管理该账户的人都能看到留言明文。
+> **只写虚构内容。** 这是限时试验。留言没有端到端加密。Cloudflare、能管理该账户的人，以及持有窗口管理密钥的 Mac（三端时是 A），都能看到所有会话的正文。
 
 ## 开始前
 
@@ -87,7 +87,7 @@ python3 -I -B trail pair join
 
 - **有时限**　配对包和回执只在第 2 步开出的窗口内有效，到期作废，要从第 2 步重来。
 - **可以重试，但只认同一份回执**　部署中断或没看到结果，就用原来那份回执重做本步。程序会先核对云端，已经生效的不会再部署一次。查不到结果时会停在 `deploy_unknown`，不会自动重发，因为查不到不等于没有部署。换一份回执会被拒绝。
-- **按回车前想放弃**　按 Ctrl+C，此时没有部署任何东西。再到 Ubuntu 的解压目录执行 `python3 -I -B trail pair retire`，删除刚生成的密钥。
+- **按回车前想放弃**　按 Ctrl+C，此时没有部署任何东西。再到 Ubuntu 的解压目录执行 `python3 -I -B trail pair retire`。它会说明没有证实窗口停用，输入 `yes` 才删除刚生成的密钥。
 - **按回车后想放弃**　在 Mac 执行 `./trail stop`，看到「窗口已关闭」为止。
 
 **5. Ubuntu · 上线**
@@ -251,7 +251,7 @@ python3 -I -B trail pair join
 ./trail pair connect
 ```
 
-第一条逐行列出三个成员、设备和是否在线。第二条列出 A–B、A–C、B–C 三个两人会话，输入 `yes` 建立。第三方看不到别人的会话。
+第一条逐行列出三个成员、设备和是否在线。第二条列出 A–B、A–C、B–C 三个两人会话，输入 `yes` 建立。没有加入某个会话的设备看不到它。**这只限于 B、C 这样的普通成员。** A 持有管理密钥，用 `./trail history` 能看 B 和 C 之间的正文，能管理 Cloudflare 账户的人也能。
 
 **6. 任意一端 · 发信、收信、查签收**　A 用 `./trail`，B 和 C 用 `python3 -I -B trail`。例如 B 发给 C：
 
@@ -282,7 +282,7 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | 一端重启 | 重新执行 `pair start`，不用重新配对 |
 | 撤销一端 | 在 A 上执行 `./trail bot bot-c --state revoked`，看清说明后输入 `yes`。它立刻不能读取和发送，没签收的不再投递。已收到的内容收不回，其他两端不受影响。**不能以同一身份恢复** |
 | 更换一台设备 | 先撤销旧的，另两端可以继续用。新设备要等下一个窗口，三端重新配对 |
-| 结束 | A 执行 `./trail stop`，看到「窗口已关闭」后，B 和 C 各执行 `python3 -I -B trail pair retire` |
+| 结束 | A 执行 `./trail stop`，看到「窗口已关闭」后，B 和 C 各执行 `python3 -I -B trail pair retire`。A 不能用这条设备命令，见[谁用哪个退出命令](#谁用哪个退出命令) |
 
 不要复制任何一端的用户目录。网关不会让两份同时在线，但原来那台停下后，副本就能用它的身份收信。设备或目录可能被别人拿到时，撤销这一端。
 
@@ -307,7 +307,14 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 | `deploy_failed` | 这次部署没有生效，线上仍是原来的版本。用同一份回执重试 |
 | `deploy_unknown` | 结果未知，没有重发。等几分钟，用同一份回执重试，它只查询。仍然未知时，在控制台查看这个 Worker 和 Pages 项目的部署记录，确认没有再执行 `./trail pair deploy --again`，它会再覆盖一次这两项的线上版本 |
 | `pair_not_online` | 执行 `./trail reconnect`，不用重新配对 |
-| `stop_incomplete` | 还不能确认窗口已关闭，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
+| `stop_incomplete` | 没有证实窗口停用，**旧密钥可能仍然有效**。过一会儿再执行 `./trail stop`，直到显示「窗口已关闭」 |
+| `stop_expired` | 本机时钟认为已到期，但没有证实远端停用。先核对这台 Mac 的时间，再执行一次 `./trail stop`。确实过了到期时间的，网关不再给出可核验的答复，可以直接开新窗口，新的部署会取代旧窗口 |
+| `stop_no_key` | 本机的管理密钥已经不在，无法再核验。直接开新窗口，新的部署会取代旧窗口 |
+| `never_published` | 配对包还没有部署过，没有窗口需要关闭 |
+| `owner_stop` | 在持有管理密钥的 Mac 上用了设备的退出命令。没有删除密钥，改用 `./trail stop` |
+| `key_kept` | 这台设备没有证实窗口已停用，密钥已保留。先在 Mac 执行 `./trail stop`，再重试 |
+| `socket_path`、`host_unready`、`host_busy`、`model_unusable` | 这台设备的本机程序现在启动不了，已在写入云端之前停下。按提示处理后重试 |
+| `window_open` | 没有证实窗口已关闭，所以不列出可以删除的内容。先执行 `./trail stop` |
 | `gateway_outdated` | 混用了不同版本，网关比设备旧。留言存在本机，没有发出。在 Mac 执行 `./trail stop`，用同一份源码从第 2 步重新配对，再发一次 |
 | `reply_unavailable` | 不能回复这个编号。先用 `pair inbox` 核对，只能回复本机收到过的消息 |
 | `three_receipts` | 需要 B 和 C 各一份回执。没有部署，重新执行 deploy 并粘贴两行 |
@@ -337,15 +344,41 @@ python3 -I -B trail pair say "收到，这是答复" --reply 1a2b3c4d
 ./trail stop
 ```
 
-它会清空网关里的业务记录，并删除这台 Mac 上本次窗口的密钥。只有网关确认窗口已关闭，并且拒绝了本机每个旧身份的读取和发送，才会显示「窗口已关闭」。否则会说明还不能确认，并保留重试用的密钥。
+它会清空网关里的业务记录，并删除这台 Mac 上本次窗口的密钥。只有网关答复窗口已关闭，并且以此拒绝了本机每个旧身份的读取和发送，才会显示「窗口已关闭」。到期、网络中断或本机时钟都不算。没有证实时，密钥会保留，可以重试。
 
-想核对 Ubuntu 也已失效，先在它的解压目录执行 `python3 -I -B trail pair start` 和 `python3 -I -B trail pair say "关闭之后" -r 首次留言`，两条都应被拒绝。再执行下面的命令，它只删除这台 Ubuntu 上本次窗口的密钥：
+屏幕会逐个列出「已核验」和「未核验」的成员。另一台设备的密钥不在这台 Mac 上，所以总是「未核验」，要到那台设备上核对。
+
+想核对 Ubuntu 也已失效，先在它的解压目录执行 `python3 -I -B trail pair start` 和 `python3 -I -B trail pair say "关闭之后" -r 首次留言`，两条都应被拒绝。再执行下面的命令。它先用这台设备自己的密钥核对，显示「已核验」后删除本机的密钥。没有证实时会先问你，不输入 `yes` 就保留密钥：
 
 ```sh
 python3 -I -B trail pair retire
 ```
 
 对方已经收到的内容无法收回。设备丢失时，在 Mac 上执行 `./trail stop` 并看到「窗口已关闭」就够了。
+
+### 谁用哪个退出命令
+
+| 在哪台设备 | 想做什么 | 命令 |
+| --- | --- | --- |
+| Mac，三端时是 A | 结束整个窗口 | `./trail stop` |
+| Mac，三端时是 A | 重新连上本机成员 | `./trail reconnect` |
+| A，只限三端 | 暂停本机程序，保留密钥 | `./trail pair stop`，恢复用 `./trail pair start` |
+| Ubuntu，三端时是 B、C | 暂停本机程序，保留密钥 | `python3 -I -B trail pair stop`，恢复用 `pair start` |
+| Ubuntu，三端时是 B、C | 窗口关闭后，核对并删除本机密钥 | `python3 -I -B trail pair retire` |
+
+`pair retire` 不会关闭窗口，在 Mac（A）上会被拒绝。
+
+**不能同时使用的选项**
+
+| 命令 | 规则 |
+| --- | --- |
+| `pair export` | `--letters`、`--ubuntu-model`、`--three` 只能选一个 |
+| `pair deploy` | `--again` 沿用已批准的回执，不读取新粘贴的回执 |
+| `pair say` | `--reply` 已经确定了会话。同时写 `--to` 或 `-r` 时必须与原消息所在的会话一致，否则拒绝 |
+| `./trail start` | `--local` 和 `--service` 不能一起用 |
+| `./trail ask` | `--parallel`、`--panel`、`--audit` 只能选一个 |
+
+### 删除网关和本地记录
 
 **删除网关**　不再使用时，先结束窗口，再在 Mac 上执行：
 
@@ -358,7 +391,7 @@ python3 -I -B trail pair retire
 - 手动删除 Worker 时，它的数据存储会一起永久删除。
 - 名称、项目编号或版本与屏幕显示的不同，就不要删。
 - **不要用 `wrangler delete`。** 依赖检查被拒绝时它仍会删除，还会按名称删除其他存储。
-- 核对没有通过时，命令会停下，不告诉你删除什么。
+- 核对没有通过时，命令会停下，不告诉你删除什么。没有证实窗口已关闭时也一样。窗口自然到期的，按 Cloudflare 的时间核对，不看这台 Mac 的时钟。
 
 最后可用 `node_modules/.bin/wrangler logout` 退出登录。
 

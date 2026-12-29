@@ -25,7 +25,7 @@ class Pair(unittest.TestCase):
         self.enterContext(patch.object(provision,"existing_project",return_value=(
             "test","test","https://swarmtrail-lab-1234567890.pages.dev")))
         (home/"websockets.whl").write_bytes(b"wheel")
-        self.enterContext(patch.object(host,"model_command"))
+        self.enterContext(patch.object(host,"model_command",return_value=([sys.executable],{})))
         self.enterContext(patch.object(provision,"remote",side_effect=AssertionError("ssh")))
 
     def test_bundle_and_device_binding(self):

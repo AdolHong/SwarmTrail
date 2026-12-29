@@ -94,7 +94,7 @@ print(json.dumps(True))
 
 
 def control(cfg,device,op,who=""):
-    need(op in {"prepare","start","stop","retire","online","offline","status"},"unknown_control")
+    need(op in {"prepare","check","start","stop","retire","online","offline","status"},"unknown_control")
     need(who=="" or who in ids(cfg)-{"me"},"bad_actor")
     if device=="Mac" or cfg["local"]:
         if op=="prepare": return prepare(cfg,["me",*host.actors(cfg)])
@@ -228,13 +228,18 @@ def emulator(cfg,proofs):
 
 
 def end_emulator(cfg):
+    """True once the recorded gateway process is gone."""
     home=folder(cfg["space"])
     if (home/"emulator.pid").exists():
         pid=read(home/"emulator.pid")
-        ps=subprocess.run(["ps","-p",str(pid),"-o","command="],text=True,capture_output=True)
-        if str(home) in ps.stdout and str(PACKAGE/"studio/emulator.mjs") in ps.stdout:
-            os.kill(pid,15)
+        def running():
+            ps=subprocess.run(["ps","-p",str(pid),"-o","command="],text=True,capture_output=True)
+            return str(home) in ps.stdout and str(PACKAGE/"studio/emulator.mjs") in ps.stdout
+        if running(): os.kill(pid,15)
         (home/"sandbox.json").unlink(missing_ok=True)
+        for _ in range(50):
+            if not running(): return True
+            time.sleep(.1)
 
 
 def reconnect(cfg):
@@ -298,11 +303,13 @@ def launch(local=False,minutes=120,service=False):
         proofs=control(cfg,"Mac","prepare")
         deployed=False
         try:
+            control(cfg,"Mac","check")
             if local:
                 deployed=True
                 emulator(cfg,proofs)
             else:
                 proofs.update(control(cfg,"unknownpc","prepare"))
+                control(cfg,"unknownpc","check")
                 trace("正在向原有 Worker 和 Pages 部署限时收件箱…")
                 deploy(cfg,proofs)
             me=Link(cfg,"me")
@@ -332,20 +339,64 @@ def launch(local=False,minutes=120,service=False):
             raise
 
 
-def refused(cfg):
-    """Every identity still held here, devices included, may neither read nor send in this window any more."""
-    held=[who for who in sorted(ids(cfg)) if (folder(cfg["space"])/(who+".token")).exists()]
-    for who in held:
-        # No such room, so nothing can be stored even if the window is still open.
-        nowhere=dict(id=gen(),rev=1)
-        send=(message(nowhere,"关闭核对") if who=="me" else
-              dict(op="notice",room=nowhere["id"],rev=1,key=gen(),body="关闭核对",data=None))
-        for request in (view(),send):
-            try: Link(cfg,who).api(request)
-            except Error as e:
-                if closed(e): continue
-            return False
-    return bool(held)
+def members(cfg):
+    """Everybody the gateway of this window knows, whether or not the key is held here."""
+    return ["me","iris"] if cfg.get("web") else ["me","atlas"] if cfg.get("ubuntu") else ["me",*(p["id"] for p in people(cfg))]
+
+
+def asked(cfg,who):
+    """What this window's own gateway answers to one identity: closed, expired, open or unknown. "missing" without a key here."""
+    if not (folder(cfg["space"])/(who+".token")).exists(): return "missing"
+    ask=Link(cfg,who)
+    ask.asking=True
+    # No such room, so nothing can be stored even if the window is still open.
+    nowhere=dict(id=gen(),rev=1)
+    send=(message(nowhere,"关闭核对") if who=="me" else
+          dict(op="notice",room=nowhere["id"],rev=1,key=gen(),body="关闭核对",data=None))
+    said=set()
+    for request in (view(),send):
+        try: ask.api(request)
+        except Error as e: said.add("closed" if closed(e) else "expired" if e.status==410 and str(e)=="expired" else "unknown")
+        else: said.add("open")
+    return "open" if "open" in said else said.pop() if len(said)==1 else "unknown"
+
+
+def held(cfg): return [who for who in members(cfg) if (folder(cfg["space"])/(who+".token")).exists()]
+
+
+def verify(cfg): return {who:asked(cfg,who) for who in members(cfg)}
+
+
+def proven(seen):
+    """Every identity held here, and at least one, may neither read nor send because the window is closed."""
+    held={x for x in seen.values() if x!="missing"}
+    return held=={"closed"}
+
+
+def told(cfg,seen):
+    """One line per finding. An end whose key is not here was not checked, and that is said."""
+    text={"closed":"已核验  {}  旧授权的读取和发送都已被网关拒绝，理由是窗口已关闭",
+          "open":"没有停用  {}  旧授权仍能读取或发送",
+          "expired":"没有证实  {}  网关只说已到期，这不等于已关闭",
+          "unknown":"没有证实  {}  没有得到本窗口网关的明确答复",
+          "missing":"未核验  {}  这一端的密钥本应在本机，但已经不在",
+          "far":"未核验  {}  密钥不在本机"+("。请在那台设备的解压目录执行 python3 -I -B trail pair retire，它用自己的密钥核对"
+                                      if cfg.get("paired") else "")}
+    here=["me",*host.actors(cfg)]
+    seen={who:"far" if seen[who]=="missing" and who not in here else seen[who] for who in members(cfg) if who in seen}
+    return [text[k].format("、".join(who)) for k in text if (who:=[w for w,v in seen.items() if v==k])]
+
+
+def finished(cfg,seen):
+    """Only a proven stop comes here. The proof stays, the credentials go."""
+    save(folder(cfg["space"])/"closed",dict(at=now(),seen=seen))
+    remove_tokens(cfg)
+
+
+def stopped(cfg):
+    """The proof of an earlier stop, if there is one. Neither `retired` nor the deadline is such a proof."""
+    path=folder(cfg["space"])/"closed"
+    return read(path)["seen"] if path.exists() else None
 
 
 def snapshot(me):
@@ -358,24 +409,39 @@ def snapshot(me):
 
 
 def retire(cfg,deployed=True):
-    failures=[]
-    if deployed and now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
+    """Close the window and prove it. Returns what is still open to doubt. Until that is nothing, every key stays."""
+    failures,seen=[],{}
+    home=folder(cfg["space"])
+    if stopped(cfg) is not None:
+        remove_tokens(cfg)
+        return []
+    if deployed:
         try:
-            Link(cfg,"me").api(dict(op="close",space=cfg["space"]))
-        except Error as e:
-            if not closed(e): failures.append("gateway")
-        # Accepted is not yet over for everyone. Ask again while the old grants would still be valid.
-        if not failures and not refused(cfg): failures.append("gateway")
+            ask=Link(cfg,"me")
+            ask.asking=True
+            ask.api(dict(op="close",space=cfg["space"]))
+        except Error: pass
+        # Accepted is not yet over for everyone, and a lost answer may have been a yes. Only the old grants can tell.
+        seen=verify(cfg)
+        if not proven(seen): failures.append("gateway")
     if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
-        try: control(cfg,"unknownpc","retire")
+        try: control(cfg,"unknownpc","stop" if failures else "retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
     try: host.stop(cfg)
     except (Error,OSError): failures.append("Mac")
-    if cfg["local"]: end_emulator(cfg)
-    if not failures or now()>=cfg["end"]:
-        remove_tokens(cfg)
-    else:
+    if cfg["local"] and not (cfg.get("paired") and failures) and end_emulator(cfg) is True and "gateway" in failures:
+        # The whole gateway was one process on this machine, and it is gone.
+        failures.remove("gateway")
+        seen={}
+    if failures:
         save(HOME/"active",cfg["space"])
-        save(folder(cfg["space"])/"closing",now())
-        trace("仍待核实的停用项为 "+"、".join(failures)+"。可执行 ./trail stop 重试。")
+        save(home/"closing",now())
+        for line in told(cfg,seen): trace(line)
+        if "gateway" in failures and now()>=cfg["end"]:
+            trace("本机时钟认为窗口已到期。这只是本机的判断，不能当作已关闭。")
+        trace("仍待核实的停用项为 "+"、".join(failures)+"。"+("密钥已保留，可执行 ./trail stop 重试。" if held(cfg) else ""))
+    elif deployed: finished(cfg,seen)
+    else:
+        trace("这个窗口从未发布，没有需要关闭的网关。")
+        remove_tokens(cfg)
     return failures

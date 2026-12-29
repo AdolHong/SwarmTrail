@@ -166,12 +166,18 @@ def push(rec,kind,args,space,build,at=link.PACKAGE,again=False,begin=None):
     raise Error("deploy_unknown")
 
 
-def open_window():
+def over(space,end,clock):
+    """Closed with proof, or past its deadline by Cloudflare's own time. This machine's clock and a bare
+    `retired` file decide nothing."""
+    return (link.HOME/space/"closed").exists() or bool(clock) and end+60000<=clock
+
+
+def open_window(clock=None):
     for key in ("active","research-active"):
         file=link.HOME/key
         if not file.exists(): continue
         cfg=link.settings(read(file))
-        if not cfg["local"] and cfg["end"]>link.now() and not (link.folder(cfg["space"])/"retired").exists(): return True
+        if not cfg["local"] and (clock or cfg["end"]>link.now()) and not over(cfg["space"],cfg["end"],clock): return True
     return False
 
 
@@ -179,7 +185,7 @@ def closed(rec,seen):
     """The live version itself names its windows, so a missing local record cannot hide one that is open."""
     need(seen["windows"] is not None,"live_unknown")
     for space,end in seen["windows"]:
-        if end>link.now(): need(re.fullmatch(link.ID,space) and (link.HOME/space/"retired").exists(),"window_open")
+        need(end==0 or re.fullmatch(link.ID,space) and over(space,end,cloud.clock()),"window_open")
 
 
 def cleanup():
@@ -193,6 +199,7 @@ def cleanup():
     where=("\n在 https://dash.cloudflare.com/?to=/:account/workers-and-pages 中手动删除。不要使用 wrangler delete。"
            "\n删除后再执行一次 ./trail pair cleanup。")
     p,seen=project(rec),live(rec,"worker")
+    need(cloud.clock() and not open_window(cloud.clock()),"window_open")
     if seen:
         settle(rec,"worker")
         closed(rec,seen)
