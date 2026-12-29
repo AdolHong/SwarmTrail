@@ -35,6 +35,13 @@ def dispatch():
         from studio.notice import main
         sys.argv.pop(1)
         main()
+    elif cmd in ("delegate","delegation"):
+        from studio.delegate import main
+        main()
+    elif cmd in ("reviewer","_review"):
+        from studio.reviewer import main,supervise
+        sys.argv.pop(1)
+        main() if cmd=="reviewer" else supervise()
     elif cmd=="_serve":
         from studio.host import serve
         serve(settings(sys.argv[2]))

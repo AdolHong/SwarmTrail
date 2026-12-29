@@ -220,7 +220,7 @@ function detail(){
   $('detail').innerHTML=`<section><div class="row"><h3>成员与角色</h3>
     ${room.kind==='group'&&!room.archived?'<button class="link" data-do="add">添加成员</button>':''}</div>
     <div class="people">${list.map(id=>person(id,role[room.members[id].role]+' · '+(data.local?'本机':byId(id).device)+
-      (room.members[id].publish?' · 可主动留言':'')+(room.members[id].wake?'':' · 不唤醒'))).join('')}</div>
+      (room.members[id].publish?' · 可主动留言':'')+(room.members[id].delegate?' · 可委托复核':'')+(room.members[id].wake?'':' · 不唤醒'))).join('')}</div>
     <p class="hint">${room.kind==='dm'?'私聊内容只对你和这位成员可见。':'全体成员能看到入群后的消息。只有被点名的成员会执行委托。'}</p></section>`+
    (latest?`<section><div class="row"><h3>最近的委托</h3><button class="link" data-do="jump" data-id="${latest.id}">定位</button></div>
     <p class="hint">${esc(latest.body.slice(0,95))}</p>
@@ -429,11 +429,14 @@ function member(id){
     ${wakeBox(current?.wake??false)}
     <label><input id="publish" type="checkbox" ${current?.publish?'checked':''}>允许主动发来留言</label>
     <p class="hint">主动留言只进入本会话，不会唤醒其他成员。</p>
+    <label><input id="delegate" type="checkbox" ${current?.delegate?'checked':''}>允许点名对方做一次只读复核</label>
+    <p class="hint">只在两人会话中有效。对方还要有复核角色和执行权，并在自己的设备上启用。</p>
     <p class="hint">${current?'只影响当前会话。':'新成员只能看到加入后的消息。默认只收留言。'}</p>${warning}`+
     (current&&room.kind==='group'?`<button class="destructive" type="button" data-do="remove" data-id="${id}">移出群聊</button>`:''),
     '保存',()=>({op:'member',...fixed,bot:id,role:$('cap').value,wake:$('wake').checked&&$('cap').value!=='listen',
-      publish:$('publish').checked&&$('cap').value!=='listen'}))
-  $('publish').disabled=$('wake').disabled=$('cap').value==='listen'
+      publish:$('publish').checked&&$('cap').value!=='listen',
+      ...($('delegate').checked&&$('cap').value!=='listen'?{delegate:true}:{})}))
+  $('delegate').disabled=$('publish').disabled=$('wake').disabled=$('cap').value==='listen'
 }
 function editBot(id){
   const p=byId(id)
@@ -595,8 +598,12 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape') dismiss()})
 $('fields').onchange=e=>{
   const el=e.target
   if(el.id==='cap'){
-    $('publish').disabled=$('wake').disabled=el.value==='listen'
-    if($('wake').disabled) $('publish').checked=$('wake').checked=false
+    // The room-scoped rights exist only in the dialog for one member.
+    const rights=['wake','publish','delegate'].map($).filter(Boolean)
+    for(const x of rights){
+      x.disabled=el.value==='listen'
+      if(x.disabled) x.checked=false
+    }
   }
   if($('kind')?.value==='dm'){
     const boxes=[...document.querySelectorAll('#fields input[name=who]')]

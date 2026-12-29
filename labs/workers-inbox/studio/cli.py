@@ -16,7 +16,7 @@ def clock(t):
 
 def parser():
     p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 按事情组队，明确点名才执行。当前仅限虚构资料。")
-    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。"
+    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。Bot 委托复核见 ./trail delegate --help。"
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
@@ -57,6 +57,7 @@ def parser():
             a.add_argument("role",choices=LABEL)
             a.add_argument("--wake",action="store_true",help="允许被点名执行")
             a.add_argument("--publish",action="store_true",help="另行允许在该会话主动发来留言")
+            a.add_argument("--delegate",action="store_true",help="另行允许在该两人会话点名对方做一次只读复核")
         if action in ("pin","cancel","wait"): a.add_argument("id")
         if action=="history": a.add_argument("--before",type=int)
     s.add_parser("trace",help="按原号查询留言或委托的存储、签收和执行状态").add_argument("id")
@@ -99,6 +100,7 @@ def trace_lines(data):
              "owner":"发起人取消","expired":"等待过期"}
     stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
+    if msg["kind"]=="request" and msg.get("who","me")!="me": lines.append("由 "+msg["who"]+" 委托")
     if msg["kind"]=="note" or msg["kind"]=="request" and msg.get("receipt"):
         # Judged by the gateway against the original recipients. An older one sends no such summary.
         r=msg.get("receipt")
@@ -233,7 +235,7 @@ def run():
     if cmd=="rename": return show(owner.edit(r,title=a.title))
     if cmd in ("archive","restore"): return show(owner.edit(r,archived=cmd=="archive"))
     if cmd=="remove": return show(owner.member(r,a.bot,None,False))
-    if cmd=="member": return show(owner.member(r,a.bot,a.role,a.wake,a.publish))
+    if cmd=="member": return show(owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
     if cmd in ("ask","say"):
         parent=owner.find_message(rid,a.reply)["id"] if a.reply else None
         plan=[x.strip().lstrip("@") for x in a.to.split(",")] if cmd=="ask" else []
@@ -275,6 +277,7 @@ HINTS={
     "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名。",
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
+    "delegate_denied":"旁听成员不能发起委托。",
     "key_conflict":"同一编号已用于其他内容，请核对原操作。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
     "need_key":"请提供 ./trail pending 中的完整操作编号。",

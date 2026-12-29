@@ -52,6 +52,7 @@ def minutes(owner,rid):
     for who,p in room["members"].items():
         permission="可被点名" if p["wake"] else "不可被点名"
         if p.get("publish"): permission+=" · 可主动留言"
+        if p.get("delegate"): permission+=" · 可委托复核"
         lines.append(_text(f"@{who}  {agents[who]}  {LABEL[p['role']]}  {permission}"))
     lines.extend(["","## 对话与依据",""])
     evidence={}

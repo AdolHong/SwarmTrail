@@ -252,9 +252,10 @@ class Owner:
     def create(self,title,bots,dm=False):
         return self.write(room_spec(title,bots,dm))
 
-    def member(self,r,bot,role,wake,publish=False):
+    def member(self,r,bot,role,wake,publish=False,delegate=False):
+        # Left out means withdrawn. A gateway from before this right refuses the field instead of ignoring it.
         return self.write(dict(op="member",key=gen(),room=r["id"],rev=r["rev"],
-                               bot=bot,role=role,wake=wake,publish=publish))
+                               bot=bot,role=role,wake=wake,publish=publish,**({"delegate":True} if delegate else {})))
 
     def edit(self,r,**kwargs):
         return self.write(dict(op="edit",key=gen(),room=r["id"],rev=r["rev"],
