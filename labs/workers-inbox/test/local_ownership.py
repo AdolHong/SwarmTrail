@@ -68,6 +68,7 @@ class Ownership(Case):
         # After a network error wrangler asks npm for a newer version of itself. The stand-in refuses that too.
         self.assertEqual((set(self.cloud.leaks)-{"registry.npmjs.org:443"},self.cloud.unknown),(set(),[]))
         self.assertEqual([w for m,w in self.cloud.requests if m=="DELETE"],[])
+        self.assertEqual(self.cloud.missed(),[])
 
     def sends(self,want,call,*args,code=None):
         """Runs one command. The write requests it sent have to be exactly these, in this order."""

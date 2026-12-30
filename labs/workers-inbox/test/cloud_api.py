@@ -33,7 +33,7 @@ class Cloud:
         self.references={}
         self.tails=[]
         self.requests,self.leaks,self.unknown=[],[],[]
-        self.faults=[]
+        self.faults,self.asked=[],[]        # `asked` keeps every one, also after the first list was cleared.
         self.clock=0
         self.stage=("deploy","success")     # How the next Pages deployment ends.
         self.lock=Lock()
@@ -77,7 +77,12 @@ class Cloud:
 
     def fault(self,method,path,kind,times=1,status=500,code=10000,body=b"<html>"):
         """kind: refuse (nothing happens), lost (it happens, the answer does not arrive), garbage, slow."""
-        self.faults.append(dict(method=method,path=path,kind=kind,times=times,status=status,code=code,body=body))
+        self.faults.append(dict(method=method,path=path,kind=kind,times=times,status=status,code=code,body=body,hits=0))
+        self.asked.append(self.faults[-1])
+
+    def missed(self):
+        """Faults a test asked for that never happened. Whatever it concluded from them was not tested."""
+        return [(f["method"],f["path"],f["kind"]) for f in self.asked if not f["hits"]]
 
     def serve(self,h):
         raw=h.rfile.read(int(h.headers.get("Content-Length") or 0))
@@ -95,7 +100,9 @@ class Cloud:
             part=urlsplit(h.path)
             path=part.path.removeprefix("/client/v4")
             fault=next((f for f in self.faults if f["times"] and f["method"]==h.command and re.search(f["path"],path)),None)
-            if fault: fault["times"]-=1
+            if fault:
+                fault["times"]-=1
+                fault["hits"]+=1
             kind=fault and fault["kind"]
             if kind=="refuse": return self.reply(h,fault["status"],self.error(fault["code"]))
             if kind=="garbage": return self.reply(h,200,fault["body"])

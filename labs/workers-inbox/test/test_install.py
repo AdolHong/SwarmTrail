@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import re
+import socket
 import sys
 import time
 import types
@@ -25,10 +26,12 @@ CREATE="POST /workers/workers"
 DEPLOY="POST /workers/workers/NUMBER/versions?deploy=true"
 DELETE="DELETE /workers/workers/NUMBER"
 HERE="http://127.0.0.1:9099"
-allowed,strays=set(),[]
+allowed,strays,watching=set(),[],False
 
 
 def watch(event,args):
+    """A hook stays for the life of the process, and other tests run in it too. It counts only while one of these does."""
+    if not watching: return
     if event=="socket.connect" and isinstance(args[1],tuple) and args[1][:2] not in allowed: strays.append(args[1])
     if event=="socket.getaddrinfo" and args[0] not in ("127.0.0.1",None): strays.append(args[0])
 
@@ -41,6 +44,11 @@ class Killed(BaseException): pass
 
 class Install(Case):
     def setUp(self):
+        global watching
+        self.addCleanup(self.unwatched)     # Runs last, also when anything below or in the test fails.
+        strays.clear()
+        allowed.clear()
+        watching=True
         super().setUp()
         self.cloud=Platform()
         self.addCleanup(self.cloud.close)
@@ -53,9 +61,15 @@ class Install(Case):
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.dict("os.environ",{}))
 
+    def unwatched(self):
+        global watching
+        watching=False
+        self.assertEqual(strays,[])
+
     def tearDown(self):
         self.assertEqual((strays,self.cloud.leaks,self.cloud.unknown),([],[],[]))
         self.assertFalse([p for _,p in self.cloud.requests if "trap" in p or "force" in p])
+        self.happened()
         for kind in ("create","deploy","delete"): self.assertLessEqual(sum(k==kind for k,_ in self.cloud.effects),self.most.get(kind,1))
 
     most={}
@@ -83,6 +97,17 @@ class Install(Case):
                          ("installed",HERE,w["id"],w["versions"][0]["id"]))
         self.assertEqual([k for k,_ in self.cloud.effects],["create","deploy"])
         self.assertEqual(w["subdomain"],dict(enabled=False,previews_enabled=False))
+
+    def test_the_watch_sees_every_other_address_and_ends_with_the_test(self):
+        """Loopback is no exception: only the stand-in is allowed."""
+        with socket.create_server(("127.0.0.1",0)) as other:
+            at=other.getsockname()
+            socket.create_connection(at).close()
+            self.assertEqual(strays,[at])
+            strays.clear()
+            self.unwatched()
+            socket.create_connection(at).close()
+            self.assertEqual(strays,[])
 
     # The ordinary way
 
@@ -230,11 +255,16 @@ class Install(Case):
                         for _ in range(2): self.install(code="install_unknown")
                         self.sent(*sent)
 
+    def happened(self):
+        """A fault that was only asked for has tested nothing."""
+        self.assertEqual([f for f in self.cloud.faults if f["times"]],[])
+
     def fresh(self):
+        self.happened()
         for file in self.base.glob("*.json"): file.unlink()
         self.cloud.services.clear()
         for x in (self.cloud.stores,self.cloud.effects,self.cloud.requests,self.cloud.faults): x.clear()
-        self.cloud.late,self.cloud.before,self.cloud.skip,self.cloud.half=0,None,(),False
+        self.cloud.late,self.cloud.old,self.cloud.stale,self.cloud.before,self.cloud.skip,self.cloud.half=0,None,0,None,(),False
         self.cloud.bind,self.cloud.spoil,self.cloud.meanwhile=lambda b:b,lambda k,r:r,lambda k:None
 
     def test_server_errors_and_redirects_are_unknown_and_followed_nowhere(self):
@@ -474,18 +504,21 @@ class Install(Case):
         with patch.object(sys,"stdin",Answer()),self.assertRaisesRegex(link.Error,"install_mismatch"): install.discard()
         self.sent()
 
-    def test_cleanup_with_a_lost_answer_reads_and_never_sends_again(self):
-        self.unfinished()
-        self.cloud.fault("DELETE","workers","lost")
-        self.discard(code="install_unknown")
-        self.install(code="discard_unfinished")
-        self.assertEqual(self.discard(yes=0),0)
-        self.sent(DELETE)
-        self.assertFalse(install.path().exists())
-        self.unfinished()
-        self.cloud.fault("DELETE","workers","refuse",status=503)
-        for _ in range(3): self.discard(code="install_unknown")
-        self.sent(DELETE)
+    def test_cleanup_with_a_lost_answer_is_never_sent_again_nor_taken_for_done(self):
+        for how in (dict(kind="lost"),dict(kind="garbage"),dict(kind="refuse",status=503)):
+            with self.subTest(**how):
+                self.unfinished()
+                self.cloud.fault("DELETE","workers",**how)
+                self.discard(code="discard_unknown")
+                self.assertEqual(self.cloud.services=={},how["kind"]=="lost")
+                kept=install.path().read_bytes()
+                # An empty list, a full one and one that lags all leave it open. Only the platform's own yes would not.
+                for late in (0,8,10**6):
+                    self.cloud.late=late
+                    self.assertEqual(self.discard(code="discard_unknown"),0)
+                    self.install(code="discard_unfinished")
+                self.sent(DELETE)
+                self.assertEqual((install.path().read_bytes(),len(list(self.base.glob("*.removed-*")))),(kept,0))
         self.unfinished()
         self.cloud.fault("DELETE","workers","refuse",status=403,code=9109)
         self.discard(code="install_refused")
@@ -494,6 +527,116 @@ class Install(Case):
         self.discard()
         self.sent(DELETE,DELETE)
         self.assertEqual(self.cloud.services,{})
+
+    def test_a_confirmed_cleanup_waits_for_lists_that_lag_and_sends_nothing_more(self):
+        self.unfinished()
+        self.cloud.meanwhile=lambda kind:setattr(self.cloud,"late",10**6)
+        self.discard(code="install_unknown")
+        self.assertTrue(install.path().exists())
+        self.cloud.late=8
+        self.assertEqual(self.discard(yes=0),0)
+        self.sent(DELETE)
+
+    # Lists that lag behind. What they do not show is not evidence.
+
+    def lost(self,path):
+        self.fresh()
+        self.round=dict(round=0,state="none")
+        self.cloud.fault("POST",path,"lost")
+        self.install(code="install_unknown")
+        self.cloud.requests.clear()
+
+    def counts(self): return self.cloud.writes().count(DELETE),len(self.cloud.services),len(self.cloud.stores)
+
+    def test_a_possibly_deployed_service_is_never_deleted_on_the_strength_of_an_old_list(self):
+        looks=[]
+        def look(rec):
+            looks.append(1)
+            return self.round
+        table=[]
+        with patch.object(issued,"look",look):
+            for late in (0,1,2,3,4,5,6,7,8,9,12,20,40,10**6):
+                with self.subTest(late=late):
+                    self.lost("versions$")
+                    self.round=dict(round=1,state="open")
+                    looks.clear()
+                    self.cloud.late=late
+                    # Each command starts from the files alone, like one after a restart.
+                    for _ in range(4): self.assertIn(self.refused(),("discard_refused","discard_unproven"))
+                    self.assertEqual(self.cloud.stale,late if late<10**6 else self.cloud.stale)
+                    self.assertGreaterEqual(self.cloud.stale,min(late,40))
+                    table.append((late,len(looks),*self.counts()))
+                    self.assertEqual(self.counts(),(0,1,2))
+                    self.assertEqual(len(looks)>0,late<10**6)
+                    self.assertEqual(self.journal()["log"][-1]["state"],"open")
+                    self.assertEqual(list(self.base.glob("*.removed-*")),[])
+        print("滞后、核问、删除、服务、存储",table,file=sys.__stderr__)
+
+    def refused(self):
+        with patch.object(sys,"stdin",io.StringIO("yes\n"*9)),contextlib.redirect_stderr(io.StringIO()):
+            try: install.discard()
+            except link.Error as e: return str(e)
+
+    def test_every_single_part_of_the_evidence_is_required(self):
+        number="/workers/workers/[0-9a-f]{32}"
+        for old in ("/workers/workers$",number+"$",number+"/versions$",number+"/versions/","/deployments$","/namespaces$","/namespaces$|/versions$"):
+            with self.subTest(old=old):
+                self.lost("versions$")
+                self.cloud.old=old
+                kept=install.path().read_bytes()
+                for _ in range(2): got=self.refused()
+                if old=="/workers/workers$":
+                    # It lists our empty service, and the rest proves the deployment. The confirmed deletion then waits for it.
+                    self.assertEqual((got,self.counts()),("install_unknown",(1,0,0)))
+                    self.cloud.old=None
+                    self.assertIsNone(self.refused())
+                    self.assertEqual(self.counts(),(1,0,0))
+                else:
+                    self.assertEqual((got,self.counts(),install.path().read_bytes()),("discard_unproven",(0,1,2),kept))
+                    self.assertGreater(self.cloud.stale,10)
+        def half(w): w["deployments"].clear()
+        def gone(w): self.cloud.stores.clear()
+        def bound(w): w["versions"][0]["bindings"][1].update(text="0"*32)
+        def used(w): w["references"]["workers"].append(dict(id="x"))
+        def undeployed(w): w["versions"].clear(); w["deployments"].clear(); w.update(deployed_on=None); self.cloud.stores.clear()
+        for change in (half,gone,bound,used,undeployed):
+            with self.subTest(change=change.__name__):
+                self.lost("versions$")
+                change(self.only())
+                self.assertEqual(self.refused(),"discard_refused" if change is used else "discard_unproven")
+                self.sent()
+
+    def test_with_the_whole_evidence_a_late_list_only_delays_the_cleanup(self):
+        for late in (0,4,8):
+            with self.subTest(late=late):
+                self.lost("versions$")
+                self.cloud.late=late
+                self.discard()
+                self.assertEqual(self.counts(),(1,0,0))
+
+    def test_an_install_with_a_lost_answer_never_takes_an_old_list_for_no_effect(self):
+        for path,made in (("workers/workers$",(0,1,0)),("versions$",(0,1,2))):
+            for late in (0,4,8,40,10**6):
+                with self.subTest(path=path,late=late):
+                    self.lost(path)
+                    self.cloud.late=late
+                    # Without a yes for a new write, all of it is reading.
+                    for _ in range(4): self.do_any(issued.install)
+                    self.sent()
+                    if late==10**6:
+                        for _ in range(3):
+                            self.install(code="install_unknown")
+                            self.assertIn(self.refused(),("install_unknown","discard_unproven"))
+                        self.assertEqual(self.counts(),made)
+                    self.cloud.late=0
+                    self.install()
+                    self.sent(*([DEPLOY] if path=="workers/workers$" else []))
+                    self.finished()
+
+    def do_any(self,call):
+        with patch.object(sys,"stdin",io.StringIO("")),contextlib.redirect_stderr(io.StringIO()):
+            try: call()
+            except link.Error as e: self.assertIn(str(e),("install_unknown","not_confirmed"))
 
     def test_cleanup_after_an_unknown_create_deletes_only_what_reading_proves(self):
         self.cloud.fault("POST","workers/workers$","refuse",status=500)

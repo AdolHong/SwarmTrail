@@ -16,6 +16,7 @@ from zipfile import ZipFile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cloud_api import Cloud
 import local_three
+import outside
 from local_three import LAB, STATE, SYSTEM, RUN, link
 
 BOOT="""
@@ -23,7 +24,14 @@ import argparse,asyncio,http.client,json,os,shutil,signal,socket,sqlite3,ssl,sub
 import time
 if os.environ.get("AHEAD"):
     original_ns=time.time_ns
-    time.time_ns=lambda:original_ns()+int(os.environ["AHEAD"])*60*10**9
+    def shifted():
+        global marked
+        if not marked:
+            marked=True
+            with open(os.path.join(os.path.dirname(os.environ["HOME"]),"injected"),"a") as f: print("ahead",file=f)
+        return original_ns()+int(os.environ["AHEAD"])*60*10**9
+    marked=False
+    time.time_ns=shifted
 from pathlib import Path
 sys.platform=sys.argv[1]
 port=sys.argv[2]
@@ -43,6 +51,9 @@ def blocked(*args,**kwargs):
     count('management')
     raise RuntimeError()
 provision.deploy=provision.publish=provision.worker=provision.remote=blocked
+def lose(what):
+    with (root/'injected').open('a') as f: print(what,file=f)
+    raise link.Error('network')
 original=link.Link.api
 def api(self,data,**kw):
     assert self.url=='http://127.0.0.1:'+port
@@ -50,9 +61,9 @@ def api(self,data,**kw):
     if op not in ('status','open','close','retire'): return original(self,data,**kw)
     start=time.monotonic()
     try:
-        if os.environ.get('LOSE')=='before-'+op: raise link.Error('network')
+        if os.environ.get('LOSE')=='before-'+op: lose('before-'+op)
         result=original(self,data,**kw)
-        if op in os.environ.get('LOSE','').split(','): raise link.Error('network')
+        if op in os.environ.get('LOSE','').split(','): lose(op)
         return result
     finally:
         count(op)
@@ -86,7 +97,18 @@ class Trial(local_three.Three):
         if choice!="yes": raise SystemExit("已停止。未执行所选步骤，临时演练将释放。")
 
     @classmethod
-    def call(cls,x,*args,stdin="",lose="",ahead="",simulate=False,confirm=None):
+    def call(cls,x,*args,lose="",ahead="",**kw):
+        """Every fault asked for has to happen in this very command. Otherwise what follows was not tested."""
+        log=cls.root/"injected"
+        log.unlink(missing_ok=True)
+        done=cls.command(x,*args,lose=lose,ahead=ahead,**kw)
+        want={k for k in lose.split(",") if k not in ("","switch")}|({"ahead"} if ahead else set())
+        got=set(log.read_text().split()) if log.exists() else set()
+        assert got==want,("injected",sorted(got),"asked",sorted(want))
+        return done
+
+    @classmethod
+    def command(cls,x,*args,stdin="",lose="",ahead="",simulate=False,confirm=None):
         proc=subprocess.Popen([sys.executable,"-I","-B","-c",BOOT+RUN,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],
             text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             env=dict(cls.cloud.environment(cls.home[x]),LOSE=lose,AHEAD=ahead,SIMULATE=str(int(simulate))))
@@ -354,11 +376,13 @@ class Trial(local_three.Three):
                 print("查看、开窗、关窗、停用耗时合计（毫秒）",
                       [round(sum(float(t) for k,t in times if k==op)*1000) for op in ("status","open","close","retire")])
                 print("模拟管理接口发布、设置、删除均零。模拟交接程序包两份，每轮回执、指纹核对、凭证各两份。真实操作和人工交接均零。")
-            finally:
-                for x in "abc":
-                    if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
-                cls.gateway.stdin.close()
-                cls.gateway.wait(timeout=10)
+            finally: outside.tidy(*self.ending())
+
+    def ending(self):
+        """Each end, then the gateway. It is our own child, so its handle says when it has ended."""
+        def stop(x):
+            if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
+        return [*((lambda x=x:stop(x)) for x in "abc"),self.gateway.stdin.close,lambda:outside.until_gone(self.gateway,10)]
 
 def pair_mark(digest): return digest[:4]+" "+digest[4:8]
 
@@ -378,6 +402,7 @@ if __name__=="__main__":
             Trial().rehearse(Path(tmp))
     except Exception as exc:
         import traceback
+        outside.report("两轮演练",exc)
         frame=traceback.extract_tb(exc.__traceback__)[-1]
         raise SystemExit(f"演练失败，请核对离线依赖和演练步骤（{type(exc).__name__}，{frame.name}，第 {frame.lineno} 行）") from None
     finally: Trial.cloud.close()
