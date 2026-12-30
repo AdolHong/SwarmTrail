@@ -762,6 +762,75 @@ class Back(Door):
     def test_device_5f3af87(self): self.older_device("5f3af87")
     def test_device_49d8e2b(self): self.older_device("49d8e2b")
 
+    def taken_by_49d8e2b(self,sound):
+        """The older gateway takes a word for this claim. Then this version, the older one again, and this version once more."""
+        old,new=self.program_of("49d8e2b"),HERE.parents[1]
+        with self.under(old):
+            room,p,root,jid=self.begin("look.3")
+            self.end_right("cancel",room,root)
+            p.send_signal(signal.SIGCONT)
+            self.until(lambda: self.saved(jid)["phase"]=="stopped")
+            self.end(p)
+            mine=self.saved(jid)
+            began=self.moments(self.who,jid)[1]
+            said=dict(op="door",job=jid,attempt=mine["attempt"],reads=0,requests=2,other=0,open=[],doubt=None,basis="live",
+                      saved=mine["shut"] if sound else began-1,began=began)
+            api=Link(self.cfg,self.who).api
+            for _ in range(2): self.assertTrue(api(said)["noted"])
+            self.assertTrue(self.words(root).startswith("已确认停止"))
+            kept=self.dump()
+        counts=self.counts(jid)
+        for turn in (1,2):
+            with self.under(new):
+                for _ in range(2):
+                    self.reopen()
+                    now_=self.saved(jid)
+                    seen=self.traced(root,jid)
+                    text=self.cli("trace",root)
+                    self.assertEqual((bool(now_["noted"]),now_["owed"],now_["reason"]),(True,False,None) if sound else (False,True,"door_mismatch"))
+                    self.assertEqual((seen["door"] is None,seen.get("door_doubt")),(not sound,None if sound else True))
+                    self.assertEqual(self.words(root).startswith("已确认停止"),sound)
+                    self.assertEqual("停止证据 "+rules.DOUBT in text and "1 项未确认停止" in text,not sound)
+                if not sound:
+                    with self.assertRaisesRegex(Error,"door_mismatch"): api(said)
+                self.assertEqual(self.dump(),kept)
+            if turn==1:
+                with self.under(old):
+                    self.reopen()
+                    self.assertEqual(self.dump(),kept)
+        self.assertEqual(self.counts(jid),counts)
+        self.assertEqual((len(self.facts_of(new,room)["jobs"])),1)
+        print("49d8e2b took a","sound" if sound else "contradictory","word · here",self.lines_of(new,root),flush=True)
+    def facts_of(self,code,room):
+        with self.under(code): return self.facts(room)
+    def lines_of(self,code,root):
+        with self.under(code): return self.lines(root)
+    def test_sound_evidence_of_49d8e2b(self): self.taken_by_49d8e2b(True)
+    def test_contradictory_evidence_of_49d8e2b(self): self.taken_by_49d8e2b(False)
+
+    def test_the_journal_of_this_version_under_the_5f3af87_device(self):
+        """Not supported: that program misses a column and never gets as far as an action. Either later version goes on with the work."""
+        with self.under(HERE.parents[1]):
+            for back in (None,"49d8e2b"):
+                with self.subTest(recovered_with=back or "this version"):
+                    self.settle(p:=self.start("iris",model=None))
+                    self.end(p[0])
+                    room=self.dm("iris","review")
+                    p=self.device("iris",model=None,code=self.program_of("5f3af87"))
+                    root,ids=self.ask(room,["iris"])
+                    jid=ids["iris"]
+                    self.until(lambda: self.jobs(room,root)["iris"]["claimed"])
+                    time.sleep(3)
+                    job=self.traced(root,jid)
+                    seen=(p.poll(),job["state"],job["start"],len(self.did(jid)))
+                    self.end(p)
+                    self.assertEqual(seen[1:],("running","none",0))
+                    self.settle(p:=self.start("iris",model=None,code=self.program_of(back) if back else None))
+                    self.until(lambda: self.jobs(room,root)["iris"]["state"]=="done")
+                    self.end(p[0])
+                    self.assertEqual(self.did(jid),["iris"])
+                    print("5f3af87 on this journal: exit",seen[0],"· state",seen[1:],"· then done once with",back or "this version",flush=True)
+
     def test_a_contradiction_is_refused_and_kept_as_owed(self):
         """One saved step is changed on the device. The gateway takes no evidence from it, and the reason stays on the device."""
         with self.gateway():

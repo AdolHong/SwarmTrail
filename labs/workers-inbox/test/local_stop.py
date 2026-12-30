@@ -41,6 +41,7 @@ class Rule(unittest.TestCase):
                 ("review","research"),(None,True,False)):
             job=dict(state=state,claimed=claimed,start=start,refused=refused,reason=reason,role=role,door=gone)
             if claimed==5: cases+=[({k:v for k,v in dict(job,door=d).items() if v!=gone},review) for d in (None,DOOR,{**DOOR,"reads":"1"},{**DOOR,"basis":"sure"})]
+            if claimed==5 and reason!="policy": cases.append(({k:v for k,v in dict(job,door=None,door_doubt=True).items() if v!=gone},review))
             cases.append(({k:v for k,v in job.items() if v!=gone},review))
         source=(link.PACKAGE/"desk/desk.js").read_text()
         rule=re.search(r"^const stops=.*?(?=^const reviewed=)",source,re.M|re.S)[0]
@@ -58,6 +59,10 @@ class Rule(unittest.TestCase):
             if kind=="acted": self.assertTrue(job["start"]=="began" and job.get("refused"))
             # A stop is confirmed by a whole word of the device alone, and never for a review.
             word=rules.evidence(job,review)
+            if job.get("door_doubt"):
+                self.assertEqual(word,rules.DOUBT if kind else None)
+                if job["state"]=="cancelled": self.assertTrue(rules.unconfirmed(job,review))
+                continue
             if word: self.assertTrue(job["door"]==DOOR and not review and (review is False or job["role"]!="review"))
             if word and job["state"]=="unknown": self.assertIn("不能说明到期后没有动作",word)
             # It changes no judgement about the work, only the words about a silent device.

@@ -137,7 +137,8 @@ test('no word, valid, repeated or made up, writes anything but its own row',t=>{
   assert.ok(kept>40,String(kept))
 })
 
-test('a first word that contradicts itself or an earlier one is no evidence, and leaves no trace',t=>{
+// Thirteen words that cannot be true, and eleven that can, each with how the work had ended.
+function words(t){
   const {began,...plain}=lab(t).word(), zero={...plain,reads:0,requests:0}
   const cancelled=x=>x.cancel()
   const unused=x=>{x.cancel();x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt})}
@@ -163,6 +164,11 @@ test('a first word that contradicts itself or an earlier one is no evidence, and
     'killed at a read':[unsure,{...plain,basis:'saved',doubt:3}],'killed, last answer not saved':[late,{...plain,began,basis:'saved',open:[3]}],
     'answered without a step':[late,{...zero,began}],'left by an older program':[late,{...zero,began,basis:'none'}],
     'its clock runs far ahead':[late,{...plain,began,saved:9e12}],'its clock runs behind the gateway':[cancelled,{...plain,began:3,saved:4}]}
+  return {wrong,right}
+}
+
+test('a first word that contradicts itself or an earlier one is no evidence, and leaves no trace',t=>{
+  const {wrong,right}=words(t)
   for(const v of [{},{v:2}]) {
     for(const [name,[end,m]] of Object.entries(wrong)){
       const x=lab(t);x.start();x.now=2000;end(x)
@@ -180,6 +186,44 @@ test('a first word that contradicts itself or an earlier one is no evidence, and
       assert.deepEqual(x.rows(),kept)
       assert.ok(!('v' in x.branch().door))
     }
+  }
+})
+
+test('a word that an earlier gateway took is judged by the same rule when it is shown and when it is repeated',t=>{
+  const {wrong,right}=words(t)
+  // As 49d8e2b wrote it: any word of the right form, in a row of its own.
+  const plant=(end,m)=>{
+    const x=lab(t);x.start();x.now=2000;end(x)
+    x.was=x.branch()
+    x.sql.exec("INSERT INTO refusals VALUES(?,?,?,'unknown')",'door:'+x.job,2100,JSON.stringify({door:{...m,op:undefined,job:undefined,attempt:undefined,at:2100}}))
+    x.kept=x.rows()
+    return x
+  }
+  const gaps={'no steps on record':'reads','no time of the stop':'saved','no word on open requests':'open','no word on doubt':'doubt','no basis':'basis'}
+  const [end,whole]=right.ordinary
+  for(const [name,key] of Object.entries(gaps)){const m={...whole};delete m[key];wrong[name]=[end,m]}
+  for(const [name,[end,m]] of Object.entries(wrong)){
+    const x=plant(end,m)
+    for(let i=0;i<2;i++){
+      const seen=x.branch()
+      assert.deepEqual([seen.door,seen.door_doubt],[null,true],name)
+      const {door,door_doubt,...rest}=seen,{door:_,...was}=x.was
+      assert.deepEqual(rest,was,name)
+      // Neither the same word nor a better one gets a yes, and the original stays as it is.
+      for(const w of [m,{...m,v:2},whole,{...whole,v:2}])
+        assert.throws(()=>x.s.door('atlas',{op:'door',...w,job:x.job,attempt:x.attempt},x.now+i),e=>['door_mismatch','invalid_request'].includes(e.message),name)
+      assert.throws(()=>x.s.door('atlas',{...whole,job:x.job,attempt:x.attempt},x.now),{message:'door_mismatch'},name)
+      assert.deepEqual(x.rows(),x.kept,name)
+      x.s=new Studio(x.sql,x.space,10_000_000,x.people)
+    }
+    assert.ok(!x.view().messages.some(q=>q.timeline?.some(e=>e.kind==='door')),name)
+  }
+  for(const [name,[end,m]] of Object.entries(right)){
+    const x=plant(end,m),seen=x.branch()
+    assert.equal(seen.door.reads,m.reads,name)
+    assert.ok(!('door_doubt' in seen),name)
+    for(const v of [{},{v:2}]) assert.equal(x.s.door('atlas',{...m,...v,job:x.job,attempt:x.attempt},x.now),true,name)
+    assert.deepEqual(x.rows(),x.kept,name)
   }
 })
 
