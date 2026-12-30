@@ -1,6 +1,6 @@
 # M2 候选版
 
-> **草稿。** ADO-24 还有一次较大的修订未并入，涉及原号能否再提交。并入后要在最后的提交上重做全套、升级退回核对和扫描。下列成绩算前一轮。
+> **这是中间版，供先验其他工单。ADO-24 未通过。** 缺证重提、错配回执、拒绝后再交三组正在 `dev/reverse-cancel` 返修。ADO-25 的停止确认另在 `dev/stop-confirm` 返修。两者之后作为后续提交并入，并在新提交上重跑全套。
 
 **这是等待独立验收的候选版，不是发布。** 没有部署，没有合入主线，没有真机结果。**线上首装未开放。ADO-25 的原标准仍未通过。**
 
@@ -10,24 +10,32 @@
 
 | 分支 | 提交 | 内容 | 状态 |
 |---|---|---|---|
-| `dev/reverse-cancel` | 2ce860f | ADO-24、ADO-50、ADO-52：原号绑定首次保存的全部内容，反向留言期限和取消，拒绝码说明 | 还有一次修订待并入 |
+| `dev/reverse-cancel` | 9142e1f | ADO-24、ADO-50、ADO-52：原号能否再提交只由一处判断，绑定首次保存的全部内容，反向留言期限和取消，拒绝码说明 | 已并入，**ADO-24 未通过**，返修中 |
 | `dev/first-install` | 9f7c48c | ADO-79、ADO-83：按编号首装、两轮窗口，真实入口不清理 | 已并入 |
 | ADO-25 显示与核权 | 4661945 | ADO-25：动作入口核对、后续核对、停止情况 | 已并入，原分支未改 |
 
 候选自己另有几处改动：到期后不交付正文（ADO-85），查回执遇到状态变化时重读，拒绝清理时不查登录身份，CI 失败时给出脱敏原因。
 
+## 原号能否再提交
+
+以下是现有实现，三组返修可能会改动它。
+
+所有入口共用 `studio/again.py` 的一处判断，规则见 [PAIRING.md](PAIRING.md#原号只属于原会话)。每次都先向网关查询。**可能已经交出过的编号，网关明确查无也只许查询，不重发。** 只有从未交出、记录完整、条件都没变，并且网关明确查无时，才由本人确认后提交一次。`test/test_again.py` 从源码核对没有别的重提路径。
+
+查回执时对方恰好签收，会重新读取并确认。重新确认失败按答复不完整处理，提交 0，不论编号有没有交出过。
+
 ## 各项状态
 
 | 项目 | 候选里有什么 | 没有满足的 |
 |---|---|---|
-| ADO-24、ADO-50、ADO-52 | 离线留言、原号查询和重发、期限和逐笔取消 | 真机 O1 至 O12 未测 |
+| ADO-24、ADO-50、ADO-52 | 离线留言、原号查询和重提判断、期限和逐笔取消 | **ADO-24 未通过**，三组返修中。真机 O1 至 O12 未测 |
 | ADO-25 | 动作入口和后续步骤核对许可，撤权后说明能证明什么 | **原标准未通过**，见下 |
 | ADO-51 | 分支进度和部分结果 | 真机 R 组未测 |
 | ADO-79、ADO-83 | 按编号首装、两轮窗口、三端加入，都只对本机替身走完 | 线上首装未开放，真机 P、T 组未测 |
 | ADO-85 | 跨 Bot 只读复核，到期后不再交付正文 | 见下，真实额度未测 |
 | ADO-86 | 状态目录保存和恢复 | 整机重启和 24 小时运行已延期 |
 
-**ADO-25**　设备停在最后一次核对之后、动作之前，这时撤权或到期，恢复后仍会动作一次。撤权的“确认停止”新标准已获负责人批准，正在 `dev/stop-confirm` 单独实现，**本候选不含**。任何显示都不表示设备已全部停止，依据见 [ACTION-GATE.md](ACTION-GATE.md#委托结束后显示什么)。
+**ADO-25**　设备停在最后一次核对之后、动作之前，这时撤权或到期，恢复后仍会动作一次。撤权的“确认停止”新标准已获负责人批准，正在 `dev/stop-confirm` 单独返修，**本候选不含**。任何显示都不表示设备已全部停止，依据见 [ACTION-GATE.md](ACTION-GATE.md#委托结束后显示什么)。
 
 **首装和清理**　真实首装未开放。真实入口不提供任何清理，因为平台没有条件删除，也排除不了同账户的其他写入，需所有者人工核对。本机替身保留清理对照。
 
@@ -55,38 +63,40 @@
 
 **3. 拒绝清理之前查了登录身份，已修。** 真实入口在任何读取之前就拒绝，已核实。隔离替身里，可能已部署的服务原来会先查一次登录身份再拒绝，测试没有计入。现在先看本机记录，平台请求和身份读取都是 0，用例两者都计数。第二窗重核回执时确实会查身份，常规演练 1 次，故障演练 2 次，按命令计。真实命令一次会发几个请求未实测。
 
-## 本机成绩（前一轮）
+## 本机成绩
 
-Linux，回环网关，虚构资料。没有真实账户、设备或模型。首跑都在 e538a44 上，运行中负载 4 至 14，同时有加压试验和别的任务。复跑在加入上面三处改动后的 e4f0e9a 上，负载 3 至 10。
+Linux，回环网关，虚构资料。没有真实账户、设备或模型。**全部首跑在同一提交 fe5e5b1 上完成**，并行 3 个，负载 2 至 8。之后只改了本文件。首跑只有已知失败，没有需要复跑的新失败。
 
-| 套件 | 首跑 | 复跑和说明 |
+| 套件 | 首跑 | 说明 |
 |---|---|---|
-| 仓库 `ci/check.py full` | 通过 | 加入脱敏输出后再跑，通过 |
-| `npm test` | 213/213 | |
-| `unittest discover` | 251/251 | 新增 1 例后 252/252 |
+| 仓库 `ci/check.py full` | 通过 | |
+| `npm test` | 214/214 | |
+| `unittest discover` | 257/257 | 前一提交 718affc 上 256/257，见下 |
 | 工作台浏览器 `local_desk.mjs` | 5/5 | |
-| `local_intent.py`、`local_target.py` | 18/18、5/5 | |
-| `local_timeout.py`、`local_sender.py` | 4/4、5/5 | |
+| `local_table.py`、`local_retry.py` | 58/58、29/29 | 原号重提判断表、工作台重试 |
+| `local_closed.py`、`local_intent.py` | 17/17、18/18 | |
+| `local_target.py`、`local_timeout.py`、`local_sender.py` | 5/5、4/4、5/5 | |
 | `local_delegate.py`、`local_claude.py`、`local_consent.py` | 20/20、7/7、18/18 | |
-| `local_delivery.py` | 13/13 | 在 d59f799 上 13 项全部报错，见下 |
-| `local_order.py`、`local_stop.py`、`local_candidate.py` | 19/19、9/9、2/2 | |
-| `local_lease.py` | 26/32 | 5 例已知失败。另一例 `test_25_and_80_ms_after_the_clearance` 有三种情形失败：两种连不上本机网关，一种停住判定不成立。单独复跑 1/1，原因未知 |
-| `local_action_gate.py`，含随同运行的 19 例原租约用例 | 38/44 | 5 例已知失败。另一例 `test_N3_expired_before_the_first_read` 连不上本机网关。单独复跑 1/1，原因未知 |
+| `local_delivery.py`、`local_order.py`、`local_stop.py` | 13/13、19/19、9/9 | |
+| `local_lease.py` | 27/32 | 5 例已知失败 |
+| `local_action_gate.py`，含随同运行的 19 例原租约用例 | 39/44 | 5 例已知失败 |
 | `local_recheck.py` | 28/29 | 1 例已知失败 |
-| `local_closed.py` | 16/17 | 运行方式漏了浏览器所需的系统库路径，浏览器没有启动。补上路径后这一例 1/1 |
-| `local_ownership.py` | 47/47 | |
-| `local_three.py` | 17/18 | 对照 `test_5b` 得到“结果未知”，复核没有答复。新增 1 例后复跑 19/19。原因未知：当时没有留下 C 的运行记录。加压单跑 4 次，2 次通过，2 次在 115 秒内没跑完，没有再现 |
+| `local_ownership.py`、`local_three.py` | 47/47、19/19 | |
 | `local_offline.py`、`local_partial.py`、`local_preserve.py` | 8/8、8/8、5/5 | |
 | `local_upgrade.py`、`local_handoff.py`、`local_conversations.py` | 2/2、2/2、1/1 | |
 | `local_pairing.py` | 2 过，1 跳过 | |
 | `local_research.py` | 0/2 | 没有本机模型 |
-| `local_issued.py`、`local_install.py` 演练，各含普通、`--steps`、`--faults` | 6 次都通过 | 改动后普通和 `--faults` 共 4 次复跑，都通过 |
-| `local_older.py`、`local_older_m2.py` | 通过 | |
+| `local_issued.py`、`local_install.py` 演练，各含普通、`--steps`、`--faults` | 6 次都通过 | |
+| `local_candidate.py`、`local_older.py`、`local_older_m2.py` | 2/2、通过、通过 | |
 
-- `local_delivery.py` 在 d59f799 上重现了 0/13，报 ENOTTY。那版用例把新加的定时探测当成了复核程序，去读一个不是管道的输入。415cb06 已改正。与机器和权限无关。
-- `local_three.py` 在 d59f799 上找不到“停止”二字，是候选自己改掉了用词。728a30d 已改回。
-- 因断网中断过的测试不计成绩，都已重跑。
-- 程序打开后，如果机器太忙，没能在许可时限内确认交出正文，复核会被结束并记为“结果未知”，不会当作没有启动。这是既定的保守处理，与 `test_5b` 的现象相符，但没有证据确认那次就是它。
+**中断**　机器重启两次，当时没跑完的测试都算中断，已在 fe5e5b1 上重跑。
+
+**改过的测试**
+- `test_origin.py`：718affc 上首跑失败一次。用例在网关记下首次提交之前就计数，把迟到的计数当成重发。加 50 毫秒延迟，旧写法 7 种操作全部失败，改正后通过。现在还要求恰好 1 次。
+- `test_newcomer.py`：新增重新确认失败时提交 0 的用例，从未交出和可能交出各四种答复。
+- 按新规则改的旧用例都来自 9142e1f，涉及 `local_closed.py`、`local_intent.py`、`local_timeout.py`、`test_desk.py`、`test_lease.py`、`test_newcomer.py`、`test_offline.py`、`test_origin.py`、`test_studio.py`、`test_timeline.py` 和 `desk-partial.test.mjs`。候选自己的用例没有依赖“查无后再交”的。
+
+**早先出现过的偶发失败**　在 e538a44 上，机器负载 4 至 14 时，`local_lease.py` 的 `test_25_and_80_ms_after_the_clearance`、`local_action_gate.py` 的 `test_N3_expired_before_the_first_read`、`local_three.py` 的 `test_5b` 各失败一次，这轮首跑都通过。前两例连不上本机网关，后一例得到“结果未知”，**原因未知**。
 
 ### 已知失败，照实计
 
@@ -102,6 +112,8 @@ Linux，回环网关，虚构资料。没有真实账户、设备或模型。首
 
 ## 与 095b881 的升级和退回
 
+在 fe5e5b1 上首跑都通过。
+
 | 检查 | 用例 |
 |---|---|
 | 同一窗口升级、退回，来回两次 | `test/local_candidate.py` |
@@ -109,6 +121,7 @@ Linux，回环网关，虚构资料。没有真实账户、设备或模型。首
 
 ## 没有测
 
+- 本提交的托管 CI。推送后才会运行，首次结果由验收记录另报。
 - 真机、真实网络、Mac、休眠、整机重启。
 - 真实 Cloudflare 账户，包括首装、清理和重新部署。
 - 真实模型、真实 Claude Code 额度。`local_claude.py` 只用假接口。
@@ -132,7 +145,7 @@ python3 -I -B test/local_install.py --isolated --faults
 DESK_PLAYWRIGHT=/path/to/playwright/index.mjs node --test test/local_desk.mjs
 ```
 
-`local_stop.py`、`local_candidate.py` 和 `local_intent.py` 也要用 `DESK_PLAYWRIGHT` 指定浏览器。仓库根目录另跑 `python3 ci/check.py full`。
+`local_stop.py`、`local_candidate.py`、`local_intent.py`、`local_closed.py`、`local_table.py` 和 `local_retry.py` 也要用 `DESK_PLAYWRIGHT` 指定浏览器。仓库根目录另跑 `python3 ci/check.py full`。
 
 ## 退回
 
