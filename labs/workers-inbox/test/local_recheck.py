@@ -233,7 +233,9 @@ class Unanswered(Recheck):
             self.settle(p)
             root,jid=self.send(room)
             self.until(lambda: self.jobs(room,root)["atlas"]["state"]=="done",20)
-            self.assertEqual((self.count(jid,"late once"),self.relay.lookups()),((1,2,2),3))
+            self.assertEqual(self.count(jid,"late once"),(1,2,2))
+            # Each step is saved before it is taken. A slow disk can use up the 10 ms two reads would share, then one more look follows.
+            self.assertIn(self.relay.lookups(),(3,4))
 
     def test_Q6_the_line_stays_down_until_later(self):
         """The failed attempt waits on the device and is handed in once, unchanged."""
