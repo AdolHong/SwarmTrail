@@ -59,13 +59,25 @@ cd labs/workers-inbox
 第 3 步放好的轮包只供演练。工作台和测试还要求 Python 能直接导入 websockets，用同一个轮包在本目录建一个单独环境，不联网，也不改系统的 Python：
 
 ```sh
+mkdir -m 700 .local
 python3 -m venv .local/venv
 .local/venv/bin/python -m pip install --no-index --no-deps --require-hashes -r agents/requirements.txt --find-links "$W"
 ```
 
-`$W` 是第 3 步的临时目录，要在同一个终端里做。
+`$W` 是第 3 步的临时目录，要在同一个终端里做。`.local` 只能由本人读写，权限不是 700 时程序会报 `not_private`。
 
-## 4. 启动
+## 4. 验证
+
+先验证，再启动工作台。启动失败留下的窗口会影响测试。
+
+```sh
+npm test
+.local/venv/bin/python -I -B -m unittest discover -s test
+```
+
+临时目录要能运行程序，否则先把 `TMPDIR` 指向一个可以的短路径。完整套件和已知失败见 [CANDIDATE.md](CANDIDATE.md#复查命令)。
+
+## 5. 启动
 
 | 想做什么 | 命令 | 还需要什么 |
 |---|---|---|
@@ -74,15 +86,6 @@ python3 -m venv .local/venv
 | 真实双机或三端窗口 | 不在本次交付范围 | 要另行批准，按 [M2-ACCEPTANCE.md](M2-ACCEPTANCE.md) 进行 |
 
 **没有模型就不要启动工作台。** 程序不会自动下载，会停在 `model_missing`。启动半途失败会留下一个没有证实停用的本机窗口，之后 `trail stop` 也会一直报 `stop_incomplete`，再次启动会沿用这个窗口。直接用系统的 `python3`、缺少 websockets 时，提示是「缺少试用依赖」，同样会留下窗口。
-
-## 5. 验证
-
-```sh
-npm test
-.local/venv/bin/python -I -B -m unittest discover -s test
-```
-
-临时目录要能运行程序，否则先把 `TMPDIR` 指向一个可以的短路径。完整套件和已知失败见 [CANDIDATE.md](CANDIDATE.md#复查命令)。
 
 ## 6. 回退
 
