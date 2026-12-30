@@ -45,6 +45,7 @@ const errors={
   wake_denied:'没有给这位成员委托权限。请核对本次点名。',already_final:'任务已有最终状态，请查看原消息。',
   need_reviewers:'请依次点名一位查证员、两位复核员和一位汇总员。',need_editor:'请先点名至少两位成员，最后再选择一位汇总员。',window_full:'试用窗口已满，请结束后重开。',
   room_limit:'本次会话数已达上限。',key_conflict:'没有发出。这个编号只代表首次保存的那份内容。要按新内容发，请重新填写并发送。',
+  closed_unverified:'本机已有网关的回执，已结案。这次无法核实最新状态。请勿重发。',
   draft_only:'这个编号只有一份命令行草稿，没有发出。请在终端用原命令提交，或重新填写并发送。',was_refused:'网关拒绝过这个编号，没有入库。仍要发送时，请重新填写并发送。',
   no_local_record:'本机没有这个编号的操作，没有发出。请核对编号。',bad_room:'会话编号不完整，请重新选择会话。',
   need_key:'编号不完整，请刷新后再试。',closing:'窗口即将到期，没有保存。请新开窗口后再发。',target_changed:'目标已变化，没有发出。请重新选择会话并核对后发送。',busy:'有较多任务正在执行，请先等一部分完成。',
@@ -579,7 +580,7 @@ async function send(body){
   try{
     const result=await api(body)
     if(ended) return
-    if(checking&&result.status!=='stored') return toast(result.local==='unsure'?'网关目前没有这条记录，先前的提交可能还在途中，结果未知。未重发。':'这条操作只存在本机，没有发出，网关没有收到。未重发。')
+    if(checking&&result.status!=='stored') return toast(result.local==='stored'?errors.closed_unverified:result.local==='unsure'?'网关目前没有这条记录，先前的提交可能还在途中，结果未知。未重发。':'这条操作只存在本机，没有发出，网关没有收到。未重发。')
     const ack=checking?result.answer:result
     if(ack.closed){finish();return}
     confirmed=true
@@ -604,7 +605,9 @@ async function send(body){
       if(confirmed){
         toast('网关已保存。暂时未取到最新记录，恢复连接后会更新。')
       }else if(checking){
-        toast(['key_conflict','incomplete_receipt'].includes(exc.message)?errors[exc.message]:'没有得到网关的确认，有没有收到无法得知。未重发。')
+        // This machine holds the receipt. Only the page had not heard of it.
+        if(exc.message==='closed_unverified') {unconfirmed.delete(body.key);connection()}
+        toast(exc.message==='key_conflict'?'网关的记录与本机保存的不同，请保留原记录并核对。未重发。':['closed_unverified','incomplete_receipt'].includes(exc.message)?errors[exc.message]:'没有得到网关的确认，有没有收到无法得知。未重发。')
       }else if(body.key&&(exc.message==='network'||exc.status>=500||exc.status===408||exc.status===429&&!['busy','window_full','room_limit'].includes(exc.message))){
         unconfirmed.set(body.key,operation)
         if($('dialog').open) $('dialog').close()

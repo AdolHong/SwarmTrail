@@ -4,7 +4,7 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors,WORDS
+from studio.link import CLOSED,DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors,WORDS
 from studio.notice import stamp
 from studio.owner import Owner,LABEL,execution,may_have_run,roles,select
 from studio import provision,target as targets,timeline
@@ -212,7 +212,7 @@ def run():
         return show(pending,*([f"{p['op']}  {p['key']}  {words[p['state']]}  首次保存 {stamp(p['at'])}{about(p)}" for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
-        with receipt_errors(a.key): result=owner.device_receipt(a.device,a.key)
+        with receipt_errors(a.key,"是否结案以发出它的设备为准，这次无法核实最新状态"): result=owner.device_receipt(a.device,a.key)
         if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。发出它的设备上可能还有草稿，请在那台设备上按原号核对。")
         data=owner.trace(result["answer"]["id"])
         return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
@@ -220,14 +220,18 @@ def run():
         mine=owner.local(a.key)
         need(mine,"no_local_record")
         here={"draft":"本机有这个编号的草稿，没有发出","saved":"本机有这个编号的操作，只存在本机，没有发出","unsure":"本机记为已发出，结果不明",
-              "stored":"本机已有网关的回执","refused":"本机记得这个编号被网关拒绝过"}[mine["state"]]+"。首次保存 "+stamp(mine["first"])+"。"
+              "stored":"本机已有网关的回执，已结案","refused":"本机记得这个编号被网关拒绝过"}[mine["state"]]+"。首次保存 "+stamp(mine["first"])+"。"
         try:
-            with receipt_errors(a.key): result=owner.lookup(a.key)
+            with receipt_errors(a.key,CLOSED if mine["state"]=="stored" else "仍待核对"): result=owner.lookup(a.key)
         except Error as e:
-            provision.trace(here+("网关已收到同一编号的另一份内容，与本机保存的不同。" if str(e)=="key_conflict" else "网关有没有收到，这次无法得知。"))
+            if str(e)=="key_conflict":
+                raise Unsure(here+"网关已收到同一编号的另一份内容，与本机保存的不同，这次无法核实最新状态。请勿重发，请保留原记录并核对原操作。（key_conflict）",e.status) from None
+            provision.trace(here+("这次无法核实最新状态。" if mine["state"]=="stored" else "网关有没有收到，这次无法得知。"))
             raise
+        if result["status"]=="unknown" and mine["state"]=="stored":
+            return show(result,here,"本次却未查到记录，这次无法核实最新状态。请勿重发，稍后按原号再次查询。")
         if result["status"]=="unknown":
-            return show(result,here,"网关目前没有这个编号的记录，先前的提交可能还在途中，结果未知。未重发，请稍后按原号再次查询。" if mine["state"] in ("unsure","stored") else
+            return show(result,here,"网关目前没有这个编号的记录，先前的提交可能还在途中，结果未知。未重发，请稍后按原号再次查询。" if mine["state"]=="unsure" else
                         "网关没有收到这个编号的操作。未重发。")
         answer=result["answer"]
         return show(result,here,"网关已收到并记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
@@ -274,12 +278,11 @@ def run():
             sent=owner.local(a.key)["state"] not in ("draft","refused")
             if a.reply and not sent: saying["parent"]=owner.find_message(r["id"],a.reply)["id"]
         except Error as e:
-            if str(e)=="network":
-                raise Unsure("没有等到网关的答复。"+owner.unsent(a.key)+"（network）",e.status) from None
+            if str(e)=="network" or not e.outside and e.status>=500:
+                raise Unsure("没有等到网关的答复。"+owner.unsent(a.key)+"（"+str(e)+"）",e.status) from None
             if e.outside:
-                raise Unsure("答复不能确认来自本窗口的网关，这次没有提交。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
-                    "编号 "+a.key+"、原文和首次时间已存在本机，用 ./trail pending 查看。"
-                    "核对之后再加 --key 和这个编号提交，时间仍按第一次记录。（"+str(e)+"）",e.status) from None
+                raise Unsure("答复不能确认来自本窗口的网关。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
+                    +owner.unsent(a.key)+"（"+str(e)+"）",e.status) from None
             if new and e.status!=503: owner.forget(a.key)
             raise
     else: r=owner.room(a.room)
@@ -300,7 +303,10 @@ def run():
             raise Unsure("没有等到网关的答复。"+owner.unsent(a.key)+"（network）",e.status) from None
         if cmd=="ask" and a.wait:
             if not a.json: print(f"已入库  {answer['id']}  ·  {r['title']}",flush=True)
-            return conversation(owner.wait(rid,answer["id"],a.wait))
+            try: return conversation(owner.wait(rid,answer["id"],a.wait))
+            except Error as e:
+                if not e.outside and e.status<500: raise
+                raise Unsure("已入库 "+answer["id"]+"，等待结果时失去连接，这次无法核实最新状态。请勿重发，稍后用 ./trail trace "+answer["id"]+" 查看。（"+str(e)+"）",e.status) from None
         return show(answer,"已入库  "+answer["id"])
     target=owner.find_message(rid,a.id)["id"]
     if cmd=="wait": return conversation(owner.wait(rid,target))

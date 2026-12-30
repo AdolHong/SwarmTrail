@@ -27,6 +27,7 @@ class Relay(http.server.ThreadingHTTPServer):
     def __init__(self,port):
         super().__init__(("127.0.0.1",0),Pass)
         self.gateway,self.hold,self.drop,self.free=int(port),None,None,threading.Event()
+        self.short=False        # The held or dropped operation never got as far as the gateway.
         self.notes,self.posts=[],[]     # Numbers that reached the gateway, by a device and by the owner.
 
 
@@ -40,7 +41,7 @@ class Pass(http.server.BaseHTTPRequestHandler):
         if cut: self.server.drop=None
         self.close_connection=True
         # A held read never gets as far as the gateway. A held note does, and only its answer is late.
-        if (held or cut) and m["op"] in ("view","delegation","receipt"): return held and self.server.free.wait(60)
+        if (held or cut) and (self.server.short or m["op"] in ("view","delegation","receipt")): return held and self.server.free.wait(60)
         if m["op"]=="notice": self.server.notes.append(m["key"])
         if m["op"] in ("post","delegate"): self.server.posts.append(m["key"])
         con=http.client.HTTPConnection("127.0.0.1",self.server.gateway,timeout=30)

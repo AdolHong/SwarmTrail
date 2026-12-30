@@ -147,7 +147,11 @@ class Handler(BaseHTTPRequestHandler):
                 data={"minutes":minutes(owner,body["room"])}
             elif op=="receipt":
                 need(set(body)=={"op","key"} and isinstance(body["key"],str),"invalid_request")
-                data=owner.lookup(body["key"])
+                try: data=owner.lookup(body["key"])
+                except Error as exc:
+                    # A lost answer takes back nothing that this machine has already settled.
+                    if (owner.local(body["key"]) or {}).get("state")!="stored" or not (exc.outside or exc.status>=500 or str(exc)=="key_conflict"): raise
+                    return self.output({"error":"closed_unverified"},502)
             elif op=="retry":
                 need(isinstance(body.get("key"),str),"invalid_request")
                 data=owner.retry(body.get("key"))

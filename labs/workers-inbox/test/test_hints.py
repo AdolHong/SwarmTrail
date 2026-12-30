@@ -72,7 +72,7 @@ class Hints(unittest.TestCase):
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
         words=dict(re.findall(r"(\w+):'([^']*)'",page.split("const errors={")[1].split("\n}\n")[0].split("\nconst ")[0]))
-        for code in sorted({"key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key"}|answers("write","post","room")):
+        for code in sorted({"key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified"}|answers("write","post","room")):
             with self.subTest(code=code): self.told(code,words.get(code))
 
     def test_each_command_prints_them(self):

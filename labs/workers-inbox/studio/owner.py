@@ -10,7 +10,7 @@ import time
 
 from agents.agent import encoded
 from studio import target
-from studio.link import (DEFAULT,Error,Link,gen,grow,message,need,now,proof,room_spec,submit,view,wants)
+from studio.link import (CLOSED,DEFAULT,Error,Link,gen,grow,message,need,now,proof,room_spec,submit,view,wants)
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 STATES={"waiting":"等上一步","queued":"已入队","done":"已回复","failed":"失败",
@@ -167,10 +167,14 @@ class Owner:
     def unsent(self,key):
         """For the person whose command got no answer: what this machine knows, and the one safe next step."""
         look="请用 ./trail receipt "+key+" 只读查询。"
-        if self.local(key)["state"]=="unsure":
+        state=self.local(key)["state"]
+        if state=="stored": return "原操作编号 "+key+" "+CLOSED+"。请勿重发，稍后用 ./trail receipt "+key+" 只读查询。"
+        if state=="unsure":
             return "这次提交的结果未知，可能已经入库。编号 "+key+" 已存在本机。"+look+"请勿重发，稍后按原号再次查询。"
-        return ("这次没有提交，没有发出。编号 "+key+"、原内容和首次时间已存在本机。"+look+
-                "查无记录且内容、点名对象、期限和会话都没有变化时，由你确认后才加 --key 和这个编号提交。有任何改动，请用新编号发送。")
+        kept="这次没有提交，没有发出。编号 "+key+"、原内容和首次时间已存在本机。"+look
+        if state!="saved" and not target.pinned(self.link,key): return kept+"本机无法核实原目标，不能用原号提交。仍要发送时，请重新选择并核对，用新编号发送。"
+        return (kept+"只有网关明确查无记录，且内容、点名对象、期限、会话、成员和权限都没有变化时，请重新核对，由你确认后才加 --key 和这个编号提交。"
+                "没有可核实的答复时只查询，请勿提交。有任何改动，请用新编号发送。")
 
     def kept_room(self,key,needle):
         """A number that is already saved goes to the room it was written for, or nowhere."""
