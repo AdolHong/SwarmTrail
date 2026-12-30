@@ -132,6 +132,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 class Gate(Lab):
     freeze,frozen,traced=BeforeStart.freeze,BeforeStart.frozen,BeforeStart.traced
     more={}
+    program=HERE
     def device(self,who,name=None,crash=None,hold=None,gate=False,legacy=False,code=None,**more):
         name=name or who
         d=self.base(name)/"studio"/self.cfg["space"]
@@ -140,7 +141,7 @@ class Gate(Lab):
             for f in ("config",who+".token"): local_lease.shutil.copy2(self.home/f,d/f)
         o=dict(legacy=legacy,space=self.cfg["space"],who=who,name=name,crash=crash,gate=gate,deps=self.deps,
                hold=hold and str(self.tmp/hold),world=str(self.world),log=str(self.tmp/(name+".log")),**{**self.more,**more})
-        file=code/"test/local_lease.py" if code else HERE
+        file=code/"test/local_lease.py" if code else self.program
         p=subprocess.Popen([sys.executable,"-I","-B",str(file),"device",json.dumps(o)],stdin=subprocess.DEVNULL,
                            env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)})
         self.procs.append(p)

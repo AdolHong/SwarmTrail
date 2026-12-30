@@ -34,7 +34,15 @@ export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS 
   WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start,
   CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,CASE WHEN f.acted='no' THEN f.at END AS unused_at,
   CASE WHEN started IS NULL THEN NULL WHEN c.began IS NOT NULL OR state='done' THEN 'yes'
-  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted`
+  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted,
+  (SELECT cause FROM refusals d WHERE d.job='door:'||c.job) AS door`
+// A device that shut the door behind one claim says so once. The word has a row of its own in `refusals`, under 'door:' and
+// the number of the job. No other statement finds it, and an older gateway opens the same window.
+const doorOf=cause=>{
+  if(typeof cause!=='string' || !cause.startsWith('{')) return null
+  try { return parse(cause).door??null } catch { return null }
+}
+const count=n=>Number.isSafeInteger(n) && n>=0 && n<1000
 const columns = 'id,room,who,role,kind,body,data,parent,root,created'
 const tables = `
 CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, device TEXT, caps TEXT, status TEXT);
@@ -279,6 +287,7 @@ export class Studio {
       if(j.cleared&&!seen('clear',j.bot)) rows.push([j.cleared,-1,base(j.cleared,'clear',j.bot)])
       // The gateway's own time. What the device did, and when it wrote that down, is the `began` line.
       if(j.refused) rows.push([j.refused,Number.MAX_SAFE_INTEGER,base(j.refused,'reject',j.bot,{acted:j.acted})])
+      if(j.door) rows.push([j.door.at,Number.MAX_SAFE_INTEGER,base(j.door.at,'door',j.bot)])
       if(j.finished&&!seen('submit',j.bot)&&!seen('end',j.bot)) rows.push([j.finished,-1,reported?
         base(j.finished,'submit',j.bot,{outcome:j.state}):base(j.finished,'end',j.bot,{state:j.state,reason:j.reason})])
     }
@@ -817,7 +826,7 @@ export class Studio {
       // A member learns that another one took the work, not when it was cleared or began.
       out.jobs=mine?this.branches(`j.root IN (${vars})`,...ids):this.all(`SELECT id,root,position,bot,role,state,until,lease,finished,reply,reason,${START}
         FROM jobs LEFT JOIN clearance c ON c.job=jobs.id LEFT JOIN refusals f ON f.job=jobs.id WHERE root IN (${vars}) ORDER BY jobs.rowid`,...ids)
-        .map(({cleared,began,start,refused,unused_at,acted,...j})=>j.bot===who?{...j,cleared,began,start,refused,unused_at,acted}:
+        .map(({cleared,began,start,refused,unused_at,acted,door,...j})=>j.bot===who?{...j,cleared,began,start,refused,unused_at,acted,door:doorOf(door)}:
           {...j,reply:j.reply&&this.holds(room,j.reply,who)?j.reply:null})
       if(mine) {
         out.delivery=this.all(`SELECT msg,bot,acked FROM delivery WHERE msg IN (${vars})`,...ids)
@@ -841,6 +850,7 @@ export class Studio {
       LEFT JOIN clearance c ON c.job=j.id LEFT JOIN refusals f ON f.job=j.id LEFT JOIN messages a ON a.id=j.reply WHERE ${where} ORDER BY j.rowid`,...args)
       .map(({sent,acked,answer,...j})=>{
         const {resultHash,...job}=j
+        job.door=doorOf(job.door)
         return {...job,progress:progress(j,{sent,acked,answer})}
       })
   }
@@ -1043,6 +1053,50 @@ export class Studio {
         this.sql.exec("UPDATE jobs SET reason='previous_failed' WHERE root=? AND state='skipped' AND reason='previous_unknown'",late.root)
     }
     return true
+  }
+  /** The device says that nothing more will start under this claim, and what had. Kept once, for work that has ended.
+   * Paused and revoked members may say it too. They learn nothing but their own number and whether it is on record. */
+  door(who,m,now) {
+    const steps=['reads','requests','other'], fields=['op','job','attempt',...steps,'open','doubt','basis','saved',
+      ...(isObject(m) && 'v' in m?['v']:[])]
+    // A device that names version 2 is refused by the two gateways that took such a word for more than evidence.
+    check((!fields.includes('v') || m.v===2) && (exact(m,fields)||exact(m,[...fields,'began'])&&Number.isSafeInteger(m.began)&&m.began>0) &&
+      isID(m.job) && isID(m.attempt) && steps.every(k=>count(m[k])) && Number.isSafeInteger(m.saved) && m.saved>0 &&
+      ['live','saved','none'].includes(m.basis))
+    const total=m.reads+m.requests+m.other, step=n=>Number.isSafeInteger(n) && n>0 && n<=total
+    check(Array.isArray(m.open) && m.open.length<=m.requests && m.open.every(step) && new Set(m.open).size===m.open.length &&
+      (m.doubt===null || step(m.doubt)))
+    check(!this.one("SELECT 1 FROM flags WHERE id='closed'"),410,'closed')
+    const j=this.one(`SELECT j.state,c.cleared,c.began,q.data FROM jobs j JOIN clearance c ON c.job=j.id JOIN messages q ON q.id=j.root
+      WHERE j.id=? AND j.bot=? AND j.attempt=? AND j.resultHash IS NULL`,m.job,who,m.attempt)
+    // A review runs in a process of its own. The order of steps in this one proves nothing about it.
+    if(!j || j.cleared===null || parse(j.data)?.mode==='delegate') return false
+    check(j.state!=='running',409,'not_ended')
+    if(!['cancelled','expired','unknown'].includes(j.state)) return false
+    // Evidence of a stop, and nothing else. What the job, its times, its refusal and the steps after it say was written by
+    // others and stays as it is, whatever this word claims. Its own row has a key that no job can have.
+    const key='door:'+m.job, kept=doorOf(this.one('SELECT cause FROM refusals WHERE job=?',key)?.cause)
+    const word=Object.fromEntries([...steps,'open','doubt','basis','saved',...('began' in m?['began']:[])].map(k=>[k,m[k]]))
+    if(kept) return pack({...kept,at:now})===pack({...word,at:now})
+    // The first word may contradict itself or what this same device has said before. Then it is no evidence.
+    // Its clock is never held against this one: they may be minutes apart, and either may have been set.
+    const told=this.one('SELECT acted FROM refusals WHERE job=?',m.job)?.acted, began=m.began??null, last=total||null
+    check(
+      // One step ends before the next begins, so only the last can be unanswered or in doubt.
+      m.open.every(n=>n===last) && (m.doubt===null || m.doubt===last) &&
+      // A step in doubt is a request without an answer, unless it may have been something else after a restart.
+      (m.doubt===null || m.open.length>0 || m.basis==='saved' && m.reads+m.other>0) &&
+      // Nothing written down means no steps. A process that lived to tell knows when its first step took effect.
+      (m.basis!=='none' || !total) && (m.basis!=='live' || !total || began!==null) &&
+      // Both times are the device's own, and it never saves the stop as earlier than the action.
+      (began===null || began<=m.saved) &&
+      // It asked for the start after this, so it had not acted.
+      (told!=='no' || !total && began===null) &&
+      // The time of the action came with the late result as well. It is the same record.
+      (j.began===null || began===j.began) && (told!=='unknown' || j.began!==null || began===null),
+      409,'door_mismatch')
+    this.sql.exec("INSERT INTO refusals VALUES(?,?,?,'unknown')",key,now,pack({door:{...word,at:now}}))
+    return 'new'
   }
   handle(who,m,hash,now,online,original) {
     this.authenticate(who)

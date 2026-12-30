@@ -63,8 +63,9 @@ def generate(role, task, prompt, fields, *, socket_path=None, report=record, rea
         body=json.dumps(data)
         conn.connect()
         # Everything slow is done. `ready` may still refuse, and then nothing has been sent.
-        if ready: ready()
-        conn.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json"})
+        # Its answer names this one request, so that both ends can be compared afterwards.
+        number=ready() if ready else None
+        conn.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json",**({"X-Request-Id":number} if number else {})})
         if sent: sent()
         r=conn.getresponse()
         require(r.status==200,"local inference failed")

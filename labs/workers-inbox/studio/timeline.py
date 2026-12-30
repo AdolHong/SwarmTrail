@@ -64,6 +64,7 @@ def describe(e):
         return who+("的动作已发生。这是设备事后记录的时刻，动作不晚于它，也不与其他行比先后" if e["at"] is not None else "实际启动"+ABSENT[e["start"]])
     if kind=="reject":
         return f"网关拒收 {who}的结果"+("，动作已经发生" if e.get("acted")=="yes" else "，是否动作不明")
+    if kind=="door": return who+"确认已停止，这个领取号不会再发起读取或模型请求"
     if kind=="submit":
         empty=e["outcome"]=="done" and e.get("answered") is False
         return who+"提交结果 · "+("已拒绝" if e.get("refused") else "已答复，没有结论" if empty else

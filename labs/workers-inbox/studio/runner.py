@@ -1,5 +1,6 @@
 """A push consumer. The local inbox, attempt ID and result survive process restarts."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -93,6 +94,7 @@ class Permit:
         self.recheck=recheck
         self.entered=False
         self.refused=None
+        self.steps=None         # Writes each step down before it is looked at. Set by the runner.
         self.renew()
 
     def renew(self):
@@ -113,6 +115,22 @@ class Permit:
         After the first effect the start is never asked for again: to the gateway that question means nothing has run.
         A repeated claim is looked up instead. Anything but a fresh, matching yes ends the work, and nothing runs twice."""
         if self.refused: raise self.refused
+        if self.steps: self.steps.plan()
+        self.look()
+        if self.steps: self.steps.passed()
+
+    def request(self):
+        """The next step is one model request. Returns the number it carries to the model."""
+        if self.steps: self.steps.kind="request"
+        self.enter()
+        return self.steps and self.steps.number()
+
+    def read(self):
+        """The next step is one read of a record."""
+        if self.steps: self.steps.kind="read"
+        self.enter()
+
+    def look(self):
         if not self.entered:
             self.hold()
             # Set before the effect. A request that breaks off half way may have arrived.
@@ -136,6 +154,47 @@ class Permit:
         self.void=0
 
 
+class Steps:
+    """What one claim was about to do, saved before each step. So a process that dies leaves at most one step too many
+    on record, and never one too few."""
+    def __init__(self,db,job,attempt):
+        self.db,self.job,self.attempt=db,job,attempt
+        self.kind="other"
+        self.list=[]
+
+    def flush(self):
+        for s in self.list:
+            if s["dirty"]:
+                self.db.execute("INSERT OR REPLACE INTO steps VALUES(?,?,?,?)",(self.job,s["n"],s["kind"],s["state"]))
+                s["dirty"]=False
+
+    def plan(self):
+        self.list.append(dict(n=len(self.list)+1,kind=self.kind,state="planned",dirty=True,passed=False))
+        self.kind="other"
+        with self.db: self.flush()
+
+    def passed(self):
+        # A read or a test action follows at once, in this process. A request is only sure once it has been written out.
+        step=self.list[-1]
+        step["passed"]=True
+        if step["kind"]!="request": step.update(state="done",dirty=True)
+
+    def number(self): return f"{self.attempt}.{self.list[-1]['n']}"
+
+    def told(self,event):
+        if event not in ("model_sent","model") or not self.list or self.list[-1]["kind"]!="request": return
+        self.list[-1].update(state="sent" if event=="model_sent" else "answered",dirty=True)
+        if event=="model_sent":
+            with self.db: self.flush()
+
+    def end(self):
+        """Inside the caller's transaction. The step that was refused did not happen."""
+        for s in self.list:
+            if not s["passed"]: self.db.execute("DELETE FROM steps WHERE job=? AND n=?",(self.job,s["n"]))
+        self.list=[s for s in self.list if s["passed"]]
+        self.flush()
+
+
 class Runner:
     def __init__(self,link,run=act,report=log,reviewer=None):
         self.link=link
@@ -144,6 +203,7 @@ class Runner:
         self.reviewer=reviewer
         self.report=report
         self.outdated=False
+        self.steps=None
         self.db=sqlite3.connect(link.home/(link.who+".sqlite3"))
         self.db.executescript("""
         PRAGMA synchronous=FULL;
@@ -157,8 +217,16 @@ class Runner:
           began INTEGER, submitted INTEGER);
         CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS admitted (job TEXT PRIMARY KEY, epoch TEXT);
+        CREATE TABLE IF NOT EXISTS steps (job TEXT, n INTEGER, kind TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(job,n));
+        CREATE TABLE IF NOT EXISTS doors (job TEXT PRIMARY KEY, shut INTEGER, basis TEXT, first INTEGER,
+          tries INTEGER NOT NULL DEFAULT 0, noted INTEGER, reason TEXT);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
+        # An earlier version left a stop that is still owed as NULL. See `shut`.
+        if not any(x[1]=="reason" for x in self.db.execute("PRAGMA table_info(doors)")):
+            with self.db: self.db.execute("ALTER TABLE doors ADD COLUMN reason TEXT")
+        with self.db: self.db.execute("UPDATE doors SET noted=-1 WHERE shut IS NOT NULL AND noted IS NULL")
+        self.settled=set()          # Refused for what it says. Not worth a second try before the next start.
 
     def note(self,event,**fields):
         self.report(event,who=self.link.who,**fields)
@@ -204,11 +272,65 @@ class Runner:
                 for item in ids:
                     self.acknowledge([item])
 
-    def mark(self,jid,phase,value=None,started=0,began=None):
+    def gate(self):
+        """Does the connected gateway keep such a word? None without a connection that has said so."""
+        return getattr(self.link,"door",None)
+
+    def shut(self,jid):
+        """Inside the caller's transaction: this claim never starts a step again, here or after a restart. Said once.
+        A review runs in another process, so the order of steps here proves nothing about it."""
+        if self.delegated(jid): return
+        live=self.steps if self.steps and self.steps.job==jid else None
+        if live: live.end()
+        # A record from before steps were written down says nothing about what was done.
+        known=self.db.execute("SELECT 1 FROM doors WHERE job=?",(jid,)).fetchone()
+        self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
+        # Never earlier than the action, even if somebody set this clock back meanwhile. -1 is a stop that is still owed. The two
+        # older programs that would send it in a form their own gateways misread only look for NULL.
+        began=(self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,))[0] or 0
+        self.db.execute("UPDATE doors SET shut=?,basis=?,noted=-1 WHERE job=? AND shut IS NULL",
+                        (max(now(),began),"live" if live else "saved" if known else "none",jid))
+
+    def word(self,jid):
+        """What the gateway is told, built from the saved record alone, so every repetition is the same."""
+        attempt,saved,basis,began=self.db.execute("""SELECT attempt,shut,basis,moments.began FROM doors JOIN attempts ON id=doors.job
+            JOIN moments ON moments.job=id WHERE id=?""",(jid,)).fetchone()
+        steps=self.db.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,)).fetchall()
+        many=lambda kind: sum(k==kind for _,k,_ in steps)
+        return dict(op="door",v=2,job=jid,attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
+            open=[n for n,k,s in steps if k=="request" and s!="answered"],
+            # Only the last step can be saved without having been taken.
+            doubt=next((n for n,_,s in steps if s=="planned"),None),basis=basis,saved=saved,**({"began":began} if began else {}))
+
+    def hand_over(self,unseen=False):
+        """Tell the gateway that the door is shut. Only what is already saved is told, and the lock of this member is held.
+        `unseen`: this member gets no connection, so nobody has said whether the gateway keeps such a word. Its answer to
+        the word itself decides. An older one refuses it before it looks at anything, and the word waits here."""
+        if not (unseen or self.gate()): return
+        for jid, in self.db.execute("""SELECT doors.job FROM doors JOIN attempts ON id=doors.job JOIN moments ON moments.job=id
+                WHERE phase='stopped' AND noted=-1""").fetchall():
+            if jid in self.settled: continue
+            with self.db: self.db.execute("UPDATE doors SET first=coalesce(first,?),tries=tries+1 WHERE job=?",(now(),jid))
+            try:
+                got=wants(self.link.api(self.word(jid)),id=jid)
+                if type(got.get("noted")) is not bool: raise Error("incomplete_receipt",200)
+            except Error as e:
+                if e.outside or e.status not in (400,403,404,409,410): raise
+                # Kept as owed, with the reason. What the gateway will not take from this word it will not take a moment later.
+                with self.db: self.db.execute("UPDATE doors SET reason=? WHERE job=?",(str(e),jid))
+                if str(e) in ("invalid_request","door_mismatch"): self.settled.add(jid)
+                self.note("door_refused",job=jid,reason=str(e))
+                continue
+            # 0 is a final no: the gateway has another word, or never let this claim start.
+            with self.db: self.db.execute("UPDATE doors SET noted=?,reason=NULL WHERE job=?",(now() if got["noted"] else 0,jid))
+            self.note("door_noted",job=jid,noted=got["noted"])
+
+    def mark(self,jid,phase,value=None,started=0,began=None,shut=False):
         with self.db:
             self.db.execute("UPDATE attempts SET phase=?,result=?,started=started+? WHERE id=?",
                             (phase,value,started,jid))
             if began: self.db.execute("UPDATE moments SET began=? WHERE job=?",(began,jid))
+            if shut: self.shut(jid)
 
     def claim(self,jid,attempt,timing=None):
         try:
@@ -255,7 +377,11 @@ class Runner:
         """Save the marker, ask, look at the clock, act. A plain action looks again at its first real effect."""
         jid=job["id"]
         if task["lease"]<=now(): raise Error("stale_lease",409)
+        need(not self.db.execute("SELECT 1 FROM doors WHERE job=? AND shut IS NOT NULL",(jid,)).fetchone(),"door_shut")
         self.note("starting",job=jid,root=job["root"],role=task["role"])
+        self.steps=None if go else Steps(self.db,jid,attempt)
+        with self.db:
+            if not go: self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
         self.mark(jid,"started",started=1)
         seen=[]
         def effect():
@@ -266,6 +392,7 @@ class Runner:
         def told(event,**fields):
             if event in EFFECTS: effect()
             if event=="model_sent": permit.spend()
+            if self.steps: self.steps.told(event)
             self.report(event,**fields)
         limit=min(WAIT_MS,max(100,2*waited))
         def ask():
@@ -280,6 +407,8 @@ class Runner:
                     if type(yes.get("left")) is not int: raise Error("incomplete_receipt",200)
                 except Error:
                     # This process knows that it has not acted, so the marker can be taken back.
+                    if self.steps: self.steps.list=[]
+                    with self.db: self.db.execute("DELETE FROM steps WHERE job=?",(jid,))
                     self.mark(jid,"pending",started=-1)
                     raise
                 if self.fresh(timing,yes["left"],limit): return timing["heard"],timing["sent"]+yes["left"]
@@ -296,6 +425,7 @@ class Runner:
             if timing["heard"]-timing["sent"]<limit: return timing["heard"]
             limit=min(WAIT_MS,2*limit)
         permit=Permit(ask,recheck)
+        permit.steps=self.steps
         def plain():
             # An action that cannot look for itself gets its only look here.
             gated=getattr(self.do,"gated",False)
@@ -321,6 +451,8 @@ class Runner:
                     if isinstance(e,Unopened): self.mark(jid,"started",started=-1)
                     else: outcome="unknown"
                     return outcome,None,None
+            # From here on even a leftover call of this action gets nowhere.
+            permit.refused=permit.refused or Error("door_shut",409)
             # Without a report from inside, all that is known is that it happened before this line.
             effect()
             # `in_lease` compares on this device's own running clock. False means only: not proven in time.
@@ -331,27 +463,39 @@ class Runner:
         """Close claims whose lease ended before a start, even when no gateway answers."""
         for jid, in self.db.execute("""SELECT id FROM attempts JOIN moments ON job=id
                 WHERE phase='pending' AND (? OR lease<=?)""",(every,now())).fetchall():
-            self.mark(jid,"stopped")
+            self.mark(jid,"stopped",shut=True)
             self.note("not_started_or_stale",job=jid,reason="lease_ended")
 
     def packet(self,jid,attempt,outcome,data=None,began=None):
         return encoded(dict(op="finish",job=jid,attempt=attempt,outcome=outcome,result=data,
                             **({"began":began} if began else {})))
 
-    def process(self,job):
+    @contextmanager
+    def alone(self):
         # A reconnect can overlap a still-running local process. One lock per actor.
         with (self.link.home/(self.link.who+".run.lock")).open("a") as lock:
             try:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Error("runner_busy",503) from None
-            self._process(job)
+            yield
 
-    def recover(self):
+    def process(self,job):
+        with self.alone(): self._process(job)
+
+    def owing(self):
+        """How many stops are saved here and not yet on record at the gateway."""
+        return self.db.execute("""SELECT count(*) FROM doors JOIN attempts ON id=job
+            WHERE phase='stopped' AND noted=-1""").fetchone()[0]
+
+    def recover(self,unseen=False):
         # Finished and expired work is absent from the pending feed, so ask about every open attempt.
         # This replays a saved result or closes the record. It never starts anything.
         for jid, in self.db.execute("SELECT id FROM attempts WHERE phase NOT IN ('done','stopped')").fetchall():
             self.process({"id":jid})
+        # An older process that still holds the lock may be about to act. Until it lets go, nothing is confirmed.
+        if self.owing():
+            with self.alone(): self.hand_over(unseen)
 
     def _process(self,job):
         jid=job["id"]
@@ -426,12 +570,13 @@ class Runner:
                     need(go==plan.go,"action_not_allowed")
                 outcome,data,began=self.perform(job,attempt,task,timing.get("heard",0)-timing.get("sent",0),go)
                 result=self.packet(jid,attempt,outcome,data,began)
-                self.mark(jid,"ready",result,began=began)
+                # The door is shut and saved together with the result, before anything is sent.
+                self.mark(jid,"ready",result,began=began,shut=True)
             elif phase=="started":
                 # An interruption after the durable marker is ambiguous. Never relaunch.
                 began,=self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,)
                 result=self.packet(jid,attempt,"unknown",began=began)
-                self.mark(jid,"ready",result)
+                self.mark(jid,"ready",result,shut=True)
             else:
                 need(phase=="ready" and result is not None,"corrupt_result")
             packet=json.loads(result)
@@ -451,8 +596,9 @@ class Runner:
             # Without a verdict from the gateway, keep this attempt for the next connection.
             if exc.outside or exc.status not in (403,404,409):
                 raise
-            self.mark(jid,"stopped",result,started=-1 if phase=="started" and str(exc)=="never_cleared" else 0)
+            self.mark(jid,"stopped",result,started=-1 if phase=="started" and str(exc)=="never_cleared" else 0,shut=True)
             self.note("not_started_or_stale",job=jid,reason=str(exc))
+            self.hand_over()
 
     def batch(self,data):
         need(data["event"]=="inbox","unexpected_event")
@@ -495,7 +641,17 @@ class Runner:
                 # A previously established stream can still recover from a transient outage.
                 if not connected and self.link.cfg.get("self") and str(e)=="already_connected":
                     return
-                if ended(e): return self.lapse(True)
+                if ended(e):
+                    self.lapse(True)
+                    # Paused or revoked, but known: it gets no stream, and still has to say that its work has stopped.
+                    # Said once for each start of this program. A gateway that does not know who asks is told nothing.
+                    if str(e)!="inactive":
+                        if self.owing(): self.note("door_kept",reason=str(e),count=self.owing())
+                        return
+                    try: return self.recover(unseen=True)
+                    except Error as x:
+                        self.note("link",reason=str(x)[:48],status=x.status)
+                        if ended(x): return
             # Connection recovery only, never an inbox poll.
             time.sleep(delay+random.uniform(0,.6))
             delay=min(8,delay*2)

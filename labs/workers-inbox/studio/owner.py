@@ -90,14 +90,61 @@ def may_have_run(job):
 
 
 # What the records prove, and no more. "没有执行" needs the gateway's record that nothing was ever allowed, or the device's
-# word that the permit was not used. No record proves that a process or an effect outside has ended, so nothing here says so.
+# word that the permit was not used. Both come from asking for the start. "已确认停止" is said apart from them. It needs the device's word that the door is shut: no new read or model request
+# under this claim. It does not say that a request the model already has is over. Waiting never changes any of this.
 # desk/desk.js has the same words and the same rule.
 STOPS={"idle":"没有执行，网关从未准许","unused":"没有执行，设备确认许可没有用上","acted":"动作已发生，结果未采用；没有证据证明已全部停止",
-       "waiting":"网关已停止放行，设备未确认，可能还有在途动作","lapsed":"网关已停止放行，设备未确认，结果未知",
+       "waiting":"网关已停止放行，设备未确认，可能还有一次在途动作","lapsed":"网关已停止放行，设备未确认，结果未知",
        "unsure":"网关已停止放行，设备不能确定是否执行","begun":"网关已停止放行，动作已发生，不能确定是否已停止",
        "review":"网关已停止放行，不能确定复核进程是否已退出","review_unused":"网关已停止放行，没有执行，不能确定复核进程是否已退出",
        "review_acted":"网关已停止放行，动作已发生，不能确定复核进程是否已退出","unclear":"网关已停止放行，记录不足，不能确定是否已停止"}
 NOT_RUN={"idle","unused"}
+
+
+def door(job):
+    """The device's word, or None. A field that is missing or of the wrong kind is no word at all."""
+    d=job.get("door")
+    number=lambda v: type(v) is int and v>=0
+    if not (isinstance(d,dict) and all(number(d.get(k)) for k in ("reads","requests","other","at","saved")) and
+            isinstance(d.get("open"),list) and all(map(number,d["open"])) and "doubt" in d and
+            (d["doubt"] is None or number(d["doubt"])) and d.get("basis") in ("live","saved","none")): return None
+    return d
+
+
+def fact(job,review):
+    """How the gateway ended it. With the device's word beside it, nothing here is about the device being silent."""
+    kind=halt(job,review)
+    if kind is None or kind in NOT_RUN or not word(job,review): return kind and STOPS[kind]
+    acted=kind in ("acted","begun") and "动作已发生，结果未采用"
+    if job["state"]=="unknown": return "已到期，结果未知"+("。"+acted if acted else "")
+    return acted or ("网关已停止放行，没有可采用的结果" if kind=="unsure" else "网关已停止放行")
+
+
+def word(job,review):
+    """The device's word that counts here, or None. A review runs in another process, so none counts for it."""
+    if job["state"] not in ("cancelled","expired","unknown") or not job.get("claimed"): return None
+    if job.get("start") not in ("unused","began","cleared"): return None
+    return None if review or review is None and job.get("role")=="review" else door(job)
+
+
+def evidence(job,review):
+    """What the device itself reported about its stop. It is no judgement about the work: a zero here is a count, not "没有执行"."""
+    d=word(job,review)
+    if not d: return None
+    parts=[f"读取 {d['reads']} 次",f"模型请求 {d['requests']} 次",*([f"其他动作 {d['other']} 次"] if d["other"] else [])]
+    done=("此前做过什么没有记录" if d["basis"]=="none" else
+          "停止前"+"，".join(parts) if d["reads"]+d["requests"]+d["other"] else "停止前没有读取，也没有模型请求")
+    # The end of a lease is nobody's word. Shut only afterwards, the time in between stays open.
+    late=job["state"]=="unknown"
+    return "。".join(["已确认停止"+("，在到期之后才交回，不能说明到期后没有动作" if late else ""),"设备报告："+done,
+        *(["第 "+"、".join(map(str,d["open"]))+" 步的模型请求没有答复记录，可能仍在途或已受理，收不回"] if d["open"] else []),
+        *([f"第 {d['doubt']} 步是否真的执行不能确定，已计入"] if d["doubt"] is not None else [])])
+
+
+def ending(job,review):
+    """The two lines every place shows: how it ended, and the device's evidence if there is any."""
+    said=evidence(job,review)
+    return [*(["停止情况 "+text] if (text:=fact(job,review)) else []),*(["停止证据 "+said] if said else [])]
 
 
 def delegated(request):
@@ -107,7 +154,7 @@ def delegated(request):
 
 
 def halt(job,review):
-    """What is known about work that ended without a result, or None. Nothing in the record counts as a stop of the device."""
+    """What the gateway's own record says about work that ended without a result, or None. The device's word is not in it."""
     if job["state"] not in ("cancelled","expired","unknown"): return None
     if "claimed" not in job or "start" not in job: return "unclear"
     start,refused=job["start"],job.get("refused")
@@ -125,8 +172,8 @@ def halt(job,review):
 
 
 def unconfirmed(job,review):
-    """Cancelled reads like an end. Say so unless it is on record that nothing ran."""
-    return job["state"]=="cancelled" and halt(job,review) not in NOT_RUN
+    """Cancelled reads like an end. Say so unless it is on record that nothing ran, or that the device has stopped."""
+    return job["state"]=="cancelled" and halt(job,review) not in NOT_RUN and not word(job,review)
 
 
 def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):
@@ -449,6 +496,25 @@ class Owner:
             before=data.get("next")
             if not before or len(matches)>1 or len(needle)==32 and matches:
                 return prefix(matches,needle)
+
+    def doubts(self):
+        """Work whose device has not confirmed a stop, across all conversations. Closing the window forgets it."""
+        out=[]
+        for r in self.link.api(view())["rooms"]:
+            before=None
+            while True:
+                data=self.snapshot(r["id"],before)
+                asked={m["id"]:m for m in data["messages"]}
+                for j in data["jobs"]:
+                    review=delegated(asked.get(j["root"]))
+                    kind=halt(j,review)
+                    if j["state"]=="running" and j.get("start") in ("cleared","unrecorded"): text="仍在进行，关闭窗口后可能还会动作，不会再有确认"
+                    elif kind and kind not in NOT_RUN and not word(j,review): text=STOPS[kind]
+                    else: continue
+                    out.append(dict(id=j["id"],root=j["root"],room=r["title"],bot=j["bot"],state=j["state"],text=text))
+                before=data.get("next")
+                if not before: break
+        return out
 
     def locate(self,needle):
         need(isinstance(needle,str) and re.fullmatch("[a-f0-9]{4,32}",needle),"bad_id")

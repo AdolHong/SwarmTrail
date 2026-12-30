@@ -95,14 +95,15 @@ class Notes(Lab):
                     self.assertEqual((receipt["acked"],receipt["total"]),(1,2) if stop!="late" or words else (2,2))
                     if words: self.assertIn(words,seen["dialog"])
                 text,seen=self.cli("trace",root),self.read(room,root)
-                for where in (text,seen["dialog"]): self.assertIn("停止情况 "+tally,where)
+                for where in (text,seen["dialog"]): self.assertRegex(where,"停止(情况|证据) "+tally)
                 self.assertEqual("项未确认停止" in text,stop=="held")
             look("held",local_stop.WAITING)
             # Back again: the request is confirmed, the two ended notes stay where they were, the open one arrives.
             p.send_signal(signal.SIGCONT)
             self.until(lambda: self.journal("iris",jid)[0]=="stopped")
             self.until(lambda: self.message(room,open_)["receipt"]["acked"]==2)
-            look("late",local_stop.UNUSED)
+            self.until(lambda: self.traced(root,jid)["door"])
+            look("late",local_stop.NONE)
             # The words may have reached the stopped device before they ended. It never signed them, and nothing ran.
             self.assertEqual((len(self.received("iris",open_)),self.did(jid)),(1,[]))
             self.assertEqual({j["root"] for j in self.facts(room)["jobs"]},{root})
