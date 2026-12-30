@@ -29,12 +29,16 @@ def supervisor(root,where):
         child=spawn(*a,**kw)
         pipe=child.stdin
         class Input:
+            wrote=False
             def write(self,data):
+                self.wrote=True
                 if where=="writing": pause(root)
                 return pipe.write(data)
             def close(self):
                 pipe.close()
-                with (root/"delivered").open("ab") as f: f.write(b"1")
+                # Another process may hold this end too and close it without having written. Only the one that wrote delivers.
+                if self.wrote:
+                    with (root/"delivered").open("ab") as f: f.write(b"1")
         child.stdin=Input()
         return child
     subprocess.Popen=start
