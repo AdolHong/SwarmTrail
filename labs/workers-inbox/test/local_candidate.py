@@ -95,7 +95,7 @@ class Notes(Lab):
                     self.assertEqual((receipt["acked"],receipt["total"]),(1,2) if stop!="late" or words else (2,2))
                     if words: self.assertIn(words,seen["dialog"])
                 text,seen=self.cli("trace",root),self.read(room,root)
-                for where in (text,seen["dialog"]): self.assertIn("停止情况 "+tally,where)
+                for where in (text,seen["dialog"]): self.assertRegex(where,"停止(情况|证据) "+tally)
                 self.assertEqual("项未确认停止" in text,stop=="held")
             look("held",local_stop.WAITING)
             # Back again: the request is confirmed, the two ended notes stay where they were, the open one arrives.

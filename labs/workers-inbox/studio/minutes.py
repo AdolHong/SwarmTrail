@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from studio.link import need
-from studio.owner import LABEL,delegated,execution,halt,stopped
+from studio.owner import LABEL,delegated,ending,execution
 from studio.timeline import outcome
 
 
@@ -69,7 +69,7 @@ def minutes(owner,rid):
         if jobs:
             lines.extend([" / ".join(f"@{j['bot']} {LABEL[j['role']]} {outcome(j)}" for j in jobs),""])
             review=delegated(msg)
-            lines.extend([_text(f"@{j['bot']} {execution(j,_stamp)}"+(" · "+stopped(j,stop) if (stop:=halt(j,review)) else ""))
+            lines.extend([_text(f"@{j['bot']} {execution(j,_stamp)}"+"".join(" · "+x for x in ending(j,review)))
                           for j in jobs if j.get("claimed") or j.get("started")]+[""])
         ds=[d for d in data["delivery"] if d["msg"]==ident]
         receipt=msg.get("receipt") or dict(acked=sum(1 for d in ds if d["acked"]),total=None)

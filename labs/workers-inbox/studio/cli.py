@@ -7,7 +7,7 @@ import sys
 
 from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,save,settings,gen,receipt_errors,WORDS
 from studio.notice import stamp
-from studio.owner import Owner,LABEL,STOPS,delegated,execution,halt,may_have_run,roles,select,stopped as stopped_text,unconfirmed
+from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,may_have_run,roles,select,unconfirmed
 from studio import provision,target as targets,timeline
 from studio.timeline import outcome,refused
 
@@ -127,7 +127,7 @@ def trace_lines(data):
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
-        if stop:=halt(job,review): lines.append("  停止情况 "+stopped_text(job,stop))
+        lines.extend("  "+x for x in ending(job,review))
         progress=job.get("progress")
         if progress:
             lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
