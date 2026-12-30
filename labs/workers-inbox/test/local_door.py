@@ -18,6 +18,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -124,10 +125,11 @@ class Door(Real):
         """1, 2, 4 and 5 of the five moments, read from the device's own database."""
         with sqlite3.connect(f"file:{self.book(self.who)}?mode=ro",uri=True) as s:
             s.row_factory=sqlite3.Row
-            row=s.execute("""SELECT attempt,phase,started,shut,basis,first,tries,noted FROM attempts LEFT JOIN doors ON job=id
+            row=s.execute("""SELECT attempt,phase,started,shut,basis,first,tries,noted,reason FROM attempts LEFT JOIN doors ON job=id
                 WHERE id=?""",(jid,)).fetchone()
             steps=[tuple(r) for r in s.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,))]
-        return row and dict(row,steps=steps)
+        # -1 is a stop that is still owed.
+        return row and dict(row,steps=steps,noted=None if row["noted"]==-1 else row["noted"],owed=row["noted"]==-1)
     def received(self,root,jid): return self.traced(root,jid)["door"]
     def target(self,jid):
         """The target's own ledger for one claim. The number in a request leads to the claim, the job in a read as well."""
@@ -405,7 +407,6 @@ class Ordinary(Door):
                 self.assertEqual(len([m for m in self.facts(room)["messages"] if m["kind"]=="answer"]),1)
 
     def test_the_list_before_the_window_is_closed(self):
-        import subprocess
         with self.gateway():
             room,p,root,jid=self.begin("looked.3")
             self.end_right("cancel",room,root)
@@ -642,6 +643,144 @@ class Mixed(Sides):
             link.save(path,good)
             self.reopen(True)
             self.assertTrue(self.received(root,jid))
+
+
+class Back(Door):
+    """The gateway goes back to one of the two versions that kept such a word in another way, 5f3af87 also as a judgement about the
+    work. They may not take one from this device, and nothing of theirs may be rewritten by it."""
+    def program_of(self,commit):
+        root=self.tmp/("at-"+commit)
+        if not root.exists():
+            root.mkdir()
+            got=subprocess.run(["git","-C",str(HERE.parents[3]),"archive",commit+":labs/workers-inbox"],capture_output=True)
+            self.assertEqual(got.returncode,0,"commit "+commit+" is not in this repository")
+            subprocess.run(["tar","-x","-C",str(root)],input=got.stdout,check=True)
+            (root/"node_modules").symlink_to(HERE.parents[1]/"node_modules")
+        return root
+    def under(self,code):
+        self.addCleanup(setattr,link,"PACKAGE",HERE.parents[1])
+        link.PACKAGE=code
+        return self.gateway()
+    def expired(self,room,root,jid):
+        """The two false marks an older gateway leaves: expired, and never used."""
+        job=self.traced(root,jid)
+        self.assertEqual((job["state"],job["start"]),("unknown","cleared"))
+        self.assertNotIn("没有执行","".join(self.lines(root)))
+    def round(self,commit,lost,paused):
+        """Cleared, frozen, expired, killed. `lost`: the newer gateway has the word already, the receipt never arrived."""
+        old,new=self.program_of(commit),HERE.parents[1]
+        for q in self.procs: self.end(q)
+        for f in self.tmp.glob("atlas.log*"): f.unlink()
+        self.model.rows.clear()
+        with self.under(new):
+            room,p,root,jid=self.begin("check",ttl=8)
+            self.end_right("lease",room,root)
+            self.end(p)
+            self.freeze("door" if lost else "door.before",self.who)
+            p=self.device(self.who)
+            self.frozen(p,self.who)
+            self.end(p)
+            if paused: self.person("paused")
+            self.expired(room,root,jid)
+            door=self.received(root,jid)
+            self.assertEqual((bool(door),self.saved(jid)["owed"]),(lost,True))
+            kept=self.dump()
+        tries=self.saved(jid)["tries"]
+        with self.under(old):
+            for n in (1,2):
+                self.reopen(paused)
+                now_=self.saved(jid)
+                # With a connection the versions are compared and nothing is sent. Without one it is tried once for each start.
+                self.assertEqual((now_["owed"],now_["tries"]-tries,now_["reason"]),(True,n*paused,"invalid_request" if paused else None))
+                self.assertEqual(self.dump(),kept)
+        with self.under(new):
+            for _ in range(2): self.reopen(paused)
+            last=self.saved(jid)
+            self.assertEqual((bool(last["noted"]),last["tries"]-tries,last["reason"]),(True,2*paused+1,None))
+            self.same(kept,{**self.dump()},jid,True) if not lost else self.assertEqual(self.dump(),kept)
+            if lost: self.assertEqual(self.received(root,jid),door)
+            self.expired(room,root,jid)
+            self.assertIn("停止前没有读取，也没有模型请求",self.words(root))
+            if paused: self.person("active")
+        print(commit,"receipt lost" if lost else "never received","paused" if paused else "active","· refused there",2*paused,"· kept once here",flush=True)
+    def back_to(self,commit):
+        for lost in (False,True):
+            for paused in (False,True):
+                with self.subTest(gateway=commit,lost=lost,paused=paused): self.round(commit,lost,paused)
+    def test_gateway_5f3af87(self): self.back_to("5f3af87")
+    def test_gateway_49d8e2b(self): self.back_to("49d8e2b")
+
+    def older_device(self,commit):
+        """The older device with this gateway: its word is evidence here as well. Then its journal goes to this device and back."""
+        code=self.program_of(commit)
+        with self.under(HERE.parents[1]):
+            room=self.dm("iris","review")
+            self.freeze("check")
+            p=self.device("iris",model=None,code=code)
+            root,ids=self.ask(room,["iris"],ttl=8)
+            jid=ids["iris"]
+            self.frozen(p)
+            self.until(lambda: self.jobs(room,root)["iris"]["finished"],15)
+            self.end(p)
+            self.freeze("door.before")
+            p=self.device("iris",model=None,code=code)
+            self.frozen(p)
+            before=self.dump()
+            p.send_signal(signal.SIGCONT)
+            self.until(lambda: self.traced(root,jid)["door"])
+            self.same(before,self.dump(),jid,True)
+            self.end(p)
+            self.expired(room,root,jid)
+            # The same once more, but killed right before it says so. This version finds the stop and hands it in.
+            self.freeze("check")
+            p=self.device("iris",model=None,code=code)
+            root2,ids=self.ask(room,["iris"],ttl=8)
+            jid2=ids["iris"]
+            self.frozen(p)
+            self.until(lambda: self.jobs(room,root2)["iris"]["finished"],15)
+            self.end(p)
+            self.freeze("door.before")
+            p=self.device("iris",model=None,code=code)
+            self.frozen(p)
+            self.end(p)
+            before=self.dump()
+        # Its own gateway now, with this device and then with the older one again: nothing owed is sent to it.
+        with self.under(code):
+            for c in (None,code):
+                self.settle(p:=self.start("iris",model=None,code=c))
+                self.end(p[0])
+                self.assertEqual(self.dump(),before)
+        with self.under(HERE.parents[1]):
+            self.settle(p:=self.start("iris",model=None))
+            self.end(p[0])
+            self.same(before,self.dump(),jid2,True)
+            self.expired(room,root2,jid2)
+            self.assertEqual((self.did(jid),self.did(jid2)),([],[]))
+    def test_device_5f3af87(self): self.older_device("5f3af87")
+    def test_device_49d8e2b(self): self.older_device("49d8e2b")
+
+    def test_a_contradiction_is_refused_and_kept_as_owed(self):
+        """One saved step is changed on the device. The gateway takes no evidence from it, and the reason stays on the device."""
+        with self.gateway():
+            room,p,root,jid=self.begin("look.3")
+            self.end_right("cancel",room,root)
+            self.freeze("door.before",self.who)
+            p.send_signal(signal.SIGCONT)
+            self.frozen(p,self.who)
+            self.end(p)
+            before=self.dump()
+            with closing(sqlite3.connect(self.book(self.who))) as s, s: s.execute("UPDATE steps SET state='sent' WHERE job=? AND n=1",(jid,))
+            for n in (1,2):
+                self.reopen()
+                got=self.saved(jid)
+                self.assertEqual((got["owed"],got["reason"],got["tries"]),(True,"door_mismatch",n+1))
+                self.assertEqual(self.dump(),before)
+                self.unconfirmed(room,root,jid)
+                self.assertIn("1 项未确认停止",self.cli("trace",root))
+            with closing(sqlite3.connect(self.book(self.who))) as s, s: s.execute("UPDATE steps SET state='answered' WHERE job=? AND n=1",(jid,))
+            self.reopen()
+            self.assertTrue(self.saved(jid)["noted"])
+            self.same(before,self.dump(),jid,True)
 
 
 class Mutant(Door):
