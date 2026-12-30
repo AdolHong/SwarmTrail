@@ -69,12 +69,20 @@ export class AgentMailbox extends DurableObject {
         db.authenticate(who)
         if(who==='me') send(ws,{event:'change'})
         else {
+          if(ws.deserializeAttachment().rooms) this.sendRooms(ws,who)
           const pending=db.pending(who)
           if((pending.messages.length || pending.jobs.length) && send(ws,pending))
             db.pushed(who,pending.messages.map(m=>m.id),Date.now())
         }
       } catch { safeClose(ws,1008) }
     }
+  }
+  // A device that asks for it keeps the numbers of its own rooms, the same ones `view` shows. No message, no right.
+  sendRooms(ws,who) {
+    const rooms=this.db().rooms(who).map(({id,title,rev,archived,members})=>({id,title,rev,archived,members}))
+    const text=JSON.stringify(rooms.sort((a,b)=>a.id<b.id?-1:1))
+    this.told??=new WeakMap()
+    if(this.told.get(ws)!==text && send(ws,{event:'rooms',rooms})) this.told.set(ws,text)
   }
   async alarm() {
     this.next=null
@@ -136,7 +144,8 @@ export class AgentMailbox extends DurableObject {
         const [client,ws]=Object.values(new WebSocketPair())
         this.ctx.acceptWebSocket(ws,[who])
         const pulse=who!=='me' && req.headers.get('X-SwarmTrail-Pulse')==='1'
-        ws.serializeAttachment({who,space:this.env.SPACE,deadline:pulse?now+QUIET_MS:null})
+        ws.serializeAttachment({who,space:this.env.SPACE,deadline:pulse?now+QUIET_MS:null,
+          ...(who!=='me' && req.headers.get('X-SwarmTrail-Rooms')==='1'?{rooms:true}:{})})
         send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),
           ...(pulse?{heartbeat:HEARTBEAT_MS}:{})})
         if(who!=='me') this.notify([who,'me'])

@@ -12,6 +12,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act,permitted
+from studio import target
 from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
 
 
@@ -371,6 +372,7 @@ class Runner:
             self.note("not_started_or_stale",job=jid,reason=str(exc))
 
     def batch(self,data):
+        if data["event"]=="rooms": return target.remember(self.link,data["rooms"])
         need(data["event"]=="inbox","unexpected_event")
         stored=self.store(data["messages"])
         self.acknowledge(stored)

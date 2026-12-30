@@ -758,12 +758,22 @@ export class Studio {
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',m.key,digest,m.op,result.room||null,pack(result),now)
     return result
   }
+  rooms(who) {
+    const mine=who==='me'
+    const rooms=this.all('SELECT * FROM rooms ORDER BY archived,touched DESC,rowid DESC').map(roomRow)
+      .filter(r=>mine || Object.hasOwn(r.members,who))
+    // Private pins, earlier membership boundaries and the rights of others never leak.
+    if(!mine) for(const r of rooms) {
+      r.pinned=null
+      for(const [id,b] of Object.entries(r.members)) if(id!==who) r.members[id]={role:b.role}
+    }
+    return rooms
+  }
   view(who,m,online) {
     check(exact(m,['op','room','before']) && (m.room===null || isID(m.room)) &&
           (m.before===null || Number.isSafeInteger(m.before) && m.before>0))
     const mine=who==='me'
-    const rooms=this.all('SELECT * FROM rooms ORDER BY archived,touched DESC,rowid DESC').map(roomRow)
-      .filter(r=>mine || Object.hasOwn(r.members,who))
+    const rooms=this.rooms(who)
     const inScope=new Set(rooms.flatMap(r=>keys(r.members)))
     const people=this.all('SELECT * FROM people ORDER BY rowid').filter(p=>mine || inScope.has(p.id))
       .map(p=>({...p,caps:parse(p.caps),online:p.status==='active' && online.includes(p.id)}))
@@ -774,12 +784,6 @@ export class Studio {
     if(mine) {
       out.pending=this.all(`SELECT room,root,bot,state,until FROM jobs WHERE state IN ${ACTIVE}
         ORDER BY rowid`)
-    } else {
-      // Private pins, earlier membership boundaries and the rights of others never leak.
-      for (const r of rooms) {
-        r.pinned=null
-        for(const [id,b] of Object.entries(r.members)) if(id!==who) r.members[id]={role:b.role}
-      }
     }
     if(!room) return out
     const visible=mine?'':' AND seq>=? AND (who=? OR EXISTS (SELECT 1 FROM delivery WHERE bot=? AND msg=messages.id AND acked IS NOT NULL))'+

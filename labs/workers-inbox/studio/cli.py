@@ -5,8 +5,8 @@ import json
 import sys
 
 from studio.link import DEFAULT,Error,Unsure,folder,need,now,read,settings,gen,receipt_errors
-from studio.owner import Owner,LABEL,execution,may_have_run,roles
-from studio import provision,timeline
+from studio.owner import Owner,LABEL,execution,may_have_run,roles,select
+from studio import provision,target as targets,timeline
 from studio.timeline import outcome,refused
 
 
@@ -249,7 +249,8 @@ def run():
     if cmd in ("ask","say"):
         a.key=a.key or gen()
         new=owner.keep(a.key,a.body)
-        try: r=owner.room(a.room)
+        if new: targets.guess(owner.link,a.key,lambda rooms: select(rooms,a.room))
+        try: r=owner.room(a.room) if new or not owner.drafted(a.key) else owner.kept_room(a.key,a.room)
         except Error as e:
             if e.outside:
                 raise Unsure("答复不能确认来自本窗口的网关，这次没有提交。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
@@ -257,6 +258,7 @@ def run():
                     "核对之后再加 --key 和这个编号提交，时间仍按第一次记录。（"+str(e)+"）",e.status) from None
             if new and e.status!=503: owner.forget(a.key)
             raise
+        if new: targets.pin(owner.link,a.key,r)
     else: r=owner.room(a.room)
     rid=r["id"]
     if cmd=="minutes":
@@ -282,6 +284,7 @@ def run():
     return show(owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target)))
 
 HINTS={
+    **targets.HINTS,
     "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
     "draining":"已停收，请等待在途工作结束后再执行保全，勿重发。",

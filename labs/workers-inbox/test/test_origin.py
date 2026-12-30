@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import cli,desk,link,mac,notice,pair,provision,ubuntu_device
+from studio import cli,desk,link,mac,notice,pair,provision,target,ubuntu_device
 from studio.brain import READS,declare
 from studio.delegate import Asker,keys
 from studio.link import Error,Link,gen
@@ -467,6 +467,7 @@ class Origin(unittest.TestCase):
         full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
         link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
         asker=lambda:Asker(Link(self.cfg,"atlas"))
+        target.remember(Link(self.cfg,"atlas"),[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])
         key=asker().keep("iris","虚构")
         self.fault=dict(view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])),
                         delegation=lambda q:self.ok(q,dict(status="unknown")),delegate=lambda q:self.ok(q,dict(room=room)))

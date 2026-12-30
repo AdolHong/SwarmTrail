@@ -8,7 +8,7 @@ import sys
 import time
 from contextlib import closing
 
-from studio import provision
+from studio import provision,target
 from studio.brain import READS,act,declare,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
 from studio.notice import keep,publish
@@ -53,6 +53,8 @@ def note(cfg):
     r=wants(control(cfg,"open"),"room",rev=True)
     saved={"room":r["room"],"rev":r["rev"],**saved}
     save(path,saved)
+    # This window has one room for the greeting, made by the gateway. The first number it named stays.
+    target.pin(link,saved["key"],dict(id=saved["room"],rev=saved["rev"]))
     try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"])
     except Error as e:
         if not e.outside and e.status in (403,404,409): path.unlink()

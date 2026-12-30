@@ -1,0 +1,65 @@
+"""Which conversation a saved but unsent operation was written for. Local records only, never a right to send.
+
+A name and the same members can come back as another conversation. So a draft keeps the immutable room number, its
+version and its members, from the list of rooms this identity could last see. Without that record nobody can tell.
+"""
+from contextlib import closing
+import json
+import sqlite3
+
+from agents.agent import encoded
+from studio.link import Error,need
+
+
+def book(link):
+    db=sqlite3.connect(link.home/(link.who+"-targets.sqlite3"))
+    db.execute("CREATE TABLE IF NOT EXISTS seen (id INTEGER PRIMARY KEY CHECK(id=1), rooms TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS targets (key TEXT PRIMARY KEY, room TEXT NOT NULL, rev INTEGER NOT NULL, members TEXT)")
+    return db
+
+
+def remember(link,rooms):
+    """The rooms the gateway just showed this identity. Replaces the whole list, so a hidden room is forgotten."""
+    if not isinstance(rooms,list): return
+    text=encoded([{k:r.get(k) for k in ("id","title","rev","archived","members")} for r in rooms])
+    with closing(book(link)) as db, db:
+        if (text,)!=db.execute("SELECT rooms FROM seen").fetchone(): db.execute("INSERT OR REPLACE INTO seen VALUES(1,?)",(text,))
+
+
+def seen(link):
+    with closing(book(link)) as db: row=db.execute("SELECT rooms FROM seen").fetchone()
+    return json.loads(row[0]) if row else []
+
+
+def pin(link,key,room):
+    """`members` is left out where a person named the exact number and version. The version covers them."""
+    members=encoded(sorted(room["members"])) if room.get("members") is not None else None
+    with closing(book(link)) as db, db: db.execute("INSERT OR REPLACE INTO targets VALUES(?,?,?,?)",(key,room["id"],room["rev"],members))
+
+
+def guess(link,key,choose):
+    """Before the first read: the target by the last known rooms, if that names exactly one."""
+    try: pin(link,key,choose(seen(link)))
+    except (Error,KeyError,TypeError): pass
+
+
+def unpin(link,key):
+    with closing(book(link)) as db, db: db.execute("DELETE FROM targets WHERE key=?",(key,))
+
+
+def pinned(link,key):
+    with closing(book(link)) as db: return db.execute("SELECT room,rev,members FROM targets WHERE key=?",(key,)).fetchone()
+
+
+def original(link,key,rooms):
+    """The one room this number may still go to. Says no more than that it changed or cannot be checked."""
+    row=pinned(link,key)
+    need(row,"target_unverified")
+    found=next((r for r in rooms if r["id"]==row[0]),None)
+    need(found and not found["archived"] and (row[2] is None or encoded(sorted(found["members"]))==row[2]),"target_changed")
+    return found,row[1]
+
+
+AGAIN="没有发出。原操作编号不能再提交，仍可按原号查询。仍要发送时，请重新选择并核对会话和收件人，不带 --key 再发一次，确认后使用新编号。"
+HINTS={"target_changed":"目标已变化：原会话、成员或授权与首次保存时不同，"+AGAIN,
+       "target_unverified":"无法核实原目标：本机没有这个编号对应的原会话记录，"+AGAIN}

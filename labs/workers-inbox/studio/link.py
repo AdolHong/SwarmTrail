@@ -350,6 +350,8 @@ class Link:
         headers=self.headers()
         if self.who!="me":
             headers["X-SwarmTrail-Pulse"]="1"
+            # An older gateway ignores this. Then the rooms are only known from this device's own reads.
+            headers["X-SwarmTrail-Rooms"]="1"
         try:
             with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
                 with from_web(wsurl,sock=sock,ssl=self.tls,proxy=None,compression=None,

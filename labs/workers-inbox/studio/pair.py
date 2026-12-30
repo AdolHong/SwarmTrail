@@ -14,7 +14,7 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,link,notice,provision
+from studio import host,issued,link,notice,provision,target
 from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
@@ -204,6 +204,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     if new:
         provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时请勿重发，"+
                         "在本机用 trail pair receipt 和这个编号只读查询。用 trail pair pending 找回。")
+        target.guess(me,key,lambda rooms: choose(me,rooms,room,to,original))
     try: return post(cfg,me,text,key,room,yes,to,original,first if not new else None,ttl)
     except Unsure: raise
     except Error as e:
@@ -211,6 +212,39 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
         if notice.open_ended(e): raise notice.unsure(e,me,key,notice.tried(me,key)) from None
         if new: notice.forget(me,key)
         raise
+
+
+def named(me,r,room,to): return (room is None or r["title"]==room or r["id"].startswith(room)) and (to is None or set(r["members"])=={me.who,to})
+
+
+def refuse(me,r=None):
+    if r and notice.previously_published(me,r["id"]): raise Error("publish_changed",403)
+    raise Error("publish_denied",403)
+
+
+def may(me,r): return not r["archived"] and r["members"][me.who].get("publish") and r["members"][me.who]["role"]!="listen"
+
+
+def choose(me,rooms,room,to,original):
+    """The conversation for a new note. A number that already exists never comes here, see target.original."""
+    # Resolve an explicit destination before checking permission. Never fall
+    # back to a different group when the intended room loses its grant.
+    candidates=[r for r in rooms if (r["id"]==original["room"] if original else named(me,r,room,to))]
+    # An archived conversation only counts when no live one matches, as in `connect`. A lost grant still stops here.
+    if not original: candidates=[r for r in candidates if not r["archived"]] or candidates
+    if to and not original: candidates=own_room(candidates,(me.who,to))
+    if original or room is not None or to is not None:
+        need(len(candidates)==1,"choose_room")
+        need(not candidates[0]["archived"],"room_changed")
+    granted=[r for r in candidates if may(me,r)]
+    if not granted:
+        only=candidates[0] if len(candidates)==1 else None
+        # Keep the selection code for existing programmatic callers.
+        # The CLI distinguishes a forbidden selection from an ambiguous one.
+        if not original and (room is not None or to is not None) and not notice.previously_published(me,only["id"]): raise Error("choose_room",403)
+        refuse(me,only)
+    need(len(granted)==1,"choose_room")
+    return granted[0]
 
 
 def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=None):
@@ -222,12 +256,11 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
             notice.settle(me,key,str(exc))
             with link.receipt_errors(key): raise
         raise
-    named=lambda r:((room is None or r["title"]==room or r["id"].startswith(room)) and
-                    (to is None or set(r["members"])=={who,to}))
+    target.remember(me,state.get("rooms"))
     if original:
         # The conversation follows from the mail that is answered.
         own=next((x for x in state["rooms"] if x["id"]==original["room"]),None)
-        need(own and named(own),"reply_unavailable")
+        need(own and named(me,own,room,to),"reply_unavailable")
     parent=original["id"] if original else None
     before,sent=saved_note(cfg,key)
     # A legacy packet without a timestamp can acquire a local bookkeeping time on retry.
@@ -239,42 +272,30 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
-        need(all(named(r) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
+        need(all(named(me,r,room,to) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
         # Ask first. A stored note is finished here, also when the conversation has changed since.
         with link.receipt_errors(key):
             if known:=notice.stored(me,key):
                 return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
-        rooms=[r for r in state["rooms"] if r["id"]==before["room"] and r["rev"]==before["rev"]]
-        need(rooms,"room_changed")
-        need(named(rooms[0]),"key_conflict")
+        # The saved request names its room by number and version. A room of the same name is another one.
+        chosen=next((r for r in state["rooms"] if r["id"]==before["room"]),None)
+        need(chosen and not chosen["archived"],"target_changed")
+        need(chosen["rev"]==before["rev"],"room_changed")
+    elif retry_first is not None:
+        chosen,rev=target.original(me,key,state["rooms"])
+        need(named(me,chosen,room,to),"key_conflict")
+        if not may(me,chosen): refuse(me,chosen)
+        need(chosen["rev"]==rev,"target_changed")
     else:
-        # Resolve an explicit destination before checking permission. Never fall
-        # back to a different group when the intended room loses its grant.
-        candidates=[own] if original else [r for r in state["rooms"] if named(r)]
-        # An archived conversation only counts when no live one matches, as in `connect`. A lost grant still stops here.
-        if not original: candidates=[r for r in candidates if not r["archived"]] or candidates
-        if to and not original: candidates=own_room(candidates,(who,to))
-        if original or room is not None or to is not None:
-            need(len(candidates)==1,"choose_room")
-            need(not candidates[0]["archived"],"room_changed")
-        rooms=[r for r in candidates if not r["archived"] and r["members"][who].get("publish")
-               and r["members"][who]["role"]!="listen"]
-        if not rooms:
-            if len(candidates)==1 and notice.previously_published(me,candidates[0]["id"]):
-                raise Error("publish_changed",403)
-            # Keep the selection code for existing programmatic callers.
-            # The CLI distinguishes a forbidden selection from an ambiguous one.
-            if not original and (room is not None or to is not None): raise Error("choose_room",403)
-            raise Error("publish_denied",403)
-        need(len(rooms)==1,"choose_room")
-    target=rooms[0]
+        chosen=choose(me,state["rooms"],room,to,original)
+        target.pin(me,key,chosen)
     # A device is never told whether another member is paused. The gateway reports if nobody was left.
     names=[p["name"]+"（"+p["device"]+("" if p["online"] else "，离线")+"）" for p in state["people"]
-           if p["id"] in target["members"] and p["id"]!=who]
+           if p["id"] in chosen["members"] and p["id"]!=who]
     need(names,"no_recipient")
     if not yes:
         if before: provision.trace("原操作编号 "+key+" 已查无记录。仅可按原号、原文和原会话再次提交。")
-        provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
+        provision.trace("会话  "+chosen["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         (f"\n期限  网关入库后 {ttl} 秒，最迟到窗口结束。" if ttl is not None else "")+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
@@ -283,7 +304,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
         try: link.wants(me.api(dict(op="ack",ids=[parent])),acked=1)
         except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
-    result=publish(me,target["id"],target["rev"],key,text=text,parent=parent,ttl=ttl)
+    result=publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl)
     if "delivery" in result:
         # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
         provision.trace("网关已有这条留言，没有重发。"+notice.DELIVERY[result["delivery"]])
@@ -752,6 +773,7 @@ def recovery_error(code):
 
 
 HINTS={
+    **target.HINTS,
     "stop_incomplete":RECOVERY_HINTS["stop_incomplete"],
     "invalid_sent":RECOVERY_HINTS["invalid_sent"],
     "mac_required":"这一步在 Mac 上执行。",

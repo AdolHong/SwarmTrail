@@ -147,33 +147,38 @@ class Upgrade(local_lease.Lab):
         time.sleep(1.2)
         upgraded=now()
         with self.gateway():
-            # Look first. Nothing was stored, so the original number may be used.
+            # Look first. Nothing was stored, but this device never learned which room the old gateway meant.
             self.assertIn("没有这台设备的该操作记录",self.cli("receipt",key,"--from","atlas"))
-            self.assertEqual(submissions,[])
             self.assertIn(row,notice.pending(Link(self.cfg,"atlas")))
-            result,shown=self.say(text,key=key)
-            self.assertEqual(result["key"],key)
+            refused,shown=self.say(text,key=key)
+            self.assertEqual(str(refused),"target_unverified")
+            self.assertIn(notice.stamp(firsts[key]),shown)
+            self.assertEqual(submissions,[])
+            result,shown=self.say(text)
+            fresh=result["key"]
+            self.assertNotEqual(fresh,key)
+            self.assertEqual(submissions,[fresh])
+            again,shown=self.say(text,key=fresh)
             self.assertIn("首次保存",shown)
-            self.assertIn(notice.stamp(firsts[key]),shown)
-            self.assertIn(key,shown)
-            self.assertEqual(submissions,[key])
-            again,shown=self.say(text,key=key)
-            self.assertIn(notice.stamp(firsts[key]),shown)
-            self.assertIn(key,shown)
-            self.assertEqual(submissions,[key])
-            self.assertEqual(again["id"],result["id"])
+            self.assertIn(fresh,shown)
+            self.assertEqual((submissions,again["id"]),([fresh],result["id"]))
+            # This program named the room and its version itself, so its number is still good.
             other=notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
             self.assertTrue(notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
             self.assertIn(asked,self.cli("pending"))
             out=io.StringIO()
-            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]),redirect_stdout(out): cli.main()
-            self.assertEqual(notice.pending(Link(self.cfg,"atlas")),[])
-            self.assertEqual(submissions,[key,mine,asked])
+            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]):
+                with self.assertRaisesRegex(Error,"target_unverified"): cli.main()
+            self.assertIn(asked,self.cli("pending"))
+            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]),redirect_stdout(out): cli.main()
+            self.assertEqual([p["key"] for p in notice.pending(Link(self.cfg,"atlas"))],[key])
+            self.assertEqual((submissions[:2],len(submissions)),([fresh,mine],3))
+            self.assertNotIn(asked,submissions)
             receiver=self.start("iris")
             self.settle(receiver)
             self.until(lambda: all(d["acked"] for d in Owner(self.cfg).snapshot(made["room"])["delivery"] if d["bot"]=="iris"))
             self.assertEqual(len(self.stored(made["room"])),2)
-            for mid,first in ((result["id"],firsts[key]),(other["id"],firsts[mine])):
+            for mid,first in ((other["id"],firsts[mine]),):
                 lines=Owner(self.cfg).trace(mid)["message"]["timeline"]
                 sent=next(e for e in lines if e["kind"]=="sent")
                 kept=next(e for e in lines if e["kind"]=="stored")
@@ -184,7 +189,8 @@ class Upgrade(local_lease.Lab):
                 self.assertRegex(shown,"设备时间  atlas（unknownpc）首次保存，设备自报")
                 self.assertRegex(shown,"网关时间  网关已保存")
             own=next(m for m in Owner(self.cfg).snapshot(made["room"])["messages"] if m["body"]==owner_text)
-            self.assertLess(next(e for e in own["timeline"] if e["kind"]=="sent")["at"],upgraded)
+            # Sent again under a new number, so its first time is that of the second choice.
+            self.assertGreater(next(e for e in own["timeline"] if e["kind"]=="sent")["at"],upgraded)
             self.assertEqual(sum(words==x["id"] for x in self.log("iris","received")),1)
             self.end(receiver[0])
         with self.gateway():
@@ -193,13 +199,12 @@ class Upgrade(local_lease.Lab):
             self.assertCountEqual([m["id"] for m in state["messages"]],ids)
             self.assertCountEqual([x["id"] for x in self.log("iris","received")],ids)
             self.assertEqual(sum(d["bot"]=="iris" and bool(d["acked"]) for d in state["delivery"]),4)
-            for k,mid in ((key,result["id"]),(mine,other["id"])):
+            for k,mid in ((fresh,result["id"]),(mine,other["id"])):
                 self.assertIn(mid,pair.receipt(self.cfg,k))
             with closing(notice.book(Link(self.cfg,"atlas"))) as db:
-                self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(key,result["id"]),(mine,other["id"])])
-                self.assertCountEqual(db.execute("SELECT id,text,first,done FROM firsts"),
-                                      [(key,text,firsts[key],1),(mine,program,firsts[mine],1)])
-            self.assertEqual(submissions,[key,mine,asked])
+                self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(fresh,result["id"]),(mine,other["id"])])
+                self.assertCountEqual(db.execute("SELECT id,text,done FROM firsts"),[(key,text,0),(fresh,text,1),(mine,program,1)])
+            self.assertNotIn(key,submissions)
 
 
 if __name__=="__main__":

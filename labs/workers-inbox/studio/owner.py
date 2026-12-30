@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 from agents.agent import encoded
+from studio import target
 from studio.link import (DEFAULT,Error,Link,gen,grow,message,need,now,proof,room_spec,submit,view,wants)
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
@@ -37,6 +38,27 @@ def prefix(rows,needle):
     matches=[x for x in rows if x["id"].startswith(needle)]
     need(len(matches)==1,"ambiguous_id" if matches else "not_found")
     return matches[0]
+
+
+def select(rooms,needle=None):
+    if needle:
+        matches=[r for r in rooms if r["title"]==needle]
+        return matches[0] if len(matches)==1 else prefix(rooms,needle)
+    active=[r for r in rooms if not r["archived"]]
+    need(len(active)==1,"choose_room")
+    return active[0]
+
+
+def changed(rooms,m,result):
+    """The known rooms after this owner's own write, without another read."""
+    if m["op"]=="new":
+        return [*rooms,dict(id=result["room"],rev=result["rev"],title=m["title"],archived=False,members={x["id"]:{} for x in m["members"]})]
+    for r in rooms:
+        if r["id"]!=result.get("room") or "rev" not in result: continue
+        r["rev"]=result["rev"]
+        if m["op"]=="edit": r.update(title=m["title"],archived=m["archived"])
+        if m["op"]=="member": r["members"].pop(m["bot"],None) if m["role"] is None else r["members"].setdefault(m["bot"],{})
+    return rooms
 
 
 def roles(spec):
@@ -103,7 +125,18 @@ class Owner:
             need(s.execute("SELECT body FROM drafts WHERE id=?",(key,)).fetchone()[0]==body,"key_conflict")
         return bool(new)
 
+    def drafted(self,key):
+        with closing(sqlite3.connect(self.db)) as s, s: return bool(s.execute("SELECT 1 FROM drafts WHERE id=?",(key,)).fetchone())
+
+    def kept_room(self,key,needle):
+        """A number that is already saved goes to the room it was written for, or nowhere."""
+        room,rev=target.original(self.link,key,self.snapshot()["rooms"])
+        need(needle is None or needle==room["title"] or room["id"].startswith(needle),"key_conflict")
+        need(room["rev"]==rev,"target_changed")
+        return room
+
     def forget(self,key):
+        target.unpin(self.link,key)
         with closing(sqlite3.connect(self.db)) as s, s: s.execute("DELETE FROM drafts WHERE id=?",(key,))
 
     def drafts(self):
@@ -147,6 +180,7 @@ class Owner:
             raise
         with closing(sqlite3.connect(self.db)) as s, s:
             s.execute("UPDATE outbox SET answer=? WHERE id=?",(encoded(result),key))
+        if m["op"] in ("new","edit","member","pin"): target.remember(self.link,changed(target.seen(self.link),m,result))
         return result
 
     def sending(self,key):
@@ -191,6 +225,7 @@ class Owner:
 
     def snapshot(self,room=None,before=None):
         data=self.link.api(view(room,before))
+        target.remember(self.link,data.get("rooms"))
         self.local_times(data["messages"])
         return data
 
@@ -208,13 +243,7 @@ class Owner:
             m["timeline"].insert(0,dict(e,at=saved[m["id"]]))
 
     def room(self,needle=None):
-        state=self.snapshot()
-        if needle:
-            matches=[r for r in state["rooms"] if r["title"]==needle]
-            return matches[0] if len(matches)==1 else prefix(state["rooms"],needle)
-        active=[r for r in state["rooms"] if not r["archived"]]
-        need(len(active)==1,"choose_room")
-        return active[0]
+        return select(self.snapshot()["rooms"],needle)
 
     def find_message(self,room,needle):
         need(isinstance(needle,str) and re.fullmatch("[a-f0-9]{4,32}",needle),"bad_id")

@@ -19,7 +19,7 @@ LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from newcomer_case import NAME,WHEEL,Case
-from studio import host,link,notice,pair,provision,runner
+from studio import host,link,notice,pair,provision,runner,target
 
 
 def run(code,home,*args,stdin=""):
@@ -212,6 +212,7 @@ class Device(Case):
             self.assertEqual((result,seen,notice.pending(link.Link(cfg,"atlas"))),("reply_unavailable","",[]))
         def lost(_,m): raise link.Error("http_200",200)
         key="d"*32
+        target.remember(link.Link(cfg,"atlas"),[room])
         with patch.object(link.Link,"api",lost): self.assertIn("还没有提交",self.say(cfg,"答",key,reply="a"*8,yes=True)[0])
         kept,=notice.pending(link.Link(cfg,"atlas"))
         self.assertEqual((kept["parent"],kept["submitted"]),("a"*32,False))
@@ -227,6 +228,7 @@ class Device(Case):
     def test_deadline_survives_a_lost_first_read_and_a_lost_receipt(self):
         cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
         me=link.Link(cfg,"atlas")
+        target.remember(me,[room])
         with patch.object(link.Link,"api",side_effect=link.Error("http_502",502)):
             self.assertIn("还没有提交",self.say(cfg,"虚构",key,ttl=30)[0])
         draft,=notice.pending(me)
@@ -243,6 +245,35 @@ class Device(Case):
             self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
             self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0]["key"],key)
         self.assertEqual(sent,[sent[0],sent[0]])
+
+    def test_a_kept_number_only_goes_to_the_room_it_was_written_for(self):
+        cfg,room=self.window(),self.room()
+        me=link.Link(cfg,"atlas")
+        third=dict(role="listen")
+        cases=dict(archived=[dict(room,archived=True),self.room()],gone=[self.room()],wider=[dict(room,rev=3,members={**room["members"],"quill":third})],
+                   again=[dict(room,rev=9)],same=[room,self.room(title="另一件事")])
+        for known in (True,False):
+            for name,rooms in cases.items():
+                with self.subTest(case=name,known=known):
+                    key,sent=link.gen(),[]
+                    target.remember(me,[room] if known else [])
+                    with patch.object(link.Link,"api",side_effect=link.Error("network",503)): self.say(cfg,"虚构",key,room="首次留言")
+                    self.assertEqual("无法核实原目标" in notice.shown(me).split(key)[1].split("\n")[0],not known)
+                    for answer in ("\n","yes\n"):
+                        with self.gateway(cfg,rooms,sent): result,_=self.say(cfg,"虚构",key,room="首次留言",answer=answer)
+                    if known and name=="same": self.assertEqual([m["room"] for m in sent],[room["id"]])
+                    else: self.assertEqual((result,sent),("target_changed" if known else "target_unverified",[]))
+        # The same for a program that names the number and version itself.
+        cfg=self.window()
+        me=link.Link(cfg,"atlas")
+        key,sent=link.gen(),[]
+        with patch.object(link.Link,"api",side_effect=link.Error("network",503)),self.assertRaises(link.Error): notice.publish(me,room["id"],2,key,text="程序")
+        other=self.room()
+        with self.gateway(cfg,[room,other],sent):
+            with self.assertRaisesRegex(link.Error,"target_changed"): notice.publish(me,other["id"],2,key,text="程序")
+            self.assertEqual(sent,[])
+            notice.publish(me,room["id"],2,key,text="程序")
+        self.assertEqual([m["room"] for m in sent],[room["id"]])
 
     def test_busy_after_acquiring_the_lock_is_not_evidence_of_non_submission(self):
         with patch.object(pair,"device",side_effect=link.Error("already_starting")) as device,patch.object(

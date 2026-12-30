@@ -8,6 +8,7 @@ import sqlite3
 import sys
 
 from agents.agent import encoded
+from studio import target
 from studio.brain import act
 from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,submit,view,wants
 
@@ -61,6 +62,7 @@ def forget(link,key):
     with closing(book(link)) as db, db:
         if db.execute("DELETE FROM firsts WHERE id=? AND id NOT IN (SELECT id FROM notes)",(key,)).rowcount:
             db.execute("DELETE FROM note_limits WHERE id=?",(key,))
+            target.unpin(link,key)
 
 
 def settle(link,key,last):
@@ -120,7 +122,7 @@ def shown(link):
     if not rows: return "本机没有待核的留言。"
     return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '只存在本机，没有发出'}"
         +(f"  入库后有效 {r['ttl']} 秒" if "ttl" in r else "")
-        +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else " 请先按原号核对。"+CONFIRM)+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
+        +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else " 请先按原号核对。"+further(link,r["key"]))+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
 def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -143,11 +145,17 @@ def unsure(e,link,key,submitted):
     else: why="没有等到网关的答复" if str(e)=="network" else "网关没有完成这次请求"
     return Unsure(why+"。"+("这次提交的结果未知，可能已经入库" if submitted else "留言还没有提交，没有发出")+
         "。编号 "+key+"、原文和首次时间已存在本机。"+
-        ("请只按原号查询，"+lookup+" 只读查询。请勿重发，稍后按原号再次查询。" if submitted else "请先按原号核对，"+lookup+" 只读查询。"+CONFIRM)+
+        ("请只按原号查询，"+lookup+" 只读查询。请勿重发，稍后按原号再次查询。" if submitted else "请先按原号核对，"+lookup+" 只读查询。"+further(link,key))+
         "（"+str(e)+"）",e.status)
 
 
-CONFIRM="查无记录且会话和权限没有变化时，由你确认后才用原号和原文提交。"
+def composed(link,key):
+    with closing(book(link)) as db: return bool(db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone())
+
+
+def further(link,key):
+    if not composed(link,key) and not target.pinned(link,key): return "本机无法核实原目标，不能用原号提交。仍要发送时，请重新选择并核对目标，用新编号发送。"
+    return "查无记录且原会话、成员和权限没有变化时，由你确认后才用原号和原文提交。目标已变化时，请重新选择并核对目标，用新编号发送。"
 
 
 def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None):
@@ -165,6 +173,11 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
     if ttl is not None: reference["ttl"]=ttl
     intent=encoded(dict(room=room,rev=rev,text=text,sample=sample,**reference))
     first,new=keep(link,key,text if text is not None else "sample:"+sample,parent,ttl)
+    if new: target.pin(link,key,dict(id=room,rev=rev))
+    elif not composed(link,key):
+        kept=target.pinned(link,key)
+        need(kept,"target_unverified")
+        need(kept[:2]==(room,rev),"target_changed")
     submitted=tried(link,key)
     try: packet=compose(link,room,rev,key,intent,first,text,sample,reference,run)
     except Error as e:

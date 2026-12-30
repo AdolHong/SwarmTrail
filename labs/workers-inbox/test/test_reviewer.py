@@ -15,7 +15,7 @@ from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
 from studio.link import Error,gen,now
 from studio.brain import COSTS,READS,declare
-from studio import delegate
+from studio import delegate,target
 from studio.delegate import Asker
 from studio.runner import Runner,Unopened,counts,verdict
 
@@ -388,6 +388,7 @@ class Asking(Case):
             elif sent: return dict(status="stored",state="queued",id=gen(),room=room,to="iris",answer=None)
             else: return dict(status="unknown")
         asker.link.api=api
+        target.remember(asker.link,[dict(id=room,rev=3,title="t",archived=False,members=members)])
         before=now()
         number=asker.keep("iris","上限是 30 吗？")
         with self.assertRaisesRegex(Error,"http_200"): asker.send(number)
@@ -412,6 +413,29 @@ class Asking(Case):
         other=asker.keep("iris","x")
         with self.assertRaisesRegex(Error,"inactive"): asker.send(other)
         self.assertEqual(len(asker.rows("SELECT 1 FROM asks")),1)
+
+    def test_a_kept_request_never_moves_to_a_rebuilt_room(self):
+        members=dict(atlas=dict(delegate=True),iris={})
+        room=lambda **kw: dict(dict(id=gen(),rev=3,title="t",archived=False,members=members),**kw)
+        first=room()
+        for known,rooms,said in ((True,[dict(first,archived=True),room()],"target_changed"),(False,[first],"target_unverified"),(True,[first],None)):
+            with self.subTest(said=said):
+                asker,sent,down=Asker(link.Link(self.cfg,"atlas")),[],[True]
+                def api(m):
+                    if down[0]: raise Error("network",503)
+                    if m["op"]=="view": return dict(rooms=rooms)
+                    if m["op"]=="delegate": sent.append(m)
+                    return dict(status="stored",state="queued",id=gen(),room=first["id"],to="iris",answer=None) if sent else dict(status="unknown")
+                asker.link.api=api
+                target.remember(asker.link,[first] if known else [])
+                number=asker.keep("iris","x")
+                with self.assertRaisesRegex(Error,"network"): asker.send(number)
+                down[0]=False
+                for _ in range(2):
+                    if said:
+                        with self.assertRaisesRegex(Error,said): asker.send(asker.keep("iris","x",number=number))
+                    else: self.assertEqual(asker.send(asker.keep("iris","x",number=number))["state"],"queued")
+                self.assertEqual([m["room"] for m in sent],[] if said else [first["id"]])
 
     def test_a_number_belongs_to_the_conversation_that_got_it(self):
         number=self.asker.keep("iris","x")

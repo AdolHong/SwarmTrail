@@ -16,6 +16,7 @@ import sys
 import time
 
 from agents.agent import encoded
+from studio import target
 from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants
 
 OPEN=("queued","running")
@@ -55,6 +56,7 @@ class Asker:
     def __init__(self,link):
         self.link=link
         self.path=link.home/(link.who+"-delegations.sqlite3")
+        self.fresh=None  # A number made by this very command. Every other one is bound to its first target.
 
     def rows(self,sql,*args):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -84,6 +86,8 @@ class Asker:
         if number is None:
             number=gen()
             self.rows("INSERT INTO asks(id,intent,packet,first) VALUES(?,?,NULL,?)",keys(number)[0],intent,now())
+            self.fresh=number
+            target.guess(self.link,keys(number)[0],lambda rooms: self.choose(rooms,to,room))
             return number
         row=self.rows("SELECT intent FROM asks WHERE id=?",keys(number)[0])
         # A number from somewhere else must not turn into a second request.
@@ -93,14 +97,16 @@ class Asker:
 
     def send(self,number):
         key=keys(number)[0]
+        fresh,self.fresh=self.fresh==number,None
         intent,saved,first=self.rows("SELECT intent,packet,first FROM asks WHERE id=?",key)[0]
         try:
             seen=self.look(number)
             if seen["status"]=="stored": return seen
-            packet=json.loads(saved) if saved else self.compose(number,first,**json.loads(intent))
+            packet=json.loads(saved) if saved else self.compose(number,first,fresh,**json.loads(intent))
         except Error as e:
             # This window's gateway or this device said no before anything was sent.
-            if not saved and not e.outside and e.status!=503: self.rows("DELETE FROM asks WHERE id=?",key)
+            # A changed target rules out this number, not the record of it.
+            if not saved and not e.outside and e.status!=503 and str(e) not in target.HINTS: self.rows("DELETE FROM asks WHERE id=?",key)
             raise
         # The lookup that follows decides. It reads the same record whether or not this answer is complete.
         try: submit(self.link,packet,lambda: self.rows("UPDATE asks SET tried=1 WHERE id=?",key))
@@ -110,18 +116,27 @@ class Asker:
             raise
         return self.look(number)
 
-    def compose(self,number,first,to,body,ttl,room):
-        """The exact request to send. Sends nothing itself."""
-        key,_,lock=keys(number)
-        state=self.link.api(view())
-        rooms=[r for r in state["rooms"] if not r["archived"] and set(r["members"])=={self.link.who,to} and
+    def choose(self,rooms,to,room):
+        rooms=[r for r in rooms if not r["archived"] and set(r["members"])=={self.link.who,to} and
                (room is None or r["title"]==room or r["id"].startswith(room))]
         # Same words as the gateway. Nothing here may tell a hidden member from one that does not exist.
         need(rooms,"target_unavailable")
         granted=[r for r in rooms if r["members"][self.link.who].get("delegate")]
         need(granted,"delegate_denied")
         need(len(granted)==1,"choose_room")
-        packet=dict(op="delegate",key=key,room=granted[0]["id"],rev=granted[0]["rev"],to=to,body=body,ttl=ttl,sent=first,lock=lock)
+        return granted[0]
+
+    def compose(self,number,first,fresh,to,body,ttl,room):
+        """The exact request to send. Sends nothing itself."""
+        key,_,lock=keys(number)
+        state=self.link.api(view())
+        target.remember(self.link,state["rooms"])
+        if fresh: chosen=self.choose(state["rooms"],to,room)
+        else:
+            chosen,rev=target.original(self.link,key,state["rooms"])
+            need(chosen["members"][self.link.who].get("delegate"),"delegate_denied")
+            need(chosen["rev"]==rev,"target_changed")
+        packet=dict(op="delegate",key=key,room=chosen["id"],rev=chosen["rev"],to=to,body=body,ttl=ttl,sent=first,lock=lock)
         self.rows("UPDATE asks SET packet=? WHERE id=?",encoded(packet),key)
         return packet
 
@@ -158,6 +173,7 @@ def show(data):
 
 
 HINTS={
+    **target.HINTS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "not_yours":"本对话没有用过这个编号。没有发出请求。--key 只用来重试本对话自己的委托，新的委托不要带它。",
     "delegate_denied":"没有委托权，或已被撤回。请所有者在两人会话中授予。没有发出请求。",
