@@ -929,6 +929,7 @@ export class Studio {
     // Once promised, no start may skip the question.
     check(!guard || (finish?guard.cleared!==null:m.guarded),409,'start_required')
     if(!finish) {
+      // A running device repeats its claim before each later step to learn whether it still holds. Keep that free of writes.
       if(j.state==='queued') {
         // Only with the claim itself. Work claimed by an older device may already have run.
         if(m.guarded) this.sql.exec('INSERT OR IGNORE INTO clearance VALUES(?,NULL,NULL)',j.id)

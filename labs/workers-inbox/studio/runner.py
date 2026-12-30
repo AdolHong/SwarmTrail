@@ -73,6 +73,8 @@ EFFECTS={"model_sent","fixture_read","session_opened"}
 # They keep the gap before the action small. They cannot close it.
 HOLD_MS=10
 WAIT_MS=1000
+# How often one step may look its permit up when the answers come too late.
+RECHECKS=3
 
 
 class Late(Exception):
@@ -85,8 +87,9 @@ class Unopened(Error):
 
 class Permit:
     """The gateway's yes, carried to the point where the action takes effect. Kept in memory only, never saved."""
-    def __init__(self,ask):
+    def __init__(self,ask,recheck):
         self.ask=ask
+        self.recheck=recheck
         self.entered=False
         self.refused=None
         self.renew()
@@ -105,14 +108,30 @@ class Permit:
 
     def enter(self):
         """Call right before every model request and every read. A pause after this look stays invisible.
-        After the first effect nothing is asked again: to the gateway that question means nothing has run."""
+        After the first effect the start is never asked for again: to the gateway that question means nothing has run.
+        A repeated claim is looked up instead. Anything but a fresh, matching yes ends the work, and nothing runs twice."""
+        if self.refused: raise self.refused
         if not self.entered:
             self.hold()
             # Set before the effect. A request that breaks off half way may have arrived.
             self.entered=True
-        elif clock()>=self.end:
-            self.refused=Error("lease_ended",409)
-            raise self.refused
+            return
+        try:
+            for _ in range(RECHECKS):
+                if clock()>=self.end: raise Error("lease_ended",409)
+                if clock()<self.void: return
+                # The end of the lease stays where the first yes put it.
+                heard=self.recheck()
+                if heard is not None: self.void=min(heard+HOLD_MS,self.end)
+            if clock()<self.void: return
+            raise Error("lease_ended" if clock()>=self.end else "answer_late",409)
+        except Error as e:
+            self.refused=e
+            raise
+
+    def spend(self):
+        """A model request takes seconds. What was known before it says nothing about the step after it."""
+        self.void=0
 
 
 class Runner:
@@ -244,6 +263,7 @@ class Runner:
             with self.db: self.db.execute("UPDATE moments SET began=? WHERE job=?",(seen[0],jid))
         def told(event,**fields):
             if event in EFFECTS: effect()
+            if event=="model_sent": permit.spend()
             self.report(event,**fields)
         limit=min(WAIT_MS,max(100,2*waited))
         def ask():
@@ -262,7 +282,18 @@ class Runner:
                     raise
                 if self.fresh(timing,yes["left"],limit): return timing["heard"],timing["sent"]+yes["left"]
                 limit=min(WAIT_MS,2*limit)
-        permit=Permit(ask)
+        def recheck():
+            """Is this claim still good? The same claim again changes nothing at the gateway while the work is running.
+            Sent directly: Runner.claim would write to the journal, and ask() would take the start back."""
+            nonlocal limit
+            timing={}
+            got=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True),timing=timing)
+            wants(got,id=jid,room=task["room"])
+            wants(got.get("question"),id=task["question"]["id"])
+            if got.get("lease")!=task["lease"] or type(got.get("cleared")) is not int: raise Error("incomplete_receipt",200)
+            if timing["heard"]-timing["sent"]<limit: return timing["heard"]
+            limit=min(WAIT_MS,2*limit)
+        permit=Permit(ask,recheck)
         def plain():
             # An action that cannot look for itself gets its only look here.
             gated=getattr(self.do,"gated",False)
@@ -280,6 +311,7 @@ class Runner:
             except Exception as e:
                 # Refused at the first effect, so there was none. The marker has been taken back.
                 if permit.refused and not permit.entered: raise permit.refused
+                if permit.refused: self.note("permit_lost",job=jid,reason=str(permit.refused))
                 self.note("model_error",job=jid,kind=type(e).__name__)
                 data,outcome=None,"failed"
                 if go and not seen:

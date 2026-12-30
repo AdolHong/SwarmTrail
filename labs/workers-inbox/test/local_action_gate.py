@@ -5,7 +5,7 @@ points and times, but it may end its wait on "confirmed not run" as well as on a
 the wait. What counts is kept outside the device's records: one line per launch of the action, one line per read, and
 the requests that reached the model socket, which is served by this test process and answers from a fixed list.
 
-Residual and AfterTheModel ask for zero where this version may not give it. A failure there is a failure.
+Residual asks for zero where this version does not give it. A failure there is a failure.
 Run: python3 -I -B test/local_action_gate.py -v
 """
 import http.server
@@ -33,7 +33,7 @@ ASK="昨晚实验得分最高的是哪一项？"      # Two model requests, then
 def device(o):
     """local_lease's own device, with one more pause point or one part taken out."""
     from studio import brain,runner
-    state=dict(looks=0,job=None)
+    state=dict(looks=0,job=None,looked=[])
     append(o["world"]+".process",o["name"]+" "+str(os.getpid())+" "+str(now()))
     def freeze(point):
         flag=Path(o["log"]+"."+point)
@@ -55,6 +55,21 @@ def device(o):
             enter(permit)
             freeze("looked."+n)
         runner.Permit.enter=look
+    if o.get("blind"):
+        # The counter-check for local_recheck.py: every lookup says yes without asking.
+        start=runner.Permit.__init__
+        def blind(permit,ask,recheck): start(permit,ask,link.clock)
+        runner.Permit.__init__=blind
+    elif hasattr(runner,"Permit"):
+        begin=runner.Permit.__init__
+        def timed(permit,ask,recheck):
+            def look():
+                t=link.clock()
+                try: return recheck()
+                # Written down after the action. A write to disk here would use up the 10 ms that are being watched.
+                finally: state["looked"].append(link.clock()-t)
+            begin(permit,ask,look)
+        runner.Permit.__init__=timed
     if o.get("busy"):
         # Not stopped, only slow: the yes is about to run out when the action looks at it.
         fresh=runner.Runner.fresh
@@ -82,7 +97,10 @@ def device(o):
         def action(_,who,task,report,permit=None):
             state.update(looks=0,job=task["id"])
             append(o["world"]+".entry",task["id"]+" "+str(now()))
-            return brain.act(home,who,task,report,permit=permit)
+            try: return brain.act(home,who,task,report,permit=permit)
+            finally:
+                for ms in state["looked"]: append(o["log"],json.dumps(dict(event="rechecked",ms=ms)))
+                state["looked"].clear()
         shipped=local_lease.Runner
         local_lease.Runner=lambda client,_,report: shipped(client,action,report)
     local_lease.device(o)
@@ -103,7 +121,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
         body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.seen.append(now())
         time.sleep(self.server.wait)
-        options=body["response_format"]["schema"]["properties"]["choice"]["enum"]
+        options=body["response_format"]["schema"]["properties"]["choice"].get("enum",["先做一次小规模对照。"])
         out=json.dumps(dict(choices=[dict(finish_reason="stop",message=dict(content=json.dumps(dict(choice=options[0]))))],usage={})).encode()
         self.send_response(200)
         self.send_header("Content-Length",str(len(out)))
@@ -285,7 +303,7 @@ class BeforeTheModel(Real):
 
 
 class AfterTheModel(Real):
-    """After the first effect only the lease is looked at. A revocation is not known to the device there."""
+    """After the first effect the lease is looked at, and the claim is looked up at the gateway. See local_recheck.py."""
     def test_N3_expired_before_the_second_request(self): self.stopped(2,"lease",(1,1,0))
     def test_N3_expired_before_the_first_read(self): self.stopped(3,"lease",(1,2,0))
     def test_N3_expired_between_the_reads(self): self.stopped(4,"lease",(1,2,1))
@@ -430,7 +448,7 @@ class Unit(unittest.TestCase):
             if isinstance(a,Error): raise a
             t=link.clock()
             return t-a[0],t+a[1]
-        return Permit(ask),asked
+        return Permit(ask,link.clock),asked
 
     def test_a_void_yes_is_asked_for_again_before_the_first_effect_only(self):
         permit,asked=self.permit((50,9000),(0,9000))
