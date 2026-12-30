@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+import outside
 import stand_in
 from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
@@ -40,6 +42,23 @@ class Timer(Case):
     def test_this_system_ends_a_stopped_program_by_its_timer(self):
         """The real call, on whatever system runs this. Seen on Linux only so far."""
         self.assertTrue(reviewer.timed())
+    def test_a_trial_that_is_cut_off_leaves_no_stopped_process(self):
+        """Killed while its little process is stopped. Nobody is left to resume that one but the system."""
+        code="""import os,signal,sys;sys.path.insert(0,sys.argv[1])
+from studio import reviewer
+real=os.kill
+def kill(pid,sig):
+    real(pid,sig)
+    if sig==signal.SIGSTOP: print(pid,flush=True); real(os.getpid(),signal.SIGKILL)
+os.kill=kill
+reviewer.timed()"""
+        done=subprocess.run([sys.executable,"-I","-B","-c",code,str(link.PACKAGE)],capture_output=True,text=True,timeout=20,start_new_session=True)
+        self.assertEqual(done.returncode,-9,done.stderr)
+        pid=int(done.stdout)
+        try: outside.until_gone(pid,3)
+        except AssertionError:
+            os.kill(pid,9)
+            raise
     def test_without_a_working_timer_nothing_starts(self):
         """Missing, refused, or silently without effect: each is found out before anything is opened."""
         lost=lambda *a: (_ for _ in ()).throw(OSError("none"))

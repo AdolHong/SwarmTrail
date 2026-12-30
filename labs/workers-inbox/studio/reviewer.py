@@ -266,8 +266,9 @@ def timed():
     assumed from the name of the system: without it a delivery could go out after its end, and nobody would notice."""
     child=None
     try:
+        # A group of its own in this session. If this process dies meanwhile, the system resumes and ends the stopped one.
         child=subprocess.Popen(["/bin/sleep","5"],env=clean(),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=lambda: due(PROBE_S))
+                               stderr=subprocess.DEVNULL,process_group=0,preexec_fn=lambda: due(PROBE_S))
         os.kill(child.pid,signal.SIGSTOP)
         time.sleep(PROBE_S*2)
         os.kill(child.pid,signal.SIGCONT)
