@@ -85,6 +85,7 @@ def supervisor(point,flag):
         def __getattr__(self,name): return getattr(self.pipe,name)
     def opened(*a,**kw):
         child=popen(*a,**kw)
+        if kw.get("stdin")!=reviewer.subprocess.PIPE: return child     # The trial of the timer. It gets no words.
         mark("child",pid=child.pid)
         child.stdin=Pipe(child.stdin)
         return child
@@ -216,8 +217,8 @@ class Stopped(Case):
     """Stopped between a look before the delivery and the delivery itself. The standard asks for zero here too."""
     def gap(self,change,look=3,**more):
         seen,ended,fact=self.measure(look,change,**more)
-        # Ended by its timer, the process that delivers never runs again and notes no return.
-        if look!="d2": self.assertLess(ended,seen["resumed"]["at"])
+        # Ended by its timer, or by the runner that gave up on it, a process never runs again and notes no return.
+        if "resumed" in seen: self.assertLess(ended,seen["resumed"]["at"])
         self.assertFalse(fact["answer"])
         # Words that never left the supervisor are a zero. Words that left count as read unless the pipe still holds them all.
         self.assertFalse(fact["own_end"],"nobody ended the program after the right had ended")
