@@ -29,7 +29,7 @@ def declare(kind,name=None):
 
 
 def gated(action):
-    """The action takes `permit` and calls permit.enter() itself right before every model request and every read.
+    """The action takes `permit` and calls permit.request() or permit.read() itself right before each of them.
     That looks at the clock each time and asks the gateway only when the last yes is over 10 ms old."""
     action.gated=True
     return action
@@ -358,7 +358,6 @@ def advice(task,model):
 @gated
 @declare(READS)
 def act(home,who,task,report=log,*,web_iris=False,permit=None):
-    enter=permit.enter if permit else lambda: None
     task=dict(task,bot=who)
     def model(label,prompt,options):
         field={"type":"string"}
@@ -366,14 +365,14 @@ def act(home,who,task,report=log,*,web_iris=False,permit=None):
             field["enum"]=options
         def measured(_,**event):
             report("model",who=who,job=task["id"],task=label,ms=event["ms"],tokens=event["tokens"])
-        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured,ready=enter,
+        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured,ready=permit and permit.request,
                         sent=lambda: report("model_sent",who=who,job=task["id"],task=label))
         need(isinstance(answer["choice"],str) and (not options or answer["choice"] in options),"model_output")
         return answer["choice"]
     if re.search(BLOCK,task["question"]["body"],re.I):
         return result("超出本次授权范围。只处理虚构消息和实验记录。","refused")
     if task["role"]=="research" and (who=="atlas" or (web_iris and who=="iris")):
-        return research(home/"fixture.json",task,model,report,enter)
+        return research(home/"fixture.json",task,model,report,permit.read if permit else lambda: None)
     if task["role"] in ("review","editor"):
         return review(task,model,task["role"]=="editor")
     if task["role"]=="advice":

@@ -302,6 +302,7 @@ class Link:
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
         self.tls=None if self.local else ssl.create_default_context()
+        self.door=None          # Does this gateway keep a device's word that it has stopped? None until a stream has said so.
         self.rooms=False        # Set by the running member alone: also hear about changes of its own rooms.
         self.asking=False       # Only while checking a stop: ask the gateway whatever this clock or an old record says.
 
@@ -381,7 +382,8 @@ class Link:
         headers=self.headers()
         if self.who!="me":
             headers["X-SwarmTrail-Pulse"]="1"
-            # An older gateway ignores this. Then the rooms are only known from this device's own reads.
+            headers["X-SwarmTrail-Door"]="1"
+            # An older gateway ignores both. Then the rooms are only known from this device's own reads.
             if self.rooms: headers["X-SwarmTrail-Rooms"]="1"
         try:
             with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
@@ -392,6 +394,7 @@ class Link:
                     # Naming the window is the proof of origin here. Without it nobody we know has answered.
                     if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
                             ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
+                    self.door=ready.get("door") is True
                     if self.who=="me" or ready.get("heartbeat")!=8000:
                         yield ws
                         return
