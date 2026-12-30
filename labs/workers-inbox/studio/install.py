@@ -191,6 +191,9 @@ def used(w):
     return any(not isinstance(r,dict) or r.get("worker_id")!=w["id"] for x in refs.values() for r in x)
 
 
+def deployments(j): return cloud.fetch(base(j)+"/workers/scripts/"+j["name"]+"/deployments")["result"]["deployments"]
+
+
 def blank(j,w):
     """Created and never touched since."""
     need(w.get("deployed_on") is None and not used(w) and not versions(dict(j,worker=w["id"])) and not stores(j),"install_mismatch")
@@ -213,7 +216,7 @@ def verify(j):
     need(seen=={j["version"]:j["tag"]},"install_mismatch")
     try:
         v=cloud.fetch(base(j)+at(j)+"/versions/"+j["version"])["result"]
-        live=cloud.fetch(base(j)+"/workers/scripts/"+j["name"]+"/deployments")["result"]["deployments"]
+        live=deployments(j)
     except cloud.Missing: raise Error("install_unsettled") from None
     try:
         need(live and w.get("deployed_on"),"install_unsettled")
@@ -242,8 +245,11 @@ def content(j,tag=""):
 def digest(j): return hashlib.sha256(encoded(content(j)).encode()).hexdigest()
 
 
+def named(j): return "  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随机生成\n  标记  "+j["mark"]
+
+
 def told(j):
-    return ("  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随机生成\n  标记  "+j["mark"]+"\n  地址  "+j["url"]+
+    return (named(j)+"\n  地址  "+j["url"]+
             "\n  新建存储类  "+"、".join(CLASSES)+"\n  公开入口和预览入口  保持关闭")
 
 
@@ -297,19 +303,16 @@ def create(j):
     need(created(j),"install_unknown")
 
 
-def arrived(j,step):
-    """The number of the version this attempt made. Seeing none is no answer."""
-    need(find(j),"install_unsettled")
-    seen=versions(j)
-    need(seen,"install_unsettled")
-    need(list(seen.values())==[step["run"][:24]] and step.get("answer") in (None,*seen),"install_mismatch")
-    return [*seen][0]
-
-
 def deployed(j):
     step=latest(j,"deploy")
     if step and step["state"] in ("open","done"):
-        j.update(version=patiently(lambda:arrived(j,step)),tag=step["run"][:24])
+        def there():
+            need(find(j),"install_unsettled")
+            seen=versions(j)
+            need(seen,"install_unsettled")
+            need(list(seen.values())==[step["run"][:24]] and step.get("answer") in (None,*seen),"install_mismatch")
+            return [*seen][0]
+        j.update(version=patiently(there),tag=step["run"][:24])
         step["state"]="done"
         keep(j)
         return True
@@ -369,29 +372,20 @@ def recheck(rec):
 def sent(j,kind): return any(s["kind"]==kind and s["state"] in ("open","done") for s in j["log"])
 
 
-def harmless(j,rec,w):
-    """Nothing but this unfinished installation would be lost. What a list does not show is never the reason."""
-    need(not used(w),"discard_refused")
-    ours={s["run"][:24] for s in j["log"] if s["kind"]=="deploy" and s["state"] in ("open","done")}
-    need(set(versions(j).values())<=ours,"discard_refused")
-    if not ours:
-        # The journal proves that no deployment left this machine, or that the platform plainly refused it.
-        need(w.get("deployed_on") is None and not stores(j),"discard_refused")
-        return
-    # It may be running. Then the platform has to show all of it, which no reading from before the deployment can,
-    # and the service itself has to say that there never was a round.
-    def whole():
-        step=latest(j,"deploy")
-        verify(dict(j,version=arrived(j,step),tag=step["run"][:24]))
-    try:
-        patiently(whole)
-        state=issued.look(dict(rec,local=j["local"],url=j["url"]))
-    except Error: raise Error("discard_unproven") from None
-    need(state["round"]==0 and state["state"]=="none","discard_refused")
+def empty(j):
+    """Everything the platform shows of the service we made and never filled. Anything in it, or missing, stops."""
+    gateway.use(j["account"])
+    w=find(j)
+    need(w,"install_gone" if j["worker"] else "install_unknown")
+    j=dict(j,worker=w["id"])
+    try: live=deployments(j)
+    except cloud.Missing: live=[]
+    need(w.get("deployed_on") is None and not used(w) and not versions(j) and not live and not stores(j),"discard_refused")
+    return w
 
 
 def discard():
-    """Delete the one unfinished installation of this machine by its number. A registered service is never deleted."""
+    """Delete the empty service of an installation whose program provably never got there, by its number."""
     permit()
     j=load()
     need(j,"install_missing")
@@ -400,6 +394,9 @@ def discard():
         except Error: raise Error("discard_refused") from None
         need(rec["state"]=="prepared" and rec["service"]==j["service"],"discard_refused")
         gateway.use(j["account"])
+        # The platform deletes by number alone and takes no condition, so whatever is checked before can be replaced until
+        # the deletion takes effect. For a service that may hold our program no check is good enough. It is never deleted.
+        need(not sent(j,"deploy"),"discard_deployed")
         last=latest(j,"delete")
         def gone():
             # Only after the platform confirmed the deletion. By itself an empty list proves nothing.
@@ -409,21 +406,18 @@ def discard():
             need(not any(j["mark"] in (w.get("tags") or []) for w in cloud.rows(base(j)+"/workers/workers")),"install_mismatch")
         elif last and last["state"]=="open": raise Error("discard_unknown")
         elif last and last["state"]=="done": patiently(gone)
-        elif w:=find(j):
-            j["worker"]=w["id"]
-            harmless(j,rec,w)
-            issued.yes("将按编号删除这次没有完成登记的安装，连同它的空存储，不能撤回：\n"+told(j)+"\n  编号  "+j["worker"]+
+        else:
+            shown=empty(j)
+            j["worker"]=shown["id"]
+            issued.yes("将按编号删除这次建立的空服务，不能撤回。程序从未部署上去，里面没有版本、部署和存储：\n"+named(j)+"\n  编号  "+j["worker"]+
                        "\n只发一次，不带强制选项。输入 yes 删除，直接回车返回。")
-            w=find(j)
-            need(w,"install_gone")
-            harmless(j,rec,w)
+            need(empty(j)==shown,"discard_refused")
             keep(j)
             try: deliver(j,"delete","DELETE",at(j))
             except Error as e: raise Error("discard_unknown") if str(e)=="install_unknown" else e
             latest(j,"delete")["state"]="done"
             keep(j)
             patiently(gone)
-        else: raise Error("install_gone" if j["worker"] else "install_unknown")
         j["stage"]="removed"
         keep(j)
     # Set aside, not erased. The journal goes last, so an interruption here is finished by the same command.

@@ -74,50 +74,49 @@ class First(Trial):
         self.want.append(CREATE)
         self.refuses("not_confirmed","a","pair","install")
         self.totals()
-        cloud.fault("POST","versions$","lost")
-        self.refuses("install_unknown","a","pair","install",stdin=yes)
+        # The platform refuses the program, so the service is provably empty. That is the only kind that may be deleted.
+        cloud.fault("POST","versions$","refuse",status=400,code=10021)
+        self.refuses("install_refused","a","pair","install",stdin=yes)
         self.want.append(DEPLOY)
         self.refuses("service_unfinished","a","pair","bundle")
-        # Not registered yet, so it may be cleaned up, but only on the whole evidence. A list from before the deployment
-        # shows an empty service, for as long as it likes, and each command here is a new process.
         self.refuses("not_confirmed","a","pair","discard")
-        cloud.late=10**6
-        for _ in range(3): self.refuses("discard_unproven","a","pair","discard",stdin=yes)
-        assert cloud.stale>20 and (len(cloud.services),len(cloud.stores))==(1,2)
         self.totals()
-        # Once the lists have caught up, the running service itself says that it never had a round.
-        cloud.late=8
         assert json.loads(self.run_("a","pair","discard",stdin=yes))["removed"]
         self.want.append(DELETE)
-        self.serve(dict(modules=[],bindings=[]))
         self.totals()
-        assert not cloud.services and not cloud.stores
         # The next one is a new plan with a new name, a new key and its own two writes. This time the answer to the
-        # deletion is lost as well. Nothing that is read afterwards proves it, so the machine keeps its record and stops.
-        cloud.fault("POST","versions$","lost")
-        self.refuses("install_unknown","a","pair","install",stdin=yes*2)
+        # deletion is lost. Nothing that is read afterwards proves it, so the machine keeps its record and stops.
+        cloud.fault("POST","versions$","refuse",status=400,code=10021)
+        self.refuses("install_refused","a","pair","install",stdin=yes*2)
         self.want+=[CREATE,DEPLOY]
         cloud.fault("DELETE","workers","lost")
         self.refuses("discard_unknown","a","pair","discard",stdin=yes)
         self.want.append(DELETE)
-        self.serve(dict(modules=[],bindings=[]))
-        assert not cloud.missed() and [k for k,_ in cloud.effects]==["create","deploy","delete"]*2 and not cloud.services
+        assert not cloud.missed() and [k for k,_ in cloud.effects]==["create","delete"]*2 and not cloud.services
         for _ in range(2):
             self.refuses("discard_unknown","a","pair","discard",stdin=yes)
             self.refuses("discard_unfinished","a","pair","install",stdin=yes*2)
         self.totals()
-        assert (self.home["a"]/".local/share/swarmtrail/workers-lab/install.json").exists()
+        lab=".local/share/swarmtrail/workers-lab"
+        assert (self.home["a"]/lab/"install.json").exists()
         # The product offers no way on from there. The rehearsal goes on as another, blank machine.
         self.home["a"].rename(self.root/"stopped")
         self.home["a"].mkdir(mode=0o700)
         cloud.fault("POST","versions$","lost")
         self.refuses("install_unknown","a","pair","install",stdin=yes*2)
         self.want+=[CREATE,DEPLOY]
+        # It may be deployed, so it is not deleted, whether the lists are old or not. Each command is a new process.
+        kept={n:(self.home["a"]/lab/n).read_bytes() for n in ("install.json","service.json")}
+        for late in (0,0,10**6,10**6):
+            cloud.late=late
+            self.refuses("discard_deployed","a","pair","discard",stdin=yes)
+        cloud.late=0
+        assert kept=={n:(self.home["a"]/lab/n).read_bytes() for n in kept} and (len(cloud.services),len(cloud.stores))==(1,2)
         self.totals()
         self.run_("a","pair","install")
         assert not cloud.missed()
-        print("建服务丢失答复 1 次，部署 3 次，清理 1 次，都已核实确实注入。前两种按原编号只读核对后继续，清理的停下并保留记录，均没有重发。")
-        print("部署后清单一直滞后，重复确认清理 3 次，删除 0 次。余下的演练换用一台空白的模拟电脑。")
+        print("建服务、部署和清理的答复各丢失 1 次，部署被明确拒绝 2 次，都已核实确实注入。没有重发。")
+        print("空服务清理 1 次成功，1 次丢失答复后停下并保留记录，余下换用一台空白的模拟电脑。可能已部署的，重复确认清理 4 次，删除 0 次，记录不变。")
 
     def changed(self):
         """Between the windows. A service that is not the one on the receipt gets no second window."""
