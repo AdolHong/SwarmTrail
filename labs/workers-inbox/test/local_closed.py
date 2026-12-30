@@ -1,7 +1,7 @@
 """What a person is told when a later answer is lost, against what really happened to the number.
 
 A closed number stays closed: no way back to pending, no claim about a signature, no advice to submit again. An open
-number is only submitted again after the gateway clearly knows nothing of it. Every case runs into the real 12 second
+number that may have left is only looked up, also when the gateway clearly knows nothing of it. Every case runs into the real 12 second
 limit and into a short loss. Loopback only, fictional words, no model. Each case prints its counts.
 Run: python3 -I -B test/local_closed.py -v
 """
@@ -118,19 +118,22 @@ class Owner(Local):
         for natural in (True,False):
             for first in (SAY,ASK):
                 with self.subTest(first=first[0],natural=natural):
-                    key,had=gen(),self.stored()[0]
+                    key,had,open_=gen(),self.stored()[0],self.open()
                     done=self.losing(natural,"post",lambda:self.run_(*first,"--key",key),short=True)
                     self.said(done,("结果未知","请勿重发",key),"没有发出|才加 --key|已结案")
-                    self.assertEqual((self.stored()[0],self.open()),(had,1))
+                    self.assertEqual((self.stored()[0],self.open()),(had,open_+1))
                     row=self.kept(key)
                     done=self.run_("receipt",key)
                     self.assertEqual(done.returncode,0)
                     self.said(done,("已发出，结果不明","网关目前没有这个编号的记录","未重发"),"已结案|才加 --key|新编号")
                     self.assertEqual((self.stored()[0],self.kept(key)),(had,row))
                     self.note("open and unknown, owner "+first[0],natural,submitted=0,pending=1,signed=self.signed(),added=0)
-                    # The person says so again, with nothing changed. Exactly one.
-                    for _ in range(2): self.assertEqual(self.run_(*first,"--key",key).returncode,0)
-                    self.assertEqual((self.stored()[0]-had,self.relay.posts.count(key),self.open()),(1,1,0))
+                    # The person says so again, with nothing changed. It may still arrive, so nothing goes out.
+                    for command in ((*first,"--key",key),("retry",key)):
+                        done=self.run_(*command)
+                        self.assertEqual((done.returncode,done.stdout),(1,""))
+                        self.said(done,("可能已经交出过","只能按原号查询","请勿重发"),"没有发出|才加 --key|新编号")
+                    self.assertEqual((self.stored()[0],self.relay.posts.count(key),self.kept(key)),(had,0,row))
 
     def test_open_and_uncertain(self):
         for natural in (True,False):
@@ -172,7 +175,7 @@ class Bots(Local):
                 self.assertEqual(run(key).returncode,0)
                 self.sign()
                 before=self.counts(key,self.open)
-                self.assertEqual((before["submitted"],before["pending"]),(1,0))
+                self.assertEqual((before["submitted"],before["pending"]),(1,0 if natural else 1))
                 self.closed(self.losing(natural,"receipt",lambda:run(key)))
                 self.closed(self.losing(natural,"receipt",lambda:self.run_("notice","cancel","atlas",key)))
                 # The owner cannot see what that device has settled, and says only that.
@@ -180,12 +183,14 @@ class Bots(Local):
                 self.said(done,("以发出它的设备为准","这次无法核实最新状态","请勿重发"),"待核|没有发出|新编号")
                 self.assertEqual(self.counts(key,self.open),before)
                 self.note("closed, notice",natural,**before,added=0)
-                key,had=gen(),self.stored()[0]
+                key,had,open_=gen(),self.stored()[0],self.open()
                 self.said(self.losing(natural,"notice",lambda:run(key),short=True),("结果未知","请勿重发"),"没有发出|才用原号|已结案")
-                self.assertEqual((self.stored()[0],self.open()),(had,1))
+                self.assertEqual((self.stored()[0],self.open()),(had,open_+1))
                 self.said(self.losing(natural,"receipt",lambda:run(key)),("仍待核对","请勿重发"),"没有发出|才用原号|已结案")
                 self.note("open and uncertain, notice",natural,submitted=0,pending=1,signed=self.signed(),added=0)
-                self.assertEqual((run(key).returncode,self.stored()[0],self.open()),(0,had+1,0))
+                done=run(key)
+                self.said(done,("可能已经交出过","只能按原号查询","请勿重发"),"没有发出|才用原号|新编号")
+                self.assertEqual((done.returncode,self.stored()[0],self.open()),(1,had,open_+1))
 
     def test_a_delegation(self):
         r=self.owner.room(self.owner.create("二人",[("atlas","research"),("iris","review")],False)["room"])
@@ -219,8 +224,9 @@ class Bots(Local):
                 self.said(look,("待核","无法得知","请勿重发"),"已结案|没有发出")
                 self.assertEqual(self.stored(),had)
                 self.note("open, delegation",natural,submitted=0,pending=1,signed=self.signed(),added=0)
-                self.assertEqual(self.run_(*base,"--key",key,stdin="虚构").returncode,0)
-                self.assertEqual(self.stored()[0],had[0]+1)
+                done=self.run_(*base,"--key",key,stdin="虚构")
+                self.said(done,("可能已经交出过","只能按原号查询","请勿重发"),"没有发出|没有提交")
+                self.assertEqual((done.returncode,self.stored()),(1,had))
 
     def test_a_confirmed_delegation_the_gateway_no_longer_knows_is_not_sent_again(self):
         r=self.owner.room(self.owner.create("二人",[("atlas","research"),("iris","review")],False)["room"])
@@ -261,7 +267,9 @@ class Device(Words,local_target.Target):
     """`trail pair` on a device of its own. The other end runs and really signs."""
     def one(self,text): return ("pair","say",text,"--to","bot-a")
     def open(self):
-        with closing(sqlite3.connect(next(self.lab.at("b").glob("*-notes.sqlite3")))) as db: return db.execute("SELECT count(*) FROM firsts WHERE done=0").fetchone()[0]
+        kept=next(self.lab.at("b").glob("*-notes.sqlite3"),None)
+        if not kept: return 0
+        with closing(sqlite3.connect(kept)) as db: return db.execute("SELECT count(*) FROM firsts WHERE done=0").fetchone()[0]
     def counts(self,key,text):
         return dict(submitted=self.relay.notes.count(key),pending=self.open(),signed=len(self.lab.inbox("a",text)),stored=len(self.everywhere()))
 
@@ -293,12 +301,12 @@ class Device(Words,local_target.Target):
             for reached in (False,True):
                 with self.subTest(natural=natural,reached=reached):
                     text="未决"+str(natural)+str(reached)
-                    had=len(self.everywhere())
+                    had,open_=len(self.everywhere()),self.open()
                     done=self.losing(natural,"notice",lambda:t.call("b",*self.one(text),"--yes"),short=not reached)
                     key=done.stderr.split("本次编号 ")[1][:32]
                     self.said(done,("结果未知","请勿重发"),"没有发出|才用原号|已结案")
                     before=self.counts(key,text)
-                    self.assertEqual(before,dict(submitted=int(reached),pending=1,signed=0,stored=had+int(reached)))
+                    self.assertEqual(before,dict(submitted=int(reached),pending=open_+1,signed=0,stored=had+int(reached)))
                     if not reached:
                         asked=t.call("b","pair","receipt",key)
                         self.said(asked,("结果待核","未查到记录","请勿重发"),"已结案|没有发出|才用原号|新编号")
@@ -307,12 +315,14 @@ class Device(Words,local_target.Target):
                     self.assertEqual(self.counts(key,text),before)
                     self.note("open and "+("uncertain" if reached else "unknown")+", device",natural,**before,added=0)
                     if not reached:
-                        # Only the person's own yes sends it, after the gateway knew nothing of it.
-                        back=t.call("b",*self.one(text),"--key",key,stdin="\n")
-                        self.assertIn("not_sent",back.stderr)
-                        self.assertEqual(self.counts(key,text),before)
+                        # Not even the person's own yes sends it. They are not asked for one.
+                        for more in (dict(stdin="yes\n"),dict()):
+                            back=t.call("b",*self.one(text),"--key",key,*(() if more else ("--yes",)),**more)
+                            self.said(back,("可能已经交出过","只能按原号查询","请勿重发"),"没有发出|才用原号|输入 yes")
+                            self.assertEqual((back.returncode,self.counts(key,text)),(1,before))
+                        continue
                     for _ in range(2): self.assertEqual(t.call("b",*self.one(text),"--key",key,stdin="yes\n").returncode,0)
-                    self.assertEqual(self.counts(key,text),dict(submitted=1,pending=0,signed=0,stored=had+1))
+                    self.assertEqual(self.counts(key,text),dict(submitted=1,pending=open_,signed=0,stored=had+1))
 
 
 # Only the setup is shared. These cases run in their own files.

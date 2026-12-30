@@ -148,10 +148,12 @@ class Refusals(unittest.TestCase):
                 self.fault={"post":(status,None)}
                 with self.assertRaisesRegex(Error,"http_"+str(status)): owner.write(cmd)
                 self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
-                Owner(self.cfg).retry(cmd["key"])
-                # Looked up first, then the same words under the same number.
-                first,look,again=self.edge.seen[-3:]
-                self.assertEqual((look["op"],first),("receipt",again))
+                # Looked up, and never sent again: nobody can tell what became of the first one.
+                with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(cmd["key"])
+                self.assertEqual([m["op"] for m in self.edge.seen if m.get("key")==cmd["key"]],["post","receipt"])
+                self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
+                self.fault={"receipt":(200,dict(status="stored",answer=dict(id=gen(),room=cmd["room"])))}
+                self.assertTrue(Owner(self.cfg).retry(cmd["key"])["duplicate"])
                 self.assertEqual(owner.pending(),[])
         self.fault={"post":(409,{"error":"room_changed"})}
         with self.assertRaisesRegex(Error,"room_changed"):
@@ -163,9 +165,10 @@ class Refusals(unittest.TestCase):
         cases=[ # replies in order, still pending afterwards
             ([page],True),([page,page],True),([page,closed],True),([(503,None),closed],True),
             ([page,(410,{"error":"expired"})],True),([page,(401,{"error":"unauthorized"})],True),
-            ([closed],False),([page,closed,(409,{"error":"room_changed"})],False)]
+            # What a later attempt would be told no longer matters. There is no later attempt.
+            ([closed],False),([page,closed,(409,{"error":"room_changed"})],True)]
         for reason,status in (("busy",429),("window_full",429),("room_limit",429)):
-            cases+=[([(status,{"error":reason})],False),([page,(status,{"error":reason})],False)]
+            cases+=[([(status,{"error":reason})],False),([page,(status,{"error":reason})],True)]
         for replies,kept in cases:
             with self.subTest(replies=replies):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
@@ -174,6 +177,8 @@ class Refusals(unittest.TestCase):
                     with self.assertRaises(Error):
                         Owner(self.cfg).retry(cmd["key"]) if i else Owner(self.cfg).write(cmd)
                 self.assertEqual(cmd["key"] in [p["key"] for p in Owner(self.cfg).pending()],kept)
+                self.assertEqual(sum(m["op"]=="post" and m["key"]==cmd["key"] for m in self.edge.seen),1)
+                self.fault={}
 
     def test_retry_after_the_window_ended_keeps_the_unresolved_number(self):
         for lost in (404,503):

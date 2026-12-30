@@ -286,6 +286,9 @@ class Page(Case):
     """The desk as it is shipped: its own HTTP server, its retry, and the page itself where a browser is available."""
     def setUp(self):
         super().setUp()
+        self.serve()
+
+    def serve(self):
         self.server=desk.build(self.far)
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.server.hub.thread.start()
@@ -302,6 +305,12 @@ class Page(Case):
             con.request("POST","/action",link.encoded(body).encode(),{"Content-Type":"application/json","Authorization":"Bearer "+self.server.secret})
             r=con.getresponse()
             return r.status,json.loads(r.read())
+
+    def entry(self,key): return next((x for x in self.act(op="view",room=None,before=None)[1]["uncertain"] if x["key"]==key),{})
+
+    def again(self,key,**more):
+        """What the page sends for its retry button: the number, and the digest of what it shows."""
+        return self.act(**{"op":"retry","key":key,"shown":self.entry(key).get("shown",{}).get("digest"),**more})
 
     def packet(self,**more):
         return {**link.message(self.owner.room("事项"),"虚构工作台",["iris"],key=gen()),**more}
@@ -322,7 +331,8 @@ class Page(Case):
                     self.assertEqual(self.act(**{**p,**change})[1],{"error":"key_conflict"})
                     # A retry has no room for other words. Whatever comes with it is not sent.
                     self.assertEqual(self.stored(),one)
-                self.assertEqual(self.act(op="retry",key=p["key"],plan=["quill"],body="别的")[0],200)
+                self.assertEqual(self.again(p["key"],plan=["quill"],body="别的")[0],400)
+                self.assertEqual(self.again(p["key"])[0],200)
                 self.assertEqual((self.stored(),self.relay.posts.count(p["key"])),(one,1))
                 self.assertEqual([x["body"] for x in self.owner.snapshot(self.room["id"])["messages"]].count("别的"),0)
 
@@ -336,7 +346,7 @@ class Page(Case):
         self.assertEqual((status,said["status"],said["local"]),(200,"unknown","saved"))
         self.assertIn("error",self.act(**{**p,"plan":["quill"]})[1])
         self.assertEqual(self.stored(),(0,0,0))
-        for _ in range(2): self.assertEqual(self.act(op="retry",key=p["key"])[0],200)
+        for _ in range(2): self.assertEqual(self.again(p["key"])[0],200)
         self.assertEqual((self.stored(),self.relay.posts),((1,1,0),[p["key"]]))
 
     def test_a_draft_of_the_command_line_is_named_and_not_sent(self):
@@ -365,7 +375,9 @@ class Page(Case):
         self.assertIn("结果不明",told["banner"])
         one=(1,0,0)
         self.assertEqual(self.stored(),one)
-        self.assertNotIn("按原号重试",page("retry")["banner"])
+        # It may have left, so the page offers the lookup alone.
+        self.assertNotIn("按原号重试",told["banner"])
+        self.assertIn("已查到原回执",page("receipt")["toast"])
         self.assertEqual((self.stored(),len(self.relay.posts)),(one,1))
         # This time it never leaves. The page then says so, looks it up and sends it once.
         link_=self.server.hub.owner.link

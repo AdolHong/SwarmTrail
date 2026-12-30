@@ -105,13 +105,16 @@ class Sender(Base):
                 self.assertIn(m["key"],[p["key"] for p in self.owner().pending()])
 
     def test_gateway_verdict_on_the_operation_still_settles_it(self):
-        # room_changed is answered after the replay lookup, so the original was never stored.
-        m=link.message({"id":gen(),"rev":1},"虚构留言")
-        self.net.fail=Error("network",503)
-        with self.assertRaises(Error): self.owner().write(m)
-        self.net.fail=Error("room_changed",409)
-        with self.assertRaises(Error): self.owner().retry(m["key"])
-        self.assertEqual(self.owner().pending(),[])
+        # Only on the first and only submission. After a loss there is no second one to be judged.
+        for lost in (False,True):
+            m=link.message({"id":gen(),"rev":1},"虚构留言")
+            self.net.fail=Error("network",503)
+            if lost:
+                with self.assertRaises(Error): self.owner().write(m)
+            self.net.fail=Error("room_changed",409)
+            with self.assertRaisesRegex(Error,"maybe_sent" if lost else "room_changed"): self.owner().retry(m["key"]) if lost else self.owner().write(m)
+            self.assertEqual([p["key"] for p in self.owner().pending()],[m["key"]] if lost else [])
+            self.assertEqual(sum(x["op"]=="post" and x["key"]==m["key"] for x in self.net.sent),1)
 
 
 class Visible(unittest.TestCase):

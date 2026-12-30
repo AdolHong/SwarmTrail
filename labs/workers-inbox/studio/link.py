@@ -220,6 +220,16 @@ def wants(value,*ids,rev=False,**same):
     return value
 
 
+def whole(data,*names):
+    """A view of the window with the fields that a reader relies on, in all its lists or in the named ones.
+    One without them shows nothing for certain."""
+    parts=dict(rooms=("id","rev","archived","members",*(() if names else ("title",))),people=("id",),messages=("id","root","who","kind","body"),
+               jobs=("id","root","bot","state"),delivery=("bot","msg"))
+    if not (isinstance(data,dict) and all(isinstance(data.get(name),list) and all(isinstance(x,dict) and set(fields)<=set(x) for x in data[name])
+            for name,fields in parts.items() if not names or name in names)): raise Error("incomplete_receipt",200)
+    return data
+
+
 def grow(db,table,column,known):
     """Add a 0/1 column to a journal of an older version, whose open rows count as sent: nobody can tell any more."""
     if any(x[1]==column for x in db.execute("PRAGMA table_info("+table+")")): return

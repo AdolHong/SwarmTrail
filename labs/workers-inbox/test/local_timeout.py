@@ -16,6 +16,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_three
+from studio import link
 
 LIMIT=12
 
@@ -29,6 +30,9 @@ class Relay(http.server.ThreadingHTTPServer):
         self.gateway,self.hold,self.drop,self.free=int(port),None,None,threading.Event()
         self.short=False        # The held or dropped operation never got as far as the gateway.
         self.notes,self.posts=[],[]     # Numbers that reached the gateway, by a device and by the owner.
+        self.looks=[]           # Lookups of a number that were asked for, whatever became of them.
+        self.answer=None        # Speaks in place of the gateway: gets a request, returns (genuine, data) or None to pass it on.
+        self.writes=[]          # The same for every kind of owner operation, new rooms and members included.
 
 
 class Pass(http.server.BaseHTTPRequestHandler):
@@ -36,12 +40,25 @@ class Pass(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         raw=self.rfile.read(int(self.headers["Content-Length"]))
         m=json.loads(raw)
+        if m["op"] in ("receipt","delegation"): self.server.looks.append(m["key"])
+        if self.server.answer and (said:=self.server.answer(m)):
+            genuine,data=said
+            body=json.dumps(data).encode()
+            self.close_connection=True
+            self.send_response(200)
+            if genuine:
+                self.send_header(link.STAMP,link.proof(genuine))
+                self.send_header(link.REQUEST,link.proof(raw.decode()))
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         held,cut=self.server.hold==m["op"],self.server.drop==m["op"]
         if held: self.server.hold=None
         if cut: self.server.drop=None
         self.close_connection=True
         # A held read never gets as far as the gateway. A held note does, and only its answer is late.
         if (held or cut) and (self.server.short or m["op"] in ("view","delegation","receipt")): return held and self.server.free.wait(60)
+        if m["op"] in ("new","edit","member","actor","post","cancel","pin"): self.server.writes.append(m["key"])
         if m["op"]=="notice": self.server.notes.append(m["key"])
         if m["op"] in ("post","delegate"): self.server.posts.append(m["key"])
         con=http.client.HTTPConnection("127.0.0.1",self.server.gateway,timeout=30)

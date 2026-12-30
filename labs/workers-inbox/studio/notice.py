@@ -8,9 +8,9 @@ import sqlite3
 import sys
 
 from agents.agent import encoded
-from studio import target
+from studio import again,target
 from studio.brain import act
-from studio.link import CLOSED,DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,submit,view,wants
+from studio.link import CLOSED,DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,view,wants,whole
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -23,6 +23,8 @@ def book(link):
         last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)""")
     # 0 while nothing has left this device, even if the exact note is already composed in `notes`.
     grow(db,"firsts","tried","id IN (SELECT id FROM notes)")
+    # 1 once this window's gateway refused the only submission. It is then known to hold nothing.
+    grow(db,"firsts","refused","0")
     # Optional deadline, also for a draft saved before the first network read.
     db.execute("CREATE TABLE IF NOT EXISTS note_limits (id TEXT PRIMARY KEY, ttl INTEGER NOT NULL)")
     # Lets this device show which of its own notes a reply belongs to.
@@ -84,7 +86,15 @@ def tried(link,key):
 
 
 def sending(link,key):
-    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET tried=1 WHERE id=?",(key,))
+    with closing(book(link)) as db, db: db.execute("UPDATE firsts SET tried=1,refused=0 WHERE id=?",(key,))
+
+
+def state(link,key):
+    """How far a number got, in the words of the shared decision."""
+    with closing(book(link)) as db: row=db.execute("SELECT tried,done,refused FROM firsts WHERE id=?",(key,)).fetchone()
+    # A packet without this journal is from an older version.
+    if not row: return again.MAYBE
+    return again.CLOSED if row[1] else again.REFUSED if row[2] else again.MAYBE if row[0] else again.DRAFT
 
 
 def found(link,key,ident):
@@ -177,7 +187,21 @@ def further(link,key):
     return "只有网关明确查无记录，且内容、期限、原会话、成员和权限都没有变化时，请重新核对，由你确认后才用原号和原文提交。没有可核实的答复时只查询，请勿提交。目标已变化时，请重新选择并核对目标，用新编号发送。"
 
 
-def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None):
+def held(link,key):
+    """What the gateway holds under this number. A failure says what this device knows about the submission."""
+    if tried(link,key):
+        # Lookup failures already carry the current reason. Never offer to
+        # submit on the strength of a refusal or an incomplete response.
+        with receipt_errors(key): return stored(link,key)
+    try: return stored(link,key)
+    except Unsure: raise
+    except Error as e:
+        if open_ended(e): raise unsure(e,link,key,False) from None
+        raise
+
+
+def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None,fresh=False):
+    """`fresh`: the caller made this number just now and has already kept it."""
     need(link.who in DEFAULT and re.fullmatch(ID,room) and re.fullmatch(ID,key) and
          type(rev) is int and rev>0,"invalid_request")
     need((text is None)!=(sample is None),"invalid_request")
@@ -198,31 +222,40 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
         kept=target.pinned(link,key)
         need(kept,"target_unverified")
         need(kept[:2]==(room,rev),"target_changed")
-    submitted=tried(link,key)
-    try: packet=compose(link,room,rev,key,intent,first,text,sample,reference,run)
-    except Error as e:
-        if open_ended(e): raise unsure(e,link,key,submitted) from None
-        # This window's gateway or this device said no before anything was sent.
-        if new: forget(link,key)
-        raise
-    if submitted:
-        # Lookup failures already carry the current reason. Never offer to
-        # submit on the strength of a refusal or an incomplete response.
-        with receipt_errors(key):
-            if there:=stored(link,key): return dict(there,room=room,duplicate=True)
-    try:
-        result=wants(submit(link,packet,lambda: sending(link,key)),"id",room=room)
-    except Error as e:
+    fresh=fresh or new
+    def ready():
+        try: return compose(link,room,rev,key,intent,first,text,sample,reference,run)
+        except Error as e:
+            if open_ended(e): raise unsure(e,link,key,tried(link,key)) from None
+            # This window's gateway or this device said no before anything was sent.
+            if new: forget(link,key)
+            raise
+    def look():
+        there=held(link,key)
+        return there and dict(there,room=room,duplicate=True)
+    def done(answer):
+        wants(answer,"id",room=room)
+        found(link,key,answer["id"])
+        return answer
+    def failed(e):
         settle(link,key,str(e))
         # A connection that was never made has sent nothing. The record knows, see link.submit.
         if open_ended(e): raise unsure(e,link,key,tried(link,key)) from None
+        if e.status not in (408,429) or str(e) in ("notice_limit","window_full","busy"):
+            with closing(book(link)) as db, db: db.execute("UPDATE firsts SET refused=1 WHERE id=?",(key,))
         # This window's gateway answered, but does not know the packet. It is older than `sent`.
         # Never strip the field or try again here: the saved bytes and number stay valid after an update.
-        if e.status!=400 or str(e)!="invalid_request": raise
+        if e.status!=400 or str(e)!="invalid_request": return
         raise Error("网关不接受这条留言的格式，需要先更新网关。编号 "+key+
                     "、原文和首次时间已存在本机，没有自动重试。更新后先按原号只读查询。"+further(link,key)+"（gateway_outdated）",400) from None
-    found(link,key,result["id"])
-    return result
+    return again.once(link,key,state=lambda: again.NEW if fresh and state(link,key)==again.DRAFT else saved_as(link,key,intent),
+                      look=look,ready=ready,mark=lambda: sending(link,key),done=done,failed=failed)
+
+
+def saved_as(link,key,intent):
+    with closing(book(link)) as db: row=db.execute("SELECT intent FROM notes WHERE id=?",(key,)).fetchone()
+    need(not row or row[0]==intent,"key_conflict")
+    return state(link,key)
 
 
 DELIVERY={"waiting":"已存网关，等待对方签收。","delivered":"对方已签收，即已送达。","stopped":"已存网关，但不再投递，没有全部送达。"}
@@ -254,9 +287,9 @@ def lookup(link,key):
         try: return confirm(link,key,result)
         except Error as e:
             if last or e.status!=409 or str(e)!="incomplete_receipt": raise
-            again=link.api(dict(op="receipt",key=key))
-            if not moved(result,again): raise
-            result=again
+            fresh=link.api(dict(op="receipt",key=key))
+            if not moved(result,fresh): raise
+            result=fresh
 
 
 def moved(before,after):
@@ -294,14 +327,15 @@ def compose(link,room,rev,key,intent,first,text,sample,reference,run):
     with closing(book(link)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
-        if row:
-            need(row[0]==intent,"key_conflict")
-            return json.loads(row[1])
+        need(not row or row[0]==intent,"key_conflict")
         scope=link.api(view(room))
+        whole(scope,"rooms")
         r=next((r for r in scope["rooms"] if r["id"]==room),None)
         need(r and r["rev"]==rev and not r["archived"],"room_changed")
         member=r["members"].get(link.who)
         need(member and member.get("publish") and member["role"]!="listen","publish_denied")
+        # An exact note that never left goes out as it is, now that its conversation is still the same.
+        if row: return json.loads(row[1])
         result=dict(body=text,data=None)
         if sample:
             need(member["role"]=="research","publish_denied")

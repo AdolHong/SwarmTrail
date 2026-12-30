@@ -10,7 +10,7 @@ try{
     await page.fill('#body','虚构页面留言')
     await page.click('#send')
     await page.click('#apply')
-    await page.waitForSelector('#banner [data-do=retry]',{timeout:40000})
+    await page.waitForSelector('#banner [data-do=receipt]',{timeout:40000})
   }else{
     await page.click('#banner [data-do='+step+']')
     await page.waitForFunction(()=>!document.getElementById('toast').hidden&&!document.body.hasAttribute('aria-busy'),null,{timeout:40000})

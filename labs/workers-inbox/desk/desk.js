@@ -40,7 +40,7 @@ const halting='若有未完成的委托，网关已停止放行，这不代表�
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
   room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
-  inactive:'有成员已暂停或撤销。请先检查成员。',not_allowed:'该身份没有访问权限。',capability:'该成员没有这项能力。',
+  inactive:'有成员已暂停或撤销。请先检查成员。',not_allowed:'该身份没有访问权限。',capability:'该成员没有这项能力。请换一位成员，或换一个角色。',
   archived:'会话已归档，恢复后才能发送。',bad_post:'正文或点名名单不合适，请检查后重试。',
   publish_denied:'请检查主动留言权限。旁听成员只能收消息。',private_reference:'部分成员看不到这条引用。请取消引用，单独整理可分享的信息。',fixed_dm:'私聊成员固定，请另建群聊。',
   room_unavailable:'会话不可用，请重新选择。',name_in_use:'这个名字已经有人用了。',actor_changed:'Bot 状态已经变化，请重新打开设置。',
@@ -55,6 +55,8 @@ const errors={
   forbidden:'本机入口已失效，请从终端重新打开工作台。',network:'连接暂时中断。提交结果待核对，请勿直接重复发送。',
   wake_not_allowed:'旁听成员不能接收委托。请先换成其他角色。',fixed_dm:'私聊的成员固定，群聊最多八位。请另建会话。',bad_pin:'这条消息不能置顶。请核对后再试，进行中的委托要等结束。',
   invalid_request:'请求无法处理，请检查输入。',expired:'本次试用已经到期。',closed:'本次试用已经结束。',
+  page_stale:'页面显示的内容已过期，没有发出。请核对刷新后的内容再决定。',not_shown:'没有发出。请刷新页面，核对显示的原对象和内容后再决定。',
+  maybe_sent:'没有重发。这条可能已经交出过，网关这次查无也不能排除。请只按原号查询，勿重发。',still_sending:'这个编号正在提交，没有再次发出。请稍后只查回执。',target_unverified:'核对不了原对象，没有发出。请稍后刷新，或只查回执。',
   stop_incomplete:'部分设备尚未确认停用，请用终端执行 ./trail stop 重试。'}
 const samples=[
   ['按得分选择下一项复验','请查三项虚构实验。哪项得分最高？请核对排名，并给出下一步建议。'],
@@ -125,6 +127,9 @@ let paging=false,viewing=null,shown
 const drafts=new Map()
 // Keep an ambiguous write visible even when Mac received the receipt but the browser lost it.
 const unconfirmed=new Map()
+// Numbers that the gateway clearly did not have and that must not go out again. They stay listed, but hold nothing up.
+const absent=new Set()
+let banner
 function pending(){
   return [...new Map([...(data?.uncertain||[]),...unconfirmed.values()].map(x=>[x.key,x])).values()]
 }
@@ -168,6 +173,7 @@ function finish(reason='closed'){
   sessionStorage.removeItem('desk')
   drafts.clear()
   unconfirmed.clear()
+  absent.clear()
   if($('dialog').open) $('dialog').close()
   $('shell').innerHTML=`<main class="ended"><img src="/mark.svg" width="40" height="40" alt=""><h1>${esc(errors[reason]||errors.closed)}</h1><p>再次打开 SwarmTrail 可以开始新的试用。</p></main>`
 }
@@ -177,11 +183,30 @@ function connection(){
   $('mode').textContent=hub==='ready'?(data?.local?'本机试用':'Cloudflare 已连接'):hub==='offline'?'断线重连中':'正在连接'
   // Only on this machine is a fact of its own. Anything not marked so may have been sent.
   const list=pending(),saved=list.filter(x=>x.state==='saved').length
+  // What was found missing and can never go out again steps back behind the rest.
+  const first=list.find(x=>!absent.has(x.key))||list[0]
   $('banner').hidden=hub!=='offline'&&!list.length
-  $('banner').innerHTML=list.length?`${[list.length>saved&&`${list.length-saved} 条操作已发出，结果不明`,saved&&`${saved} 条只存在本机，没有发出`].filter(Boolean).join('；')}。最早一条${list[0].state==='saved'?'没有发出':'结果不明'}
-    <button data-do="receipt" data-id="${esc(list[0].key)}">只查回执</button>
-    <button data-do="retry" data-id="${esc(list[0].key)}">按原号重试</button>`:
-    '实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button>'
+  const html=list.length?`<p>${[list.length>saved&&`${list.length-saved} 条操作已发出，结果不明`,saved&&`${saved} 条只存在本机，没有发出`].filter(Boolean).join('；')}。${first===list[0]?'最早一条':'下面这条'}${first.state==='saved'?'没有发出':'结果不明'}</p>
+    ${original(first)}`:'<p>实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button></p>'
+  // Hub events come often. An unfolded text and the focus stay unless the words themselves changed.
+  if(html===banner) return
+  $('banner').innerHTML=banner=html
+}
+// The machine describes the exact operation it would send. Whatever it could not check has no digest, and then no retry.
+function original(x){
+  const s=x.shown,row=([k,v])=>`<dt>${esc(k)}</dt><dd>${folded(v)}</dd>`
+  const can=!!s?.digest
+  return `<dl>${s?[...s.rows,['意图',s.intent??'不能识别'],['内容',s.text??(s.intent?'没有另外的内容':'不能识别')]].map(row).join(''):''}
+    ${x.at?`<dt>首次保存</dt><dd>${esc(new Date(x.at).toLocaleString('zh-CN'))}</dd>`:''}</dl>
+    <p>${can?'点击后先查询；只有网关明确查无、依据齐全、内容和会话及权限都没变时，才按原号提交一次。':
+      (s?.why==='maybe_sent'?'这条可能已经交出过，不能按原号再交，请勿重发。':s?.why==='target_changed'?'原来的会话、成员或权限已经变化，不能按原号提交。':'取不到或核对不了原对象，不能按原号提交。')+'这里只能查询。'}</p>
+    <button data-do="receipt" data-id="${esc(x.key)}">只查回执</button>
+    ${can?`<button data-do="retry" data-id="${esc(x.key)}" data-shown="${esc(s.digest)}">按原号重试</button>`:''}`
+}
+const folded=v=>{
+  const all=Array.from(String(v))
+  return all.length>120||String(v).split('\n').length>4?`<details><summary>${esc(all.slice(0,60).join('').replaceAll('\n',' '))}… 展开全文（${all.length} 字）</summary><div class="plain">${esc(v)}</div></details>`:
+    `<span class="plain">${esc(v)}</span>`
 }
 function drawRooms(){
   const query=$('filter').value.trim().toLowerCase()
@@ -312,7 +337,7 @@ function composer(){
   const badAudit=draft.mode==='audit'&&!canAudit(draft.plan)
   const invalid=badAudit||draft.mode==='panel'&&(draft.plan.length<3||room.members[draft.plan.at(-1)]?.role!=='editor')
   const stale=draft.rev!==room.rev
-  const blocked=pending().some(x=>x.op==='post'&&x.room===active)
+  const blocked=pending().some(x=>x.op==='post'&&x.room===active&&!absent.has(x.key))
   $('quote').hidden=!draft.reply
   $('quote').innerHTML=draft.reply?`<span>引用 ${esc(draft.reply.body.slice(0,78))}</span><button type="button" class="icon" data-do="unquote" aria-label="取消引用">${svg('x')}</button>`:''
   $('explain').textContent=blocked?'请先按原编号核对上一条消息。':stale?'成员或设置已变更，请先核对。':
@@ -611,6 +636,11 @@ async function send(body){
   try{
     const result=await api(body)
     if(ended) return
+    if(checking&&result.status!=='stored'&&!operation.shown?.digest){
+      absent.add(body.key)
+      connection()
+      if(operation.shown?.why==='target_changed') return toast('网关没有收到，未重发。原来的会话、成员或权限已经变化，不能按原号提交。仍要发送，请重新填写。')
+    }
     if(checking&&result.status!=='stored') return toast(result.local==='stored'?errors.closed_unverified:result.local==='unsure'?'网关目前没有这条记录，先前的提交可能还在途中，结果未知。未重发。':'这条操作只存在本机，没有发出，网关没有收到。未重发。')
     const ack=checking?result.answer:result
     if(ack.closed){finish();return}
@@ -629,6 +659,7 @@ async function send(body){
       $('body').focus()
     }
     if(body.op==='new') $('body').focus()
+    if(body.op==='retry'&&ack.duplicate) return toast('网关已有原记录，没有再次提交')
     toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行，这不代表设备已经停下。执行情况请看详情。'+caution:'未签收的部分不再投递',
       receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:body.archived?'会话已归档。'+halting:'会话已更新',member:'成员已更新。'+halting,
       actor:body.status==='active'?'Bot 已更新':'Bot 已更新。'+halting})[body.op]||'已保存')
@@ -783,8 +814,9 @@ document.addEventListener('click',async e=>{
         } finally {btn.disabled=false}
         break
       }
-      case 'receipt':
-      case 'retry':await send({op:act,key:id});break
+      case 'receipt':await send({op:act,key:id});break
+      // The digest names what this page shows. The machine sends nothing else.
+      case 'retry':await send({op:act,key:id,shown:btn.dataset.shown});break
       case 'example':suggest(Number(id));break
       case 'unquote':draft.reply=null;composer();break
       case 'quote':

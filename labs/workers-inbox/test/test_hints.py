@@ -96,9 +96,9 @@ class Hints(unittest.TestCase):
     def test_every_way_to_send_explains_every_refusal(self):
         common=("person","room")
         entries=dict(
-            owner=(cli.HINTS,("owner","target"),("write","post",*common)),
-            device=(pair.HINTS,("notice","target"),("notice","cancelNotice",*common)),
-            delegation=(delegate.HINTS,("delegate","target"),("delegate",*common)))
+            owner=(cli.HINTS,("owner","target","again","original"),("write","post",*common)),
+            device=(pair.HINTS,("notice","target","again"),("notice","cancelNotice",*common)),
+            delegation=(delegate.HINTS,("delegate","target","again"),("delegate",*common)))
         for name,(hints,modules,methods) in entries.items():
             codes=set().union(*map(refusals,modules),answers(*methods))
             self.assertGreater(len(codes),12,name)
@@ -108,14 +108,15 @@ class Hints(unittest.TestCase):
     def test_the_new_refusals_are_among_them(self):
         """The scan itself must see them, or it would pass by finding nothing."""
         self.assertLessEqual({"target_changed","target_unverified"},refusals("target"))
-        self.assertLessEqual({"key_conflict","intent_unverified","draft_only","was_refused","no_local_record"},refusals("owner"))
+        self.assertLessEqual({"key_conflict","intent_unverified","draft_only","was_refused","no_local_record","not_shown"},refusals("owner"))
         self.assertLessEqual({"key_conflict","target_changed","target_unverified"},refusals("notice"))
+        self.assertLessEqual({"maybe_sent","still_sending"},refusals("again"))
         self.assertLessEqual({"key_conflict","notice_limit","reply_unavailable"},answers("notice"))
 
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
         words=dict(re.findall(r"(\w+):'([^']*)'",page.split("const errors={")[1].split("\n}\n")[0].split("\nconst ")[0]))
-        for code in sorted({"key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified"}|answers("write","post","room")|{"wake_not_allowed","fixed_dm","bad_pin"}):
+        for code in sorted(refusals("again")|refusals("original")|{"not_shown","page_stale","key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified"}|answers("write","post","room")|{"wake_not_allowed","fixed_dm","bad_pin"}):
             with self.subTest(code=code): self.told(code,words.get(code))
 
     def test_each_command_prints_them(self):
