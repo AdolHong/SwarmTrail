@@ -54,8 +54,10 @@ class Install(Case):
         self.addCleanup(self.cloud.close)
         allowed.add(self.cloud.http.server_address)
         self.round=dict(round=0,state="none",retired=False)
+        # Asking which account is logged in goes to the platform too. The stand-in would not see it.
+        self.asked=[]
         for obj,key,value in ((link,"ISOLATED",True),(install,"STAND_IN",self.cloud.url),(provision,"API",self.cloud.url),
-                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"accounts",lambda:[ACCOUNT]),
+                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"accounts",lambda:self.asked.append(1) or [ACCOUNT]),
                 (cloud,"credential",lambda:{"Authorization":"Bearer fake-token-for-loopback-only"}),
                 (setup,"fetch_wheel",lambda:None),(issued,"node",lambda *a:dict(pub="a"*43,kid="b"*43)),(issued,"look",lambda rec:self.round)):
             self.enterContext(patch.object(obj,key,value))
@@ -145,6 +147,7 @@ class Install(Case):
                 self.install(code="unbound_write")
                 self.discard(code="discard_closed")
                 with self.assertRaisesRegex(link.Error,"unbound_write"): install.recheck({})
+        self.assertEqual(self.asked,[])
         # Even a journal that says everything was confirmed opens nothing.
         self.install(yes=1,code="not_confirmed")
         rec=link.read(issued.record())
@@ -172,6 +175,7 @@ class Install(Case):
             j=install.load()
             kept={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
             self.cloud.requests.clear()
+            self.asked.clear()
             before=copy.deepcopy((self.cloud.services,self.cloud.stores))
             for isolated,api in ((True,real),(False,real),(False,self.cloud.url),(True,self.cloud.url)):
                 with self.subTest(prepare=prepare.__name__,isolated=isolated,api=api),patch.object(install,"permit",lambda:None), \
@@ -180,7 +184,7 @@ class Install(Case):
                     self.assertEqual(self.discard(code="discard_closed"),0)
                     with self.assertRaisesRegex(link.Error,"^discard_closed$"): install.deliver(j,"delete","DELETE",install.at(j))
                     with patch.object(sys,"argv",["pair","discard"]),self.assertRaisesRegex(link.Error,"不提供删除.*记录都已保留.*人工核对.*不要换名重装"): pair.main()
-            self.assertEqual((self.cloud.requests,self.cloud.services,self.cloud.stores),([],*before))
+            self.assertEqual((self.cloud.requests,self.cloud.services,self.cloud.stores,self.asked),([],*before,[]))
             self.assertEqual({p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()},kept)
 
     # Interruptions
@@ -524,6 +528,7 @@ class Install(Case):
                             cloud.fault("POST","versions$",*(["refuse",1,503] if fault==503 else [fault]))
                             self.install(code="install_unknown")
                             looks.clear()
+                            self.asked.clear()
                             change()
                             cloud.requests.clear()
                             cloud.late=late
@@ -532,7 +537,7 @@ class Install(Case):
                             # Each command starts from the files alone, like one after a restart.
                             for _ in range(4):
                                 with patch.object(sys,"stdin",Answer()),self.assertRaisesRegex(link.Error,"^discard_deployed$"): install.discard()
-                            self.assertEqual((cloud.requests,cloud.services,cloud.stores,looks),([],*before,[]))
+                            self.assertEqual((cloud.requests,cloud.services,cloud.stores,looks,self.asked),([],*before,[],[]))
                             self.assertEqual({p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()},files)
                             if fault=="lost": table.append((name,late,0,len(cloud.services),len(cloud.stores)))
         self.assertEqual({row[2:] for row in table},{(0,1,2)})
@@ -543,8 +548,9 @@ class Install(Case):
         self.install(code="install_binding")
         self.assertEqual(self.journal()["log"][-1]["state"],"done")
         self.cloud.requests.clear()
+        self.asked.clear()
         self.discard(yes=9,code="discard_deployed")
-        self.assertEqual(self.cloud.requests,[])
+        self.assertEqual((self.cloud.requests,self.asked),([],[]))
 
     def test_cleanup_refuses_everything_that_is_not_exactly_ours(self):
         def taken(w): w.update(tags=["theirs"])

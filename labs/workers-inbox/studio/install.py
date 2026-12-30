@@ -402,10 +402,11 @@ def discard():
         try: rec=issued.service(ready=False)
         except Error: raise Error("discard_refused") from None
         need(rec["state"]=="prepared" and rec["service"]==j["service"],"discard_refused")
-        gateway.use(j["account"])
         # The platform deletes by number alone and takes no condition, so whatever is checked before can be replaced until
-        # the deletion takes effect. For a service that may hold our program no check is good enough. It is never deleted.
+        # the deletion takes effect. For a service that may hold our program no check is good enough. It is never deleted,
+        # and this device's own record decides that before anybody is asked, the login included.
         need(not sent(j,"deploy"),"discard_deployed")
+        gateway.use(j["account"])
         last=latest(j,"delete")
         def gone():
             # Only after the platform confirmed the deletion. By itself an empty list proves nothing.

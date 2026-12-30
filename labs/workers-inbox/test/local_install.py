@@ -37,7 +37,10 @@ if Path.home()==root/'a':
     if os.environ['LOSE']!='switch': install.STAND_IN=provision.API
     install.address=lambda:'http://127.0.0.1:'+port
     install.PAUSE=.1
-    gateway.accounts=lambda:['"""+ACCOUNT+"""']
+    def accounts():
+        with (root/'identity').open('a') as f: print('read',file=f)
+        return ['"""+ACCOUNT+"""']
+    gateway.accounts=accounts
     cloud.credential=lambda:{'Authorization':'Bearer fake-token-for-loopback-only'}
     setup.fetch_wheel=lambda:link.install_wheel(link.PACKAGE/'node_modules/websockets.whl')
 """
@@ -55,6 +58,10 @@ class First(Trial):
         assert self.cloud.writes()==self.want,self.cloud.writes()
         return [sum(k=="create" for k,_ in self.cloud.effects),*(calls.count(k) for k in ("status","open","close","retire"))]
 
+    def identity(self):
+        """How often the login was asked for its accounts. That goes to the platform too, past the stand-in."""
+        return len((self.root/"identity").read_text().splitlines()) if (self.root/"identity").exists() else 0
+
     def serve(self,version):
         """The platform starts what it was sent, before it answers."""
         self.gateway.stdin.write(json.dumps(version)+"\n")
@@ -66,7 +73,7 @@ class First(Trial):
         cloud,yes=self.cloud,"yes\n"
         self.refuses("unbound_write","a","pair","install",stdin=yes*2,lose="switch")
         self.refuses("discard_closed","a","pair","discard",stdin=yes,lose="switch")
-        assert not cloud.requests
+        assert not cloud.requests and not self.identity()
         self.refuses("not_confirmed","a","pair","install",stdin=yes)
         self.totals()
         cloud.fault("POST","workers/workers$","lost")
@@ -107,16 +114,18 @@ class First(Trial):
         self.want+=[CREATE,DEPLOY]
         # It may be deployed, so it is not deleted, whether the lists are old or not. Each command is a new process.
         kept={n:(self.home["a"]/lab/n).read_bytes() for n in ("install.json","service.json")}
+        before=len(cloud.requests),self.identity()
         for late in (0,0,10**6,10**6):
             cloud.late=late
             self.refuses("discard_deployed","a","pair","discard",stdin=yes)
+        assert before==(len(cloud.requests),self.identity())
         cloud.late=0
         assert kept=={n:(self.home["a"]/lab/n).read_bytes() for n in kept} and (len(cloud.services),len(cloud.stores))==(1,2)
         self.totals()
         self.run_("a","pair","install")
         assert not cloud.missed()
         print("建服务、部署和清理的答复各丢失 1 次，部署被明确拒绝 2 次，都已核实确实注入。没有重发。")
-        print("空服务清理 1 次成功，1 次丢失答复后停下并保留记录，余下换用一台空白的模拟电脑。可能已部署的，重复确认清理 4 次，删除 0 次，记录不变。")
+        print("空服务清理 1 次成功，1 次丢失答复后停下并保留记录，余下换用一台空白的模拟电脑。可能已部署的，重复确认清理 4 次，删除 0 次，平台请求和身份读取均为 0 次，记录不变。")
 
     def changed(self):
         """Between the windows. A service that is not the one on the receipt gets no second window."""
@@ -166,12 +175,12 @@ class First(Trial):
                         z.extractall(cls.code[x])
                 self.run_round(1)
                 self.changed()
-                reads,writes=len(self.cloud.reads()),self.cloud.writes()
+                reads,writes,asked=len(self.cloud.reads()),self.cloud.writes(),self.identity()
                 self.run_round(2)
                 assert self.cloud.writes()==writes==self.want
                 assert len(self.cloud.reads())>reads     # The receipt was checked again, by reading.
                 self.refuses("discard_refused","a","pair","discard",stdin="yes\n")
-                print("第二窗管理写入 0 次，只读重核安装回执",len(self.cloud.reads())-reads,"次请求。全程管理写入",len(writes),"次。")
+                print("第二窗管理写入 0 次，只读重核安装回执",len(self.cloud.reads())-reads,"次请求，另有身份读取",self.identity()-asked,"次。全程管理写入",len(writes),"次。")
             finally: outside.tidy(*self.ending(),watch.end)
         assert not (root/"strays").exists()
         watch.verdict()
