@@ -16,6 +16,14 @@ from studio import target
 from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
 
 
+# What a refused stop, or a claim behind a shut door, means to the person who reads this device's log.
+HINTS={
+    "door_mismatch":"停止报告前后矛盾，或与这台设备先前所说不符，网关没有采用，委托仍显示未确认。请保留执行库，按子任务编号核对，不要重派。",
+    "not_ended":"网关上这个子任务还没有结束，停止报告没有记下。报告仍留在本机，请先查询委托状态，设备下次连接时会再交。",
+    "door_shut":"这个领取号已经停止，不会再动作。请按子任务编号核对执行记录，不要用它重新启动。",
+}
+
+
 def wellformed(x,*ids):
     return isinstance(x,dict) and all(isinstance(x.get(k),str) and re.fullmatch(ID,x[k]) for k in ids)
 
@@ -229,7 +237,8 @@ class Runner:
         self.settled=set()          # Refused for what it says. Not worth a second try before the next start.
 
     def note(self,event,**fields):
-        self.report(event,who=self.link.who,**fields)
+        said=HINTS.get(fields.get("reason"))
+        self.report(event,who=self.link.who,**fields,**(dict(hint=said) if said else {}))
 
     def reject(self,m,reason):
         # Not stored, so never acknowledged. Keep the evidence without repeating it on redelivery.

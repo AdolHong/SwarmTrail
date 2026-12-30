@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import cli,delegate,link,mac,notice,pair,reviewer,target
+from studio import cli,delegate,link,mac,notice,pair,reviewer,runner,target
 
 CODE="[a-z][a-z_]*[a-z]"
 NEXT="请|先|再|用 |执行|查看|核对|不用|稍后|可以|可按"
@@ -50,11 +50,11 @@ def answers(*methods):
 INSIDE={
     "log of the device: the program records it and goes on, nobody typed anything":{
         "brain":"action_kind bad_evidence model_output",
-        "runner":"action_not_allowed answer_late corrupt_result door_shut gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
+        "runner":"action_not_allowed answer_late corrupt_result gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
         "reviewer":"lease_ending review_cut review_failed review_large review_off review_older review_output review_place review_session review_supervisor review_timeout",
         "host":"model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control","link":"who"},
     "between device and gateway: a claim, a start, a result or a receipt":{
-        "studio-store":"ack_required bad_result claimed door_mismatch lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable not_ended policy review_closed session_required start_required unavailable"},
+        "studio-store":"ack_required bad_result claimed lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable policy review_closed session_required start_required unavailable"},
     "answered to the connected web assistant, not to a command":{
         "mac-worker":"denied grant_ending invalid_result parent_unavailable source_changed tag_in_use trial_limit unavailable",
         "research-worker":"already_replied bad_directory confirmation_expired denied draft_limit grant_ending inbox_full invalid_letter message_conflict no_listener tag_in_use trial_complete trial_limit"},
@@ -69,7 +69,7 @@ INSIDE={
 class Hints(unittest.TestCase):
     def test_every_code_of_the_candidate_has_words_or_a_stated_place(self):
         """All programs, all gateways, no module left out. An entry that no longer exists fails too."""
-        lists=[cli.HINTS,pair.HINTS,pair.ISSUED,pair.RECOVERY_HINTS,delegate.HINTS,reviewer.HINTS,
+        lists=[cli.HINTS,pair.HINTS,pair.ISSUED,pair.RECOVERY_HINTS,delegate.HINTS,reviewer.HINTS,runner.HINTS,
                dict(re.findall(r'"(\w+)":"([^"]*)"',inspect.getsource(mac.hint)))]
         worded=set().union(*lists)
         found={p.stem:refusals(p.stem) for p in (LAB/"studio").glob("*.py")}
@@ -112,6 +112,20 @@ class Hints(unittest.TestCase):
         self.assertLessEqual({"key_conflict","target_changed","target_unverified"},refusals("notice"))
         self.assertLessEqual({"maybe_sent","still_sending"},refusals("again"))
         self.assertLessEqual({"key_conflict","notice_limit","reply_unavailable"},answers("notice"))
+
+    def test_a_refused_stop_is_explained_in_the_log_of_the_device(self):
+        """Nobody typed anything. The person who looks for the reason finds it next to the code."""
+        self.assertLessEqual({"door_mismatch","not_ended"},answers("door"))
+        self.assertIn("door_shut",refusals("runner"))
+        self.assertEqual(set(runner.HINTS),{"door_mismatch","not_ended","door_shut"})
+        for code,words in runner.HINTS.items():
+            with self.subTest(code=code):
+                self.told(code,words)
+                seen=[]
+                device=runner.Runner.__new__(runner.Runner)
+                device.link,device.report=type("Link",(),dict(who="iris")),lambda event,**kw: seen.append((event,kw))
+                device.note("door_refused",job="x",reason=code)
+                self.assertEqual(seen,[("door_refused",dict(who="iris",job="x",reason=code,hint=words))])
 
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
