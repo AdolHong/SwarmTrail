@@ -433,6 +433,36 @@ class Device(Case):
                         with self.assertRaises(link.Error): notice.lookup(me,key)
                 self.assertEqual((left,asked),([],[bool(i%2) for i in range(len(answers))]))
 
+    def test_a_state_that_can_not_be_confirmed_again_submits_nothing(self):
+        """Not even a note that never left this machine goes out while the gateway's own record of it stays in doubt."""
+        cfg=self.window()
+        room,me=self.room(),link.Link(cfg,"atlas")
+        at=dict(status="stored",id="a"*32,delivery="waiting")
+        done,no=dict(at,delivery="delivered"),link.Error("incomplete_receipt",409)
+        for name,left in (("draft",False),("maybe",True)):
+            for what,answers in (("never settles",[at,no,done,no,at,no]),("unchanged",[at,no,at]),("gone",[at,no,dict(status="unknown")]),
+                                 ("lost",[at,no,link.Error("network",503)])):
+                with self.subTest(state=name,answers=what):
+                    key,sent=link.gen(),[]
+                    if left:
+                        with self.gateway(cfg,[room],[],refuse="http_502"): self.say(cfg,"虚构",key)
+                    else:
+                        first,_=notice.keep(me,key,"虚构")
+                        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None)
+                    rest=list(answers)
+                    with self.gateway(cfg,[room],sent):
+                        api=link.Link.api
+                        def doubtful(l,m):
+                            if m["op"]!="receipt": return api(l,m)
+                            given=rest.pop(0)
+                            if isinstance(given,link.Error): raise given
+                            return given
+                        with patch.object(link.Link,"api",doubtful),self.assertRaises(link.Error) as told:
+                            notice.publish(me,room["id"],2,key,text="虚构")
+                    self.assertEqual((sent,rest),([],[]))
+                    self.assertIn("network" if what=="lost" else "incomplete_receipt",str(told.exception))
+                    self.assertEqual([(p["key"],p["state"]) for p in notice.pending(me)][-1:],[(key,"unsure" if left else "saved")])
+
     def test_only_an_eligible_miss_can_offer_a_retry(self):
         cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
         with self.gateway(cfg,[room],sent,refuse="http_502"):
