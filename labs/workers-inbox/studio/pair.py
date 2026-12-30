@@ -614,7 +614,7 @@ def run():
     sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
     sub.add_parser("install",help=DRILL,description=DRILL)
-    sub.add_parser("discard",description=DRILL,help="按编号删除从未部署过程序的空服务，需另行确认。可能部署过的一律不删")
+    sub.add_parser("discard",description=KEPT+"仅隔离演练可删除本机替身里的空服务。",help="真实服务不提供删除，请所有者在平台上人工核对。仅供隔离演练")
     give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
     give.add_argument("recipient",choices=("bot-b","bot-c"))
     give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
@@ -640,7 +640,7 @@ def run():
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
     if args.op in ("install","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
-        raise Error("unbound_write")
+        raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     with processing(args.op):
         if args.op=="setup":
             need(sys.platform=="darwin","mac_required")
@@ -693,6 +693,7 @@ NO_WINDOW="找不到原活动窗口。本版禁用新建和发布。请在原管
 PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发。先由所有者核对双方发布记录，再用 ./trail pair setup 核对未决项。只有确认未生效才能结清，结清后仍不能重发。"
 BLOCKED="本版禁用新建和发布，不能重发。重复安装、登录或重新批准都不能解除限制。请保留原登记，已有同版有效原窗才可用 ./trail pair resume 恢复。"
 # Codes of windows issued on the owner's machine. They mean the same wherever they come up.
+KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
 ISSUED={
     "owner_only":"仅所有者可取出本轮 B 或 C 的凭证。",
@@ -703,18 +704,19 @@ ISSUED={
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
     "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
-    "install_name_taken":"同名服务已经存在，不能证明是本次创建的，已停止，没有覆盖。可用 pair discard 结清本机记录，再重新准备一个新名称。",
+    "install_name_taken":"同名服务已经存在，不能证明是本次创建的，已停止，没有覆盖。本机记录已保留，请所有者在平台上人工核对，不要换名重装。",
     "install_mismatch":"编号、名称、标记或版本与本机记录不符，已停止。请保留记录并核对，不要按同名服务继续或删除。",
     "install_entry":"服务的公开或预览入口不是关闭状态，已停止。请核对是谁打开的。",
     "install_binding":"线上版本的绑定与本次安装不符，已停止，没有登记。",
     "install_store":"没有核实到两个新建的存储类，已停止，没有登记。",
     "install_gone":"平台的读数里没有原编号的服务，而本机没有删除它的记录。可能是读数滞后，不能当作已删除，已停止。请稍后重试并核对账户。",
-    "install_changed":"程序或地址与上次确认的内容不同，已停止。请换回当时的版本，或先清理再重新准备。",
+    "install_changed":"程序或地址与上次确认的内容不同，已停止。请换回当时的版本再继续，不要换名重装。",
     "install_damaged":"首装记录损坏或不完整。请保留原件，不要改写或重建。",
-    "install_left":"本机还有一份首装记录，但找不到对应的服务登记，已停止。若上次清理中途停下，执行 pair discard 完成它，否则请保留并核对两份记录。",
+    "install_left":"本机还有一份首装记录，但找不到对应的服务登记，已停止。请保留现有记录，由所有者人工核对，不要重装。",
     "install_receipt":"平台现状与安装回执不符，没有批准新一轮。请保留记录并核对服务，不要重装。",
     "install_missing":"本机没有首装记录，没有可清理的内容。",
-    "discard_unfinished":"上次清理还没有确认完成，不能继续安装。请执行 pair discard 查看结果，它不会重发删除。",
+    "discard_unfinished":"上次清理还没有确认完成，不能继续安装，也不会重发删除。本机记录已保留，请所有者在平台上人工核对，不要换名重装。",
+    "discard_closed":KEPT,
     "discard_refused":"这个服务已经登记、不是空的、有依赖，或在确认期间有变化，没有删除。",
     "discard_deployed":"程序可能已经部署到这个服务，所以不删除，读数和服务答复都不能改变这一点。登记和记录已保留，请由所有者另行核对，不要换名重装。",
     "discard_unknown":"删除请求可能已发出，但没有收到平台确认，不会重发，也不当作已删除。本机记录已保留，请由所有者核对，不要换名重装。",

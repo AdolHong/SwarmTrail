@@ -65,7 +65,7 @@ class First(Trial):
         """Every write loses its answer once. Reading settles it, and a write that has not left needs its own yes."""
         cloud,yes=self.cloud,"yes\n"
         self.refuses("unbound_write","a","pair","install",stdin=yes*2,lose="switch")
-        self.refuses("unbound_write","a","pair","discard",stdin=yes,lose="switch")
+        self.refuses("discard_closed","a","pair","discard",stdin=yes,lose="switch")
         assert not cloud.requests
         self.refuses("not_confirmed","a","pair","install",stdin=yes)
         self.totals()
