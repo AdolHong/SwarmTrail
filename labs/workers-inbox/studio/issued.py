@@ -257,16 +257,18 @@ def approve(minutes,answer):
     need(abs(now()-state["now"])<=SKEW,"clock_off")
     if old and old.get("issued") and state["state"]=="closed" and old["space"]==state["space"]:
         need(provision.stopped(old),"stop_incomplete")
+    checked=""
     if rec.get("receipt"):
         from studio import install
         install.recheck(rec)
+        checked="安装回执已只读重核，没有变化。"
     remote=receipts(rec,answer())
     round=state["round"]+1
     start=state["now"]//1000
     until=(start+minutes*60)*1000
     lines=display(remote)
     yes("将批准这两端，并开启第 "+str(round)+" 轮：\n"+lines+"\n到期  "+time.strftime("%m-%d %H:%M",time.localtime(until/1000))+
-        "，服务  "+rec["url"]+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。不会发布或修改服务。输入 yes 批准，其他输入都会放弃。")
+        "，服务  "+rec["url"]+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。"+checked+"不会发布或修改服务。输入 yes 批准，其他输入都会放弃。")
     cfg=window(rec,round,gen(),until,"bot-a",provision.release(pair.FILES)[0])
     home=folder(cfg["space"])
     active=(HOME/"active").read_text() if old else None

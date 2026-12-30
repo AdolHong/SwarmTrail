@@ -383,7 +383,6 @@ class Install(Case):
         rec=link.read(issued.record())
         self.cloud.requests.clear()
         self.do(lambda:install.recheck(rec),yes=0)
-        self.assertIn("管理写入 0 次",self.seen.getvalue())
         kept=copy.deepcopy((self.cloud.services,self.cloud.stores))
         w=lambda:self.only()
         def newer(): w()["versions"].append(dict(w()["versions"][0],id="1"*8+"-1111-1111-1111-"+"1"*12))
@@ -431,7 +430,7 @@ class Install(Case):
         self.sent(DELETE)
         self.assertEqual((self.cloud.effects[-1],list(self.cloud.services)),(("delete",number),[other["id"]]))
         self.assertFalse(install.path().exists() or issued.record().exists())
-        self.assertEqual(len(list(self.base.glob("*.removed-*.json"))),2)
+        self.assertEqual(len(list(self.base.glob("*.removed-*"))),2)
         self.discard(code="install_missing")
 
     def test_cleanup_takes_a_deployed_service_only_while_it_never_had_a_round(self):

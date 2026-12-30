@@ -358,7 +358,6 @@ def recheck(rec):
     try: facts=verify(j)
     except Error as e: raise Error("install_receipt") if str(e).startswith("install_") else e
     need(all(facts[k]==receipt.get(k) for k in facts),"install_receipt")
-    provision.trace("已只读重核安装回执，服务编号、版本、部署、绑定和存储都没有变化。管理写入 0 次。")
 
 
 # Cleaning up, a command of its own
@@ -410,6 +409,7 @@ def discard():
         j["stage"]="removed"
         keep(j)
     # Set aside, not erased. The journal goes last, so an interruption here is finished by the same command.
-    for file in (issued.record(),path()):
-        if file.exists(): os.replace(file,file.with_name(file.stem+".removed-"+j["name"][-8:]+".json"))
+    # The key goes along. Its service is gone, so it can no longer open anything.
+    for file in (issued.key(j),issued.record(),path()):
+        if file.exists(): os.replace(file,file.with_name(file.stem+".removed-"+j["name"][-8:]))
     return dict(removed=j["worker"],name=j["name"])
