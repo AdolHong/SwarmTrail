@@ -22,7 +22,7 @@ class Wording(unittest.TestCase):
         self.assertIn("await_reply:'"+cli.NEXT["await_reply"]+"'",DESK)
         for part in ("获准启动不代表已经执行","可能晚于动作"): self.assertIn(part,cli.NEXT["await_reply"])
         self.assertIn("const caution='"+cli.CAUTION+"'",DESK)
-        for part in ("以网关确认撤销为准","已获准的动作仍可能发生一次，撤销不能证明设备已经停下"):
+        for part in ("以网关确认撤销为准","已获准的动作仍可能发生一次，撤销不能证明设备已经停止"):
             self.assertIn(part,cli.REVOKE)
             self.assertIn(part,DESK)
 

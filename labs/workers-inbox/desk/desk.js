@@ -823,7 +823,7 @@ document.addEventListener('click',async e=>{
       case 'bot':editBot(id);break
       case 'disable':{
         const p=byId(id)
-        dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，撤销不能证明设备已经停下。</p>',
+        dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，撤销不能证明设备已经停止。</p>',
           '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
         break
       }
