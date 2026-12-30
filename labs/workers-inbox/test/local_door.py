@@ -140,7 +140,10 @@ class Door(Real):
     def begin(self,point,ttl=300,**kw):
         room=self.dm(self.who,self.role)
         if point: self.freeze(point,self.who)
+        before=len(self.log(self.who,"connected"))
         p=self.device(self.who,**kw)
+        # Up and connected first. A short lease is not to be spent on starting a process.
+        self.until(lambda: len(self.log(self.who,"connected"))>before,30)
         root=Owner(self.cfg).ask(Owner(self.cfg).room(room["id"]),ASK,[self.who],ttl=ttl)["id"]
         jid=self.jobs(room,root)[self.who]["id"]
         if point: self.frozen(p,self.who)
@@ -236,8 +239,11 @@ class Confirmed(Door):
         for point in POINTS:
             with self.subTest(end=how,point=point,then=then):
                 self.model.rows.clear()
+                # Also after a case that failed: nothing of it may stand in the way of the next.
+                for q in self.procs: self.end(q)
+                for f in self.tmp.glob("atlas.log*"): f.unlink()
                 with self.gateway():
-                    room,p,root,jid=self.begin(point,ttl=5 if how=="lease" else 300)
+                    room,p,root,jid=self.begin(point,ttl=8 if how=="lease" else 300)
                     self.end_right(how,room,root)
                     for _ in range(2):
                         time.sleep(.2)
@@ -252,8 +258,6 @@ class Confirmed(Door):
                     gone=sum(row["target_before"][k]-before[k] for k in before)
                     # Between the last look and the action one step still happens. It is counted, and the word comes after it.
                     self.assertEqual(gone,int(then=="resume" and point.startswith("looked.")))
-                for q in self.procs: self.end(q)
-                (self.tmp/"atlas.log").unlink(missing_ok=True)
 for how in ("revoke","pause","cancel","lease"):
     for then in ("resume","restart"):
         setattr(Confirmed,f"test_{how}_{then}",lambda self,how=how,then=then: self.each(how,then))
@@ -429,6 +433,59 @@ class Sides(Door):
             with self.gateway(): self.assertEqual(self.traced(root,jid)["state"],"cancelled")
         finally: link.PACKAGE=package
         with self.gateway(): self.assertTrue(self.words(root).startswith("已确认停止"))
+
+
+    def test_work_left_by_the_older_device_program(self):
+        """Killed after its action, upgraded, withdrawn. The new program cannot say what was done, only that no more will be."""
+        old=self.older()
+        for point in ("finish.before","check"):
+            with self.subTest(killed=point),self.gateway():
+                room=self.dm("iris","review")
+                self.freeze(point)
+                p=self.device("iris",model=None,code=old)
+                root,ids=self.ask(room,["iris"])
+                self.frozen(p)
+                acts=len(self.did(ids["iris"]))
+                self.end(p)
+                self.withdraw("revoke",room,root)
+                self.settle(p:=self.start("iris",model=None))
+                self.end(p[0])
+                self.assertEqual(self.received(root,ids["iris"])["basis"],"none")
+                self.assertEqual(self.words(root),"已确认停止。此前做过什么没有记录")
+                self.assertEqual(len(self.did(ids["iris"])),acts)
+
+
+import local_delegate
+class Review(local_delegate.Pair):
+    def test_a_review_by_another_bot_never_confirms(self):
+        """It runs in a process of its own. Neither side takes the order of steps here as proof."""
+        with self.gateway():
+            self.enable("iris")
+            room=self.pair()
+            for point in ("check","ready"):
+                with self.subTest(frozen=point):
+                    if point=="check": (self.tmp/"iris.log.check").touch()
+                    else: self.hold()
+                    p=self.receiver()
+                    asked=self.ask("atlas","iris",wait=0)
+                    if point=="check": self.until((self.tmp/"iris.log.frozen").exists)
+                    else: self.until(lambda: self.log("iris","session_opened"),20)
+                    self.cancel(room,asked["id"])
+                    if point=="check":
+                        (self.tmp/"iris.log.frozen").unlink()
+                        p.send_signal(signal.SIGCONT)
+                    else: self.hold(False)
+                    jid=self.job(room,asked["id"])["id"]
+                    self.until(lambda: self.journal("iris",jid)[0]=="stopped",30)
+                    self.delivered(room,self.note(room))
+                    text=self.cli("trace",asked["id"])
+                    self.assertIn("不能确定复核进程是否已退出",text)
+                    self.assertNotIn("确认停止。",text)
+                    self.assertIsNone(self.traced(asked["id"],jid)["door"])
+                    with sqlite3.connect(f"file:{self.book('iris')}?mode=ro",uri=True) as s:
+                        self.assertEqual(s.execute("SELECT count(*) FROM doors").fetchone(),(0,))
+                    self.end(p)
+del local_delegate
 
 
 class Mutant(Door):
