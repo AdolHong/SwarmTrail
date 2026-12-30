@@ -14,12 +14,12 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Event,Thread
 import time
 from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_issued
+import outside
 from local_issued import LAB,STATE,Trial,link
 from cloud_api import ACCOUNT
 from platform_api import Platform
@@ -44,28 +44,6 @@ if Path.home()==root/'a':
 CREATE="POST /workers/workers"
 DEPLOY="POST /workers/workers/NUMBER/versions?deploy=true"
 DELETE="DELETE /workers/workers/NUMBER"
-
-
-class Watch(Thread):
-    """Looks from outside at every process of this rehearsal, also at those the product starts by itself. It samples,
-    so it complements the audit hook, which sees each attempt but only inside the commands."""
-    def __init__(self,root):
-        super().__init__(daemon=True)
-        self.root,self.done,self.far,self.seen=str(root).encode(),Event(),set(),0
-
-    def run(self):
-        while not self.done.wait(.05):
-            for p in Path("/proc").glob("[0-9]*"):
-                try:
-                    if b"HOME="+self.root not in (p/"environ").read_bytes(): continue
-                    own={os.readlink(f) for f in (p/"fd").iterdir()}
-                    for table,here in (("tcp",("0100007F","00000000")),("tcp6",("0"*32,"0000000000000000FFFF00000100007F","0"*24+"01000000")),("udp",("0100007F","00000000"))):
-                        for line in (p/"net"/table).read_text().splitlines()[1:]:
-                            row=line.split()
-                            if "socket:["+row[9]+"]" not in own: continue
-                            self.seen+=1
-                            if row[2].split(":")[0] not in here: self.far.add((table,row[2]))
-                except OSError: continue
 
 
 class First(Trial):
@@ -159,8 +137,8 @@ class First(Trial):
             s.bind(("127.0.0.1",0))
             cls.port=str(s.getsockname()[1])
         self.cloud.live=self.serve
-        watch=Watch(root)
-        watch.start()
+        watch=outside.Watch(root)
+        watch.begin()
         with subprocess.Popen(["node","test/platform-local.mjs",cls.port],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             text=True,env=dict(PATH=os.environ["PATH"],HOME=str(root))) as cls.gateway:
             try:
@@ -194,16 +172,11 @@ class First(Trial):
                 assert len(self.cloud.reads())>reads     # The receipt was checked again, by reading.
                 self.refuses("discard_refused","a","pair","discard",stdin="yes\n")
                 print("第二窗管理写入 0 次，只读重核安装回执",len(self.cloud.reads())-reads,"次请求。全程管理写入",len(writes),"次。")
-            finally:
-                for x in "abc":
-                    if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
-                cls.gateway.stdin.close()
-                cls.gateway.wait(timeout=10)
-                watch.done.set()
-                watch.join()
-        assert not (root/"strays").exists() and not watch.far and watch.seen,(watch.far,watch.seen)
+            finally: outside.tidy(*self.ending(),watch.end)
+        assert not (root/"strays").exists()
+        watch.verdict()
         assert not [p for _,p in self.cloud.requests if not p.startswith("/client/v4/accounts/"+ACCOUNT+"/workers/")]
-        print("替身之外的网络请求 0。命令内逐次检查，所有进程另从外部抽样，抽到的",watch.seen,"个连接都在本机。真实安装和人工交接均零。")
+        print("替身之外的网络请求 0。命令内逐次检查，所有进程另从外部抽样，方式",outside.method,"，抽到的",watch.seen,"个连接都在本机。真实安装和人工交接均零。")
 
 
 if __name__=="__main__":
@@ -221,7 +194,7 @@ if __name__=="__main__":
         with tempfile.TemporaryDirectory(prefix="st-",dir="/tmp") as tmp: First().rehearse(Path(tmp))
     except Exception as exc:
         import traceback
-        if os.environ.get("TRACE"): traceback.print_exc()
+        outside.report("按编号首装演练",exc)
         frame=traceback.extract_tb(exc.__traceback__)[-1]
         raise SystemExit(f"演练失败，请核对离线依赖和演练步骤（{type(exc).__name__}，{frame.name}，第 {frame.lineno} 行）") from None
     finally: First.cloud.close()

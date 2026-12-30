@@ -21,6 +21,7 @@ import unittest
 from zipfile import ZipFile
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+import outside
 import stand_in
 from studio import link
 
@@ -190,10 +191,10 @@ class Three(unittest.TestCase):
     def delivered(self,x,key): return self.until(lambda:"即已送达" in self.status(x,key))
 
     @staticmethod
-    def gone(pid):
-        """Exited, or waiting for its host to collect it."""
-        state=subprocess.run(["ps","-o","stat=","-p",str(pid)],text=True,capture_output=True).stdout.strip()
-        return not state or state.startswith("Z")
+    def wake(pid):
+        """Lets a frozen process go on. One that has ended needs nothing."""
+        try: os.kill(pid,signal.SIGCONT)
+        except ProcessLookupError: pass
 
     def tearDown(self):
         self.assertEqual({x:self.rows(x,"SELECT count(*) FROM attempts")[0][0] for x in "abc"},self.ran)
@@ -412,7 +413,7 @@ class Three(unittest.TestCase):
         for x in "abc": self.run_("a","member","签收后引用","bot-"+x,"advice","--publish")
         history=lambda:json.loads(self.run_("a","--json","history","签收后引用"))
         # C is connected but frozen. The gateway has written to it and holds no receipt.
-        frozen=int(subprocess.check_output(["pgrep","-f","_bot "+self.space+" bot-c"],text=True).split()[0])
+        frozen=outside.pid_of("_bot "+self.space+" bot-c")
         os.kill(frozen,signal.SIGSTOP)
         try:
             asked=json.loads(self.run_("a","pair","say","三端问","-r","签收后引用","--yes"))
@@ -590,10 +591,10 @@ class Three(unittest.TestCase):
 
     def test_8_revoking_one_end_stops_it_for_good_and_leaves_the_others(self):
         # C is connected, but frozen: the gateway holds a note that C has not acknowledged.
-        frozen=int(subprocess.check_output(["pgrep","-f","_bot "+self.space+" bot-c"],text=True).split()[0])
+        frozen=outside.pid_of("_bot "+self.space+" bot-c")
         os.kill(frozen,signal.SIGSTOP)
         stored=json.loads(self.run_("c","pair","say","撤销前问","--to","bot-b","--yes"))
-        self.addCleanup(lambda:self.gone(frozen) or os.kill(frozen,signal.SIGCONT))
+        self.addCleanup(self.wake,frozen)
         waiting=self.say("a","c","还没签收")
         before=self.run_("a","--json","people")
         self.refuses("not_revoked","a","bot","bot-c","--state","revoked",stdin="\n")
@@ -605,7 +606,7 @@ class Three(unittest.TestCase):
         self.assertIn("不再投递",self.status("a",waiting["key"]))
         self.assertNotRegex(self.status("a",waiting["key"]),"撤销|暂停|移出")
         os.kill(frozen,signal.SIGCONT)
-        self.until(lambda:self.gone(frozen))
+        outside.until_gone(frozen)
         self.assertIn("不再投递",self.status("a",waiting["key"]))
         for args in (("start",),("say","还在吗","--to","bot-a","--yes")): self.refuses("inactive","c","pair",*args)
         # What C had already handed over still arrives. Nobody is left to receive a reply to it.
@@ -686,4 +687,4 @@ class Three(unittest.TestCase):
 if __name__=="__main__":
     import versions
     versions.report()
-    unittest.main()
+    outside.main()

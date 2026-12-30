@@ -16,6 +16,7 @@ from zipfile import ZipFile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cloud_api import Cloud
 import local_three
+import outside
 from local_three import LAB, STATE, SYSTEM, RUN, link
 
 BOOT="""
@@ -375,11 +376,13 @@ class Trial(local_three.Three):
                 print("查看、开窗、关窗、停用耗时合计（毫秒）",
                       [round(sum(float(t) for k,t in times if k==op)*1000) for op in ("status","open","close","retire")])
                 print("模拟管理接口发布、设置、删除均零。模拟交接程序包两份，每轮回执、指纹核对、凭证各两份。真实操作和人工交接均零。")
-            finally:
-                for x in "abc":
-                    if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
-                cls.gateway.stdin.close()
-                cls.gateway.wait(timeout=10)
+            finally: outside.tidy(*self.ending())
+
+    def ending(self):
+        """Each end, then the gateway. It is our own child, so its handle says when it has ended."""
+        def stop(x):
+            if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
+        return [*((lambda x=x:stop(x)) for x in "abc"),self.gateway.stdin.close,lambda:outside.until_gone(self.gateway,10)]
 
 def pair_mark(digest): return digest[:4]+" "+digest[4:8]
 
@@ -399,6 +402,7 @@ if __name__=="__main__":
             Trial().rehearse(Path(tmp))
     except Exception as exc:
         import traceback
+        outside.report("两轮演练",exc)
         frame=traceback.extract_tb(exc.__traceback__)[-1]
         raise SystemExit(f"演练失败，请核对离线依赖和演练步骤（{type(exc).__name__}，{frame.name}，第 {frame.lineno} 行）") from None
     finally: Trial.cloud.close()
