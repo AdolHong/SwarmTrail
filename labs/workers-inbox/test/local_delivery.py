@@ -125,6 +125,12 @@ class Case(local_delegate.Pair):
             return
         self.exited=clock()
 
+    def only(self):
+        """A device that misses its 20 ms opens a second program. The first one is then the wrong one to look at."""
+        opened=[x["pid"] for x in self.rows(self.tmp/"iris.log.times") if x["event"]=="child"]
+        if len(opened)>1: raise outside.Unverifiable(f"没有触发要测的情形：第一次启动错过时限，共打开 {len(opened)} 个程序。请在机器空闲时重跑")
+        return opened
+
     def release(self,pid,flag):
         """A test that failed halfway must not leave its stopped process behind."""
         try:
@@ -152,7 +158,7 @@ class Case(local_delegate.Pair):
                 self.addCleanup(self.release,int(pid.read_text()),str(flag))
                 if read: self.until(lambda: any(x["event"]=="read" for x in self.rows(theirs)))
                 if frozen:
-                    program=next(x["pid"] for x in self.rows(own) if x["event"]=="child")
+                    program,=self.only()
                     self.until(lambda: Path(f"/proc/{program}/stat").read_text().rpartition(")")[2].split()[0]=="T")
                 if change=="withdrawn": owner.member(owner.room(room["id"]),"iris","review",False,True)
                 else:
@@ -165,6 +171,7 @@ class Case(local_delegate.Pair):
                 p.send_signal(signal.SIGCONT)
             jid=self.job(room,asked["id"])["id"]
             self.until(lambda: self.journal("iris",jid)[0] in ("stopped","done"),20)
+            self.only()
             self.over=True
             watch.join(10)
             self.assertFalse(watch.is_alive(),"the program is still there")
