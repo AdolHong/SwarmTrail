@@ -218,7 +218,7 @@ class Runner:
         CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS admitted (job TEXT PRIMARY KEY, epoch TEXT);
         CREATE TABLE IF NOT EXISTS steps (job TEXT, n INTEGER, kind TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(job,n));
-        CREATE TABLE IF NOT EXISTS doors (job TEXT PRIMARY KEY, able INTEGER, shut INTEGER, basis TEXT, first INTEGER,
+        CREATE TABLE IF NOT EXISTS doors (job TEXT PRIMARY KEY, shut INTEGER, basis TEXT, first INTEGER,
           tries INTEGER NOT NULL DEFAULT 0, noted INTEGER);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
@@ -279,7 +279,7 @@ class Runner:
         if live: live.end()
         # A record from before steps were written down says nothing about what was done.
         known=self.db.execute("SELECT 1 FROM doors WHERE job=?",(jid,)).fetchone()
-        self.db.execute("INSERT OR IGNORE INTO doors(job,able) VALUES(?,?)",(jid,int(bool(self.gate()))))
+        self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
         self.db.execute("UPDATE doors SET shut=?,basis=? WHERE job=? AND shut IS NULL",
                         (now(),"live" if live else "saved" if known else "none",jid))
 
@@ -294,14 +294,13 @@ class Runner:
             # Only the last step can be saved without having been taken.
             doubt=next((n for n,_,s in steps if s=="planned"),None),basis=basis,saved=saved,**({"began":began} if began else {}))
 
-    def hand_over(self):
-        """Tell the gateway that the door is shut. Only what is already saved is told, and the lock of this member is held."""
-        gate=self.gate()
-        if gate is False: return
-        for jid,able in self.db.execute("""SELECT doors.job,able FROM doors JOIN attempts ON id=doors.job JOIN moments ON moments.job=id
+    def hand_over(self,unseen=False):
+        """Tell the gateway that the door is shut. Only what is already saved is told, and the lock of this member is held.
+        `unseen`: this member gets no connection, so nobody has said whether the gateway keeps such a word. Its answer to
+        the word itself decides. An older one refuses it before it looks at anything, and the word waits here."""
+        if not (unseen or self.gate()): return
+        for jid, in self.db.execute("""SELECT doors.job FROM doors JOIN attempts ON id=doors.job JOIN moments ON moments.job=id
                 WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchall():
-            # Without a stream, as for a paused member, the last gateway this claim has seen decides.
-            if gate is None and not able: continue
             with self.db: self.db.execute("UPDATE doors SET first=coalesce(first,?),tries=tries+1 WHERE job=?",(now(),jid))
             try:
                 got=wants(self.link.api(self.word(jid)),id=jid)
@@ -370,8 +369,7 @@ class Runner:
         self.note("starting",job=jid,root=job["root"],role=task["role"])
         self.steps=None if go else Steps(self.db,jid,attempt)
         with self.db:
-            if not go: self.db.execute("INSERT INTO doors(job,able) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET able=excluded.able",
-                                       (jid,int(bool(self.gate()))))
+            if not go: self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
         self.mark(jid,"started",started=1)
         seen=[]
         def effect():
@@ -473,14 +471,19 @@ class Runner:
     def process(self,job):
         with self.alone(): self._process(job)
 
-    def recover(self):
+    def owing(self):
+        """How many stops are saved here and not yet on record at the gateway."""
+        return self.db.execute("""SELECT count(*) FROM doors JOIN attempts ON id=job
+            WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchone()[0]
+
+    def recover(self,unseen=False):
         # Finished and expired work is absent from the pending feed, so ask about every open attempt.
         # This replays a saved result or closes the record. It never starts anything.
         for jid, in self.db.execute("SELECT id FROM attempts WHERE phase NOT IN ('done','stopped')").fetchall():
             self.process({"id":jid})
         # An older process that still holds the lock may be about to act. Until it lets go, nothing is confirmed.
-        if self.db.execute("SELECT 1 FROM doors JOIN attempts ON id=job WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL").fetchone():
-            with self.alone(): self.hand_over()
+        if self.owing():
+            with self.alone(): self.hand_over(unseen)
 
     def _process(self,job):
         jid=job["id"]
@@ -628,9 +631,12 @@ class Runner:
                     return
                 if ended(e):
                     self.lapse(True)
-                    # Without its rights this member gets no stream, but it still has to say that its work has stopped.
-                    if str(e)!="inactive": return
-                    try: return self.recover()
+                    # Paused or revoked, but known: it gets no stream, and still has to say that its work has stopped.
+                    # Said once for each start of this program. A gateway that does not know who asks is told nothing.
+                    if str(e)!="inactive":
+                        if self.owing(): self.note("door_kept",reason=str(e),count=self.owing())
+                        return
+                    try: return self.recover(unseen=True)
                     except Error as x:
                         self.note("link",reason=str(x)[:48],status=x.status)
                         if ended(x): return

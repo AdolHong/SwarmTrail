@@ -380,6 +380,8 @@ class Link:
         from_web=wheel()
         wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+("/ubuntu/stream" if self.cfg.get("ubuntu") else "/stream")
         headers=self.headers()
+        # Whatever an earlier connection said may be out of date by now.
+        self.door=None
         if self.who!="me":
             headers["X-SwarmTrail-Pulse"]="1"
             headers["X-SwarmTrail-Door"]="1"
