@@ -1,7 +1,7 @@
 """What only shows once the three finished branches are one program.
 
 Notes: a note from a device that was cancelled or ran out, next to a request that was withdrawn from a stopped device.
-Only the request may speak of a stop, and only the device can confirm it.
+Only the request may speak of a stop, and no record proves that the device has stopped.
 Versions: one window of commit 095b881 is upgraded to this program and taken back, twice, on the same files.
 Loopback workerd, real SIGSTOP, fictional data. The desk is read in a real headless Chromium:
   DESK_PLAYWRIGHT=/path/to/playwright/index.mjs python3 -I -B test/local_candidate.py -v
