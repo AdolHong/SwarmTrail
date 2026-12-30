@@ -2,6 +2,7 @@
 
 EndedFirst: the four original pause points, times and order, with the original stand-in action and with the shipped one.
 The wait may end on "not run, permit unused" for the same number. A refusal is then only noted.
+OtherEnds: pausing and cancelling at the same point, each in a laboratory of its own.
 ActedFirst: the shipped action takes effect while the right is valid. Then the right ends and the result comes late.
 Controls: an ordinary run, and a saved result that is submitted after a restart.
 
@@ -141,6 +142,17 @@ class EndedFirst(Order):
     def test_L9_short_expiry_shipped(self): self.unused("L9","lease",.025,True)
 
 
+class OtherEnds(EndedFirst):
+    """The original test of the record goes through four ends in one laboratory. When the first runs into its time limit, its
+    device stays connected and the next ones never reach the pause. Here pausing and cancelling stand alone, so each is reached."""
+    test_O6_original=test_O6_shipped=test_R2_original=test_R2_shipped=None
+    test_L9_short_revoke_original=test_L9_short_revoke_shipped=test_L9_short_expiry_original=test_L9_short_expiry_shipped=None
+    def test_paused_original(self): self.unused("record","pause",.3,False)
+    def test_paused_shipped(self): self.unused("record","pause",.3,True)
+    def test_cancelled_original(self): self.unused("record","cancel",.3,False)
+    def test_cancelled_shipped(self): self.unused("record","cancel",.3,True)
+
+
 class ActedFirst(Order):
     def late(self,change):
         """All effects are over and dated outside before the right ends. Only the result is still on the device."""
@@ -211,7 +223,7 @@ class Controls(Order):
 
 
 # The names borrowed for their steps bring no checks of their own.
-def load_tests(loader,_,__): return unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (EndedFirst,ActedFirst,Controls))
+def load_tests(loader,_,__): return unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (EndedFirst,OtherEnds,ActedFirst,Controls))
 
 
 if __name__=="__main__":
