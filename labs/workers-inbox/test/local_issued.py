@@ -23,7 +23,14 @@ import argparse,asyncio,http.client,json,os,shutil,signal,socket,sqlite3,ssl,sub
 import time
 if os.environ.get("AHEAD"):
     original_ns=time.time_ns
-    time.time_ns=lambda:original_ns()+int(os.environ["AHEAD"])*60*10**9
+    def shifted():
+        global marked
+        if not marked:
+            marked=True
+            with open(os.path.join(os.path.dirname(os.environ["HOME"]),"injected"),"a") as f: print("ahead",file=f)
+        return original_ns()+int(os.environ["AHEAD"])*60*10**9
+    marked=False
+    time.time_ns=shifted
 from pathlib import Path
 sys.platform=sys.argv[1]
 port=sys.argv[2]
@@ -43,6 +50,9 @@ def blocked(*args,**kwargs):
     count('management')
     raise RuntimeError()
 provision.deploy=provision.publish=provision.worker=provision.remote=blocked
+def lose(what):
+    with (root/'injected').open('a') as f: print(what,file=f)
+    raise link.Error('network')
 original=link.Link.api
 def api(self,data,**kw):
     assert self.url=='http://127.0.0.1:'+port
@@ -50,9 +60,9 @@ def api(self,data,**kw):
     if op not in ('status','open','close','retire'): return original(self,data,**kw)
     start=time.monotonic()
     try:
-        if os.environ.get('LOSE')=='before-'+op: raise link.Error('network')
+        if os.environ.get('LOSE')=='before-'+op: lose('before-'+op)
         result=original(self,data,**kw)
-        if op in os.environ.get('LOSE','').split(','): raise link.Error('network')
+        if op in os.environ.get('LOSE','').split(','): lose(op)
         return result
     finally:
         count(op)
@@ -86,7 +96,18 @@ class Trial(local_three.Three):
         if choice!="yes": raise SystemExit("已停止。未执行所选步骤，临时演练将释放。")
 
     @classmethod
-    def call(cls,x,*args,stdin="",lose="",ahead="",simulate=False,confirm=None):
+    def call(cls,x,*args,lose="",ahead="",**kw):
+        """Every fault asked for has to happen in this very command. Otherwise what follows was not tested."""
+        log=cls.root/"injected"
+        log.unlink(missing_ok=True)
+        done=cls.command(x,*args,lose=lose,ahead=ahead,**kw)
+        want={k for k in lose.split(",") if k not in ("","switch")}|({"ahead"} if ahead else set())
+        got=set(log.read_text().split()) if log.exists() else set()
+        assert got==want,("injected",sorted(got),"asked",sorted(want))
+        return done
+
+    @classmethod
+    def command(cls,x,*args,stdin="",lose="",ahead="",simulate=False,confirm=None):
         proc=subprocess.Popen([sys.executable,"-I","-B","-c",BOOT+RUN,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],
             text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             env=dict(cls.cloud.environment(cls.home[x]),LOSE=lose,AHEAD=ahead,SIMULATE=str(int(simulate))))
