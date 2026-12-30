@@ -102,7 +102,8 @@ class Notes(Lab):
             p.send_signal(signal.SIGCONT)
             self.until(lambda: self.journal("iris",jid)[0]=="stopped")
             self.until(lambda: self.message(room,open_)["receipt"]["acked"]==2)
-            look("late",local_stop.UNUSED)
+            self.until(lambda: self.traced(root,jid)["door"])
+            look("late",local_stop.NONE)
             # The words may have reached the stopped device before they ended. It never signed them, and nothing ran.
             self.assertEqual((len(self.received("iris",open_)),self.did(jid)),(1,[]))
             self.assertEqual({j["root"] for j in self.facts(room)["jobs"]},{root})

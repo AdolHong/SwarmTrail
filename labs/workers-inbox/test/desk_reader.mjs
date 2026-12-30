@@ -13,7 +13,14 @@ for await(const line of createInterface({input:process.stdin})){
   await page.goto(url)
   await page.waitForSelector(`[data-do=select][data-id="${room}"]`)
   await page.click(`[data-do=select][data-id="${room}"]`)
-  await page.waitForSelector(`#msg-${root}`)
+  if(root) await page.waitForSelector(`#msg-${root}`)
+  if(!root){
+    // Only the question before the window is closed. Nothing is confirmed here.
+    await page.click('[data-do=stop]')
+    await page.waitForSelector('#dialog[open]')
+    console.log(JSON.stringify({dialog:await page.innerText('#dialog'),errors}))
+    continue
+  }
   const list=await page.innerText(`#msg-${root} .controls .meta`),side=await page.innerText('#detail')
   await page.click(`#msg-${root} [data-do=trace]`)
   await page.waitForSelector('#fields dl')

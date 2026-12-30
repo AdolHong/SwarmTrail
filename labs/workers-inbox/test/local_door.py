@@ -1,0 +1,472 @@
+"""Confirmed means: no new read and no new model request under this claim. Unconfirmed is said openly, however long it takes.
+
+The target of the action keeps its own ledger: one number for each model request it accepts, with the number that the
+request itself carries, and one line for each read. The device has no hand in either. Each case follows one claim number
+through the time the device saved its stop, the gateway's receipt, and the target's counts before and after it.
+
+  python3 -I -B test/local_door.py -v                                  all cases
+  DOOR_EVIDENCE=file python3 -I -B test/local_door.py -v Confirmed     also append one JSON line for each case
+  python3 -I -B test/local_door.py mutant report_before_save           the check against a device that is wrong on purpose
+  python3 -I -B test/local_door.py mutant report_before_shut           the same, exits 1 when the check catches it
+Loopback workerd, real SIGSTOP and SIGKILL, fictional data, a model socket with fixed answers.
+"""
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import threading
+import time
+import unittest
+
+HERE=Path(__file__).resolve()
+sys.path[:0]=[str(HERE.parents[1]),str(HERE.parent)]
+import versions
+import local_action_gate as gate
+from local_action_gate import ASK,Error,Owner,Real,Versions,gen,link,now
+from studio import owner as rules
+from studio.minutes import minutes
+
+WAITING="网关已停止放行，设备未确认，可能还有一次在途动作"
+MUTANTS=("report_before_save","report_before_shut")
+
+
+def device(o):
+    """The shipped device with more places to stop it, and on request with one step out of order. Only this file can do that."""
+    from studio import runner
+    R=runner.Runner
+    def freeze(point):
+        flag=Path(o["log"]+"."+point)
+        if flag.exists():
+            flag.rename(o["log"]+".frozen")
+            os.kill(os.getpid(),signal.SIGSTOP)
+    mark=R.mark
+    def saved(self,*a,**kw):
+        if kw.get("shut"): freeze("save.before")
+        mark(self,*a,**kw)
+        if kw.get("shut"): freeze("save")
+    R.mark=saved
+    if o.get("mutant"):
+        perform,enter,state=R.perform,runner.Permit.enter,{}
+        def early(self,job,*a,**kw):
+            state.update(runner=self,job=job["id"])
+            return perform(self,job,*a,**kw)
+        def report():
+            # Everything the shipped device would say, only that nothing has been shut or saved yet.
+            r=state["runner"]
+            steps=[s for s in r.steps.list if s["passed"]]
+            many=lambda k: sum(s["kind"]==k for s in steps)
+            attempt,began=r.db.execute("SELECT attempt,began FROM attempts JOIN moments ON job=id WHERE id=?",(state["job"],)).fetchone()
+            r.link.api(dict(op="door",job=state["job"],attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
+                open=[],doubt=None,basis="live",saved=runner.now(),**({"began":began} if began else {})))
+            freeze("mutant")
+        def wrong(permit):
+            try: enter(permit)
+            except Error:
+                report()
+                if o["mutant"]=="report_before_save": raise
+                permit.refused=None
+                permit.steps.list[-1].update(passed=True,state="done",dirty=True)
+        R.perform,runner.Permit.enter=early,wrong
+    gate.device(o)
+
+
+class Target(gate.Model):
+    """Numbers what it accepts. While `open` is not set, requests already written stay in the queue, unaccepted."""
+    request_queue_size=16
+    def __init__(self,path):
+        self.open,self.answer,self.rows=threading.Event(),threading.Event(),[]
+        self.open.set()
+        self.answer.set()
+        super().__init__(path)
+        self.RequestHandlerClass=Taken
+    def get_request(self):
+        self.open.wait()
+        return super().get_request()
+
+
+class Taken(gate.Answer):
+    def do_POST(self):
+        row=dict(seq=len(self.server.rows)+1,number=self.headers.get("X-Request-Id"),accepted=now(),answered=None)
+        self.server.rows.append(row)
+        self.server.answer.wait()
+        try:
+            super().do_POST()
+            row["answered"]=now()
+        except OSError: pass
+
+
+class Door(Real):
+    program=HERE
+    who,role="atlas","research"
+    def setUp(self):
+        super().setUp()
+        # The same socket, served by a target that keeps a ledger.
+        path=self.tmp/"m/m.sock"
+        self.model.shutdown()
+        self.model.server_close()
+        path.unlink()
+        self.model=Target(path)
+        threading.Thread(target=self.model.serve_forever,daemon=True).start()
+        self.addCleanup(self.model.server_close)
+        self.addCleanup(self.model.shutdown)
+        self.addCleanup(self.model.open.set)
+        self.addCleanup(self.model.answer.set)
+
+    # What each side says about one claim.
+    def saved(self,jid):
+        """1, 2, 4 and 5 of the five moments, read from the device's own database."""
+        with sqlite3.connect(f"file:{self.book(self.who)}?mode=ro",uri=True) as s:
+            s.row_factory=sqlite3.Row
+            row=s.execute("""SELECT attempt,phase,started,shut,basis,first,tries,noted FROM attempts LEFT JOIN doors ON job=id
+                WHERE id=?""",(jid,)).fetchone()
+            steps=[tuple(r) for r in s.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,))]
+        return row and dict(row,steps=steps)
+    def received(self,root,jid): return self.traced(root,jid)["door"]
+    def target(self,jid):
+        """The target's own ledger for one claim. The number in a request leads to the claim, the job in a read as well."""
+        claim=self.saved(jid)["attempt"]
+        rows=[dict(r) for r in self.model.rows if (r["number"] or "").startswith(claim+".")]
+        self.assertEqual(len(rows),len(self.model.rows),"a request without the number of this claim")
+        return dict(accepted=rows,reads=[dict(seq=i+1,file=x[1],at=int(x[2])) for i,x in enumerate(self.lines(".reads",jid))])
+    def counts(self,jid):
+        t=self.target(jid)
+        return dict(reads=len(t["reads"]),accepted=len(t["accepted"]))
+    def words(self,root):
+        return next((x.split("停止情况 ",1)[1] for x in self.cli("trace",root).splitlines() if "停止情况 " in x),None)
+
+    # The course of one case.
+    def begin(self,point,ttl=300,**kw):
+        room=self.dm(self.who,self.role)
+        if point: self.freeze(point,self.who)
+        p=self.device(self.who,**kw)
+        root=Owner(self.cfg).ask(Owner(self.cfg).room(room["id"]),ASK,[self.who],ttl=ttl)["id"]
+        jid=self.jobs(room,root)[self.who]["id"]
+        if point: self.frozen(p,self.who)
+        return room,p,root,jid
+    def person(self,status):
+        o=Owner(self.cfg)
+        o.actor(next(p for p in o.snapshot()["people"] if p["id"]==self.who),status)
+    def end_right(self,how,room,root):
+        o=Owner(self.cfg)
+        if how=="revoke": o.member(o.room(room["id"]),self.who,self.role,False)
+        if how=="pause": self.person("paused")
+        if how=="cancel": o.write(dict(op="cancel",key=gen(),room=room["id"],rev=o.room(room["id"])["rev"],id=root))
+        self.until(lambda: self.jobs(room,root)[self.who]["finished"],15)
+        self.assertEqual(self.jobs(room,root)[self.who]["state"],"unknown" if how=="lease" else "cancelled")
+    def restore(self,how,room):
+        o=Owner(self.cfg)
+        if how=="revoke": o.member(o.room(room["id"]),self.who,self.role,True)
+        if how=="pause": self.person("active")
+    def unconfirmed(self,room,root,jid):
+        self.assertIsNone(self.received(root,jid))
+        self.assertNotIn("确认停止",self.words(root))
+    def reopen(self,offline=False):
+        p=self.device(self.who)
+        if offline: self.until(lambda: p.poll() is not None,15)      # Without rights it says its word and leaves.
+        else:
+            before=len(self.log(self.who,"connected"))
+            self.until(lambda: len(self.log(self.who,"connected"))>before,15)
+            time.sleep(.5)
+        self.end(p)
+
+    def still(self,sealed,now_,late=0):
+        self.assertEqual(now_["reads"],sealed["reads"],"a new read after the confirmation")
+        self.assertTrue(now_["accepted"]-sealed["accepted"] in (0,late),"a new model request after the confirmation")
+
+    def confirmed(self,room,root,jid,how,label,later=lambda: None):
+        """The core of it. From the gateway's receipt on, the target may not see one new read or request of this claim."""
+        door=self.until(lambda: self.received(root,jid),20)
+        sealed,saved,target=self.counts(jid),self.saved(jid),self.target(jid)
+        # Shut and saved first, then sent, then received. What is saved is what was said.
+        self.assertIsNotNone(saved["shut"],"confirmed before it was saved")
+        self.assertEqual(saved["shut"],door["saved"])
+        self.assertIsNotNone(saved["first"])
+        self.assertTrue(saved["shut"]<=saved["first"]<=door["at"],(saved,door))
+        self.assertEqual(saved["phase"],"stopped")
+        # Every effect the target knows came before, and the device had listed it.
+        for at in [r["accepted"] for r in target["accepted"]]+[r["at"] for r in target["reads"]]: self.assertLessEqual(at,door["at"])
+        sent={int(r["number"].split(".")[1]) for r in target["accepted"]}
+        kinds={n:k for n,k,_ in saved["steps"]}
+        self.assertTrue(all(kinds.get(n)=="request" for n in sent),(sent,kinds))
+        self.assertTrue(sealed["reads"]<=door["reads"] and sealed["accepted"]<=door["requests"],(sealed,door))
+        extra=door["reads"]-sealed["reads"]+door["requests"]-sealed["accepted"]
+        pending=sorted(set(door["open"])-sent)
+        # A dead process may leave one step on record that nobody can vouch for. A living one says exactly what it did.
+        self.assertLessEqual(extra,len({*pending,*([door["doubt"]] if door["doubt"] else [])}),(door,sealed))
+        if door["basis"]=="live": self.assertEqual((extra,door["doubt"]),(0,None))
+        kind=self.words(root)
+        self.assertTrue(kind.startswith(rules.STOPS["late" if self.jobs(room,root)[self.who]["state"]=="unknown" else "confirmed"]),kind)
+        self.assertIn(kind,minutes(Owner(self.cfg),room["id"]))
+        after={}
+        later()
+        after["resumed"]=self.counts(jid)
+        for p in self.procs: self.end(p)
+        self.reopen(how=="pause")
+        after["restarted"]=self.counts(jid)
+        self.restore(how,room)
+        self.reopen()
+        after["rights_back"]=self.counts(jid)
+        # Only what was named as under way may still be accepted, and by its number.
+        final=self.target(jid)
+        fresh=[r for r in final["accepted"] if r["seq"]>len(target["accepted"])]
+        self.assertTrue({int(r["number"].split(".")[1]) for r in fresh}<=set(pending),(fresh,pending))
+        for x in after.values(): self.still(sealed,x,len(fresh))
+        self.assertEqual(self.received(root,jid),door)
+        self.assertEqual(len(self.jobs(room,root)),1)
+        self.assertEqual([m for m in self.facts(room)["messages"] if m["kind"]=="answer"],[])
+        last=self.saved(jid)
+        self.assertIsNotNone(last["noted"])
+        row=dict(case=label,claim=saved["attempt"],job=jid,device=dict(saved=saved["shut"],first_sent=saved["first"],receipt_saved=last["noted"],
+                tries=last["tries"],basis=saved["basis"],steps=saved["steps"]),gateway=door,shown=kind,
+            target_before=dict(sealed,ledger=target),target_after=after,
+            under_way=dict(steps=pending,accepted_later=[r["number"] for r in fresh],accepted_unanswered=sorted(set(door["open"])&sent)))
+        print(label,"|",kind,"| before",sealed,"| after",after,"| tries",last["tries"],flush=True)
+        if os.environ.get("DOOR_EVIDENCE"): gate.append(os.environ["DOOR_EVIDENCE"],json.dumps(row,ensure_ascii=False))
+        return row
+
+
+POINTS=("start","check","look.1","looked.1","look.2","looked.2","look.3","looked.3","look.4","looked.4")
+
+
+class Confirmed(Door):
+    """Every end of the right at every place where the device can stand, then resumed, or killed and started again."""
+    def each(self,how,then):
+        for point in POINTS:
+            with self.subTest(end=how,point=point,then=then):
+                self.model.rows.clear()
+                with self.gateway():
+                    room,p,root,jid=self.begin(point,ttl=5 if how=="lease" else 300)
+                    self.end_right(how,room,root)
+                    for _ in range(2):
+                        time.sleep(.2)
+                        self.unconfirmed(room,root,jid)
+                    if how!="lease": self.assertEqual(self.words(root),WAITING)
+                    before=self.counts(jid)
+                    if then=="resume": p.send_signal(signal.SIGCONT)
+                    else:
+                        self.end(p)
+                        self.device(self.who)
+                    row=self.confirmed(room,root,jid,how,f"{how} · {point} · {then}")
+                    gone=sum(row["target_before"][k]-before[k] for k in before)
+                    # Between the last look and the action one step still happens. It is counted, and the word comes after it.
+                    self.assertEqual(gone,int(then=="resume" and point.startswith("looked.")))
+                for q in self.procs: self.end(q)
+                (self.tmp/"atlas.log").unlink(missing_ok=True)
+for how in ("revoke","pause","cancel","lease"):
+    for then in ("resume","restart"):
+        setattr(Confirmed,f"test_{how}_{then}",lambda self,how=how,then=then: self.each(how,then))
+
+
+class Order(Door):
+    def test_killed_before_and_after_each_step_of_saying_it(self):
+        """Shut, save, hand over. Wherever it dies, the next process does nothing new and says the same once."""
+        for point in ("save.before","save","finish.before","door.before","door"):
+            for how in ("cancel","pause"):
+                with self.subTest(killed=point,end=how),self.gateway():
+                    self.model.rows.clear()
+                    room,p,root,jid=self.begin("look.3")
+                    self.end_right(how,room,root)
+                    self.freeze(point,self.who)
+                    p.send_signal(signal.SIGCONT)
+                    self.frozen(p,self.who)
+                    before,heard=self.counts(jid),self.received(root,jid)
+                    self.assertEqual(bool(heard),point=="door")      # Received, and the receipt is lost on the way back.
+                    self.assertEqual(self.saved(jid)["noted"],None)
+                    if point in ("save","door.before"): self.assertIsNotNone(self.saved(jid)["shut"])
+                    self.end(p)
+                    self.device(self.who)
+                    if point=="door": self.until(lambda: self.saved(jid)["noted"],20)
+                    row=self.confirmed(room,root,jid,how,f"{how} · killed at {point}")
+                    self.assertEqual({k:row["target_before"][k] for k in before},before)
+                    if point=="door": self.assertEqual((row["gateway"],row["device"]["tries"]),(heard,2))
+
+    def test_an_older_process_that_still_stands_keeps_a_newer_one_from_speaking(self):
+        """Same home. The first is frozen right before a read and holds the lock."""
+        for how in ("cancel","pause"):
+            with self.subTest(end=how):
+                self.model.rows.clear()
+                with self.gateway(): room,old,root,jid=self.begin("looked.3")
+                # A fresh gateway process has no connection of the frozen one left.
+                with self.gateway():
+                    self.end_right(how,room,root)
+                    before=self.counts(jid)
+                    seen=len(self.log(self.who,"link"))
+                    self.device(self.who)
+                    self.until(lambda: any(e["reason"]=="runner_busy" for e in self.log(self.who,"link")[seen:]),20)
+                    time.sleep(3)
+                    self.unconfirmed(room,root,jid)
+                    self.assertEqual((self.counts(jid),self.words(root)),(before,WAITING))
+                    old.send_signal(signal.SIGCONT)
+                    row=self.confirmed(room,root,jid,how,f"{how} · older process frozen, newer one started")
+                    self.assertEqual(row["target_before"]["reads"],before["reads"]+1)
+
+    def test_frozen_for_long_is_never_a_stop(self):
+        with self.gateway():
+            room,p,root,jid=self.begin("looked.3",ttl=6)
+            self.end_right("cancel",room,root)
+            end=time.monotonic()+30       # Past the lease and past the 24 seconds after which the connection is given up.
+            while time.monotonic()<end:
+                self.unconfirmed(room,root,jid)
+                self.assertEqual(self.words(root),WAITING)
+                time.sleep(3)
+            p.send_signal(signal.SIGCONT)
+            self.confirmed(room,root,jid,"cancel","cancel · frozen for 30 s")
+
+
+class UnderWay(Door):
+    def test_accepted_by_the_model_then_withdrawn(self):
+        """The model has the request and works on it. It cannot be called back. Nothing is read afterwards."""
+        for then in ("answered","killed"):
+            with self.subTest(then=then),self.gateway():
+                self.model.rows.clear()
+                self.model.answer.clear()
+                room,p,root,jid=self.begin(None)
+                self.until(lambda: self.model.rows)
+                self.end_right("cancel",room,root)
+                time.sleep(.5)
+                self.unconfirmed(room,root,jid)
+                if then=="answered": self.model.answer.set()
+                else:
+                    self.end(p)
+                    self.device(self.who)
+                row=self.confirmed(room,root,jid,"cancel","cancel · accepted by the model, "+then,later=self.model.answer.set)
+                self.assertEqual({k:row["target_before"][k] for k in ("reads","accepted")},dict(reads=0,accepted=1))
+                self.assertIn("停止前读取 0 次，模型请求 1 次",row["shown"])
+                self.assertEqual("第 1 步的模型请求没有答复记录" in row["shown"],then=="killed")
+
+    def test_written_before_the_stop_and_accepted_after_it(self):
+        """The request waits in the queue of the target. The device names it by number, the target accepts it later."""
+        with self.gateway():
+            self.model.open.clear()
+            room,p,root,jid=self.begin(None)
+            self.until(self.book(self.who).exists)
+            self.until(lambda: (self.saved(jid) or {}).get("steps")==[(1,"request","sent")])
+            self.end_right("cancel",room,root)
+            self.end(p)
+            self.device(self.who)
+            def release():
+                self.assertEqual(self.counts(jid),dict(reads=0,accepted=0))
+                self.model.open.set()
+                self.until(lambda: self.model.rows)
+            row=self.confirmed(room,root,jid,"cancel","cancel · written, not yet accepted",later=release)
+            self.assertEqual(row["under_way"]["steps"],[1])
+            self.assertEqual(row["under_way"]["accepted_later"],[row["claim"]+".1"])
+            self.assertEqual(row["target_after"]["rights_back"],dict(reads=0,accepted=1))
+
+
+class Ordinary(Door):
+    def test_ordinary_and_resubmitted_work_says_nothing_of_the_kind(self):
+        for crash in (None,"saved","committed"):
+            with self.subTest(killed=crash),self.gateway():
+                self.model.rows.clear()
+                for q in self.procs: self.end(q)
+                room=self.dm(self.who,self.role)
+                p=self.device(self.who,crash=crash)
+                root,jid=self.send(room)
+                if crash:
+                    self.killed(p)
+                    self.device(self.who)
+                self.until(lambda: self.jobs(room,root)[self.who]["state"]=="done" and self.saved(jid)["phase"]=="done")
+                self.assertEqual((self.counts(jid),self.received(root,jid),self.words(root),self.saved(jid)["first"]),
+                                 (dict(reads=2,accepted=2),None,None,None))
+                self.assertEqual(len([m for m in self.facts(room)["messages"] if m["kind"]=="answer"]),1)
+
+    def test_the_list_before_the_window_is_closed(self):
+        import subprocess
+        with self.gateway():
+            room,p,root,jid=self.begin("looked.3")
+            self.end_right("cancel",room,root)
+            got=subprocess.run([sys.executable,"-I","-B",str(link.PACKAGE/"trail"),"stop"],text=True,capture_output=True,timeout=60,
+                stdin=subprocess.DEVNULL,env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/"client")})
+            for part in ("有 1 项设备没有确认停止",root,jid,WAITING): self.assertIn(part,got.stderr)
+            self.assertEqual([x["id"] for x in link.read(self.home/"unconfirmed.json")["jobs"]],[jid])
+
+
+class Sides(Door):
+    old="d59f799"
+    def older(self):
+        gate.OLD,kept=self.old,gate.OLD
+        try: return Versions.older(self)
+        finally: gate.OLD=kept
+    def withdrawn(self,**kw):
+        self.model.rows.clear()
+        room=self.dm("iris","review")
+        self.freeze("check")
+        p=self.start("iris",model=None,**kw)
+        root,ids=self.ask(room,["iris"])
+        self.frozen(p[0])
+        self.withdraw("revoke",room,root)
+        p[0].send_signal(signal.SIGCONT)
+        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+        time.sleep(.5)
+        self.assertIsNone(p[0].poll())
+        self.assertEqual([e for e in self.log("iris","link") if e["reason"] not in ("already_connected","disconnected","network")],[])
+        self.end(p[0])
+        return root,ids["iris"]
+
+    def test_either_side_older_works_and_stays_unconfirmed(self):
+        old,package=self.older(),link.PACKAGE
+        try:
+            link.PACKAGE=old
+            with self.gateway():
+                root,jid=self.withdrawn()
+                self.assertNotIn("door",self.traced(root,jid))
+        finally: link.PACKAGE=package
+        # The same database under the new gateway: the device's saved word is handed in when it connects again.
+        with self.gateway():
+            self.assertNotIn("确认停止",self.words(root))
+            self.settle(p:=self.start("iris",model=None))
+            self.end(p[0])
+            self.assertTrue(self.words(root).startswith("已确认停止"))
+            root2,jid2=self.withdrawn(code=old)
+            self.assertIsNone(self.received(root2,jid2))
+            self.assertNotIn("确认停止",self.words(root2))
+        # Back to the older gateway with that word in its database, and forward again.
+        try:
+            link.PACKAGE=old
+            with self.gateway(): self.assertEqual(self.traced(root,jid)["state"],"cancelled")
+        finally: link.PACKAGE=package
+        with self.gateway(): self.assertTrue(self.words(root).startswith("已确认停止"))
+
+
+class Mutant(Door):
+    def wrong(self,mutant):
+        self.model.rows.clear()
+        with self.gateway():
+            self.freeze("mutant",self.who)
+            room=self.dm(self.who,self.role)
+            self.freeze("look.3",self.who)
+            p=self.device(self.who,mutant=mutant)
+            root,jid=self.send(room)
+            self.frozen(p,self.who)
+            self.end_right("cancel",room,root)
+            p.send_signal(signal.SIGCONT)
+            self.frozen(p,self.who)
+            if mutant=="report_before_shut":
+                # Seal the counts at the gateway's receipt, let the device go on, and count again.
+                self.assertTrue(self.received(root,jid))
+                sealed=self.counts(jid)
+                p.send_signal(signal.SIGCONT)
+                self.until(lambda: self.journal(self.who,jid)[0]=="stopped")
+                self.still(sealed,self.counts(jid))
+            self.confirmed(room,root,jid,"cancel","mutant "+mutant)
+    def test_the_check_catches_a_device_that_reports_first(self):
+        for mutant in MUTANTS:
+            with self.subTest(mutant=mutant):
+                with self.assertRaises(AssertionError) as caught: self.wrong(mutant)
+                print("caught",mutant,":",str(caught.exception).splitlines()[0][:160],flush=True)
+                self.assertNotIn("timeout",str(caught.exception))
+                for p in self.procs: self.end(p)
+
+
+if __name__=="__main__":
+    if sys.argv[1:2]==["device"]: device(json.loads(sys.argv[2]))
+    elif sys.argv[1:2]==["mutant"]:
+        class One(Mutant):
+            def runTest(self): self.wrong(sys.argv[2])
+        sys.exit(not (sys.argv[2] in MUTANTS and unittest.TextTestRunner(verbosity=2).run(One()).wasSuccessful()))
+    else:
+        versions.report()
+        unittest.main()

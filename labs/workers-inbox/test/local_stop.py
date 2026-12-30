@@ -24,7 +24,10 @@ from studio import cli,owner as rules
 from studio.minutes import minutes
 
 READER=os.environ.get("DESK_PLAYWRIGHT")
-IDLE,UNUSED,ACTED,WAITING,LAPSED,UNSURE=(rules.STOPS[k] for k in ("idle","unused","acted","waiting","lapsed","unsure"))
+IDLE,WAITING,LAPSED=(rules.STOPS[k] for k in ("idle","waiting","lapsed"))
+ONE="已确认停止。停止前读取 0 次，模型请求 1 次。第 1 步的模型请求没有答复记录，可能仍在途或已受理，收不回"
+NONE="已确认停止。停止前没有读取，也没有模型请求"
+DOOR=dict(reads=1,requests=2,other=0,open=[2],doubt=3,basis="saved",saved=8,at=9)
 
 
 class Rule(unittest.TestCase):
@@ -35,14 +38,16 @@ class Rule(unittest.TestCase):
                 ("queued","waiting","running","done","failed","skipped","cancelled","expired","unknown"),(gone,None,5),
                 (gone,None,"none","cleared","unused","began","unrecorded","later"),(gone,None,9),(gone,None,"timeout","policy"),
                 ("review","research"),(None,True,False)):
-            job=dict(state=state,claimed=claimed,start=start,refused=refused,reason=reason,role=role)
+            job=dict(state=state,claimed=claimed,start=start,refused=refused,reason=reason,role=role,door=gone)
+            if claimed==5: cases+=[({k:v for k,v in dict(job,door=d).items() if v!=gone},review) for d in (None,DOOR,{**DOOR,"reads":"1"},{**DOOR,"basis":"sure"})]
             cases.append(({k:v for k,v in job.items() if v!=gone},review))
         source=(link.PACKAGE/"desk/desk.js").read_text()
         rule=re.search(r"^const stops=.*?(?=^const halted=)",source,re.M|re.S)[0]
-        run="const cases=JSON.parse(require('fs').readFileSync(0));"+rule+"console.log(JSON.stringify([stops,cases.map(([j,r])=>halt(j,r))]))"
-        words,got=json.loads(subprocess.run(["node","-e",run],input=json.dumps(cases),text=True,capture_output=True,check=True).stdout)
+        run="const cases=JSON.parse(require('fs').readFileSync(0));"+rule+"console.log(JSON.stringify([stops,cases.map(([j,r])=>halt(j,r)),cases.map(([j,r])=>{const k=halt(j,r);return k&&stopText(j,k)})]))"
+        words,got,said=json.loads(subprocess.run(["node","-e",run],input=json.dumps(cases),text=True,capture_output=True,check=True).stdout)
         self.assertEqual(words,rules.STOPS)
         self.assertEqual(got,[rules.halt(*c) for c in cases])
+        self.assertEqual(said,[k and rules.stopped(c[0],k) for c,k in zip(cases,got)])
         for (job,review),kind in zip(cases,got):
             # "Did not run" needs the gateway's proof that nothing was allowed, or the device's own word. Anything missing is no proof.
             if kind in rules.NOT_RUN:
@@ -50,11 +55,19 @@ class Rule(unittest.TestCase):
                 self.assertTrue(kind=="idle" or review is False or job["role"]!="review" and review is None)
                 self.assertTrue(job["start"] in ("none","unused") or job["claimed"] is None and job["start"] is None)
             if kind=="acted": self.assertTrue(job["start"]=="began" and job.get("refused"))
-            if kind and job["state"]=="cancelled": self.assertEqual(rules.unconfirmed(job,review),kind not in rules.NOT_RUN)
-            if job.get("start")=="began" and kind and "claimed" in job: self.assertIn("动作已发生",words[kind])
+            # A stop is confirmed by a whole word of the device alone, and never for a review.
+            word=kind in ("confirmed","late")
+            if word: self.assertTrue(job["door"]==DOOR and not review and (review is False or job["role"]!="review"))
+            if kind=="late": self.assertEqual(job["state"],"unknown")
+            if kind and job["state"]=="cancelled": self.assertEqual(rules.unconfirmed(job,review),kind not in rules.NOT_RUN|{"confirmed"})
+            if job.get("start")=="began" and kind and not word and "claimed" in job: self.assertIn("动作已发生",words[kind])
             if job["state"] in ("cancelled","expired","unknown"): self.assertTrue(kind)
             else: self.assertIsNone(kind)
         self.assertEqual({k for k in words if words[k].startswith("没有执行")},rules.NOT_RUN)
+        for word in (dict(DOOR,open=[],doubt=None),dict(DOOR,reads=0,requests=0,open=[],doubt=None),dict(DOOR,basis="none"),dict(DOOR,other=1)):
+            job=dict(state="cancelled",claimed=5,start="cleared",role="research",door=word)
+            js=subprocess.run(["node","-e",rule+"console.log(stopText("+json.dumps(job)+",'confirmed'))"],text=True,capture_output=True,check=True).stdout.strip()
+            self.assertEqual(js,rules.stopped(job,"confirmed"))
         # Not one of them says that the device, or everything, has stopped.
         for text in words.values(): self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
         print(len(cases),"combinations",flush=True)
@@ -116,7 +129,7 @@ class Shown(Order):
         found=lambda t: re.findall(r"停止情况 (.+)",t)
         print(f"{label}: 命令行 {found(text)} · 工作台详情 {found(seen['dialog'])} · 工作台侧栏 {found(seen['side'])} · 列表 {seen['list']}",flush=True)
         self.assertEqual((found(text),found(seen["dialog"]),found(seen["side"])),([want],)*3)
-        for where in (text,seen["list"]): self.assertEqual("项未确认停止" in where,want not in (IDLE,UNUSED,LAPSED) and self.jobs(room,root)[self.who]["state"]=="cancelled")
+        for where in (text,seen["list"]): self.assertEqual("项未确认停止" in where,want!=IDLE and not want.startswith("已确认停止") and self.jobs(room,root)[self.who]["state"]=="cancelled")
         record=minutes(Owner(self.cfg),room["id"])
         self.assertEqual(want in record,self.traced(root,next(iter(self.jobs(room,root).values()))["id"])["claimed"] is not None)
         return text,seen
@@ -144,10 +157,11 @@ class Shown(Order):
             self.told("N5 租约已过 1 秒以上",room,root,WAITING)
             self.resume(p,jid)
             self.until(lambda: self.gateway_says(root,jid)["start"]=="unused")
-            self.told("N6 设备恢复并确认",room,root,UNUSED)
+            self.until(lambda: self.traced(root,jid)["door"])
+            self.told("N6 设备恢复并确认",room,root,NONE)
             self.end(p)
             self.reopen()
-            self.told("N6 重开之后",room,root,UNUSED)
+            self.told("N6 重开之后",room,root,NONE)
             self.assertEqual({k:v for k,v in self.five(jid).items() if k!="processes"},dict(entries=0,requests=0,reads=0,effects=0))
 
     def test_N5_a_lease_that_ends_is_unknown_and_not_a_stop(self):
@@ -162,10 +176,10 @@ class Shown(Order):
             self.told("N5 到期，设备断开",room,root,LAPSED)
 
     def test_N7_killed_after_the_start_and_reopened(self):
-        """Without a saved effect the device cannot tell. With one, the action is named as having happened."""
+        """Every step is saved before it is taken, so the next process can say what may have been done, and that nothing more will."""
         with self.screens():
-            for label,point,shipped,want,counts in (("准许后、动作前被杀","check",False,UNSURE,(0,0)),
-                                                    ("模型请求发出后被杀","look.2",True,ACTED,(1,1))):
+            for label,point,shipped,want,counts in (("准许后、动作前被杀","check",False,NONE,(0,0)),
+                                                    ("模型请求发出后被杀","look.2",True,ONE,(1,1))):
                 with self.subTest(killed=label):
                     self.model.seen.clear()
                     room,p,root,jid=self.begin(point,shipped=shipped)
@@ -173,13 +187,13 @@ class Shown(Order):
                     self.end_right("cancel",room,root)
                     self.told("N7 "+label+"，未重开",room,root,WAITING)
                     for _ in range(2): self.reopen()
-                    self.until(lambda: self.gateway_says(root,jid)["refused"])
+                    self.until(lambda: self.traced(root,jid)["door"])
                     self.told("N7 "+label+"，重开后",room,root,want)
                     seen=self.five(jid)
                     self.assertEqual((seen["entries"],seen["effects"]),counts)
                     told=self.gateway_says(root,jid)
                     # The record itself keeps its meaning: withdrawn, no answer, and only a saved effect counts as one.
-                    self.assertEqual((told["state"],told["reply"],told["acted"]),("cancelled",None,"yes" if shipped else "unknown"))
+                    self.assertEqual((told["state"],told["reply"],told["acted"]),("cancelled",None,"yes" if shipped else "no"))
                     self.assertEqual(self.device_says(jid)["verdict"],"yes" if shipped else "unsure")
                     self.assertEqual(len(self.log(self.who,"starting")),1)
 
@@ -192,8 +206,19 @@ class Shown(Order):
             self.killed(self.device(self.who,crash="saved"))
             self.told("N7 补交途中再次被杀",room,root,WAITING)
             self.reopen()
-            self.told("N7 再次重开",room,root,ACTED)
+            self.told("N7 再次重开",room,root,ONE)
             self.assertEqual(self.five(jid)["effects"],1)
+
+    def test_the_desk_lists_what_is_unconfirmed_before_it_closes(self):
+        with self.screens():
+            room,p,root,jid=self.begin("check")
+            self.end_right("cancel",room,root)
+            asked=self.read(room,None)["dialog"]
+            for part in ("有 1 项设备没有确认停止",root,jid,WAITING): self.assertIn(part,asked)
+            self.resume(p,jid)
+            self.until(lambda: self.traced(root,jid)["door"])
+            asked=self.read(room,None)["dialog"]
+            for part in ("没有确认停止","没有核对到"): self.assertNotIn(part,asked)
 
     def test_an_action_before_the_end_is_named(self):
         with self.screens():
@@ -201,8 +226,8 @@ class Shown(Order):
             self.end_right("revoke",room,root)
             self.told("动作已做，结果未交",room,root,WAITING)
             self.resume(p,jid)
-            self.until(lambda: self.gateway_says(root,jid)["refused"])
-            text,_=self.told("动作已做，结果被拒",room,root,ACTED)
+            self.until(lambda: self.traced(root,jid)["door"])
+            text,_=self.told("动作已做，结果被拒",room,root,"已确认停止。停止前读取 2 次，模型请求 2 次")
             self.assertNotIn("没有执行",text)
             self.end(p)
 
