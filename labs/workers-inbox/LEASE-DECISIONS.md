@@ -132,6 +132,17 @@
 
 例外只包含撤权与启动恰好重叠。**到期后才交付或被读入，一律是失败。**
 
+这个办法靠系统，所以每次打开程序之前都实际试一次：起一个小进程，设 0.1 秒定时并换成另一个程序，停住，过点后再恢复，看它是否被系统结束。`./trail reviewer on` 也先试。没有这个调用、调用失败或没有效果，都不启动，提示 `review_untimed`，不会默默失去保护。
+
+macOS 上只查了官方资料和公开源码，**没有在 Mac 上实测**：
+
+| 需要的行为 | macOS 依据（xnu-12377.121.6） |
+|---|---|
+| 到点由系统发出 `SIGALRM` | [getitimer(2)](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/man/man2/getitimer.2)，`ITIMER_REAL` 按真实时间递减 |
+| 换成另一个程序后仍有效 | [execve(2)](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/man/man2/execve.2) 列明继承 interval timers。源码 `proc_inherit_itimers` 会从头计完整时长，所以程序每次再换成别的程序都会重新计时。Linux 则延续剩余时间 |
+| 停住的进程不再执行，先被结束 | `kern_sig.c`：停住时信号留在队列，恢复后先处理。这是读源码的推断，文档没有写明 |
+| 整机睡眠 | `kern_time.c` 用 `microuptime`，睡眠时不计 |
+
 仍有的空隙：
 
 - 正文交出之后撤权，不会停下程序，程序仍会读到正文并可能请求模型。结果会被拒收。

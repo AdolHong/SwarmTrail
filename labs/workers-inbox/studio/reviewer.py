@@ -24,7 +24,7 @@ import uuid
 
 from agents.agent import encoded
 from studio import host
-from studio.link import DEFAULT,Error,Link,clock,folder,gen,need,now,read,save
+from studio.link import DEFAULT,WORDS,Error,Link,clock,folder,gen,need,now,read,save
 from studio.delegate import window
 from studio.brain import COSTS,declare
 from studio.runner import Late,Unopened
@@ -33,6 +33,7 @@ STREAM=256*1024                 # Bytes read back from the program, its own even
 MIN_SECONDS,MAX_SECONDS=10,75
 MOST=8                          # Sessions per window on this device, whatever a gateway allows.
 ARM_MS=2                        # The delivery ends this much before its permit, and may take this long to arm its timer.
+PROBE_S=.1                      # A tenth of a second to see the timer work, before the last question.
 SPARE_MS=8000                   # Left of the lease for sending the answer.
 OUTPUT=2000                     # Tokens the service may write, thinking included. Sent with the request.
 EXTRA=2000                      # Allowance for what the program adds by itself. test/local_claude.py measures it.
@@ -161,7 +162,9 @@ class Plan:
         cmd=[self.allow["claude"],"-p",*FLAGS,*TURNS,"--session-id",session,"--system-prompt",SYSTEM]
         self.tell(dict(cmd=cmd,env=clean(),cwd=str(self.place),seconds=seconds,
                        consent=str(self.path) if self.path else None,expected=self.allow))
-        need(self.hear(10)=="ready","review_supervisor")
+        answer=self.hear(10)
+        need(answer!="untimed","review_untimed")
+        need(answer=="ready","review_supervisor")
         self.order=dict(job=task["id"],session=session,seconds=seconds)
         return self.go
 
@@ -258,6 +261,22 @@ def due(seconds):
     signal.setitimer(signal.ITIMER_REAL,seconds)
 
 
+def timed():
+    """Whether this system really ends a stopped process by its timer, also after it became another program. Tried, not
+    assumed from the name of the system: without it a delivery could go out after its end, and nobody would notice."""
+    child=None
+    try:
+        child=subprocess.Popen(["/bin/sleep","5"],env=clean(),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=lambda: due(PROBE_S))
+        os.kill(child.pid,signal.SIGSTOP)
+        time.sleep(PROBE_S*2)
+        os.kill(child.pid,signal.SIGCONT)
+        return child.wait(timeout=2)==-signal.SIGALRM
+    except (OSError,ValueError,AttributeError,subprocess.SubprocessError): return False
+    finally:
+        if child and child.poll() is None: end_group(child)
+
+
 def deliver(pipe,text,until):
     """Hand the words over by `until` or not at all. True only when they are known to be out.
     A look at the clock does not help a process that is stopped right after it. So a process of its own does this, under a
@@ -290,6 +309,8 @@ def supervise():
     spec=json.loads(source.readline())
     child=None
     try:
+        # Before the gateway is asked for the last time. Without the timer nothing starts.
+        if not timed(): return say("untimed")
         say("ready")
         while True:
             line=source.readline()
@@ -382,7 +403,27 @@ NOTICE="""将允许 {who} 在本窗口内，应对方点名自动给一次文字
 输入 yes 启用，直接回车返回。"""
 
 
+HINTS={
+    **WORDS,
+    "capability":"这个成员不能自动复核，没有启用。请换一个可以接收委托的成员。",
+    "claude_missing":"没有找到能运行的 Claude Code，没有启用。请用 --claude 给出程序的绝对路径后再试。",
+    "claude_outdated":"这个 Claude Code 缺少必需的限制开关，没有启用。请更新它，再运行一次。",
+    "review_limits":"时长或用量超出允许的范围，没有启用。请核对 --seconds 和 --tokens 后再试。",
+    "review_untimed":"这台机器的系统定时没有按预期结束已停住的进程，不能保证到期后不交付，没有启用。请换一台设备，并先用 ./trail reviewer status 查看原状态。",
+    "not_confirmed":"没有确认，没有改动。需要时请重新运行并输入 yes。",
+    "not_local":"这台设备上没有这个成员的凭据，没有改动。请在该成员自己的设备上执行。",
+}
+
+
 def main():
+    try: run()
+    except Error as e:
+        hint=HINTS.get(str(e))
+        if not hint: raise
+        raise Error(hint+"（"+str(e)+"）",e.status) from None
+
+
+def run():
     p=argparse.ArgumentParser(prog="./trail reviewer",description="在接收方自己的设备上，启用或关闭自动复核。只给文字意见，默认关闭。")
     p.add_argument("op",choices=["on","off","status"])
     p.add_argument("bot",choices=list(DEFAULT))
@@ -414,6 +455,7 @@ def main():
     # What is left for the words of the request, counted as the gateway counts them.
     spare=a.tokens-worst(encoded(dict(request="")))+2
     need(MIN_SECONDS<=a.seconds<=MAX_SECONDS and a.tokens<=TOKENS and spare>=200,"review_limits")
+    need(timed(),"review_untimed")
     # Its own help only. Without every one of these switches nothing here would hold.
     try: text=subprocess.run([a.claude,"--help"],env=clean(),cwd="/",stdin=subprocess.DEVNULL,capture_output=True,timeout=30).stdout.decode()
     except (OSError,subprocess.TimeoutExpired,UnicodeDecodeError): raise Error("claude_missing") from None

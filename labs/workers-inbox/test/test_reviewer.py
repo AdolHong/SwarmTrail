@@ -36,6 +36,21 @@ class Case(unittest.TestCase):
         return p
 
 
+class Timer(Case):
+    def test_this_system_ends_a_stopped_program_by_its_timer(self):
+        """The real call, on whatever system runs this. Seen on Linux only so far."""
+        self.assertTrue(reviewer.timed())
+    def test_without_a_working_timer_nothing_starts(self):
+        """Missing, refused, or silently without effect: each is found out before anything is opened."""
+        lost=lambda *a: (_ for _ in ()).throw(OSError("none"))
+        for how in (patch.object(reviewer.signal,"setitimer",lost),patch.object(reviewer.signal,"setitimer",lambda *a: None),
+                    patch.object(reviewer,"due",side_effect=AttributeError("setitimer"))):
+            with how: self.assertFalse(reviewer.timed())
+        p=self.plan()
+        said=[sys.executable,"-I","-B","-c","import sys;sys.path.insert(0,sys.argv[1]);from studio import reviewer;reviewer.signal.setitimer=lambda *a: None;reviewer.supervise()",str(link.PACKAGE)]
+        with patch.object(reviewer.host,"python_cmd",return_value=said),self.assertRaisesRegex(Error,"review_untimed"):
+            p.ready(dict(id="j",lease=now()+120000,question=dict(body="问题")),gen())
+
 class Largest(Case):
     def test_the_largest_use_is_known_and_refused_before_anything_exists(self):
         """Counted from the bytes that will be sent. Refused means no folder, no supervisor and no session."""
