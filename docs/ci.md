@@ -35,4 +35,4 @@ Missing required cases, skipped tests, and incomplete scenario results fail the 
 
 The read-only Ubuntu job starts with a private, empty uv cache. It verifies the PyPI wheels for uv and the [pinned dependencies](../ci/requirements.txt) before running `full` offline. Update the Linux x86-64 CPython 3.11 SHA-256 annotations with each dependency change. Local cache preparation uses the same versions and selects wheels for the local platform.
 
-The job times out after ten minutes. Each check subprocess has two minutes. The runner suppresses raw test output to keep credentials and message bodies out of logs. Reproduce failures locally before sharing diagnostics.
+The job times out after ten minutes. Each check subprocess has two minutes. The runner suppresses raw test output to keep credentials and message bodies out of logs. For a failed test file it prints the case, the lines of this repository it passed through and the message. In the message, only words that already occur in this checkout and short numbers are kept. A check that times out prints its name alone. Reproduce failures locally before sharing diagnostics.

@@ -34,8 +34,17 @@ def require(condition, reason):
         raise SystemExit(f"FAIL {reason}")
 
 
+def account(output):
+    try:
+        failed = json.loads(output.decode().splitlines()[-1])["failed"]
+        return [line for line in failed if isinstance(line, str)]
+    except (ValueError, LookupError, TypeError):
+        return ["no account of the failure"]
+
+
 def run(label, *args, env, cwd):
     # Keep raw diagnostics (including unittest assertion values) out of shared logs.
+    # A failed suite hands over its own redacted account, see ci/suite.py. Nothing else of its output is shown.
     with subprocess.Popen(
         args, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -45,6 +54,9 @@ def run(label, *args, env, cwd):
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             raise SystemExit(f"FAIL {label} (timeout)") from None
+    if process.returncode and "ci/suite.py" in args:
+        for line in account(output):
+            print(line, flush=True)
     require(process.returncode == 0, f"{label} (exit {process.returncode})")
     return output.decode().strip()
 
