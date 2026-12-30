@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -149,47 +150,62 @@ class Upgrade(local_lease.Lab):
         with self.gateway():
             # Look first. Nothing was stored, but this device never learned which room the old gateway meant.
             self.assertIn("没有这台设备的该操作记录",self.cli("receipt",key,"--from","atlas"))
+            self.assertEqual(submissions,[])
             self.assertIn(row,notice.pending(Link(self.cfg,"atlas")))
             refused,shown=self.say(text,key=key)
             self.assertEqual(str(refused),"target_unverified")
-            self.assertIn(notice.stamp(firsts[key]),shown)
+            for part in ("首次保存",notice.stamp(firsts[key]),key): self.assertIn(part,shown)
             self.assertEqual(submissions,[])
             result,shown=self.say(text)
             fresh=result["key"]
+            with closing(notice.book(Link(self.cfg,"atlas"))) as db: firsts[fresh],=db.execute("SELECT first FROM firsts WHERE id=?",(fresh,)).fetchone()
+            self.assertGreater(firsts[fresh],upgraded)
             self.assertNotEqual(fresh,key)
             self.assertEqual(submissions,[fresh])
             again,shown=self.say(text,key=fresh)
-            self.assertIn("首次保存",shown)
-            self.assertIn(fresh,shown)
+            for part in ("首次保存",notice.stamp(firsts[fresh]),fresh): self.assertIn(part,shown)
             self.assertEqual((submissions,again["id"]),([fresh],result["id"]))
             # This program named the room and its version itself, so its number is still good.
             other=notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
             self.assertTrue(notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
             self.assertIn(asked,self.cli("pending"))
+            draft=lambda: next(p for p in json.loads(self.cli("--json","pending")) if p["key"]==asked)
+            before=draft()
+            self.assertLess(before["at"],upgraded)
             out=io.StringIO()
             with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]):
                 with self.assertRaisesRegex(Error,"target_unverified"): cli.main()
-            self.assertIn(asked,self.cli("pending"))
+            self.assertEqual(submissions,[fresh,mine])
             with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]),redirect_stdout(out): cli.main()
-            self.assertEqual([p["key"] for p in notice.pending(Link(self.cfg,"atlas"))],[key])
-            self.assertEqual((submissions[:2],len(submissions)),([fresh,mine],3))
-            self.assertNotIn(asked,submissions)
+            # The new numbers stand beside the old ones. Number, words and first time of the old ones are as they were.
+            left,=notice.pending(Link(self.cfg,"atlas"))
+            self.assertEqual({**left,"last":None},{**row,"last":None})
+            self.assertEqual((draft(),before["text"]),(before,owner_text))
+            mail=Owner(self.cfg)
+            with closing(sqlite3.connect(mail.db)) as db: again_asked,=[k for k,b in db.execute("SELECT id,body FROM outbox") if json.loads(b).get("body")==owner_text]
+            self.assertNotEqual(again_asked,asked)
+            self.assertEqual(submissions,[fresh,mine,again_asked])
+            # Both old numbers can still be looked up, here and at the gateway.
+            for part in (notice.stamp(firsts[key]),"网关没有收到"): self.assertIn(part,pair.receipt(self.cfg,key))
+            for part in (notice.stamp(before["at"]),"网关没有收到"): self.assertIn(part,self.cli("receipt",asked))
             receiver=self.start("iris")
             self.settle(receiver)
             self.until(lambda: all(d["acked"] for d in Owner(self.cfg).snapshot(made["room"])["delivery"] if d["bot"]=="iris"))
             self.assertEqual(len(self.stored(made["room"])),2)
-            for mid,first in ((other["id"],firsts[mine]),):
+            for mid,first in ((result["id"],firsts[fresh]),(other["id"],firsts[mine])):
                 lines=Owner(self.cfg).trace(mid)["message"]["timeline"]
                 sent=next(e for e in lines if e["kind"]=="sent")
                 kept=next(e for e in lines if e["kind"]=="stored")
                 # Two clocks, two lines. The first time is the device's word, and older than the upgrade.
                 self.assertEqual((sent["at"],sent["clock"],kept["clock"]),(first,"device","gateway"))
-                self.assertTrue(first<upgraded<=kept["at"])
+                self.assertTrue(first<=kept["at"] and upgraded<=kept["at"])
+                # Only the number that was good for its room all along still shows a time from before the update.
+                self.assertEqual(first<upgraded,mid==other["id"])
                 shown=self.cli("trace",mid)
                 self.assertRegex(shown,"设备时间  atlas（unknownpc）首次保存，设备自报")
                 self.assertRegex(shown,"网关时间  网关已保存")
             own=next(m for m in Owner(self.cfg).snapshot(made["room"])["messages"] if m["body"]==owner_text)
-            # Sent again under a new number, so its first time is that of the second choice.
+            # Sent again under a new number, so its first time is that of the second choice. The old one is in `draft`.
             self.assertGreater(next(e for e in own["timeline"] if e["kind"]=="sent")["at"],upgraded)
             self.assertEqual(sum(words==x["id"] for x in self.log("iris","received")),1)
             self.end(receiver[0])
@@ -203,8 +219,11 @@ class Upgrade(local_lease.Lab):
                 self.assertIn(mid,pair.receipt(self.cfg,k))
             with closing(notice.book(Link(self.cfg,"atlas"))) as db:
                 self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(fresh,result["id"]),(mine,other["id"])])
-                self.assertCountEqual(db.execute("SELECT id,text,done FROM firsts"),[(key,text,0),(fresh,text,1),(mine,program,1)])
-            self.assertNotIn(key,submissions)
+                self.assertCountEqual(db.execute("SELECT id,text,first,done FROM firsts"),
+                                      [(key,text,firsts[key],0),(fresh,text,firsts[fresh],1),(mine,program,firsts[mine],1)])
+            self.assertIn(notice.stamp(firsts[key]),pair.receipt(self.cfg,key))
+            self.assertEqual(draft(),before)
+            self.assertEqual(submissions,[fresh,mine,again_asked])
 
 
 if __name__=="__main__":

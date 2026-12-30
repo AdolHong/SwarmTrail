@@ -120,11 +120,11 @@ class TestLocalGate(unittest.TestCase):
 
     def test_receipt_query_never_calls_retry(self):
         key=gen()
-        with patch.object(self.o,"receipt",create=True,return_value={"status":"unknown"}) as receipt:
+        with patch.object(self.o,"lookup",create=True,return_value={"status":"unknown","local":"draft"}) as receipt:
             self.assertEqual(self.call({"op":"receipt","key":key,"body":"ignored"})[0],400)
             status,body=self.call({"op":"receipt","key":key})
             self.assertEqual(status,200)
-            self.assertEqual(json.loads(body),{"status":"unknown"})
+            self.assertEqual(json.loads(body),{"status":"unknown","local":"draft"})
             receipt.assert_called_once_with(key)
 
     def test_malformed_actions_and_download(self):

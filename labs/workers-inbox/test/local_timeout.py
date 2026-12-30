@@ -21,11 +21,13 @@ LIMIT=12
 
 
 class Relay(http.server.ThreadingHTTPServer):
-    """Passes every request on unchanged and keeps the answer to the next `hold` operation back."""
+    """Passes every request on unchanged and keeps the answer to the next `hold` operation back.
+    The next `drop` operation meets the same fate at once: the connection ends without an answer."""
     daemon_threads=True
     def __init__(self,port):
         super().__init__(("127.0.0.1",0),Pass)
-        self.gateway,self.hold,self.notes,self.free=int(port),None,[],threading.Event()
+        self.gateway,self.hold,self.drop,self.free=int(port),None,None,threading.Event()
+        self.notes,self.posts=[],[]     # Numbers that reached the gateway, by a device and by the owner.
 
 
 class Pass(http.server.BaseHTTPRequestHandler):
@@ -33,17 +35,20 @@ class Pass(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         raw=self.rfile.read(int(self.headers["Content-Length"]))
         m=json.loads(raw)
-        held=self.server.hold==m["op"]
+        held,cut=self.server.hold==m["op"],self.server.drop==m["op"]
         if held: self.server.hold=None
-        # A held first read never gets as far as the gateway. A held note does, and only its answer is late.
-        if held and m["op"]=="view": return self.server.free.wait(60)
+        if cut: self.server.drop=None
+        self.close_connection=True
+        # A held read never gets as far as the gateway. A held note does, and only its answer is late.
+        if (held or cut) and m["op"] in ("view","delegation","receipt"): return held and self.server.free.wait(60)
         if m["op"]=="notice": self.server.notes.append(m["key"])
+        if m["op"] in ("post","delegate"): self.server.posts.append(m["key"])
         con=http.client.HTTPConnection("127.0.0.1",self.server.gateway,timeout=30)
         con.request("POST",self.path,raw,{k:v for k,v in self.headers.items() if k.lower()!="host"})
         r=con.getresponse()
         body=r.read()
         con.close()
-        if held: return self.server.free.wait(60)
+        if held or cut: return held and self.server.free.wait(60)
         self.send_response(r.status)
         for k,v in r.getheaders():
             if k.lower() not in ("transfer-encoding","content-length","connection","date","server"): self.send_header(k,v)

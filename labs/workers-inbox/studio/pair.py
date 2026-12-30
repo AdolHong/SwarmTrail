@@ -165,14 +165,19 @@ def receipt(cfg,key):
     """What became of a note this device sent, by its original number. Sends nothing again."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
     me=Link(cfg,actor(cfg))
-    with link.receipt_errors(key): result=notice.stored(me,key)
+    # Two separate facts: what this device has saved, and what the gateway says now.
+    mine=notice.local(me,key)
+    here=("本机没有这个编号的留言。" if not mine else ("本机记为提交过，结果待核。" if mine[0] else "本机有这个编号的草稿，没有发出。")+
+          ("首次保存 "+notice.stamp(mine[1])+"。" if mine[1] else ""))
+    try:
+        with link.receipt_errors(key): result=notice.stored(me,key)
+    except Error:
+        provision.trace(here+"网关有没有收到，这次无法得知。")
+        raise
     if not result:
-        # A local draft may predate its packet, and legacy packets may predate the draft journal.
-        path=me.home/(me.who+"-notes.sqlite3")
-        with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
-            local=db.execute("SELECT 1 FROM firsts WHERE id=? UNION ALL SELECT 1 FROM notes WHERE id=?",(key,key)).fetchone()
-        if not local: return "未查到这台设备的发送记录。请核对原发送设备和操作编号，请勿重发。"
-        return "原操作编号 "+key+" 未查到记录。没有重发，请先核对本机待核记录与原会话权限。"
+        if not mine: return "未查到这台设备的发送记录。"+here+"网关也没有收到。请核对原发送设备和操作编号，请勿重发。"
+        return here+"原操作编号 "+key+(" 在网关未查到记录，先前的提交可能还在途中。请勿重发，稍后按原号再次查询。" if mine[0] else
+            " 在网关未查到记录，即网关没有收到。没有重发。"+notice.further(me,key))
     return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 

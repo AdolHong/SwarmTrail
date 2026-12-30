@@ -8,7 +8,7 @@ import json
 import sqlite3
 
 from agents.agent import encoded
-from studio.link import Error,need
+from studio.link import Error,need,proof
 
 
 def book(link):
@@ -58,6 +58,19 @@ def original(link,key,rooms):
     found=next((r for r in rooms if r["id"]==row[0]),None)
     need(found and not found["archived"] and (row[2] is None or encoded(sorted(found["members"]))==row[2]),"target_changed")
     return found,row[1]
+
+
+def taken(home,key,own):
+    """Whether another journal of this machine already uses this number. It may belong to the owner, to another
+    member or to a delegation, and must not turn into something else here. Reads only."""
+    kinds=(("outbox.sqlite3",("outbox","drafts","intents"),key),("*-notes.sqlite3",("firsts","notes"),key),("*-delegations.sqlite3",("used",),proof(key)))
+    for pattern,tables,mark in kinds:
+        for path in home.glob(pattern):
+            if path.name==own: continue
+            with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                have={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if any(db.execute("SELECT 1 FROM "+t+" WHERE id=?",(mark,)).fetchone() for t in tables if t in have): return True
+    return False
 
 
 AGAIN="没有发出。原操作编号不能再提交，仍可按原号查询。仍要发送时，请重新选择并核对会话和收件人，不带 --key 再发一次，确认后使用新编号。"
