@@ -17,16 +17,14 @@ import tomllib
 from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0.dev0"
+# Each version is listed once with its members and the digest of its complete normalized wheel, including all
+# metadata and RECORD. Only a reviewer sets "approved". A version that is not listed cannot be built at all.
+CANDIDATES = json.loads((ROOT / "ci/candidates.json").read_text(encoding="utf-8"))
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+LISTED = CANDIDATES.get(VERSION, {})
 WHEEL = f"swarmtrail-{VERSION}-py3-none-any.whl"
-# Pin the complete normalized wheel, including all metadata and RECORD.
-APPROVED = "d6ec548172a4af46fe22aafc9cbdd3dc7e8436890580ab2bd0f60c5fe8e83364"
-MODULES = {
-    f"swarmtrail/{name}.py" for name in (
-        "__init__", "__main__", "_profiles", "cli", "client", "delivery", "gateway",
-        "grants", "history", "identity", "managed", "policy", "storage",
-    )
-}
+APPROVED = LISTED.get("sha256")
+MODULES = set(LISTED.get("modules", ()))
 MEMBERS = MODULES | {
     f"swarmtrail-{VERSION}.dist-info/{name}"
     for name in ("METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD", "licenses/LICENSE")
@@ -54,6 +52,16 @@ def require(ok, label):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def listed():
+    require(LISTED, f"version {VERSION} is not listed in ci/candidates.json")
+    require(re.fullmatch("[a-f0-9]{64}", APPROVED), "invalid listed SHA-256")
+
+
+def deliverable():
+    listed()
+    require(LISTED["approved"] is True, f"version {VERSION} is not approved for delivery")
 
 
 def files(folder, expected):
@@ -137,6 +145,8 @@ def snapshot(work):
             (source / path).write_bytes(archive.extractfile(member).read())
     project = tomllib.loads((source / "pyproject.toml").read_text())["project"]
     require(project["version"] == VERSION and project["name"] == "swarmtrail", "project mismatch")
+    require(json.loads((source / "ci/candidates.json").read_text()) == CANDIDATES, "candidate list mismatch")
+    listed()
     return source, commit
 
 
@@ -247,13 +257,15 @@ def build(work, source, commit):
         (stage / name).write_bytes(data)
     verify(stage, commit)
     run("delivery tests", python, "-I", "ci/test_candidate.py", stage, commit, cwd=source, env=env)
-    print("PASS candidate checks and rejection tests", flush=True)
+    run("version rule tests", python, "-I", "ci/test_candidate_versions.py", cwd=source, env=env)
+    print("PASS candidate checks, rejection tests and version rules", flush=True)
     exercise(work, source, stage / WHEEL, interpreter, env)
     verify(stage, commit)
     return stage
 
 
 def deliver(stage, commit):
+    deliverable()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     require(stat.S_ISDIR(dist.lstat().st_mode), "unsafe output root")
@@ -273,11 +285,19 @@ def deliver(stage, commit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="DIRECTORY", help="check an existing bundle only")
+    parser.add_argument("--rehearse", action="store_true",
+                        help="run every check on a listed version, approved or not, and keep nothing")
     args = parser.parse_args()
+    require(not (args.rehearse and args.verify), "--rehearse builds its own bundle")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="st-wheel-") as tmp:
         work = Path(tmp)
         source, commit = snapshot(work)
+        if args.rehearse:
+            build(work, source, commit)
+            print(f"REHEARSED {WHEEL} SHA-256 {APPROVED} at {commit}. Nothing was kept or delivered")
+            return
+        deliverable()
         if args.verify is None:
             deliver(build(work, source, commit), commit)
             print(f"PASS dist/{commit}")
