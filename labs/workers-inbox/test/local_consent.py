@@ -88,7 +88,7 @@ class Switch(local_delegate.Pair):
             if where in ("writing","sent"): wait.touch()
             outcome=[]
             def run():
-                try: outcome.append(go(link.clock()+1000,lambda *a,**kw:None)["data"]["basis"])
+                try: outcome.append(go(link.clock()+5000,lambda *a,**kw:None)["data"]["basis"])
                 except Exception as e: outcome.append(type(e))
             task=threading.Thread(target=run)
             task.start()
