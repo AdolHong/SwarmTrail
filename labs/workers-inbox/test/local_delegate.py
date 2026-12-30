@@ -19,6 +19,7 @@ import unittest
 HERE=Path(__file__).resolve()
 sys.path.insert(0,str(HERE.parents[1]))
 sys.path.insert(0,str(HERE.parent))
+import outside
 import stand_in
 import versions
 from local_lease import Lab,append
@@ -176,8 +177,8 @@ class Pair(Lab):
         path=self.tmp/"assistant/hold"
         path.touch() if on else path.unlink()
     def alive(self,pid):
-        try: return Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[0]!="Z" if sys.platform=="linux" else os.kill(pid,0) is None
-        except (OSError,IndexError): return False
+        """Not being allowed to look is not an ended process."""
+        return not outside.gone(pid)
 
 
 class Delegation(Pair):
