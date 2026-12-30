@@ -103,9 +103,9 @@ class Notes(Lab):
             look("held",local_stop.WAITING)
             # Back again: the request is confirmed, the two ended notes stay where they were, the open one arrives.
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.journal("iris",jid)[0]=="stopped")
+            self.reached("iris",jid,"stopped")
             self.until(lambda: self.message(room,open_)["receipt"]["acked"]==2)
-            self.until(lambda: self.traced(root,jid)["door"])
+            self.follow(root,jid,lambda j: j["door"])
             look("late",local_stop.NONE)
             # The words may have reached the stopped device before they ended. It never signed them, and nothing ran.
             self.assertEqual((len(self.received("iris",open_)),self.did(jid)),(1,[]))

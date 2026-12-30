@@ -5,7 +5,7 @@ line appended to a file outside every journal, so the real number of actions can
 KnownGap asks for what the design cannot give. It is reported on its own and never added to the passes.
 No cloud, model, real network change or second machine is involved.
 """
-from contextlib import contextmanager
+from contextlib import closing,contextmanager
 import http.client
 import json
 import os
@@ -196,6 +196,21 @@ class Lab(unittest.TestCase):
         out=subprocess.check_output([sys.executable,"-I","-c",code,str(db),jid],text=True,timeout=10)
         row=json.loads(out) if out.strip() else None
         return row and tuple(row[:3])
+    def reached(self,name,jid,*phases,timeout=10):
+        """Waits in this process on the same record. The documented command has the last word."""
+        def phase():
+            with closing(sqlite3.connect(f"file:{self.book(name)}?mode=ro",uri=True)) as s:
+                return (s.execute("SELECT phase FROM attempts WHERE id=?",(jid,)).fetchone() or (None,))[0]
+        self.until(lambda: phase() in phases,timeout)
+        last=self.journal(name,jid)
+        self.assertIn(last[0],phases)
+        return last
+    def follow(self,root,jid,check,timeout=10):
+        """Waits in this process on what `trail trace` reads. The command itself has the last word, and its answer is returned."""
+        self.until(lambda: check(next(j for j in Owner(self.cfg).trace(root)["jobs"] if j["id"]==jid)),timeout)
+        job=self.traced(root,jid)
+        self.assertTrue(check(job),job)
+        return job
     def moments(self,name,jid):
         db=self.base(name)/"studio"/self.cfg["space"]/(name.split("-")[0]+".sqlite3")
         with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as s:
@@ -477,7 +492,7 @@ class BeforeStart(Lab):
         self.until(stopped)
         mark.unlink()
     def closed(self,jid,name="iris",claimed=True):
-        self.until(lambda: self.journal(name,jid)[0]=="stopped")
+        self.reached(name,jid,"stopped")
         self.assertEqual((self.journal(name,jid),self.did(jid)),(("stopped",0,None),[]))
         self.assertNotIn(jid,[e["job"] for e in self.log(name,"started")])
         saved=self.moments(name,jid)
@@ -583,7 +598,7 @@ class BeforeStart(Lab):
                         self.end(p)
                 else:
                     # Closed by the device alone, while nothing answers.
-                    self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped",20)
+                    self.reached("iris",ids["iris"],"stopped",timeout=20)
                     self.assertGreaterEqual(now(),lease)
                     self.closed(ids["iris"])
                     with self.gateway():
@@ -642,7 +657,7 @@ class BeforeStart(Lab):
                         p.send_signal(signal.SIGCONT)
                         self.closed(ids["iris"])
                         if undo: undo()
-                        job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["acted"]=="no"),None))
+                        job=self.follow(root,ids["iris"],lambda j: j["acted"]=="no")
                         # Cleared and not used is a different fact from never cleared. Neither ran.
                         self.assertEqual((job["start"],bool(job["cleared"]),job["began"]),
                                          ("none",False,None) if point=="start.before" else ("unused",True,None))
@@ -662,7 +677,7 @@ class BeforeStart(Lab):
                     p.send_signal(signal.SIGCONT)
                     self.closed(ids["iris"])
                     # Asked again after the deadline, the device proves that nothing ran. Then it is no longer unknown.
-                    job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["acted"]=="no"),None))
+                    job=self.follow(root,ids["iris"],lambda j: j["acted"]=="no")
                     self.assertEqual((job["state"],job["progress"]["next"]),("expired","not_used" if job["cleared"] else "not_run"))
                     self.assertEqual("该支已获准但未执行" in self.cli("trace",root),bool(job["cleared"]))
                     shown=self.cli("trace",root)
@@ -694,9 +709,9 @@ class BeforeStart(Lab):
         time.sleep(resume_after or .3)
         resumed=now()
         p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+        self.reached("iris",ids["iris"],"stopped")
         if undo: undo()
-        job=self.until(lambda: next((j for j in [self.traced(root,ids["iris"])] if j["refused"]),None))
+        job=self.follow(root,ids["iris"],lambda j: j["refused"])
         shown=self.cli("trace",root)
         self.end(p)
         self.settle(self.start("iris"))
@@ -756,7 +771,7 @@ class BeforeStart(Lab):
                             self.assertTrue(pid and os.WIFSTOPPED(status))
                             mark.unlink()
                             p.send_signal(signal.SIGCONT)
-                            self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+                            self.reached("iris",ids["iris"],"stopped")
                             held=self.log("iris","resumed")[-1]["ms"]
                             # A busy machine can miss the 25 ms. Only a run that really was that short counts.
                             if hold!=25 or change=="lease" or held<45: break
@@ -977,7 +992,7 @@ class BeforeStart(Lab):
             p.send_signal(signal.SIGCONT)
             job=self.until(lambda: next((j for j in self.jobs(room,root).values() if j["state"]=="done"),None))
             self.assertEqual(self.did(ids["iris"]),["iris"])
-            self.until(lambda: self.journal("iris",ids["iris"])[0]=="done")
+            self.reached("iris",ids["iris"],"done")
             claimed,began,submitted=self.moments("iris",ids["iris"])
             self.assertTrue(claimed<=began<=submitted)
             job=self.traced(root,ids["iris"])

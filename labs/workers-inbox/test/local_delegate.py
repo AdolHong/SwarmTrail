@@ -245,9 +245,9 @@ class Delegation(Pair):
                         (self.tmp/"iris.log.frozen").unlink()
                         p.send_signal(signal.SIGCONT)
                         jid=self.job(room,asked["id"])["id"]
-                        if name!="receiver": self.until(lambda: self.journal("iris",jid)[0]=="stopped")
+                        if name!="receiver": self.reached("iris",jid,"stopped")
                         if restore: restore()
-                        self.until(lambda: self.journal("iris",jid)[0]=="stopped",20)
+                        self.reached("iris",jid,"stopped",timeout=20)
                         self.assertEqual(self.journal("iris",jid)[1],0)
                         seen=self.look(asked["key"])
                         self.assertEqual((seen["state"],seen["ran"]),("expired" if name=="expired" else "cancelled","no"))
@@ -284,7 +284,7 @@ class Delegation(Pair):
                     p.send_signal(signal.SIGCONT)
                     pid.unlink()
                     jid=self.job(room,asked["id"])["id"]
-                    self.until(lambda: self.journal("iris",jid)[0]=="stopped",20)
+                    self.reached("iris",jid,"stopped",timeout=20)
                     time.sleep(.3)
                     # "read" is where the real program would ask the model. It never comes to that.
                     self.assertEqual((self.starts("read"),self.log("iris","session_opened")),([],[]))

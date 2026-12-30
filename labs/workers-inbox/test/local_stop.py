@@ -148,7 +148,7 @@ class Shown(Order):
         return room,p,root,jid
     def resume(self,p,jid):
         p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal(self.who,jid)[0]=="stopped")
+        self.reached(self.who,jid,"stopped")
 
     def test_N5_N6_a_stopped_device_is_unconfirmed_until_it_answers(self):
         """The lease runs out meanwhile as well. Neither that nor the waiting turns it into a stop."""
@@ -162,7 +162,7 @@ class Shown(Order):
             self.told("N5 租约已过 1 秒以上",room,root,WAITING)
             self.resume(p,jid)
             self.until(lambda: self.gateway_says(root,jid)["start"]=="unused")
-            self.until(lambda: self.traced(root,jid)["door"])
+            self.follow(root,jid,lambda j: j["door"])
             self.told("N6 设备恢复并确认",room,root,UNUSED,NONE)
             self.end(p)
             self.reopen()
@@ -192,7 +192,7 @@ class Shown(Order):
                     self.end_right("cancel",room,root)
                     self.told("N7 "+label+"，未重开",room,root,WAITING)
                     for _ in range(2): self.reopen()
-                    self.until(lambda: self.traced(root,jid)["door"])
+                    self.follow(root,jid,lambda j: j["door"])
                     self.told("N7 "+label+"，重开后",room,root,*want)
                     seen=self.five(jid)
                     self.assertEqual((seen["entries"],seen["effects"]),counts)
@@ -221,7 +221,7 @@ class Shown(Order):
             asked=self.read(room,None)["dialog"]
             for part in ("有 1 项设备没有确认停止",root,jid,WAITING): self.assertIn(part,asked)
             self.resume(p,jid)
-            self.until(lambda: self.traced(root,jid)["door"])
+            self.follow(root,jid,lambda j: j["door"])
             asked=self.read(room,None)["dialog"]
             for part in ("没有确认停止","没有核对到"): self.assertNotIn(part,asked)
 
@@ -231,7 +231,7 @@ class Shown(Order):
             self.end_right("revoke",room,root)
             self.told("动作已做，结果未交",room,root,WAITING)
             self.resume(p,jid)
-            self.until(lambda: self.traced(root,jid)["door"])
+            self.follow(root,jid,lambda j: j["door"])
             text,_=self.told("动作已做，结果被拒",room,root,ACTED,"已确认停止。设备报告：停止前读取 2 次，模型请求 2 次")
             self.assertNotIn("没有执行",text)
             self.end(p)

@@ -252,7 +252,7 @@ class Case(local_delegate.Pair):
                 os.kill(int(pid.read_text()),signal.SIGCONT)
                 p.send_signal(signal.SIGCONT)
             jid=self.job(room,asked["id"])["id"]
-            self.until(lambda: self.journal("iris",jid)[0] in ("stopped","done"),20)
+            self.reached("iris",jid,"stopped","done",timeout=20)
             self.only()
             self.over=True
             watch.join(10)

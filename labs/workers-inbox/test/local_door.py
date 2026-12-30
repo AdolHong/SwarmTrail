@@ -208,7 +208,7 @@ class Door(Real):
 
     def confirmed(self,room,root,jid,how,label,later=lambda: None):
         """The core of it. From the gateway's receipt on, the target may not see one new read or request of this claim."""
-        door=self.until(lambda: self.received(root,jid),20)
+        door=self.follow(root,jid,lambda j: j["door"],20)["door"]
         sealed,saved,target=self.counts(jid),self.saved(jid),self.target(jid)
         # Shut and saved first, then sent, then received. What is saved is what was said.
         self.assertIsNotNone(saved["shut"],"confirmed before it was saved")
@@ -432,7 +432,7 @@ class Sides(Door):
         self.withdraw("revoke",room,root)
         time.sleep(.05)     # Taking the right back takes a few ms. The last yes is good for 10, and has to be over.
         p[0].send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+        self.reached("iris",ids["iris"],"stopped")
         time.sleep(.5)
         self.assertIsNone(p[0].poll())
         self.assertEqual([e for e in self.log("iris","link") if e["reason"] not in ("already_connected","disconnected","network")],[])
@@ -507,7 +507,7 @@ class Review(local_delegate.Pair):
                         (self.tmp/"iris.log.frozen").unlink()
                         p.send_signal(signal.SIGCONT)
                     else: self.hold(False)
-                    self.until(lambda: self.journal("iris",jid)[0]=="stopped",30)
+                    self.reached("iris",jid,"stopped",timeout=30)
                     self.delivered(room,self.note(room))
                     text=self.cli("trace",asked["id"])
                     self.assertIn("不能确定复核进程是否已退出",text)
@@ -806,7 +806,7 @@ class Back(Door):
             self.frozen(p)
             before=self.dump()
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.traced(root,jid)["door"])
+            self.follow(root,jid,lambda j: j["door"])
             self.same(before,self.dump(),jid,True)
             self.end(p)
             self.expired(room,root,jid)
@@ -880,7 +880,7 @@ class Mutant(Door):
                 self.assertTrue(self.received(root,jid))
                 sealed=self.counts(jid)
                 p.send_signal(signal.SIGCONT)
-                self.until(lambda: self.journal(self.who,jid)[0]=="stopped")
+                self.reached(self.who,jid,"stopped")
                 self.still(sealed,self.counts(jid))
             self.confirmed(room,root,jid,"cancel","mutant "+mutant)
     def test_the_check_catches_a_device_that_reports_first(self):

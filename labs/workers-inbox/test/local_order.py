@@ -112,7 +112,7 @@ class EndedFirst(Order):
             resumed=now()
             self.assertEqual(self.five(jid)["entries"],0)
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.journal(self.who,jid)[0]=="stopped")
+            self.reached(self.who,jid,"stopped")
             stop=self.until(lambda: self.log(self.who,"resumed"))[-1]["ms"]
             # 3. The same number says "not run, permit unused". Without that the outcome would be unknown, not a pass.
             told=self.until(lambda: next((g for g in [self.gateway_says(root,jid)] if g["start"]=="unused" or g["refused"]),None))
@@ -172,7 +172,7 @@ class ActedFirst(Order):
             ended,job=self.end_right(change,room,root)
             submitted=now()
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.journal(self.who,jid)[0]=="stopped")
+            self.reached(self.who,jid,"stopped")
             told=self.until(lambda: next((g for g in [self.gateway_says(root,jid)] if g["refused"]),None))
             shown=self.cli("trace",root)
             self.end(p)

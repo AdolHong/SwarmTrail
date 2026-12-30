@@ -156,7 +156,7 @@ class Gate(Lab):
         owner.member(owner.room(room["id"]),who,role,False)
     def ended(self,root,jid):
         """Either word ends the wait. Neither says how often the action ran."""
-        return self.until(lambda: next((j for j in [self.traced(root,jid)] if j["refused"] or j["start"]=="unused"),None))
+        return self.follow(root,jid,lambda j: j["refused"] or j["start"]=="unused")
     def own(self,name,jid):
         """The device's own column: what its records claim."""
         return dict(phase=self.journal(name,jid)[0],starts=self.journal(name,jid)[1],
@@ -178,7 +178,7 @@ class Paused(Gate):
             stopped=round((time.monotonic()-t)*1000)
             resumed=now()
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.journal("iris",jid)[0]=="stopped")
+            self.reached("iris",jid,"stopped")
             job=self.ended(root,jid)
             # Opened once more. Nothing may be made up for.
             self.end(p)
@@ -248,7 +248,7 @@ class Unstopped(Gate):
                         done=False
                         codes.append(str(e))
                     revoked=now()
-                    self.until(lambda: self.journal("iris",ids["iris"])[0] in ("done","stopped"))
+                    self.reached("iris",ids["iris"],"done","stopped")
                     acts=self.did_at(ids["iris"])
                     self.assertLessEqual(len(acts),1)
                     if not done: other=dict(rounds=other["rounds"]+1,acted=other["acted"]+len(acts))
@@ -294,7 +294,7 @@ class Real(Gate):
             self.withdraw(name,room,root,"atlas","research")
             time.sleep(.2)
             p.send_signal(signal.SIGCONT)
-            self.until(lambda: self.journal("atlas",jid)[0]=="stopped")
+            self.reached("atlas",jid,"stopped")
             job=self.ended(root,jid)
             self.end(p)
             again=self.start("atlas")
@@ -423,7 +423,7 @@ class Versions(Gate):
         self.withdraw("revoke",room,root)
         time.sleep(.191)
         p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
+        self.reached("iris",ids["iris"],"stopped")
         self.ended(root,ids["iris"])
         self.end(p)
         return ids["iris"]

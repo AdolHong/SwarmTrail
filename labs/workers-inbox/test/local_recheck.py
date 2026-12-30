@@ -131,10 +131,10 @@ class Recheck(Real):
         return p,root,jid
     def go_on(self,p,jid,phase="stopped"):
         p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal("atlas",jid)[0]==phase,60)
+        self.reached("atlas",jid,phase,timeout=60)
     def acted(self,root,jid,label,counts,state="cancelled"):
         """Refused or failed, but never "not run". The action and its time stay on record, and nothing runs again."""
-        job=self.until(lambda: next((j for j in [self.traced(root,jid)] if j["refused"] or j["state"]=="failed"),None))
+        job=self.follow(root,jid,lambda j: j["refused"] or j["state"]=="failed")
         self.assertEqual((job["state"],job["start"],job["acted"],job["reply"]),(state,"began","yes",None))
         self.assertTrue(job["began"])
         got=self.count(jid,label+f" · gateway {job['state']}/{job['start']}/{job['acted']} · lookups {self.relay.lookups()}")
@@ -207,7 +207,7 @@ class Unanswered(Recheck):
             p=self.start("atlas")
             self.settle(p)
             root,jid=self.send(room)
-            self.until(lambda: (self.journal("atlas",jid) or [""])[0]=="done",40)
+            self.reached("atlas",jid,"done",timeout=40)
             # Q6. The right was good all along, so the gateway takes it as one failed attempt.
             job=self.acted(root,jid,"Q5/Q6 "+(fault if isinstance(fault,str) else "field "+next(iter(fault))),(1,1,0),"failed")
             self.assertIsNone(job["refused"])
@@ -248,7 +248,7 @@ class Unanswered(Recheck):
             time.sleep(1.5)
             self.assertEqual(self.jobs(room,root)["atlas"]["state"],"running")
             self.relay.fault,self.relay.down=None,False
-            self.until(lambda: self.journal("atlas",jid)[0]=="done",30)
+            self.reached("atlas",jid,"done",timeout=30)
             self.acted(root,jid,"Q6 line back",(1,1,0),"failed")
             self.again(jid,(1,1,0))
 
