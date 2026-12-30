@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import asks,first,number
 from studio import cli,link
 from studio.link import gen
 from studio.notice import publish
@@ -97,10 +98,10 @@ class Timeline(unittest.TestCase):
 
     def test_owner_note_uses_the_time_kept_on_this_machine(self):
         with tempfile.TemporaryDirectory() as d:
-            transport=type("T",(),dict(home=Path(d),api=lambda self,m:dict(id="a"*32,room="b"*32)))()
+            transport=type("T",(),dict(home=Path(d),who="me",api=lambda self,m:dict(id="a"*32,room="b"*32)))()
             with patch("studio.owner.Link",return_value=transport): owner=Owner({})
             before=link.now()
-            owner.write(link.message(dict(id="b"*32,rev=1),"虚构留言"))
+            first(owner,link.message(dict(id="b"*32,rev=1),"虚构留言"))
             mine=dict(id="a"*32,timeline=[entry("stored",T),entry("sent",None,"me","owner")])
             other=dict(id="c"*32,timeline=[entry("sent",None,"me","owner")])
             owner.local_times([mine,other,dict(id="d"*32)])
@@ -121,13 +122,13 @@ class Timeline(unittest.TestCase):
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
             key=gen()
-            with self.assertRaises(link.Unsure): publish(device,room["id"],1,key,text="虚构留言")
+            with number(key),self.assertRaises(link.Unsure): publish(device,room["id"],1,text="虚构留言")
             # It may have arrived, and an unknown answer does not rule that out.
             with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
             self.assertEqual(len(sent),1)
             # Unknown conflicts with a confirmed local mapping.
             other=gen()
-            publish(device,room["id"],1,other,text="虚构留言")
+            with number(other): publish(device,room["id"],1,text="虚构留言")
             with self.assertRaises(link.Unsure): publish(device,room["id"],1,other,text="虚构留言")
             self.assertEqual(len(sent),2)
             self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
@@ -146,8 +147,8 @@ class Timeline(unittest.TestCase):
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 key=gen()
-                with self.assertRaisesRegex(link.Error,"可能是网关版本较旧.*"+key if reply.outside else "先更新网关.*"+key+".*gateway_outdated"):
-                    publish(device,room["id"],1,key,text="虚构留言")
+                with self.assertRaisesRegex(link.Error,"可能是网关版本较旧.*"+key if reply.outside else "先更新网关.*"+key+".*gateway_outdated"),number(key):
+                    publish(device,room["id"],1,text="虚构留言")
                 # One attempt, no silent retry and no stripped copy.
                 self.assertEqual(len(sent),1)
                 old.clear()
@@ -156,9 +157,9 @@ class Timeline(unittest.TestCase):
                     with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
                     self.assertEqual(len(sent),1)
                     continue
-                # This window's own gateway refused the only submission. Unchanged, the note may go out after the update.
-                self.assertEqual(publish(device,room["id"],1,key,text="虚构留言")["id"],"a"*32)
-                self.assertEqual(sent[0],sent[1])
+                # Refused, and not for a reason that is known to end by itself. Not even a person can send this number again.
+                with self.assertRaisesRegex(link.Error,"was_refused"): publish(device,room["id"],1,key,text="虚构留言",agree=asks())
+                self.assertEqual(len(sent),1)
 
     def test_any_other_refusal_is_passed_on_unchanged(self):
         for reply in (link.Error("http_403",403),link.Error("publish_denied",403),link.Error("bad_report",400)):
@@ -169,7 +170,7 @@ class Timeline(unittest.TestCase):
                     raise reply
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
-                with self.assertRaises(link.Error) as got: publish(device,room["id"],1,gen(),text="虚构留言")
+                with self.assertRaises(link.Error) as got: publish(device,room["id"],1,text="虚构留言")
                 if not reply.outside: self.assertIs(got.exception,reply)
                 else: self.assertEqual((got.exception.outside,got.exception.status,"http_403" in str(got.exception)),(True,403,True))
 
@@ -185,10 +186,10 @@ class Timeline(unittest.TestCase):
                 device=type("T",(),dict(home=Path(d),who="atlas"))()
                 device.api=api
                 key=gen()
-                for _ in range(2):
-                    with self.assertRaises(link.Unsure) as got: publish(device,room["id"],1,key,text="虚构留言")
+                for again in (False,True):
+                    with number(key),self.assertRaises(link.Unsure) as got: publish(device,room["id"],1,key if again else None,text="虚构留言")
                     self.assertIn("请勿重发",str(got.exception))
-                    self.assertNotIn("由你确认",str(got.exception))
+                    self.assertNotIn("亲手确认",str(got.exception))
                     if reply.status==500: break
                 self.assertEqual(sent,[key])
 
@@ -204,7 +205,7 @@ class Timeline(unittest.TestCase):
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
             key=gen()
-            with self.assertRaisesRegex(link.Unsure,"没有发出.*由你确认"): publish(device,room["id"],1,key,text="虚构留言")
+            with self.assertRaisesRegex(link.Unsure,"没有发出.*亲手确认"),number(key): publish(device,room["id"],1,text="虚构留言")
             self.assertFalse(notice.tried(device,key))
 
     def test_a_packet_older_than_the_journal_may_have_been_sent(self):
@@ -223,21 +224,25 @@ class Timeline(unittest.TestCase):
     def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
         with tempfile.TemporaryDirectory() as d:
             calls,fail=[],[link.Error("network",503)]
-            def send(_,room,rev,key,text):
+            def send(link_,room,rev,key,text,fresh):
                 calls.append((room,rev,key,text))
-                if fail: raise fail.pop()
+                if fail:
+                    notice.sending(link_,key)
+                    raise fail.pop()
                 return dict(id="a"*32)
             transport=type("T",(),dict(home=Path(d),who="iris"))()
             with patch("studio.mac.Link",return_value=transport),patch("studio.mac.publish",send),\
                  patch("studio.mac.control",side_effect=[link.Error("http_200",200),*[dict(room="b"*32,rev=2)]*3]):
                 from studio import mac,notice
-                # The first read proves nothing. The number, the words and the time are already kept.
+                # The first read proves nothing. The number, the words and the time are already kept. Nobody wrote them and
+                # they never left, so the next command starts anew. One that may have left stays the only one.
                 with self.assertRaisesRegex(link.Error,"http_200"): mac.note({})
                 kept,=notice.pending(transport)
                 with self.assertRaisesRegex(link.Error,"network"): mac.note({})
                 mac.note({})
                 mac.note({})
-            self.assertEqual((calls[0][2],calls[0][3]),(kept["key"],kept["text"]))
+            self.assertNotEqual(calls[0][2],kept["key"])
+            self.assertEqual([p["key"] for p in notice.pending(transport)],[calls[0][2],calls[2][2]])
             self.assertEqual(calls[0],calls[1])
             self.assertNotEqual(calls[1][2],calls[2][2])
 

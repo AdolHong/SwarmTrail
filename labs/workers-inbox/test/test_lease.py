@@ -8,7 +8,8 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import first
 from studio import cli,link
 from studio.brain import READS,declare
 from studio.link import Error,gen
@@ -146,7 +147,7 @@ class Refusals(unittest.TestCase):
                 owner=Owner(self.cfg)
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
                 self.fault={"post":(status,None)}
-                with self.assertRaisesRegex(Error,"http_"+str(status)): owner.write(cmd)
+                with self.assertRaisesRegex(Error,"http_"+str(status)): first(owner,cmd)
                 self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
                 # Looked up, and never sent again: nobody can tell what became of the first one.
                 with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(cmd["key"])
@@ -157,7 +158,7 @@ class Refusals(unittest.TestCase):
                 self.assertEqual(owner.pending(),[])
         self.fault={"post":(409,{"error":"room_changed"})}
         with self.assertRaisesRegex(Error,"room_changed"):
-            owner.write(link.message(dict(id=gen(),rev=1),"虚构委托",["iris"]))
+            first(owner,link.message(dict(id=gen(),rev=1),"虚构委托",["iris"]))
         self.assertEqual(owner.pending(),[])
 
     def test_outbox_keeps_every_unresolved_number_and_drops_every_settled_one(self):
@@ -168,14 +169,14 @@ class Refusals(unittest.TestCase):
             # What a later attempt would be told no longer matters. There is no later attempt.
             ([closed],False),([page,closed,(409,{"error":"room_changed"})],True)]
         for reason,status in (("busy",429),("window_full",429),("room_limit",429)):
-            cases+=[([(status,{"error":reason})],False),([page,(status,{"error":reason})],True)]
+            cases+=[([(status,{"error":reason})],reason=="busy"),([page,(status,{"error":reason})],True)]
         for replies,kept in cases:
             with self.subTest(replies=replies):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
                 for i,answer in enumerate(replies):
                     self.fault={"post":answer}
                     with self.assertRaises(Error):
-                        Owner(self.cfg).retry(cmd["key"]) if i else Owner(self.cfg).write(cmd)
+                        Owner(self.cfg).retry(cmd["key"]) if i else first(Owner(self.cfg),cmd)
                 self.assertEqual(cmd["key"] in [p["key"] for p in Owner(self.cfg).pending()],kept)
                 self.assertEqual(sum(m["op"]=="post" and m["key"]==cmd["key"] for m in self.edge.seen),1)
                 self.fault={}
@@ -185,7 +186,7 @@ class Refusals(unittest.TestCase):
             with self.subTest(lost=lost):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
                 self.fault={"post":(lost,None)}
-                with self.assertRaises(Error): Owner(self.cfg).write(cmd)
+                with self.assertRaises(Error): first(Owner(self.cfg),cmd)
                 sent=len(self.edge.seen)
                 with self.assertRaisesRegex(Error,"expired"):
                     Owner(dict(self.cfg,end=link.now()-1)).retry(cmd["key"])
@@ -193,7 +194,7 @@ class Refusals(unittest.TestCase):
                 self.assertIn(cmd["key"],[p["key"] for p in Owner(self.cfg).pending()])
         # Nothing left this machine, so there is nothing to look up later.
         cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
-        with self.assertRaisesRegex(Error,"expired"): Owner(dict(self.cfg,end=link.now()-1)).write(cmd)
+        with self.assertRaisesRegex(Error,"expired"): first(Owner(dict(self.cfg,end=link.now()-1)),cmd)
         self.assertNotIn(cmd["key"],[p["key"] for p in Owner(self.cfg).pending()])
 
 

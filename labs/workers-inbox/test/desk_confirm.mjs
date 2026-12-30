@@ -39,4 +39,8 @@ try{
   await pages[0].waitForTimeout(700)
   console.log(JSON.stringify({clicked:there,toasts,after:await pages[0].isHidden('#banner')?'':await pages[0].innerText('#banner'),alerts,
     composer:await pages[0].textContent('#explain')}))
+}catch(e){
+  // Said aloud: leaving at once below would hide it.
+  process.exitCode=1
+  await new Promise(done=>process.stderr.write(String(e?.stack??e)+'\n',done))
 }finally{await browser.close();process.exit()}

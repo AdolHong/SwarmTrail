@@ -49,9 +49,10 @@ const errors={
   need_reviewers:'请依次点名一位查证员、两位复核员和一位汇总员。',need_editor:'请先点名至少两位成员，最后再选择一位汇总员。',window_full:'试用窗口已满，请结束后重开。',
   room_limit:'本次会话数已达上限。',key_conflict:'没有发出。这个编号只代表首次保存的那份内容。要按新内容发，请重新填写并发送。',
   closed_unverified:'本机已有网关的回执，已结案。这次无法核实最新状态。请勿重发。',
-  draft_only:'这个编号只有一份命令行草稿，没有发出。请在终端用原命令提交，或重新填写并发送。',was_refused:'网关拒绝过这个编号，没有入库。仍要发送时，请重新填写并发送。',
+  draft_only:'这个编号只有一份命令行草稿，没有发出。请在终端用原命令提交，或重新填写并发送。',was_refused:'没有发出。网关拒绝过这个编号，不能再提交，只能查询。仍要发送时，请重新填写并发送。',
+  unproven:'没有发出。本机的原记录不完整或前后对不上，只能查询。仍要发送时，请重新填写并发送。',no_record:'没有发出。本机没有这个编号的原记录，只能查询。请刷新后重新填写并发送。',
   no_local_record:'本机没有这个编号的操作，没有发出。请核对编号。',bad_room:'会话编号不完整，请重新选择会话。',
-  need_key:'编号不完整，请刷新后再试。',closing:'窗口即将到期，没有保存。请新开窗口后再发。',target_changed:'目标已变化，没有发出。请重新选择会话并核对后发送。',busy:'有较多任务正在执行，请先等一部分完成。',
+  need_key:'编号不完整，请刷新后再试。',closing:'窗口即将到期，没有保存。请新开窗口后再发。',target_changed:'目标已变化，没有发出。请重新选择会话并核对后发送。',busy:'有较多任务正在执行，这次没有收下。请等一部分完成，再在横幅里核对并再交一次。',
   forbidden:'本机入口已失效，请从终端重新打开工作台。',network:'连接暂时中断。提交结果待核对，请勿直接重复发送。',
   wake_not_allowed:'旁听成员不能接收委托。请先换成其他角色。',fixed_dm:'私聊的成员固定，群聊最多八位。请另建会话。',bad_pin:'这条消息不能置顶。请核对后再试，进行中的委托要等结束。',
   invalid_request:'请求无法处理，请检查输入。',expired:'本次试用已经到期。',closed:'本次试用已经结束。',
@@ -117,7 +118,6 @@ const ending=(j,review)=>{
 }
 const reviewed=j=>delegated(findMsg(j.root))
 const unsettled=(j,review)=>j.state==='cancelled'&&!notRun.includes(halt(j,review))&&!word(j,review)
-const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
 // The gateway judges whether a reply is an answer, as it does for receipts.
@@ -147,7 +147,7 @@ function progress(j){
 }
 const name=id=>id==='me'?'我':byId(id)?.name||id
 const badge=id=>`<span aria-hidden="true" class="badge ${esc(id)}">${esc(Array.from(name(id))[0])}</span>`
-const keyFor=r=>({key:uid(),room:r.id,rev:r.rev})
+const bindTo=r=>({room:r.id,rev:r.rev})
 const visibleMembers=r=>Object.keys(r.members)
 const allowed=r=>visibleMembers(r).filter(x=>r.members[x].wake&&byId(x)?.status==='active')
 const findMsg=id=>data?.messages.find(m=>m.id===id)
@@ -213,11 +213,12 @@ function connection(){
   $('indicator').dataset.state=hub
   $('mode').textContent=hub==='ready'?(data?.local?'本机试用':'Cloudflare 已连接'):hub==='offline'?'断线重连中':'正在连接'
   // Only on this machine is a fact of its own. Anything not marked so may have been sent.
-  const list=pending(),saved=list.filter(x=>x.state==='saved').length
+  const list=pending(),saved=list.filter(x=>x.state==='saved').length,refusedOnce=list.filter(x=>x.state==='busy').length,unclear=list.length-saved-refusedOnce
   // What was found missing and can never go out again steps back behind the rest.
   const first=list.find(x=>!absent.has(x.key))||list[0]
   $('banner').hidden=hub!=='offline'&&!list.length
-  const html=list.length?`<p>${[list.length>saved&&`${list.length-saved} 条操作已发出，结果不明`,saved&&`${saved} 条只存在本机，没有发出`].filter(Boolean).join('；')}。${first===list[0]?'最早一条':'下面这条'}${first.state==='saved'?'没有发出':'结果不明'}</p>
+  const html=list.length?`<p>${[unclear&&`${unclear} 条操作已发出，结果不明`,saved&&`${saved} 条只存在本机，没有发出`,
+    refusedOnce&&`${refusedOnce} 条因任务太多被网关拒绝过一次，没有入库`].filter(Boolean).join('；')}。${first===list[0]?'最早一条':'下面这条'}${{saved:'没有发出',busy:'没有入库，还可以再交一次'}[first.state]||'结果不明'}</p>
     ${original(first)}`:'<p>实时连接已中断，恢复后自动更新。<button data-do="refresh">重新取回记录</button></p>'
   // Hub events come often. An unfolded text and the focus stay unless the words themselves changed.
   if(html===banner) return
@@ -227,10 +228,10 @@ function connection(){
 function original(x){
   const s=x.shown,row=([k,v])=>`<dt>${esc(k)}</dt><dd>${folded(v)}</dd>`
   const can=!!s?.digest
-  return `<dl>${s?[...s.rows,['意图',s.intent??'不能识别'],['内容',s.text??(s.intent?'没有另外的内容':'不能识别')]].map(row).join(''):''}
-    ${x.at?`<dt>首次保存</dt><dd>${esc(new Date(x.at).toLocaleString('zh-CN'))}</dd>`:''}</dl>
+  return `<dl>${s?s.lines.map(row).join(''):''}</dl>
     <p>${can?'点击后先查询；只有网关明确查无、依据齐全、内容和会话及权限都没变时，才按原号提交一次。':
-      (s?.why==='maybe_sent'?'这条可能已经交出过，不能按原号再交，请勿重发。':s?.why==='target_changed'?'原来的会话、成员或权限已经变化，不能按原号提交。':'取不到或核对不了原对象，不能按原号提交。')+'这里只能查询。'}</p>
+      (s?.why==='maybe_sent'?'这条可能已经交出过，不能按原号再交，请勿重发。':s?.why==='target_changed'?'原来的会话、成员或权限已经变化，不能按原号提交。':
+        s?.why==='unproven'?'本机的原记录不完整或前后对不上，不能按原号提交。':s?.why==='was_refused'?'网关拒绝过这条，不能按原号提交。':'取不到或核对不了原对象，不能按原号提交。')+'这里只能查询。'}</p>
     <button data-do="receipt" data-id="${esc(x.key)}">只查回执</button>
     ${can?`<button data-do="retry" data-id="${esc(x.key)}" data-shown="${esc(s.digest)}">按原号重试</button>`:''}`
 }
@@ -368,7 +369,7 @@ function composer(){
   const badAudit=draft.mode==='audit'&&!canAudit(draft.plan)
   const invalid=badAudit||draft.mode==='panel'&&(draft.plan.length<3||room.members[draft.plan.at(-1)]?.role!=='editor')
   const stale=draft.rev!==room.rev
-  const blocked=pending().some(x=>x.op==='post'&&x.room===active&&!absent.has(x.key))
+  const blocked=pending().some(x=>x.op==='post'&&x.room===active&&x.state!=='busy'&&!absent.has(x.key))
   $('quote').hidden=!draft.reply
   $('quote').innerHTML=draft.reply?`<span>引用 ${esc(draft.reply.body.slice(0,78))}</span><button type="button" class="icon" data-do="unquote" aria-label="取消引用">${svg('x')}</button>`:''
   $('explain').textContent=blocked?'请先按原编号核对上一条消息。':stale?'成员或设置已变更，请先核对。':
@@ -537,7 +538,7 @@ function createRoom(){
     })
     const title=$('item').value.trim()
     if(!title||!members.length||($('kind').value==='dm'&&members.length!==1)) throw new Error('bad_members')
-    return {op:'new',key:uid(),title,kind:$('kind').value,members}
+    return {op:'new',title,kind:$('kind').value,members}
   })
 }
 function preset(id){
@@ -553,7 +554,7 @@ function member(id){
   if(room.archived) return toast('归档会话已锁定。')
   const bot=byId(id)
   const current=room.members[id]
-  const fixed=keyFor(room)
+  const fixed=bindTo(room)
   const warning=data.pending.some(j=>j.room===room.id)?'<p class="hint warn">变更名单或权限会取消本会话未完成的委托。</p>':''
   dialog((current?'设置 ':'添加 ')+bot.name,`<p class="hint">${esc(data.local?'本机试用':bot.device)} · @${id} · ${actorState[bot.status]}</p>
     <label>在本会话中的角色${roleSelect(bot,'cap',current?.role||bot.caps[0])}</label>
@@ -577,7 +578,7 @@ function editBot(id){
       <option value="active">正常</option><option value="paused" ${p.status==='paused'?'selected':''}>暂停</option></select></label>
       <p class="hint">暂停会阻止该身份收发，并关闭所在会话未完成的委托。恢复后需要重新发起已取消的委托。</p>
       <button class="destructive" type="button" data-do="disable" data-id="${id}">撤销本次身份</button>`),
-    disabled?null:'保存',()=>({op:'actor',key:uid(),bot:id,previous:p.status,name:$('botName').value.trim(),status:$('actor-state').value}))
+    disabled?null:'保存',()=>({op:'actor',bot:id,previous:p.status,name:$('botName').value.trim(),status:$('actor-state').value}))
 }
 function inspect(id){
   const m=findMsg(id)||data.highlight
@@ -655,7 +656,7 @@ function jump(id){
 async function send(body){
   if(busy) return
   const checking=body.op==='receipt'
-  const operation=checking||body.op==='retry'?pending().find(x=>x.key===body.key)||body:body
+  let operation=checking||body.op==='retry'?pending().find(x=>x.key===body.key)||body:body
   let confirmed=false
   busy=true
   serial++
@@ -665,6 +666,10 @@ async function send(body){
   $('send').disabled=true
   document.body.setAttribute('aria-busy','true')
   try{
+    // Numbers come from the machine alone. One that it did not make is never taken for a new one.
+    // Another click after a refusal is another operation with its own number.
+    if(!body.key) operation=body={...body,key:(await api({op:'number'})).key}
+    if(ended) return
     const result=await api(body)
     if(ended) return
     if(checking&&result.status!=='stored'&&!operation.shown?.digest){
@@ -672,7 +677,8 @@ async function send(body){
       connection()
       if(operation.shown?.why==='target_changed') return toast('网关没有收到，未重发。原来的会话、成员或权限已经变化，不能按原号提交。仍要发送，请重新填写。')
     }
-    if(checking&&result.status!=='stored') return toast(result.local==='stored'?errors.closed_unverified:result.local==='unsure'?'网关目前没有这条记录，先前的提交可能还在途中，结果未知。未重发。':'这条操作只存在本机，没有发出，网关没有收到。未重发。')
+    if(checking&&result.status!=='stored') return toast(result.local==='stored'?errors.closed_unverified:result.local==='unsure'?'网关目前没有这条记录，先前的提交可能还在途中，结果未知。未重发。':
+      ['busy','refused'].includes(result.local)?'网关拒绝过这条，没有收下。未重发。':'这条操作只存在本机，没有发出，网关没有收到。未重发。')
     const ack=checking?result.answer:result
     if(ack.closed){finish();return}
     confirmed=true
@@ -707,6 +713,10 @@ async function send(body){
         if($('dialog').open) $('dialog').close()
         connection()
         toast('回执尚未确认。请按原号核对，不用重写。')
+      }else if(exc.message==='busy'&&body.op==='post'){
+        // It stays in the banner and may go out once more from there, so the dialog must not start a second one.
+        if($('dialog').open) $('dialog').close()
+        toast(errors.busy)
       }else if($('dialog').open){
         $('error').textContent=describe(exc)
         $('error').hidden=false
@@ -743,7 +753,7 @@ $('compose').onsubmit=ev=>{
   }
   if(!draft.body.trim()||$('send').disabled) return
   const body=draft.body.trim(),note=draft.mode==='note'
-  const cmd={op:'post',...keyFor(room),body,mode:note?'sequence':draft.mode,
+  const cmd={op:'post',...bindTo(room),body,mode:note?'sequence':draft.mode,
     plan:note?[]:draft.plan,ttl:600,parent:draft.reply?.id||null}
   const recipients=note?visibleMembers(room):draft.plan
   const people=recipients.map(id=>name(id)+(room.members[id]?(byId(id)?.online?'':'（离线）'):'')).join('、')
@@ -814,7 +824,7 @@ document.addEventListener('click',async e=>{
       '结束并清空',()=>({op:'stop',confirm:true}),true)
   }
   if(!data) return
-  const bind=room?keyFor(room):{}
+  const bind=room?bindTo(room):{}
   try {
     switch(act){
       case 'select':
@@ -898,7 +908,7 @@ document.addEventListener('click',async e=>{
       case 'disable':{
         const p=byId(id)
         dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，撤销不能证明设备已经停止。</p>',
-          '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
+          '确认撤销',()=>({op:'actor',bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
         break
       }
       case 'member':member(id);break

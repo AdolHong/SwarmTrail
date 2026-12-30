@@ -80,16 +80,28 @@ def describe(e):
     if kind=="status": return by+{"active":"恢复 ","paused":"暂停 ","revoked":"撤销 "}[e["to"]]+who+"的身份"+during(e)
     if kind=="cancelled": return (by or "发起人")+"取消留言"
     if kind=="expired": return "留言过期"
-    return kind
+    return str(kind or "这一条记录缺少内容，无法辨认")
+
+
+def line(e):
+    """One entry. A part that is missing or of another kind is unknown, never a reason to show nothing at all."""
+    if not isinstance(e,dict): return "未知  这一条记录无法辨认"
+    kind=e.get("kind")
+    if kind=="more": return f"之后还有 {e.get('count','若干')} 次权限变化没有列出。"
+    at,known=e.get("at"),"at" in e
+    try: when=None if at is None else stamp(at)
+    except (TypeError,ValueError,OverflowError,OSError): when,known=None,False
+    if kind=="gap":
+        try: return f"{stamp(e['until'])} 之前的权限变化和推送没有记录，不能据此判断当时的权限。"
+        except (KeyError,TypeError,ValueError,OverflowError,OSError): return "更早的权限变化和推送没有记录，不能据此判断当时的权限。"
+    try: said=describe(dict(e,at=at))
+    except (KeyError,TypeError,ValueError,AttributeError): said="这一条记录缺少内容，无法辨认"
+    if kind=="began" and e.get("start") in ("none","unused"): return "确认没有  "+said
+    if not when: return ("未记录  " if known else "时间未知  ")+said
+    clock=e.get("clock")
+    return f"{when}  {CLOCK.get(clock,'来源未知') if isinstance(clock,str) else '来源未知'}  {said}"
 
 
 def lines(message):
-    out=[]
-    for e in message.get("timeline") or []:
-        if e["kind"]=="gap":
-            out.append(f"{stamp(e['until'])} 之前的权限变化和推送没有记录，不能据此判断当时的权限。")
-        elif e["kind"]=="more": out.append(f"之后还有 {e['count']} 次权限变化没有列出。")
-        elif e["kind"]=="began" and e.get("start") in ("none","unused"): out.append("确认没有  "+describe(e))
-        elif e["at"] is None: out.append("未记录  "+describe(e))
-        else: out.append(f"{stamp(e['at'])}  {CLOCK[e['clock']]}  {describe(e)}")
-    return out
+    rows=message.get("timeline")
+    return [line(e) for e in rows] if isinstance(rows,list) else []

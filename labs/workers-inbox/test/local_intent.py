@@ -21,6 +21,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
 import local_target
+import person
 from local_lease import Owner
 from local_timeout import LIMIT,Relay
 from studio import desk,link,notice,target
@@ -53,8 +54,9 @@ class Case(local_lease.Lab):
         self.far={**self.cfg,"url":"http://127.0.0.1:"+str(self.relay.server_port)}
         (self.home/"config").write_text(json.dumps(self.far))
 
-    def run_(self,*args,code=link.PACKAGE,stdin=""):
-        return subprocess.run([sys.executable,"-I","-B",str(code/"trail"),*args],text=True,capture_output=True,input=stdin,timeout=40,
+    def run_(self,*args,code=link.PACKAGE,**options):
+        # An older program takes any number and never asks.
+        return person.trail(str(code/"trail"),args,self.home,typed=options.pop("typed",code!=link.PACKAGE),**options,
             env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/"client"),"PYTHONUTF8":"1","CLAUDE_CODE_SESSION_ID":"0"*8+"-0000-0000-0000-"+"0"*12})
 
     def stored(self):
@@ -150,7 +152,7 @@ class Own(Case):
         command=swap(ASK,"iris,quill","atlas")
         self.refused(*command,"--key",key,before=(0,0,0),words=("wake_denied",))
         self.refused(*ASK,"--key",key,before=(0,0,0),words=("key_conflict",))
-        self.refused(*command,"--key",key,before=(0,0,0),words=("wake_denied",))
+        self.refused(*command,"--key",key,before=(0,0,0),words=("was_refused",))
         # A command that names nothing usable never had a request to keep.
         self.assertEqual(self.run_("say","x","--reply","f"*32,"--key",key:=gen()).returncode,1)
         self.assertNotIn(key,self.run_("pending").stdout)
@@ -218,6 +220,9 @@ class Bots(Case):
     def test_a_program_note(self):
         rev=self.owner.member(self.room,"atlas","research",False,True)["rev"]
         base=lambda key: ("notice","atlas",self.room["id"],str(rev),key,"--stdin","--ttl","300")
+        # What its running member has heard about its own rooms.
+        atlas=link.Link(self.cfg,"atlas")
+        target.remember(atlas,atlas.api(link.view())["rooms"])
         for natural in (True,False):
             with self.subTest(natural=natural):
                 key,before=gen(),self.stored()
@@ -253,7 +258,7 @@ class Bots(Case):
             with self.subTest(natural=natural):
                 before=self.stored()
                 base=("delegate","atlas","iris","--stdin","--ttl","300","--room","二人","--wait","0")
-                shown=self.lose(natural,"delegation",*base,stdin="虚构")
+                shown=self.lose(natural,"view",*base,stdin="虚构")
                 key=shown.split("原编号 ")[1][:32]
                 self.assertIn("还没有提交",shown)
                 done=self.run_("delegation","atlas",key).stdout
@@ -310,10 +315,12 @@ class Page(Case):
 
     def again(self,key,**more):
         """What the page sends for its retry button: the number, and the digest of what it shows."""
-        return self.act(**{"op":"retry","key":key,"shown":self.entry(key).get("shown",{}).get("digest"),**more})
+        return self.act(**{"op":"retry","key":key,"shown":self.entry(key).get("shown",{}).get("digest") or "x",**more})
 
     def packet(self,**more):
-        return {**link.message(self.owner.room("事项"),"虚构工作台",["iris"],key=gen()),**more}
+        return {**link.message(self.owner.room("事项"),"虚构工作台",["iris"],key=self.number()),**more}
+
+    def number(self): return self.act(op="number")[1]["key"]
 
     def test_retry_repeats_exactly_the_saved_request(self):
         for natural in (True,False):

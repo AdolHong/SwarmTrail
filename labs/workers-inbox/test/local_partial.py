@@ -174,7 +174,7 @@ class Partial(local_lease.Lab):
             owner.member(room,"atlas","research",False,True)
             room=owner.room(room["id"])
             begun=now()
-            note=publish(Link(self.cfg,"atlas"),room["id"],room["rev"],gen(),text="虚构留言")["id"]
+            note=publish(Link(self.cfg,"atlas"),room["id"],room["rev"],text="虚构留言")["id"]
             time.sleep(1.1)
             owner.member(room,"atlas","research",False)
         with self.gateway():

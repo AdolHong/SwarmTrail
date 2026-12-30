@@ -156,7 +156,7 @@ class Owner(Local):
         first=self.losing(False,"view",lambda:self.run_(*SAY,"--key",key))
         again=self.losing(False,"view",lambda:self.run_(*SAY,"--key",key))
         for done in (first,again):
-            self.said(done,("没有发出","明确查无记录","点名对象","成员和权限","由你确认","没有可核实的答复时只查询"),"已结案|结果未知")
+            self.said(done,("没有发出","明确查无记录","点名对象","成员和权限","由你在终端里亲手确认","没有可核实的答复时只查询"),"已结案|结果未知")
         # Without the record of its room there is no condition under which it may go.
         with closing(sqlite3.connect(self.home/"me-targets.sqlite3")) as db, db: db.execute("DELETE FROM targets")
         self.said(self.losing(False,"view",lambda:self.run_(*SAY,"--key",key)),("没有发出","不能用原号提交"),"才加 --key|已结案")
@@ -235,7 +235,7 @@ class Bots(Local):
         atlas=link.Link(self.cfg,"atlas")
         target.remember(atlas,atlas.api(link.view())["rooms"])
         base=("delegate","atlas","iris","--stdin","--wait","0")
-        key=self.lose(False,"delegation",*base,stdin="虚构").split("原编号 ")[1][:32]
+        key=self.lose(False,"view",*base,stdin="虚构").split("原编号 ")[1][:32]
         with closing(sqlite3.connect(self.home/"atlas-delegations.sqlite3")) as db, db: db.execute("UPDATE asks SET tried=1,closed=1")
         before=self.stored()
         done=self.run_(*base,"--key",key,stdin="虚构")

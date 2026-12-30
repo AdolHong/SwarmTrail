@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_three
 import local_lease
+import person
 from studio import link,notice,runner
 
 
@@ -162,7 +163,7 @@ class Online(local_lease.Lab):
             sender=link.Link(self.cfg,"atlas")
             def send(text,ttl=None):
                 key=link.gen()
-                return key,notice.publish(sender,room["id"],rev,key,text=text,ttl=ttl)["id"]
+                return key,person.publish(sender,room["id"],rev,key,text=text,ttl=ttl)["id"]
             valid,mid=send("有效")
             cancel,stopped=send("取消")
             late,expired=send("到期",5)
@@ -171,7 +172,7 @@ class Online(local_lease.Lab):
         with self.gateway():
             # Replay after a process restart, before the recipient connects.
             for key,ident,text in [(valid,mid,"有效"),(cancel,stopped,"取消"),(late,expired,"到期")]:
-                replay=notice.publish(sender,room["id"],rev,key,text=text)
+                replay=person.publish(sender,room["id"],rev,key,text=text)
                 self.assertEqual((replay["id"],replay["duplicate"]),(ident,True))
             self.assertTrue(notice.cancel(sender,cancel)["duplicate"])
             iris=self.start("iris")
@@ -196,7 +197,7 @@ class Online(local_lease.Lab):
             # Keep the very same connection from before this post through the
             # new grant. Replaying the old post must never turn it into work.
             packet=link.message(current,"在线时只收留言")
-            posted=owner.write(packet)["id"]
+            posted=person.first(owner,packet)["id"]
             self.assertEqual(owner.link.api(packet)["id"],posted)
             self.until(lambda:owner.trace(posted)["message"]["receipt"]["state"]=="all")
             self.assertEqual(runner.counts(self.book("iris"))["records"],0)

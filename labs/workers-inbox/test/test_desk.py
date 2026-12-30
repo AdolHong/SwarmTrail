@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import asks,number
 from studio import desk,link,minutes,notice
 from studio.owner import Owner
 from studio.link import Error,gen
@@ -184,14 +185,14 @@ class TestNotice(unittest.TestCase):
     def test_read_grant_before_generating(self):
         self.approved=False
         with self.assertRaisesRegex(Error,"publish_denied"):
-            notice.publish(self.link,self.rid,3,self.key,sample="score",run=self.generate)
+            notice.publish(self.link,self.rid,3,sample="score",run=self.generate)
         self.assertEqual(self.hits,0)
         self.assertEqual(self.sent,[])
 
     def test_retry_keeps_bytes_and_uses_no_more_inference(self):
         def go(metric="score"):
-            return notice.publish(self.link,self.rid,3,self.key,sample=metric,run=self.generate)
-        with self.assertRaisesRegex(Error,"network"): go()
+            return notice.publish(self.link,self.rid,3,self.key,sample=metric,run=self.generate,agree=asks())
+        with number(self.key),self.assertRaisesRegex(Error,"network"): notice.publish(self.link,self.rid,3,sample="score",run=self.generate)
         self.assertTrue(go()["duplicate"])
         with self.assertRaisesRegex(Error,"key_conflict"): go("ms")
         self.assertEqual(self.hits,1)
@@ -201,8 +202,8 @@ class TestNotice(unittest.TestCase):
 
     def test_a_note_that_may_have_left_is_only_looked_up(self):
         self.unsent=False
-        def go(): return notice.publish(self.link,self.rid,3,self.key,sample="score",run=self.generate)
-        with self.assertRaisesRegex(Error,"network"): go()
+        def go(): return notice.publish(self.link,self.rid,3,self.key,sample="score",run=self.generate,agree=asks())
+        with number(self.key),self.assertRaisesRegex(Error,"network"): notice.publish(self.link,self.rid,3,sample="score",run=self.generate)
         for _ in range(2):
             with self.assertRaisesRegex(Error,"maybe_sent"): go()
         self.assertEqual((len(self.sent),self.hits,notice.pending(self.link)[0]["state"]),(1,1,"unsure"))

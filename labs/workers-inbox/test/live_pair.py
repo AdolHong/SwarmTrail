@@ -84,10 +84,10 @@ def run(cfg):
         stop_iris()
         expired=o.ask(room,"过期 "+suffix,[],ttl=5)["id"]
         cancelled=o.ask(room,"取消 "+suffix,[])["id"]
-        o.write(dict(op="cancel",key=gen(),room=room["id"],rev=room["rev"],id=cancelled))
+        o.write(dict(op="cancel",key=o.number(),room=room["id"],rev=room["rev"],id=cancelled))
         archived=o.ask(other,"归档 "+suffix,[])["id"]
         o.edit(other,archived=True)
-        packet=message(room,"仍然有效 "+suffix)
+        packet=message(room,"仍然有效 "+suffix,key=o.number())
         send=o.link.api
         def lose(m):
             send(m)
@@ -173,7 +173,7 @@ def policy(cfg):
         denied(403,bot.api,dict(op="ack",ids=[bad]))
         expired=owner.ask(room,"过期",[],ttl=5)["id"]
         cancelled=owner.ask(room,"取消",[])["id"]
-        owner.write(dict(op="cancel",room=room["id"],rev=room["rev"],key=gen(),id=cancelled))
+        owner.write(dict(op="cancel",room=room["id"],rev=room["rev"],key=owner.number(),id=cancelled))
         packet=message(room,"有效 "+gen()[:6])
         send=owner.link.api
         def lose(m):

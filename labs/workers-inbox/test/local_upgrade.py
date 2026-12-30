@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
+import person
 from local_lease import Error,Link,Owner
 from studio import cli,link,notice,pair,provision
 from studio.link import gen,now
@@ -126,12 +127,12 @@ class Upgrade(local_lease.Lab):
             for part in (key,"可能","核对网关版本","先不要重发","--from atlas"): self.assertIn(part,told)
             self.assertNotIn("网关版本较旧。",told)
             self.assertEqual(self.stored(made["room"]),[])
-            # The same first read, from a program that brings its own number.
+            # The same first read, for a program that names the room and its version.
             mine=gen()
-            with self.assertRaisesRegex(Error,mine): notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
+            with self.assertRaisesRegex(Error,mine): person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
             # And from the owner's command line.
             asked=gen()
-            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]):
+            with patch("studio.owner.gen",lambda:asked),patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]):
                 with self.assertRaisesRegex(Error,asked): cli.main()
             self.assertEqual(self.raw("me",link.view(made["room"]))[1]["messages"],[])
             # A receiving device keeps the words once. The older gateway may well have noted its
@@ -165,9 +166,13 @@ class Upgrade(local_lease.Lab):
             again,shown=self.say(text,key=fresh)
             for part in ("首次保存",notice.stamp(firsts[fresh]),fresh): self.assertIn(part,shown)
             self.assertEqual((submissions,again["id"]),([fresh],result["id"]))
-            # This program named the room and its version itself, so its number is still good.
-            other=notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
-            self.assertTrue(notice.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
+            # The program named the room and its version itself, but the old gateway never showed who was in it.
+            with self.assertRaisesRegex(Error,"target_unverified"): person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
+            self.assertEqual(submissions,[fresh])
+            old_mine,mine=mine,gen()
+            other=person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
+            with closing(notice.book(Link(self.cfg,"atlas"))) as db: firsts[mine],=db.execute("SELECT first FROM firsts WHERE id=?",(mine,)).fetchone()
+            self.assertTrue(person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
             self.assertIn(asked,self.cli("pending"))
             draft=lambda: next(p for p in json.loads(self.cli("--json","pending")) if p["key"]==asked)
             before=draft()
@@ -178,7 +183,8 @@ class Upgrade(local_lease.Lab):
             self.assertEqual(submissions,[fresh,mine])
             with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]),redirect_stdout(out): cli.main()
             # The new numbers stand beside the old ones. Number, words and first time of the old ones are as they were.
-            left,=notice.pending(Link(self.cfg,"atlas"))
+            left,also=notice.pending(Link(self.cfg,"atlas"))
+            self.assertEqual((also["key"],also["first"],also["submitted"]),(old_mine,firsts[old_mine],False))
             self.assertEqual({**left,"last":None},{**row,"last":None})
             self.assertEqual((draft(),before["text"]),(before,owner_text))
             mail=Owner(self.cfg)
@@ -199,8 +205,8 @@ class Upgrade(local_lease.Lab):
                 # Two clocks, two lines. The first time is the device's word, and older than the upgrade.
                 self.assertEqual((sent["at"],sent["clock"],kept["clock"]),(first,"device","gateway"))
                 self.assertTrue(first<=kept["at"] and upgraded<=kept["at"])
-                # Only the number that was good for its room all along still shows a time from before the update.
-                self.assertEqual(first<upgraded,mid==other["id"])
+                # Both went out under numbers of the second choice.
+                self.assertGreater(first,upgraded)
                 shown=self.cli("trace",mid)
                 self.assertRegex(shown,"设备时间  atlas（unknownpc）首次保存，设备自报")
                 self.assertRegex(shown,"网关时间  网关已保存")
@@ -220,7 +226,7 @@ class Upgrade(local_lease.Lab):
             with closing(notice.book(Link(self.cfg,"atlas"))) as db:
                 self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(fresh,result["id"]),(mine,other["id"])])
                 self.assertCountEqual(db.execute("SELECT id,text,first,done FROM firsts"),
-                                      [(key,text,firsts[key],0),(fresh,text,firsts[fresh],1),(mine,program,firsts[mine],1)])
+                                      [(key,text,firsts[key],0),(old_mine,program,firsts[old_mine],0),(fresh,text,firsts[fresh],1),(mine,program,firsts[mine],1)])
             self.assertIn(notice.stamp(firsts[key]),pair.receipt(self.cfg,key))
             self.assertEqual(draft(),before)
             self.assertEqual(submissions,[fresh,mine,again_asked])

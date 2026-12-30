@@ -19,6 +19,7 @@ LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from newcomer_case import NAME,WHEEL,Case
+from person import asks,number,typing
 from studio import host,link,notice,pair,provision,runner,target
 
 
@@ -118,10 +119,12 @@ class Device(Case):
         members={"atlas":dict(role="advice",wake=False,publish=publish),"iris":dict(role="listen",wake=False,publish=False)}
         return {**dict(id=link.gen(),title="首次留言",rev=2,archived=False,members=members),**more}
 
-    def say(self,cfg,*args,answer="yes\n",**options):
-        """Returns (result or refusal, what the person saw)."""
-        with patch.object(sys,"stdin",io.StringIO(answer)),contextlib.redirect_stderr(io.StringIO()) as seen:
-            try: result=pair.say(cfg,*args,**options)
+    def say(self,cfg,text,key=None,answer="yes\n",**options):
+        """Returns (result or refusal, what the person saw). A number without a record here is the next one this program makes."""
+        new=key and not notice.local(link.Link(cfg,"atlas"),key)
+        with patch.object(sys,"stdin",io.StringIO(answer)),typing(answer),number(key) if new else contextlib.nullcontext(), \
+                contextlib.redirect_stderr(io.StringIO()) as seen:
+            try: result=pair.say(cfg,text,None if new else key,**options)
             except link.Error as e: result=str(e)
         return result,seen.getvalue()
 
@@ -270,12 +273,15 @@ class Device(Case):
         cfg=self.window()
         me=link.Link(cfg,"atlas")
         key,sent=link.gen(),[]
-        with patch.object(link.Link,"api",side_effect=link.Error("network",503)),self.assertRaises(link.Error): notice.publish(me,room["id"],2,key,text="程序")
+        target.remember(me,[room])
+        with number(key),patch.object(link.Link,"api",side_effect=link.Error("network",503)),self.assertRaises(link.Error): notice.publish(me,room["id"],2,text="程序")
         other=self.room()
         with self.gateway(cfg,[room,other],sent):
             with self.assertRaisesRegex(link.Error,"target_changed"): notice.publish(me,other["id"],2,key,text="程序")
+            # Without a person the number is only looked up, however complete its record is.
+            with self.assertRaisesRegex(link.Error,"not_shown"): notice.publish(me,room["id"],2,key,text="程序")
             self.assertEqual(sent,[])
-            notice.publish(me,room["id"],2,key,text="程序")
+            notice.publish(me,room["id"],2,key,text="程序",agree=asks())
         self.assertEqual([m["room"] for m in sent],[room["id"]])
 
     def test_busy_after_acquiring_the_lock_is_not_evidence_of_non_submission(self):
@@ -477,12 +483,18 @@ class Device(Case):
         # This one was composed, but its connection was never made.
         key,sent=link.gen(),[]
         me=link.Link(cfg,"atlas")
-        first,_=notice.keep(me,key,"虚构")
-        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None)
+        with self.gateway(cfg,[room],[]):
+            api=link.Link.api
+            def nobody(l,m):
+                if m["op"]!="notice": return api(l,m)
+                e=link.Error("network",503)
+                e.unsent=True
+                raise e
+            with patch.object(link.Link,"api",nobody): self.assertIn("没有发出",self.say(cfg,"虚构",key)[0])
         self.assertEqual(notice.pending(me)[-1]["state"],"saved")
         with self.gateway(cfg,[dict(room,rev=3)],sent):
             result,text=self.say(cfg,"虚构",key)
-            self.assertEqual((result,sent),("room_changed",[]))
+            self.assertEqual((result,sent),("target_changed",[]))
             self.assertNotRegex(text,"再次提交|输入 yes")
         with self.gateway(cfg,[room],sent):
             api=link.Link.api
@@ -493,8 +505,8 @@ class Device(Case):
                 result,text=self.say(cfg,"虚构",key,answer="")
                 self.assertEqual(result,"not_sent")
                 self.assertEqual(len(sent),0)
-                self.assertLess(text.index("查询"),text.index("再次提交"))
-                self.assertLess(text.index("再次提交"),text.index("输入 yes"))
+                self.assertLess(text.index("查询"),text.index("首次保存  "))
+                self.assertLess(text.index("首次保存  "),text.index("输入 yes"))
                 self.assertEqual(self.say(cfg,"虚构",key)[0]["key"],key)
                 self.assertEqual(len(sent),1)
 
@@ -571,7 +583,7 @@ class Device(Case):
         with self.gateway(cfg,[room],sent):
             result,shown=self.say(cfg,"旧留言",key,yes=True)
             self.assertEqual(result,"maybe_sent")
-            self.assertNotIn("首次保存",shown)
+            self.assertIn("首次保存 未知",shown)
         self.assertEqual(sent,[])
 
     def test_bot_notice_never_asks_for_input(self):
@@ -579,7 +591,7 @@ class Device(Case):
         sent=[]
         room=self.room()
         with self.gateway(cfg,[room],sent),patch.object(sys,"stdin",None):
-            notice.publish(link.Link(cfg,"atlas"),room["id"],2,"c"*32,text="程序来信")
+            notice.publish(link.Link(cfg,"atlas"),room["id"],2,text="程序来信")
         self.assertEqual(len(sent),1)
 
     def test_a_model_added_later_turns_only_ubuntu_into_the_researcher(self):

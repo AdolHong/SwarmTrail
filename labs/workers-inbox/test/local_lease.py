@@ -113,6 +113,11 @@ def device(o):
 
 
 class Lab(unittest.TestCase):
+    minutes=4
+    def withdraw(self,room,rev,id):
+        o=Owner(self.cfg)
+        return o.write(dict(op="cancel",key=o.number(),room=room,rev=rev,id=id))
+
     def setUp(self):
         link.wheel()
         import websockets
@@ -127,7 +132,7 @@ class Lab(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             url="http://127.0.0.1:"+str(s.getsockname()[1])
-        self.cfg=dict(local=True,url=url,space=gen(),end=now()+240000)
+        self.cfg=dict(local=True,url=url,space=gen(),end=now()+self.minutes*60000)
         proofs=link.prepare(self.cfg,link.IDS)
         self.home=link.folder(self.cfg["space"])
         link.save(link.HOME/"active",self.cfg["space"])
@@ -489,7 +494,7 @@ class BeforeStart(Lab):
                     lambda r: Owner(self.cfg).member(fresh(r),"iris","review",True)),
             ("role",lambda r,x: Owner(self.cfg).member(fresh(r),"iris","advice",True),None),
             ("pause",lambda r,x: person("paused"),lambda r: person("active")),
-            ("cancel",lambda r,x: Owner(self.cfg).write(dict(op="cancel",key=gen(),room=r["id"],rev=fresh(r)["rev"],id=x)),None),
+            ("cancel",lambda r,x: self.withdraw(room=r["id"],rev=fresh(r)["rev"],id=x),None),
             ("archive",lambda r,x: Owner(self.cfg).edit(fresh(r),archived=True),None),
             ("remove",lambda r,x: Owner(self.cfg).member(fresh(r),"iris",None,False),None),
             ("identity",lambda r,x: person("revoked"),None)]
@@ -619,7 +624,7 @@ class BeforeStart(Lab):
         fresh=lambda r: Owner(self.cfg).room(r["id"])
         return dict(revoke=(lambda r,x: Owner(self.cfg).member(fresh(r),"iris","review",False),None),
             pause=(lambda r,x: person("paused"),lambda: person("active")),
-            cancel=(lambda r,x: Owner(self.cfg).write(dict(op="cancel",key=gen(),room=r["id"],rev=fresh(r)["rev"],id=x)),None))
+            cancel=(lambda r,x: self.withdraw(room=r["id"],rev=fresh(r)["rev"],id=x),None))
 
     def test_a_short_freeze_at_any_point_before_the_last_check_leads_to_a_new_question(self):
         with self.gateway():
@@ -796,7 +801,7 @@ class BeforeStart(Lab):
                         self.assertEqual((ran,r.db.execute("SELECT count(*) FROM attempts WHERE id=?",(ids["iris"],)).fetchone()),([],(0,)))
                         self.unclaimed(room,root)
                     finally: r.db.close()
-                    Owner(self.cfg).write(dict(op="cancel",key=gen(),room=room["id"],rev=room["rev"],id=root))
+                    self.withdraw(room=room["id"],rev=room["rev"],id=root)
 
     @staticmethod
     def forbidden():
@@ -1038,7 +1043,7 @@ class FourStates(Lab):
                        invalidated=self.dm("quill","editor"),unknown=self.dm("pico","advice"))
             roots={"waiting":self.ask(rooms["waiting"],["atlas"])[0],
                    "invalidated":self.ask(rooms["invalidated"],["quill"])[0]}
-            roots["received"]=owner.write(link.message(rooms["received"],"虚构留言"))["id"]
+            roots["received"]=owner.write(dict(link.message(rooms["received"],"虚构留言"),key=owner.number()))["id"]
             roots["unknown"],ids=self.ask(rooms["unknown"],["pico"])
             owner.member(rooms["invalidated"],"quill","editor",False)
             iris=self.start("iris")

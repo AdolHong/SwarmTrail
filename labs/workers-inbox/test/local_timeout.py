@@ -25,13 +25,16 @@ class Relay(http.server.ThreadingHTTPServer):
     """Passes every request on unchanged and keeps the answer to the next `hold` operation back.
     The next `drop` operation meets the same fate at once: the connection ends without an answer."""
     daemon_threads=True
+    request_queue_size=128      # As the desk itself. The default of 5 resets connections before anybody sees them.
     def __init__(self,port):
         super().__init__(("127.0.0.1",0),Pass)
         self.gateway,self.hold,self.drop,self.free=int(port),None,None,threading.Event()
         self.short=False        # The held or dropped operation never got as far as the gateway.
         self.notes,self.posts=[],[]     # Numbers that reached the gateway, by a device and by the owner.
         self.looks=[]           # Lookups of a number that were asked for, whatever became of them.
-        self.answer=None        # Speaks in place of the gateway: gets a request, returns (genuine, data) or None to pass it on.
+        self.answer=None        # Speaks in place of the gateway: gets a request, returns (genuine, data) or
+        #                       (genuine, data, status), or None to pass it on.
+        self.sent=[]            # Everything that a program tried to submit, whoever answered.
         self.writes=[]          # The same for every kind of owner operation, new rooms and members included.
 
 
@@ -41,11 +44,12 @@ class Pass(http.server.BaseHTTPRequestHandler):
         raw=self.rfile.read(int(self.headers["Content-Length"]))
         m=json.loads(raw)
         if m["op"] in ("receipt","delegation"): self.server.looks.append(m["key"])
+        if m["op"] in ("post","notice","delegate"): self.server.sent.append(m["key"])
         if self.server.answer and (said:=self.server.answer(m)):
-            genuine,data=said
+            genuine,data,status=(*said,200)[:3]
             body=json.dumps(data).encode()
             self.close_connection=True
-            self.send_response(200)
+            self.send_response(status)
             if genuine:
                 self.send_header(link.STAMP,link.proof(genuine))
                 self.send_header(link.REQUEST,link.proof(raw.decode()))
@@ -127,10 +131,10 @@ class Timeout(unittest.TestCase):
         t=self.lab
         key,last=self.slow("view")
         self.assertEqual((self.relay.notes,self.messages()),([],[]))
-        for words in ("没有提交","没有发出","按原号核对","查无记录","没有变化","由你确认"): self.assertIn(words,last)
+        for words in ("没有提交","没有发出","按原号核对","查无记录","没有变化","亲手确认"): self.assertIn(words,last)
         self.assertNotIn("结果未知",last)
         listed=t.run_("b","pair","pending")
-        for words in (key,"没有发出","查无记录","由你确认"): self.assertIn(words,listed)
+        for words in (key,"没有发出","查无记录","亲手确认"): self.assertIn(words,listed)
         # The lookup is read-only, and nothing goes out without the person's own yes.
         self.assertIn("未查到记录",t.status("b",key))
         back=self.replay(key,stdin="\n")
@@ -147,10 +151,10 @@ class Timeout(unittest.TestCase):
         saved,=self.messages()
         self.assertEqual(self.relay.notes,[key])
         for words in ("结果未知","可能已经入库","只按原号查询","请勿重发"): self.assertIn(words,last)
-        for words in ("没有提交","没有发出","由你确认"): self.assertNotIn(words,last)
+        for words in ("没有提交","没有发出","亲手确认"): self.assertNotIn(words,last)
         listed=t.run_("b","pair","pending")
         for words in (key,"结果待核","请勿重发"): self.assertIn(words,listed)
-        self.assertNotIn("由你确认",listed)
+        self.assertNotIn("亲手确认",listed)
         self.settled(key,saved["id"])
 
 

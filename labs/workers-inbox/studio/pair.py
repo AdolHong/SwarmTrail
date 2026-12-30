@@ -167,8 +167,8 @@ def receipt(cfg,key):
     me=Link(cfg,actor(cfg))
     # Two separate facts: what this device has saved, and what the gateway says now.
     mine=notice.local(me,key)
-    here=("本机没有这个编号的留言。" if not mine else ("本机已结案。" if (done:=notice.closed(me,key)) else "本机记为提交过，结果待核。" if mine[0] else "本机有这个编号的草稿，没有发出。")+
-          ("首次保存 "+notice.stamp(mine[1])+"。" if mine[1] else ""))
+    here=("本机没有这个编号的留言。" if not mine else ("本机已结案。" if (done:=notice.closed(me,key)) else "网关拒绝过这个编号，不能再提交。" if notice.state(me,key)==again.REJECTED else "本机记为提交过，结果待核。" if mine[0] else "本机有这个编号的草稿，没有发出。")+
+          ("首次保存 "+again.when(mine[1])+"。" if mine[1] is not None else ""))
     try:
         with link.receipt_errors(key): result=notice.stored(me,key)
     except Error:
@@ -179,17 +179,6 @@ def receipt(cfg,key):
         return here+"原操作编号 "+key+(" 在网关未查到记录，先前的提交可能还在途中。请勿重发，稍后按原号再次查询。" if mine[0] else
             " 在网关未查到记录，即网关没有收到。没有重发。"+notice.further(me,key))
     return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
-
-
-def saved_note(cfg,key):
-    path=folder(cfg["space"])/(actor(cfg)+"-notes.sqlite3")
-    if not path.exists(): return None,None
-    with closing(sqlite3.connect(path)) as db:
-        row=db.execute("SELECT intent,body FROM notes WHERE id=?",(key,)).fetchone()
-    if not row: return None,None
-    try: packet=json.loads(row[1])
-    except (TypeError,ValueError): packet=None
-    return json.loads(row[0]),packet.get("sent") if isinstance(packet,dict) else None
 
 
 def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
@@ -203,9 +192,15 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
         found=[m for m in received(cfg) if re.fullmatch("[0-9a-f]{4,32}",reply) and m["id"].startswith(reply)]
         need(len(found)==1,"reply_unavailable")
         original=found[0]
-    key=key or gen()
+    # Only this program makes new numbers. One that is typed has to have its record here already.
+    fresh,key=key is None,key or gen()
+    try:
+        if not fresh and not notice.local(me,key): notice.absent(me,key)
+    except Error as e:
+        if not notice.open_ended(e): raise
+        raise Unsure("没有得到可核实的网关答复。本机没有编号 "+key+" 的原记录，没有发出。只能稍后按原号查询。（"+str(e)+"）",e.status) from None
     ttl=notice.lifetime(me,key,ttl)
-    first,new=notice.keep(me,key,text,original["id"] if original else None,ttl)
+    first,new=notice.keep(me,key,text,original["id"] if original else None,ttl,fresh)
     if new:
         provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时请勿重发，"+
                         "在本机用 trail pair receipt 和这个编号只读查询。用 trail pair pending 找回。")
@@ -215,7 +210,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     except Error as e:
         # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
         if notice.open_ended(e): raise notice.unsure(e,me,key,notice.tried(me,key)) from None
-        if new and str(e) not in again.HINTS: notice.forget(me,key)
+        if new and (str(e)=="not_sent" or str(e) not in again.HINTS): notice.forget(me,key)
         raise
 
 
@@ -253,7 +248,6 @@ def choose(me,rooms,room,to,original):
 
 
 def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=None):
-    who=me.who
     try:
         state=link.whole(provision.snapshot(me),"rooms")
     except Error as exc:
@@ -267,59 +261,69 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         own=next((x for x in state["rooms"] if x["id"]==original["room"]),None)
         need(own and named(me,own,room,to),"reply_unavailable")
     parent=original["id"] if original else None
-    before,sent=saved_note(cfg,key)
-    # A legacy packet without a timestamp can acquire a local bookkeeping time on retry.
-    # Only report the original time, independently of whether another submission is allowed.
-    if type(retry_first) is int and retry_first>0 and (before is None or type(sent) is int and sent==retry_first):
-        try: when=notice.stamp(retry_first)
-        except (ValueError,OverflowError,OSError): pass
-        else: provision.trace("原操作编号 "+key+"，首次保存 "+when+"。")
-    def asked():
-        """Nobody is asked to confirm a number that cannot go out any more. `publish` decides again as it submits."""
-        there=again.clear(notice.state(me,key),lambda: notice.held(me,key))
-        return there and dict(id=there["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
-    if before:
-        # A retry repeats the saved request. It can neither change the text nor move to another room.
-        need(before["text"]==text and before.get("parent")==parent,"key_conflict")
-        need(all(named(me,r,room,to) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
-        # Ask first. A stored note is finished here, also when the conversation has changed since.
-        if known:=asked(): return known
-        # The saved request names its room by number and version. A room of the same name is another one.
-        chosen=next((r for r in state["rooms"] if r["id"]==before["room"]),None)
-        need(chosen and not chosen["archived"],"target_changed")
-        need(chosen["rev"]==before["rev"],"room_changed")
-    elif retry_first is not None:
-        chosen,rev=target.original(me,key,state["rooms"])
-        need(named(me,chosen,room,to),"key_conflict")
-        if not may(me,chosen): refuse(me,chosen)
-        need(chosen["rev"]==rev,"target_changed")
-        if known:=asked(): return known
-    else:
-        chosen=choose(me,state["rooms"],room,to,original)
-        target.pin(me,key,chosen)
+    if retry_first is not None: return repeat(me,state,text,key,room,to,original,ttl)
+    chosen=choose(me,state["rooms"],room,to,original)
+    target.pin(me,key,chosen)
     # A device is never told whether another member is paused. The gateway reports if nobody was left.
-    names=[p["name"]+"（"+p["device"]+("" if p["online"] else "，离线")+"）" for p in state["people"]
-           if p["id"] in chosen["members"] and p["id"]!=who]
+    names=recipients(me,state["people"],chosen)
     need(names,"no_recipient")
     if not yes:
-        if before: provision.trace("原操作编号 "+key+" 已查无记录。仅可按原号、原文和原会话再次提交。")
         provision.trace("会话  "+chosen["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         (f"\n期限  网关入库后 {ttl} 秒，最迟到窗口结束。" if ttl is not None else "")+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
-    if original:
-        # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
-        try: link.wants(me.api(dict(op="ack",ids=[parent])),acked=1)
-        except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
-    result=publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl,fresh=retry_first is None)
+    if original: sign(me,parent)
+    return sent(publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl,fresh=True),key,parent,len(names))
+
+
+def recipients(me,people,chosen):
+    return [p["name"]+"（"+p["device"]+("" if p["online"] else "，离线")+"）" for p in people if p["id"] in chosen["members"] and p["id"]!=me.who]
+
+
+def sign(me,ident):
+    # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
+    try: link.wants(me.api(dict(op="ack",ids=[ident])),acked=1)
+    except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
+
+
+def sent(result,key,parent,count):
+    about={"reply_to":parent} if parent else {}
     if "delivery" in result:
         # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
         provision.trace("网关已有这条留言，没有重发。"+notice.DELIVERY[result["delivery"]])
-        return dict(id=result["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
+        return dict(id=result["id"],key=key,recovered=True,**about)
     if result.get("no_recipient"): provision.trace("收件成员已被暂停或撤销。网关存下了留言，但没有投递给任何设备。")
-    return dict(id=result["id"],key=key,recipients=0 if result.get("no_recipient") else len(names),
-                **({"reply_to":parent} if parent else {}))
+    return dict(id=result["id"],key=key,recipients=0 if result.get("no_recipient") else count,**about)
+
+
+def repeat(me,state,text,key,room,to,original,ttl):
+    """The same command with a number that is saved here. It can change neither the words nor the conversation, and
+    `publish` asks the person at this terminal before it submits anything."""
+    saved=notice.record(me,key) or {}
+    provision.trace("原操作编号 "+key+"，首次保存 "+again.when((saved.get("packet") or {}).get("sent"))+"。")
+    place=[(saved.get("packet") or {}).get(k) for k in ("room","rev")]
+    need(all(place),"target_unverified")
+    known=next((r for r in state["rooms"] if r["id"]==place[0]),None)
+    if known and not named(me,known,room,to):
+        # Never left, and its conversation is not what it was: that is the reason to give, whatever was named instead.
+        if not notice.tried(me,key): target.original(me,key,state["rooms"])
+        raise Error("key_conflict",409)
+    parent=original["id"] if original else None
+    def lines(packet,chosen,_):
+        if not may(me,chosen): refuse(me,chosen)
+        names=recipients(me,state["people"],chosen)
+        need(names,"no_recipient")
+        rows=notice.describe(packet,chosen,[])
+        rows[1]=["收件",str(len(names))+" 位："+"、".join(names)]
+        if original: rows[2]=["回复",original["id"]+"  "+original["body"]]
+        return rows
+    ask=again.typed()
+    def agree(rows):
+        ask(rows)
+        if original: sign(me,parent)
+    return sent(publish(me,*place,key,text=text,parent=parent,ttl=ttl,agree=agree,lines=lines),key,parent,
+                len(recipients(me,state["people"],known)) if known else 0)
 
 
 def received(cfg):
@@ -886,7 +890,7 @@ HINTS={
     "already_final":"留言已签收或已停止投递，不能取消。请按原操作编号查询。",
     "choose_room":"未能确定唯一的目标会话。请用 -r 指定可见的会话名或完整编号。",
     "no_recipient":"这个会话里没有其他能收信的成员，留言没有保存，也没有发出。请在 Mac 把收信的成员加进会话。",
-    "not_sent":"已返回，没有提交任何内容。",
+    "not_sent":"已返回，没有提交任何内容。需要时请重新执行。",
     "pair_not_online":"网关已开启，但 Mac 成员没有全部上线。执行 ./trail reconnect。",
     "release_not_ready":"未证实两侧发布均已生效。保留登记，核对双方发布结果，勿重发。",
     "deployment_timeout":PENDING_RELEASE,

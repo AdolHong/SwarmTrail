@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import first
 from studio import brain,cli,link
 from studio.brain import READS,declare
 from studio.runner import Runner
@@ -213,7 +214,7 @@ class Recovery(unittest.TestCase):
         with patch("studio.owner.Link",return_value=self.transport):
             cmd=link.message({"id":gen(),"rev":1},"虚构留言 📬")
             self.transport.disconnected_at="post"
-            with self.assertRaisesRegex(Error,"network"): Owner({}).write(cmd)
+            with self.assertRaisesRegex(Error,"network"): first(Owner({}),cmd)
             other=Owner({})
             answer={"id":gen(),"room":cmd["room"]}
             with patch.object(self.transport,"api",side_effect=[
@@ -230,9 +231,9 @@ class Recovery(unittest.TestCase):
     def test_uncertain_post_is_only_looked_up(self):
         with patch("studio.owner.Link",return_value=self.transport):
             o=Owner({})
-            cmd={"op":"post","key":gen(),"room":gen(),"body":"仅留言"}
+            cmd=link.message({"id":gen(),"rev":1},"仅留言")
             self.transport.disconnected_at="post"
-            with self.assertRaisesRegex(Error,'network'): o.write(cmd)
+            with self.assertRaisesRegex(Error,'network'): first(o,cmd)
             self.assertEqual(o.pending()[0]["key"],cmd["key"])
             self.assertNotIn("body",o.pending()[0])
             other=Owner({})

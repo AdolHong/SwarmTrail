@@ -95,7 +95,7 @@ def live(cfg,base_id=None):
     until(user,initial,lambda v:all(d["acked"] for d in v["delivery"] if d["msg"] in {x["id"] for x in rows}))
     passed("chain",root=first[:12],actors=plan,turns=[x["id"][:12] for x in rows],source=one["source"],
            score_winner=one["winner"],sample=one["records"],reply_ms=rows[-1]["created"]-rows[0]["created"])
-    user.write(dict(op="pin",key=gen(),room=initial["id"],rev=initial["rev"],id=rows[-1]["id"]))
+    user.write(dict(op="pin",key=user.number(),room=initial["id"],rev=initial["rev"],id=rows[-1]["id"]))
     initial=reread(user,initial)
     assert user.snapshot(initial["id"])["highlight"]["id"]==rows[-1]["id"]
     second=issue(initial,"同一批样本，改按耗时选，哪项最快？",plan,parent=rows[-1]["id"])
@@ -130,7 +130,7 @@ def live(cfg,base_id=None):
         valid=user.link.api(packet)["id"]
         assert user.link.api(packet)["duplicate"]
         cancelled=issue(dm,"请查得分，这条会撤回。",["atlas"])
-        user.write(dict(op="cancel",key=gen(),room=dm["id"],rev=dm["rev"],id=cancelled))
+        user.write(dict(op="cancel",key=user.number(),room=dm["id"],rev=dm["rev"],id=cancelled))
         expiring=issue(dm,"限时查证",["atlas"],ttl=5)
         temporary=create(user,"撤权试验 · "+suffix,[("atlas","research"),("iris","review")])
         policy=issue(temporary,"测试排队撤权",["atlas"])

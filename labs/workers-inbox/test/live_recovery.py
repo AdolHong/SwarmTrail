@@ -142,7 +142,7 @@ def exercise(cfg):
                 bot.api(dict(op="claim",job=jid,attempt=attempt))
                 assert job_states(o.snapshot(room["id"]),root)==["running"]
                 if mode=="cancel":
-                    o.write(dict(op="cancel",room=room["id"],rev=room["rev"],key=gen(),id=root))
+                    o.write(dict(op="cancel",room=room["id"],rev=room["rev"],key=o.number(),id=root))
                 outcome="cancelled" if mode=="cancel" else "unknown"
                 data=until(o,room,lambda s:job_states(s,root)==[outcome],timeout=35)
                 assert sum(m["root"]==root for m in data["messages"])==1

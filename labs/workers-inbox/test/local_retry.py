@@ -5,6 +5,8 @@ gateway. Loopback only, fictional words, no model. Every line of `seen` is what 
 Run: DESK_PLAYWRIGHT=/path/to/playwright/index.mjs python3 -I -B test/local_retry.py -v
 """
 from contextlib import closing
+from collections import Counter
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 from threading import Thread
+import time
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -23,10 +26,19 @@ RULE="点击后先查询；只有网关明确查无、依据齐全、内容和�
 HARD="<img src=x onerror=alert(1)><b>粗</b> & \"引号\"\n第二行"
 
 
+def click(server,step="retry"):
+    """What the page showed, and what one click on `step` led to, if that button was there. For local_table.py."""
+    done=subprocess.run(["node",str(Path(__file__).with_name("desk_confirm.mjs")),f"http://127.0.0.1:{server.server_port}/#{server.secret}",step,"1","1"],
+        text=True,input="go\n",capture_output=True,timeout=120)
+    if done.returncode: raise AssertionError(done.stderr)
+    first,last=map(json.loads,done.stdout.strip().split("\n"))
+    return {**first,**last}
+
+
 class Base(local_intent.Page):
     def lost(self,reached=False,**m):
         """A saved operation without an answer. It either reached the gateway or never left this machine."""
-        m={"key":gen(),**m}
+        m={"key":self.number(),**m}
         if reached: self.relay.drop=m["op"]
         else: real,self.server.hub.owner.link.port=self.server.hub.owner.link.port,1
         self.assertEqual(self.act(**m),(503,{"error":"network"}))
@@ -45,8 +57,8 @@ class Server(Base):
     def test_nothing_goes_out_without_the_digest_of_this_very_operation(self):
         a,b=self.post(body="甲"),self.post(body="乙")
         other=self.entry(b["key"])["shown"]["digest"]
-        for body,code in ((dict(op="retry",key=a["key"]),"not_shown"),(dict(op="retry",key=a["key"],shown=None),"not_shown"),
-                          (dict(op="retry",key=a["key"],shown=["x"]),"not_shown"),(dict(op="retry",key=a["key"],shown=other),"page_stale"),
+        for body,code in ((dict(op="retry",key=a["key"]),"not_shown"),(dict(op="retry",key=a["key"],shown=None),"invalid_request"),
+                          (dict(op="retry",key=a["key"],shown=["x"]),"invalid_request"),(dict(op="retry",key=a["key"],shown=other),"page_stale"),
                           (dict(op="retry",key=a["key"],shown="例"),"page_stale"),(dict(op="retry",key=a["key"],shown=other,body="丙"),"invalid_request"),
                           # The exact packet once more is a second submission too.
                           (a,"not_shown")):
@@ -61,9 +73,17 @@ class Server(Base):
                 m=self.post(plan=[])
                 digest,said=self.entry(m["key"])["shown"]["digest"],[]
                 if hold: self.relay.hold="post"
-                threads=[Thread(target=lambda:said.append(self.act(op="retry",key=m["key"],shown=digest))) for _ in range(10)]
+                def ask():
+                    # A connection that breaks is a result too. Counted, or ten could quietly become nine.
+                    try: said.append(self.act(op="retry",key=m["key"],shown=digest))
+                    except (OSError,http.client.HTTPException) as e: said.append((0,{"error":"transport "+type(e).__name__}))
+                threads=[Thread(target=ask) for _ in range(10)]
+                start=time.monotonic()
                 for t in threads: t.start()
                 for t in threads: t.join()
+                told=Counter(x.get("error","stored") if isinstance(x,dict) else str(x) for _,x in said)
+                print("\nTEN "+json.dumps(dict(slow=hold,answers=told,seconds=round(time.monotonic()-start,2),submitted=self.count(m))),flush=True)
+                self.assertEqual((len(said),sum(n for x,n in told.items() if x.startswith("transport"))),(10,0),told)
                 self.assertEqual(self.count(m),1)
                 self.assertLessEqual({x["error"] for s,x in said if s!=200},{"still_sending","network","maybe_sent"})
                 self.assertEqual(self.act(op="receipt",key=m["key"])[1]["status"],"stored")
@@ -269,7 +289,7 @@ class Browser(Base):
             if not reached: self.assertEqual(self.again(m)[0],200)
 
     def test_other_operations(self):
-        m=self.lost(op="new",key=gen(),title="新事项",kind="group",members=[dict(id="atlas",role="research",wake=True)])
+        m=self.lost(op="new",title="新事项",kind="group",members=[dict(id="atlas",role="research",wake=True)])
         before,_,added=self.page("新建会话",m)
         self.told(before,"新建会话","新事项","（atlas）","查证","可被点名执行")
         self.assertEqual((added,[r["title"] for r in self.owner.snapshot()["rooms"]].count("新事项")),(1,1))
