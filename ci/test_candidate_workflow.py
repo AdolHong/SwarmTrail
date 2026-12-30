@@ -50,7 +50,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(upload["with"]["retention-days"], 3)
         self.assertEqual(upload["with"]["path"].splitlines(), [
             "dist/${{ github.sha }}/" + name for name in
-            ("swarmtrail-0.1.0.dev0-py3-none-any.whl", "manifest.json", "SHA256SUMS", "NOTES.txt")
+            ("swarmtrail-*-py3-none-any.whl", "manifest.json", "SHA256SUMS", "NOTES.txt")
         ])
 
     def test_gate(self):

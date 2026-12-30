@@ -75,7 +75,7 @@ jobs:
         with:
           name: candidate-${{ github.sha }}
           path: |
-            dist/${{ github.sha }}/swarmtrail-0.1.0.dev0-py3-none-any.whl
+            dist/${{ github.sha }}/swarmtrail-*-py3-none-any.whl
             dist/${{ github.sha }}/manifest.json
             dist/${{ github.sha }}/SHA256SUMS
             dist/${{ github.sha }}/NOTES.txt
