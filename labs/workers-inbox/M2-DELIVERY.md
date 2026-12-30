@@ -56,29 +56,33 @@ cd labs/workers-inbox
 | Miniflare、workerd、wrangler 和间接依赖 | `package-lock.json`，每个包都有摘要 |
 | websockets 17.4 | `agents/requirements.txt` 里的 SHA-256 |
 
-## 4. 启动
-
-| 想做什么 | 命令 | 还需要什么 |
-|---|---|---|
-| 在一台电脑上走完两轮收发 | `npm run rehearse -- --isolated` | 不需要账户和模型 |
-| 打开本机工作台 | `./trail start --local` | 本机已有固定摘要的模型，缺少时停在 `model_missing` |
-| 真实双机或三端窗口 | 不在本次交付范围 | 要另行批准，按 [M2-ACCEPTANCE.md](M2-ACCEPTANCE.md) 进行 |
-
-## 5. 验证
-
-```sh
-npm test
-python3 -I -B -m unittest discover -s test
-```
-
-第二条要求 `python3` 能直接导入 websockets。没有安装时，用刚才核对过的轮包建一个单独环境，再用它的 `python` 代替 `python3`：
+第 3 步放好的轮包只供演练。工作台和测试还要求 Python 能直接导入 websockets，用同一个轮包在本目录建一个单独环境，不联网，也不改系统的 Python：
 
 ```sh
 python3 -m venv .local/venv
 .local/venv/bin/python -m pip install --no-index --no-deps --require-hashes -r agents/requirements.txt --find-links "$W"
 ```
 
-`$W` 是准备通信轮包时的临时目录。完整套件和已知失败见 [CANDIDATE.md](CANDIDATE.md#复查命令)。
+`$W` 是第 3 步的临时目录，要在同一个终端里做。
+
+## 4. 启动
+
+| 想做什么 | 命令 | 还需要什么 |
+|---|---|---|
+| 在一台电脑上走完两轮收发 | `npm run rehearse -- --isolated` | 不需要账户和模型 |
+| 打开本机工作台 | `.local/venv/bin/python -I -B trail start --local` | 本机已有固定摘要的模型和推理程序，家目录路径要短 |
+| 真实双机或三端窗口 | 不在本次交付范围 | 要另行批准，按 [M2-ACCEPTANCE.md](M2-ACCEPTANCE.md) 进行 |
+
+**没有模型就不要启动工作台。** 程序不会自动下载，会停在 `model_missing`。启动半途失败会留下一个没有证实停用的本机窗口，之后 `trail stop` 也会一直报 `stop_incomplete`，再次启动会沿用这个窗口。直接用系统的 `python3`、缺少 websockets 时，提示是「缺少试用依赖」，同样会留下窗口。
+
+## 5. 验证
+
+```sh
+npm test
+.local/venv/bin/python -I -B -m unittest discover -s test
+```
+
+临时目录要能运行程序，否则先把 `TMPDIR` 指向一个可以的短路径。完整套件和已知失败见 [CANDIDATE.md](CANDIDATE.md#复查命令)。
 
 ## 6. 回退
 
