@@ -4,7 +4,8 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,Unsure,folder,need,now,read,settings,gen,receipt_errors
+from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors,WORDS
+from studio.notice import stamp
 from studio.owner import Owner,LABEL,STOPS,delegated,execution,halt,may_have_run,roles,select,unconfirmed
 from studio import provision,target as targets,timeline
 from studio.timeline import outcome,refused
@@ -218,20 +219,33 @@ def run():
     if cmd=="pending":
         words=dict(saved="只存在本机，没有发出",unsure="已发出，结果不明")
         # `draft` was kept before its first read and never submitted. Notes a device sent are kept on that device.
-        pending=owner.pending()+[dict(key=d["key"],op="draft",state="saved",room=None,at=d["at"],text=d["text"]) for d in owner.drafts()]
-        return show(pending,*([f"{p['op']}  {p['key']}"+"  "+words[p["state"]]+("  "+p["text"] if p["op"]=="draft" else "") for p in pending] or ["没有待核对的提交。"]),
+        pending=owner.pending()+[dict(key=d["key"],op="draft",state="saved",room=None,at=d["at"],text=d["text"],intent=d["intent"]) for d in owner.drafts()]
+        def about(p):
+            if p["op"]!="draft": return ""
+            plan=p["intent"] and p["intent"]["plan"]
+            return "  "+("旧版本留下，缺少点名对象和期限的记录，只能查询。" if plan is None else "委托 "+"、".join(plan) if plan else "留言")+"  "+p["text"]
+        return show(pending,*([f"{p['op']}  {p['key']}  {words[p['state']]}  首次保存 {stamp(p['at'])}{about(p)}" for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
         with receipt_errors(a.key): result=owner.device_receipt(a.device,a.key)
-        if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。")
+        if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。发出它的设备上可能还有草稿，请在那台设备上按原号核对。")
         data=owner.trace(result["answer"]["id"])
         return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
     if cmd=="receipt":
-        with receipt_errors(a.key): result=owner.receipt(a.key)
+        mine=owner.local(a.key)
+        need(mine,"no_local_record")
+        here={"draft":"本机有这个编号的草稿，没有发出","saved":"本机有这个编号的操作，只存在本机，没有发出","unsure":"本机记为已发出，结果不明",
+              "stored":"本机已有网关的回执","refused":"本机记得这个编号被网关拒绝过"}[mine["state"]]+"。首次保存 "+stamp(mine["first"])+"。"
+        try:
+            with receipt_errors(a.key): result=owner.lookup(a.key)
+        except Error as e:
+            provision.trace(here+("网关已收到同一编号的另一份内容，与本机保存的不同。" if str(e)=="key_conflict" else "网关有没有收到，这次无法得知。"))
+            raise
         if result["status"]=="unknown":
-            return show(result,"网关尚无该操作的回执，结果未知。未重发。")
+            return show(result,here,"网关目前没有这个编号的记录，先前的提交可能还在途中，结果未知。未重发，请稍后按原号再次查询。" if mine["state"] in ("unsure","stored") else
+                        "网关没有收到这个编号的操作。未重发。")
         answer=result["answer"]
-        return show(result,"网关已记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
+        return show(result,here,"网关已收到并记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
     if cmd=="retry": return show(owner.retry(a.key))
     if cmd=="trace":
         data=owner.trace(a.id)
@@ -263,17 +277,26 @@ def run():
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     if cmd in ("ask","say"):
         a.key=a.key or gen()
-        new=owner.keep(a.key,a.body)
+        plan=[x.strip().lstrip("@") for x in a.to.split(",")] if cmd=="ask" else []
+        mode=next((m for m in ("audit","panel") if getattr(a,m,False)),"parallel" if getattr(a,"parallel",False) else "sequence")
+        # All that decides the outcome is saved with the number, before the first read.
+        saying=dict(message(dict(id=None,rev=None),a.body,plan,False,a.reply,getattr(a,"ttl",600),a.key),mode=mode)
+        new=owner.keep(a.key,saying)
         if new: targets.guess(owner.link,a.key,lambda rooms: select(rooms,a.room))
-        try: r=owner.room(a.room) if new or not owner.drafted(a.key) else owner.kept_room(a.key,a.room)
+        try:
+            r=owner.room(a.room) if new else owner.kept_room(a.key,a.room)
+            if new: targets.pin(owner.link,a.key,r)
+            sent=owner.local(a.key)["state"] not in ("draft","refused")
+            if a.reply and not sent: saying["parent"]=owner.find_message(r["id"],a.reply)["id"]
         except Error as e:
+            if str(e)=="network":
+                raise Unsure("没有等到网关的答复。"+owner.unsent(a.key)+"（network）",e.status) from None
             if e.outside:
                 raise Unsure("答复不能确认来自本窗口的网关，这次没有提交。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
                     "编号 "+a.key+"、原文和首次时间已存在本机，用 ./trail pending 查看。"
                     "核对之后再加 --key 和这个编号提交，时间仍按第一次记录。（"+str(e)+"）",e.status) from None
             if new and e.status!=503: owner.forget(a.key)
             raise
-        if new: targets.pin(owner.link,a.key,r)
     else: r=owner.room(a.room)
     rid=r["id"]
     if cmd=="minutes":
@@ -288,10 +311,10 @@ def run():
               owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
         return show(done,"已保存 "+done["room"],HALTED)
     if cmd in ("ask","say"):
-        parent=owner.find_message(rid,a.reply)["id"] if a.reply else None
-        plan=[x.strip().lstrip("@") for x in a.to.split(",")] if cmd=="ask" else []
-        mode=next((m for m in ("audit","panel") if getattr(a,m,False)),getattr(a,"parallel",False))
-        answer=owner.ask(r,a.body,plan,mode,parent,getattr(a,"ttl",600),a.key)
+        try: answer=owner.retry(a.key) if sent else owner.write(dict(saying,room=rid,rev=r["rev"]))
+        except Error as e:
+            if str(e)!="network": raise
+            raise Unsure("没有等到网关的答复。"+owner.unsent(a.key)+"（network）",e.status) from None
         if cmd=="ask" and a.wait:
             if not a.json: print(f"已入库  {answer['id']}  ·  {r['title']}",flush=True)
             return conversation(owner.wait(rid,answer["id"],a.wait))
@@ -304,6 +327,7 @@ def run():
     return show(done,*(["网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace "+target+" 查看。"+CAUTION] if request else []))
 
 HINTS={
+    **WORDS,
     **targets.HINTS,
     "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
@@ -331,17 +355,23 @@ HINTS={
     "choose_room":"请用 ./trail rooms 查看会话，再用 -r 选择一个。",
     "ambiguous_id":"存在多个匹配项，请使用更长的编号。",
     "bad_id":"请提供至少 4 位消息编号。",
-    "not_found":"没有找到这条记录。",
+    "not_found":"没有找到这条记录。请核对编号和会话。",
+    "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
+    "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
+    "draft_only":"本机有这个编号的草稿，没有发出，没有可以原样重试的提交。原条件都不变时，请用原命令加 --key 和这个编号提交。有任何改动，请不带 --key 再发一次，确认后使用新编号。",
+    "was_refused":"这个编号被网关拒绝过，没有入库，这次也没有发出。仍要发送时，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
+    "intent_unverified":"无法核实原内容：旧版本只保存了原文，没有保存它是留言还是委托、点名了谁、期限多久。没有发出。原编号和首次保存时间都保留，仍可按原号查询。仍要发送时，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
     "letters_only":"这个窗口只收发留言，不能执行任务或委托。没有保存，也没有发出。",
+    "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
     "bad_members":"请检查成员名单。私聊只可选择一位。",
-    "private_reference":"这次引用超出收件人的会话范围。",
-    "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名。",
+    "private_reference":"这次引用超出收件人的会话范围。请去掉引用，或只选能看到原消息的成员。",
+    "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名，请调整 --to 后再发。",
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "delegate_denied":"旁听成员不能发起委托。",
-    "key_conflict":"同一编号已用于其他内容，请核对原操作。",
+    "key_conflict":"没有发出，原记录没有变动。原编号只代表首次保存的那一份：是留言还是委托、点名对象、正文、期限、引用和会话，有一项不同就不能再用它。要按新内容发，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
     "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",

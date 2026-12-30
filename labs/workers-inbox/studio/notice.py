@@ -47,6 +47,8 @@ def keep(link,key,text,parent=None,ttl=None):
         # A note saved by an older version has its time in the packet, if anywhere.
         old=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
         first=(json.loads(old[0]).get("sent") if old else None) or now()
+        if not old and not db.execute("SELECT 1 FROM firsts WHERE id=?",(key,)).fetchone():
+            need(not target.taken(link.home,key,link.who+"-notes.sqlite3"),"key_conflict")
         # A packet from before this journal may have been sent. Only a number that is new here is known not to be.
         new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent,tried) VALUES(?,?,?,?,?)",(key,text,first,parent,int(bool(old)))).rowcount
         saved,first,about=db.execute("SELECT text,first,parent FROM firsts WHERE id=?",(key,)).fetchone()
@@ -125,6 +127,14 @@ def shown(link):
         +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else " 请先按原号核对。"+further(link,r["key"]))+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
+def local(link,key):
+    """What this device alone knows about a number: whether it may have left, and when it was first saved."""
+    with closing(book(link)) as db:
+        row=db.execute("SELECT tried,first FROM firsts WHERE id=?",(key,)).fetchone()
+        # A packet of an older version may have been sent, and its first time is not known.
+        return row or ((1,None) if db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone() else None)
+
+
 def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
 
@@ -163,7 +173,8 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
          type(rev) is int and rev>0,"invalid_request")
     need((text is None)!=(sample is None),"invalid_request")
     if text is not None:
-        need(isinstance(text,str) and text.strip() and len(text)<=1200,"invalid_request")
+        # A draft keeps a sample as `sample:name`. A text must never read like one.
+        need(isinstance(text,str) and text.strip() and len(text)<=1200 and text not in ["sample:"+x for x in SAMPLES],"invalid_request")
     else:
         need(link.who=="atlas" and sample in SAMPLES,"unsupported_sample")
     need(parent is None or re.fullmatch(ID,parent),"reply_unavailable")
@@ -286,6 +297,18 @@ def cancel(link,key):
 
 
 def main():
+    """The same words as `trail pair`. Here the number is typed by the caller, so a new one is a new number, not a left-out --key."""
+    try: run()
+    except Unsure: raise
+    except Error as e:
+        # `pair` imports this module, so it is only read here.
+        from studio.pair import HINTS
+        hint=HINTS.get(str(e))
+        if not hint: raise
+        raise Error(hint.replace("不带 --key 再发一次","换一个新的 32 位编号再发一次")+"（"+str(e)+"）",e.status) from None
+
+
+def run():
     if sys.argv[1:2]==["cancel"]:
         p=argparse.ArgumentParser(prog="./trail notice cancel",description="按本机原操作编号取消本人留言尚未签收的部分。")
         p.add_argument("bot",choices=list(DEFAULT))

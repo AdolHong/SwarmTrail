@@ -17,7 +17,8 @@ import time
 
 from agents.agent import encoded
 from studio import target
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants
+from studio.notice import stamp
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants,WORDS
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
@@ -63,9 +64,15 @@ class Asker:
             # Without the original number. No packet yet means that nothing was submitted. `first` is when the words were saved.
             db.execute("CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,first INTEGER)")
             grow(db,"asks","tried","packet IS NOT NULL")
+            # Only a digest of each number, so that no other journal of this machine takes it for a new one.
+            db.execute("CREATE TABLE IF NOT EXISTS used (id TEXT PRIMARY KEY)")
             return db.execute(sql,args).fetchall()
 
     def submitted(self,number): return bool(self.rows("SELECT 1 FROM asks WHERE id=? AND tried=1",keys(number)[0]))
+
+    def local(self,number):
+        """What this device alone knows: whether the request may have left, and when it was first saved."""
+        return (self.rows("SELECT tried,first FROM asks WHERE id=?",keys(number)[0]) or [None])[0]
 
     def look(self,number):
         key,opener,_=keys(number)
@@ -86,6 +93,7 @@ class Asker:
         if number is None:
             number=gen()
             self.rows("INSERT INTO asks(id,intent,packet,first) VALUES(?,?,NULL,?)",keys(number)[0],intent,now())
+            self.rows("INSERT INTO used VALUES(?)",proof(number))
             self.fresh=number
             target.guess(self.link,keys(number)[0],lambda rooms: self.choose(rooms,to,room))
             return number
@@ -157,7 +165,11 @@ class Asker:
             time.sleep(min(1.5,max(.05,end-time.monotonic())))
 
 
-def show(data):
+def show(data,mine=None):
+    if mine and (data is None or data["status"]=="unknown"):
+        return [("本机记为已提交，结果待核。" if mine[0] else "本机有这条委托的草稿，没有发出。")+"首次保存 "+stamp(mine[1])+"。"+
+                ("网关有没有收到，这次无法得知。" if data is None else "网关目前没有它的记录，先前的提交可能还在途中。" if mine[0] else "网关没有收到。")+
+                "没有重发，"+("请勿重发，" if mine[0] else "")+"稍后在本对话里用原编号查询。"]
     if data is None: return ["暂时连不上网关。没有重发，请稍后在本对话里用原编号查询。"]
     if data["status"]=="unknown": return ["本对话没有这个编号的委托。没有重发。只有发起它的那个对话能查到。"]
     state,word=data["state"],{"expired":"过期","cancelled":"取消"}.get(data["state"])
@@ -173,6 +185,7 @@ def show(data):
 
 
 HINTS={
+    **WORDS,
     **target.HINTS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "not_yours":"本对话没有用过这个编号。没有发出请求。--key 只用来重试本对话自己的委托，新的委托不要带它。",
@@ -184,7 +197,7 @@ HINTS={
     "bad_delegation":"网关不接受这个请求。没有发出。网关版本可能较旧，请先更新网关。",
     "room_changed":"会话设置刚刚变化。没有发出请求，请重新发一条。",
     "choose_room":"有多个符合的会话，请用 --room 指定。",
-    "key_conflict":"这个编号已用于其他内容。",
+    "key_conflict":"没有发出。这个编号只代表首次保存的那条委托，对象、正文、期限和会话有一项不同就不能再用。要按新内容发，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
     "owner_only":"网关版本较旧，不支持委托。请先更新网关。",
 }
 
@@ -205,7 +218,7 @@ def main():
     p.add_argument("--window",help="窗口编号，已配对或已启动的设备可省略")
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     a=p.parse_args(sys.argv[2:])
-    number,data=a.key,None
+    number,data,mine=a.key,None,None
     try:
         # Without a conversation nothing is read, kept or sent.
         conversation()
@@ -215,6 +228,7 @@ def main():
             # Before anything is sent, so the number is known even if this command is cut off.
             print("原编号 "+number+"。只在本对话有效，本机不保存它。中断后在本对话里用 ./trail delegation "+a.bot+" "+number+" 查询，不要重发。",file=sys.stderr,flush=True)
             data=asker.send(number)
+        mine=asker.local(number)
         data=asker.wait(number,max(0,a.wait),data)
     except Error as e:
         hint=HINTS.get(str(e))
@@ -222,4 +236,5 @@ def main():
             hint=("没有得到网关的确认，"+("结果未知。" if looking or asker.submitted(number) else "委托还没有提交。原文已存在本机，编号见上一行。")+
                   "可能是网关版本较旧，也可能是别的页面作答，请核对网关版本，先不要重发。在本对话里用原编号查询："+"./trail delegation "+a.bot+" "+number)
         raise Error(hint+"（"+str(e)+"）" if hint else str(e),e.status) from None
-    print(encoded(dict(data or {"status":"unreachable"},key=number)) if a.json else "\n".join(show(data)))
+    local=dict(local="unsure" if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
+    print(encoded(dict(data or {"status":"unreachable"},key=number,**local)) if a.json else "\n".join(show(data,mine)))
