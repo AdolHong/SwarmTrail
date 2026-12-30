@@ -112,6 +112,7 @@ class Trial(local_three.Three):
         proc=subprocess.Popen([sys.executable,"-I","-B","-c",BOOT+RUN,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],
             text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             env=dict(cls.cloud.environment(cls.home[x]),LOSE=lose,AHEAD=ahead,SIMULATE=str(int(simulate))))
+        outside.children[:]=[c for c in outside.children if c.poll() is None]+[proc]
         try:
             shown=""
             if confirm:

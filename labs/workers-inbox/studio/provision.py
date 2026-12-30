@@ -241,22 +241,37 @@ def emulator(cfg,proofs):
     save(home/"sandbox.json",dict(shared=shared,core=core))
     node=shutil.which("node")
     need(node and WRANGLER.exists(),"npm_ci_needed")
-    child=host.spawn(home,"emulator",[node,str(PACKAGE/"studio/emulator.mjs"),str(home)],host.env(),True)
+    # The gateway inherits this lock and holds it until it ends, however it ends. The number alone may be reused.
+    with (home/"emulator.lock").open("a") as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise Error("host_busy") from None
+        child=host.spawn(home,"emulator",[node,str(PACKAGE/"studio/emulator.mjs"),str(home)],host.env(),True,(lock.fileno(),))
     save(home/"emulator.pid",child.pid)
 
 
 def end_emulator(cfg):
-    """True once the recorded gateway process is gone."""
+    """True once the recorded gateway process is proven gone. Not being able to tell is not a proof."""
     home=folder(cfg["space"])
-    if (home/"emulator.pid").exists():
-        pid=read(home/"emulator.pid")
-        def running():
-            ps=subprocess.run(["ps","-p",str(pid),"-o","command="],text=True,capture_output=True)
-            return str(home) in ps.stdout and str(PACKAGE/"studio/emulator.mjs") in ps.stdout
-        if running(): os.kill(pid,15)
+    if not (home/"emulator.pid").exists(): return
+    pid=read(home/"emulator.pid")
+    try: lock=(home/"emulator.lock").open("r+")
+    except FileNotFoundError:
+        trace("无法核实本机演练网关是否已结束：它由较早的版本启动，没有运行锁。")
+        return
+    with lock:
+        def ended():
+            try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError: return False
+            return True
+        if not ended():
+            try: os.kill(pid,15)
+            except ProcessLookupError: pass
+            except PermissionError:
+                trace("无法核实本机演练网关是否已结束：缺少向它发信号的权限，它仍在运行。")
+                return
         (home/"sandbox.json").unlink(missing_ok=True)
         for _ in range(50):
-            if not running(): return True
+            if ended(): return True
             time.sleep(.1)
 
 

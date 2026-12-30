@@ -19,6 +19,7 @@ import unittest
 LAB=Path(__file__).resolve().parents[1]
 KEPT=LAB/".local/failures"
 HERE={"127.0.0.1","::1","[::1]","[::ffff:127.0.0.1]"}
+children=[]         # What the rehearsal started itself. Their handles say whether they still run.
 method=None         # How connections were looked at in this run, for the report.
 
 
@@ -95,13 +96,13 @@ class Watch(Thread):
     def begin(self):
         """First find one connection that certainly exists. Who cannot see that one can say nothing about the others."""
         global method
-        method="/proc" if sys.platform=="linux" and Path("/proc/self/net/tcp").exists() else "ps 和 lsof"
+        method="/proc" if sys.platform=="linux" and Path("/proc/self/net/tcp").exists() else "lsof"
         look=self.proc if method=="/proc" else self.tools
         with socket.create_server(("127.0.0.1",0)) as s:
             s.settimeout(20)
             code="import socket,sys;c=socket.create_connection(('127.0.0.1',int(sys.argv[1])));sys.stdin.read()"
             with subprocess.Popen([sys.executable,"-I","-c",code,str(s.getsockname()[1])],stdin=subprocess.PIPE,
-                                  env=dict(PATH=os.environ["PATH"],HOME=self.root)) as child:
+                                  cwd=self.root,env=dict(PATH=os.environ["PATH"],HOME=self.root)) as child:
                 there,_=s.accept()
                 with there: found=[x for pid,x in look() if pid==child.pid]
                 child.stdin.close()
@@ -147,16 +148,29 @@ class Watch(Thread):
                     if len(row)>9 and "socket:["+row[9]+"]" in own: yield int(p.name),address(row[2].split(":")[0])
 
     def tools(self):
-        """macOS has no /proc. `ps -E` shows the environment of one's own processes, `lsof` their connections."""
-        home=re.compile(r"(?:^|\s)HOME="+re.escape(self.root)+r"(?:/\S*)?(?:\s|$)")
-        rows=[x.split(None,1) for x in tool("ps","-A","-E","-ww","-o","pid=,command=",what="网络连接").splitlines()]
-        ours=[r[0] for r in rows if len(r)==2 and home.search(r[1])]
-        if not ours: return
-        pid=0
-        # Its exit code is 1 as soon as one of the processes has no connection or has just ended.
-        for line in tool("lsof","-nP","-a","-i","-p",",".join(ours),"-F","pn",what="网络连接",ok=(0,1)).splitlines():
-            if line[:1]=="p": pid=int(line[1:])
-            if line[:1]=="n": yield pid,line.split("->")[1].rsplit(":",1)[0] if "->" in line else None
+        """macOS has no /proc, and `ps` may be refused. `lsof` alone shows every process of this user with its parent, its
+        files and its connections. Ours are the commands this program started, whatever has a file or its working folder
+        in the rehearsal's folder, as everything has that the product leaves running, and all of their children."""
+        inside=os.path.realpath(self.root)
+        ours,parent,links={c.pid for c in children if c.poll() is None},{},[]
+        pid=kind=None
+        # Its exit code is 1 as soon as one process has just ended or keeps something to itself.
+        for line in tool("lsof","-nP","-w","-R","-u",str(os.getuid()),"-F","pRtn",what="网络连接",ok=(0,1)).splitlines():
+            key,value=line[:1],line[1:]
+            if key=="p": pid,kind=int(value),None
+            elif key=="R": parent[pid]=int(value)
+            elif key=="t": kind=value
+            elif key=="n":
+                if kind in ("IPv4","IPv6"): links.append((pid,value.split("->")[1].rsplit(":",1)[0] if "->" in value else None))
+                elif value==inside or value.startswith(inside+"/"): ours.add(pid)
+        def belongs(pid):
+            seen=set()
+            while pid not in ours and pid in parent and pid not in seen:
+                seen.add(pid)
+                pid=parent[pid]
+            return pid in ours
+        for pid,remote in links:
+            if belongs(pid): yield pid,remote
 
 
 def address(raw):

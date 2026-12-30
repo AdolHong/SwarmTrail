@@ -70,10 +70,10 @@ def model_command(home):
         "--reasoning","off","--cache-ram","0","--jinja"],clean)
 
 
-def spawn(home,name,cmd,clean,detach=False):
+def spawn(home,name,cmd,clean,detach=False,keep=()):
     with (home/(name+".log")).open("ab") as out:
         return subprocess.Popen(cmd,cwd=home,env=clean,stdin=subprocess.DEVNULL,stdout=out,
-                                stderr=subprocess.STDOUT,start_new_session=detach)
+                                stderr=subprocess.STDOUT,start_new_session=detach,pass_fds=keep)
 
 
 def end_process(child):

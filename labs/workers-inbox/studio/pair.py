@@ -640,7 +640,7 @@ def run():
     sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
     sub.add_parser("install",help=DRILL,description=DRILL)
-    sub.add_parser("discard",description=DRILL,help="按编号清理没有完成登记的首装，需另行确认。已登记的服务不会删除")
+    sub.add_parser("discard",description=DRILL,help="按编号删除从未部署过程序的空服务，需另行确认。可能部署过的一律不删")
     give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
     give.add_argument("recipient",choices=("bot-b","bot-c"))
     give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
@@ -741,8 +741,8 @@ ISSUED={
     "install_receipt":"平台现状与安装回执不符，没有批准新一轮。请保留记录并核对服务，不要重装。",
     "install_missing":"本机没有首装记录，没有可清理的内容。",
     "discard_unfinished":"上次清理还没有确认完成，不能继续安装。请执行 pair discard 查看结果，它不会重发删除。",
-    "discard_refused":"这个服务已有登记、窗口、依赖，或来历不明，没有删除。",
-    "discard_unproven":"部署可能已经生效，但平台读数不全或服务没有答复，不能证明从未开窗、没有留言，没有删除。本机记录已保留，不要换名重装。",
+    "discard_refused":"这个服务已经登记、不是空的、有依赖，或在确认期间有变化，没有删除。",
+    "discard_deployed":"程序可能已经部署到这个服务，所以不删除，读数和服务答复都不能改变这一点。登记和记录已保留，请由所有者另行核对，不要换名重装。",
     "discard_unknown":"删除请求可能已发出，但没有收到平台确认，不会重发，也不当作已删除。本机记录已保留，请由所有者核对，不要换名重装。",
     "service_missing":"这台设备没有专用服务。"+DRILL,
     "service_unfinished":"专用服务尚未就绪。"+DRILL,

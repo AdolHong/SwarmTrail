@@ -12,8 +12,9 @@ import types
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import outside
+from studio import link,provision
 
 
 class Outside(unittest.TestCase):
@@ -67,16 +68,11 @@ class Outside(unittest.TestCase):
     def test_without_pgrep_nothing_is_said_about_a_process(self):
         with self.refused("pgrep"),self.assertRaisesRegex(outside.Unverifiable,"pgrep.*EPERM"): outside.pid_of("x")
 
-    def test_without_the_sampling_tools_nothing_is_said_about_connections(self):
-        ps=types.SimpleNamespace(returncode=0,stdout=f"{os.getpid()} python HOME={self.root}\n",stderr="")
-        def only_ps(args,**kw):
-            if args[0]=="lsof": raise PermissionError(errno.EPERM,"x")
-            return ps
-        for tools,name in ((self.refused("ps"),"ps"),(patch.object(outside.subprocess,"run",only_ps),"lsof")):
-            watch=outside.Watch(self.root)
-            with self.elsewhere(),tools,self.assertRaisesRegex(outside.Unverifiable,"无法核实网络连接.*运行 "+name+" .*权限.*EPERM"): watch.begin()
-            watch.end()
-            with self.assertRaisesRegex(outside.Unverifiable,"一个连接都没有抽到"): watch.verdict()
+    def test_without_the_sampling_tool_nothing_is_said_about_connections(self):
+        watch=outside.Watch(self.root)
+        with self.elsewhere(),self.refused("lsof"),self.assertRaisesRegex(outside.Unverifiable,"无法核实网络连接.*运行 lsof .*权限.*EPERM"): watch.begin()
+        watch.end()
+        with self.assertRaisesRegex(outside.Unverifiable,"一个连接都没有抽到"): watch.verdict()
 
     def test_a_sampler_that_sees_nothing_or_stops_is_never_a_pass(self):
         watch=outside.Watch(self.root)
@@ -89,20 +85,65 @@ class Outside(unittest.TestCase):
         watch.run()
         with self.assertRaisesRegex(outside.Unverifiable,"中途停止.*IndexError"): watch.verdict()
 
-    def test_the_answers_of_ps_and_lsof_are_read(self):
+    def test_the_answer_of_lsof_is_read_and_ps_is_not_needed(self):
+        real,known=os.path.realpath(self.root),self.child()
+        def link(pid,parent,remote): return f"p{pid}\nR{parent}\nf3\ntIPv4\nn127.0.0.1:5->{remote}:6\n"
+        out=(f"p11\nR1\nfcwd\ntDIR\nn{real}/a\nf3\ntIPv4\nn127.0.0.1:5->127.0.0.1:6\nf4\ntIPv4\nn*:7\nf5\ntIPv6\nn[::1]:5->[::1]:6\n"+
+             link(12,11,"192.0.2.1")+link(13,12,"192.0.2.2")+link(known.pid,1,"192.0.2.3")+link(14,known.pid,"192.0.2.4")+
+             # A stranger, and one whose folder only begins like ours.
+             link(20,1,"198.51.100.1")+f"p21\nR20\nfcwd\ntDIR\nn{real}er\nf3\ntIPv4\nn10.0.0.2:5->198.51.100.2:443\n")
         def run(args,**kw):
-            if args[0]=="ps": out=f"  11 python x HOME={self.root}/a LANG=C\n  12 python HOME={self.root}er\n 13 sh\n"
-            else:
-                self.assertEqual(args[args.index("-p")+1],"11")
-                out="p11\nf3\nn127.0.0.1:5->127.0.0.1:6\nf4\nn*:7\nf5\nn[::1]:5->[::1]:6\nf6\nn10.0.0.2:5->192.0.2.1:443\n"
-            return types.SimpleNamespace(returncode=0,stdout=out,stderr="")
+            self.assertEqual(args[0],"lsof")
+            return types.SimpleNamespace(returncode=1,stdout=out,stderr="")
         watch=outside.Watch(self.root)
-        with patch.object(outside.subprocess,"run",run): found=[*watch.tools()]
-        self.assertEqual(found,[(11,"127.0.0.1"),(11,None),(11,"[::1]"),(11,"192.0.2.1")])
+        with patch.object(outside.subprocess,"run",run),patch.object(outside,"children",[known]): found=[*watch.tools()]
+        self.assertEqual(found,[(11,"127.0.0.1"),(11,None),(11,"[::1]"),(12,"192.0.2.1"),(13,"192.0.2.2"),(known.pid,"192.0.2.3"),(14,"192.0.2.4")])
         watch.look=lambda:watch.done.set() or found
         watch.done.wait=lambda t,seen=[]:bool(seen) or seen.append(1)
         watch.run()
         with self.assertRaisesRegex(AssertionError,"192.0.2.1"): watch.verdict()
+
+    def test_the_local_gateway_is_stopped_and_proven_gone_without_ps(self):
+        """The product's own way: its lock, held by the process itself, and the recorded number."""
+        # The gateway inherits how this process treats the signal, and another test in it may have left it ignored.
+        self.addCleanup(signal.signal,signal.SIGTERM,signal.signal(signal.SIGTERM,signal.SIG_DFL))
+        base=self.root/"lab"
+        cfg=dict(space="0"*32)
+        said=[]
+        for obj,key,value in ((link,"BASE",base),(link,"HOME",base/"studio"),(provision,"trace",said.append),(provision,"bindings",lambda *a:({},{})),
+                (provision,"WRANGLER",self.root),(provision.shutil,"which",lambda name:sys.executable),(provision,"PACKAGE",self.root)): self.enterContext(patch.object(obj,key,value))
+        (self.root/"studio").mkdir()
+        (self.root/"studio/emulator.mjs").write_text("import time\nprint('up',flush=True)\ntime.sleep(60)\n")
+        home=link.folder(cfg["space"])
+        started=[]
+        spawn=provision.host.spawn
+        self.enterContext(patch.object(provision.host,"spawn",lambda *a:started.append(spawn(*a)) or started[-1]))
+        self.assertIsNone(provision.end_emulator(cfg))      # Nothing was recorded, so nothing is claimed.
+        with self.refused("ps"):
+            provision.emulator(cfg,{})
+            gateway,=started
+            self.addCleanup(provision.host.end_process,gateway)
+            self.assertEqual(link.read(home/"emulator.pid"),gateway.pid)
+            with self.assertRaisesRegex(link.Error,"host_busy"): provision.emulator(cfg,{})
+            def denied(pid,sig): raise PermissionError(errno.EPERM,"x")
+            with patch.object(provision.os,"kill",denied): self.assertIsNone(provision.end_emulator(cfg))
+            self.assertIn("无法核实",said[-1])
+            self.assertTrue((home/"sandbox.json").exists())
+            # A process that does not end is not reported as gone.
+            with patch.object(provision.os,"kill",lambda *a:None),patch.object(provision.time,"sleep",lambda t:None): self.assertIsNone(provision.end_emulator(cfg))
+            self.assertIsNone(gateway.poll())
+            self.assertTrue(provision.end_emulator(cfg))
+            outside.until_gone(gateway)
+            # The number now belongs to somebody else. Nobody gets a signal.
+            other=self.child()
+            link.save(home/"emulator.pid",other.pid)
+            self.assertTrue(provision.end_emulator(cfg))
+            self.assertIsNone(other.poll())
+            # Started by an older version: there is no lock, so nothing is known and nothing is signalled.
+            (home/"emulator.lock").unlink()
+            self.assertIsNone(provision.end_emulator(cfg))
+            self.assertIsNone(other.poll())
+            self.assertIn("没有运行锁",said[-1])
 
     @unittest.skipUnless(sys.platform=="linux","reads /proc")
     def test_the_kernel_notation_is_read(self):
