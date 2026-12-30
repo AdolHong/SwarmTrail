@@ -80,7 +80,7 @@ EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取",
 NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
       "await_clearance":"设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。",
       "start_unrecorded":"设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。",
-      "await_reply":"等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
+      "await_reply":"等待回信。获准启动不代表已经执行。实际启动时间随结果上报，设备记录的时间可能晚于动作。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
       "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
       "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
       "read_refusal":"请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。",
@@ -121,6 +121,7 @@ def trace_lines(data):
     # An answer carries its own data, not the request's, so there the kind of work is not on record.
     review=delegated(msg) if msg["kind"]=="request" else None
     if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"],review))
+    doubt=False
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
@@ -134,6 +135,8 @@ def trace_lines(data):
             lines.extend("    "+line for line in answers[job["reply"]].split("\n"))
         if job["state"]=="unknown" or (job["state"]=="cancelled" and may_have_run(job)):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
+            doubt=True
+    if doubt: lines.append("稍后按原委托再次查询  ./trail trace "+(msg.get("root") or msg["id"]))
     if any("start" not in j and j["state"] in ("queued","running") for j in data["jobs"]):
         lines.append("网关版本较旧，不支持启动前核对，新版设备不会启动任务。请先更新网关。")
     if msg.get("root") and msg["root"]!=msg["id"]:
@@ -146,13 +149,15 @@ def trace_lines(data):
 
 
 REVOKE="""将永久撤销 {}。
-停止  它立刻不能再读取和发送。还没签收的留言不再投递，未完成的任务不再放行。已获准的动作仍可能发生一次，以设备确认为准
+生效  以网关确认撤销为准。确认后它不能再读取和发送，还没签收的留言不再投递，未完成的任务不再放行
+在途  已获准的动作仍可能发生一次，是否停下以设备确认为准
 保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
 
 
 # Shown after a change of rights that also ends work. Never "已停止": only a device can confirm that.
-HALTED="若有未完成的委托，网关已停止放行。设备是否确认停止，用 ./trail trace 委托编号 查看。已签收的留言不受影响。"
+CAUTION="结果被拒也不能证明没有执行，未查明前不要重派。"
+HALTED="若有未完成的委托，网关已停止放行。设备是否确认停止，用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
 
 
 def run():
@@ -296,7 +301,7 @@ def run():
     if cmd=="wait": return conversation(owner.wait(rid,target))
     request=cmd=="cancel" and found.get("kind")=="request"
     done=owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target))
-    return show(done,*(["网关已停止放行。设备是否确认停止，用 ./trail trace "+target+" 查看。"] if request else []))
+    return show(done,*(["网关已停止放行。设备是否确认停止，用 ./trail trace "+target+" 查看。"+CAUTION] if request else []))
 
 HINTS={
     **targets.HINTS,

@@ -302,3 +302,16 @@ for(const status of [401,403,410]) test('losing access clears hidden detail and 
   await lateRead
   cleaned()
 })
+
+test('an uncertain branch names the query for its request once, a settled one does not',async()=>{
+  let state='unknown',next='check_device',start='cleared'
+  const x=await desk(()=>page([message(1,'request')],['atlas','iris'].map((bot,i)=>
+    job(901+i,bot,state,{last:'cleared',next},{claimed:1,cleared:1,start}))))
+  await x.click('trace',hex(1))
+  const count=()=>x.$('fields').innerHTML.split('./trail trace '+hex(1)).length-1
+  assert.equal(count(),1)
+  state='cancelled';next='not_used';start='unused'
+  await x.refresh()
+  await x.click('trace',hex(1))
+  assert.equal(count(),0)
+})

@@ -29,11 +29,14 @@ const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cle
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
   await_clearance:'设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。',
   start_unrecorded:'设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。',
-  await_reply:'等待回信。实际启动时间随结果上报。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
+  await_reply:'等待回信。获准启动不代表已经执行。实际启动时间随结果上报，设备记录的时间可能晚于动作。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
   review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
   read_reason:'请看回信里的原因。',read_refusal:'请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
   not_used:'该支已获准但未执行。如仍需要，由本人新开委托。',
   check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
+// Same words as CAUTION in studio/cli.py.
+const caution='结果被拒也不能证明没有执行，未查明前不要重派。'
+const halting='若有未完成的委托，网关已停止放行，设备是否确认停止请看详情。'+caution
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
   room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
@@ -94,10 +97,13 @@ function tally(jobs){
     ...others.map(n=>names.filter(x=>x===n).length+' '+n),
     ...(open?[open+' 项未确认停止']:[])].join(' · ')
 }
+// The same branches that carry the check_device warning.
+const doubtful=j=>j.progress?!syncing(j)&&j.progress.next==='check_device':
+  j.state==='unknown'||j.state==='cancelled'&&!!(j.claimed||j.started)&&!['none','unused'].includes(j.start)
 function progress(j){
   const p=j.progress
   // A window opened before this version sends no progress. Keep the warning either way.
-  if(!p) return j.state==='unknown'||(j.state==='cancelled'&&(j.claimed||j.started)&&!['none','unused'].includes(j.start))?nextStep.check_device:''
+  if(!p) return doubtful(j)?nextStep.check_device:''
   return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
     (syncing(j)?'<br>回信已存网关，正在取回。':p.next?`<br>下一步 ${nextStep[p.next]}`:'')
 }
@@ -122,7 +128,7 @@ function toast(text){
   $('toast').textContent=text
   $('toast').hidden=false
   clearTimeout(timer)
-  timer=setTimeout(()=>$('toast').hidden=true,4200)
+  timer=setTimeout(()=>$('toast').hidden=true,Math.max(4200,text.length*130))
 }
 async function api(body){
   let r
@@ -528,6 +534,7 @@ function inspect(id){
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]}${j.state==='running'&&execution(j)||' · '+outcome(j)+execution(j)}</p>
       ${stopLine(j)?`<p class="hint">${stopLine(j)}</p>`:''}<p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>${refused(j)?'拒绝说明':'回信'}</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
+    ${jobs.some(doubtful)?`<p class="hint">稍后按原委托再次查询，也可在终端执行 ./trail trace ${m.root}</p>`:''}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`
 }
@@ -617,8 +624,9 @@ async function send(body){
       $('body').focus()
     }
     if(body.op==='new') $('body').focus()
-    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行。设备是否确认停止，请看详情':'未签收的部分不再投递',
-      receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:'会话已更新',member:'成员已更新',actor:'Bot 已更新'})[body.op]||'已保存')
+    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行。设备是否确认停止，请看详情。'+caution:'未签收的部分不再投递',
+      receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:body.archived?'会话已归档。'+halting:'会话已更新',member:'成员已更新。'+halting,
+      actor:body.status==='active'?'Bot 已更新':'Bot 已更新。'+halting})[body.op]||'已保存')
   }catch(exc){
     if(!ended){
       if(confirmed){
@@ -799,7 +807,7 @@ document.addEventListener('click',async e=>{
           dialog('取消这条留言？','<p class="hint">尚未签收的收件人不会再收到这条留言。已经签收的内容无法追回。</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         else
-          dialog('取消这条委托？','<p class="hint">网关会停止放行后续步骤。已获准的动作仍可能发生一次，它的结果不会再接收。设备是否确认停止，之后看详情。</p>',
+          dialog('取消这条委托？','<p class="hint">网关会停止放行后续步骤。已获准的动作仍可能发生一次，它的结果不会再接收。设备是否确认停止，之后看详情。'+caution+'</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         break
       case 'trace':trace(id);break
@@ -811,7 +819,7 @@ document.addEventListener('click',async e=>{
       case 'bot':editBot(id);break
       case 'disable':{
         const p=byId(id)
-        dialog('撤销 '+p.name+' 的身份？','<p class="hint">将此 Bot 从全部会话移除。本次窗口内无法恢复，已收到的内容无法收回，已获准的动作仍可能发生一次。</p>',
+        dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，是否停下以设备确认为准。</p>',
           '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
         break
       }
@@ -823,7 +831,7 @@ document.addEventListener('click',async e=>{
         break
       }
       case 'remove':
-        dialog('移出 '+name(id)+'？','<p class="hint">本会话的待办将停止。重新加入后，这位成员只能读取重新加入后的内容。</p>',
+        dialog('移出 '+name(id)+'？','<p class="hint">网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。重新加入后，这位成员只能读取重新加入后的内容。</p>',
           '移出群聊',()=>({op:'member',...bind,bot:id,role:null,wake:false}),true)
         break
       case 'rename':
@@ -833,7 +841,7 @@ document.addEventListener('click',async e=>{
       case 'archive':{
         const cmd={op:'edit',...bind,title:room.title,archived:!room.archived}
         if(room.archived) await send(cmd)
-        else dialog('归档这件事？','<p class="hint">停止本会话未完成的委托。记录会保留至本次试用结束，恢复后仍可继续讨论。</p>','归档',()=>cmd)
+        else dialog('归档这件事？','<p class="hint">网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。记录会保留至本次试用结束，恢复后仍可继续讨论。</p>','归档',()=>cmd)
         break
       }
     }
