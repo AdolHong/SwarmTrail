@@ -1,8 +1,8 @@
 """Windows issued on the owner's machine for one service that is installed once. The contract is LOCAL-ISSUER.md.
 
 End A holds the signing key and signs; the key is only ever read by issue.mjs. B and C hold one grant and one member
-key each. Nothing here deploys, reconfigures or deletes anything: installing is refused until a write can be bound
-to an identity that never changes.
+key each. Nothing here deploys, reconfigures or deletes anything. install.py does the one installation, and refuses
+every address except a loopback stand-in.
 """
 import base64
 import json
@@ -37,7 +37,8 @@ def service(ready=True):
     need(isinstance(rec,dict) and rec.get("v")==1 and rec.get("state") in ("prepared","installed","retired") and
          isinstance(rec.get("service"),str) and re.fullmatch(ID,rec["service"]) and
          all(isinstance(rec.get(k),str) and re.fullmatch("[A-Za-z0-9_-]{43}",rec[k]) for k in ("pub","kid")),"record_damaged")
-    need(link.ISOLATED and rec.get("local") is True and link.site(rec),"wrong_service")
+    # An installation that is not finished has no address yet. install.py decides whether it may go on.
+    need(link.ISOLATED and (rec["state"]=="prepared" or rec.get("local") is True and link.site(rec)),"wrong_service")
     if ready:
         need(rec["state"]!="retired","service_retired")
         need(rec["state"]=="installed","service_unfinished")
@@ -65,13 +66,14 @@ def yes(text):
 # Installing, once
 
 def permitted():
-    from studio.gate import Gate
-    Gate.require_binding()
+    from studio import install      # Only the owner's machine has it, like everything that can write to an account.
+    install.permit()
 
 
 def cloud_install(rec):
-    """Create the service in the account and return its address. There is no proven way yet, see LOCAL-ISSUER.md."""
-    permitted()
+    """Create the service in the account, by number only, and return its address and the receipt."""
+    from studio import install
+    return install.run(rec)
 
 
 def install():
@@ -88,6 +90,8 @@ def install():
         rec=None
     permitted()
     if not rec:
+        # A journal without its registration belongs to an earlier attempt. It is looked at, not replaced.
+        need(not os.path.lexists(link.BASE/"install.json"),"install_left")
         yes("仅在本机隔离演练中模拟首装，不创建真实服务。\n"
             "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n输入 yes 继续，直接回车返回。")
     from studio.setup import fetch_wheel
@@ -253,6 +257,9 @@ def approve(minutes,answer):
     need(abs(now()-state["now"])<=SKEW,"clock_off")
     if old and old.get("issued") and state["state"]=="closed" and old["space"]==state["space"]:
         need(provision.stopped(old),"stop_incomplete")
+    if rec.get("receipt"):
+        from studio import install
+        install.recheck(rec)
     remote=receipts(rec,answer())
     round=state["round"]+1
     start=state["now"]//1000

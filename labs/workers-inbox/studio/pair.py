@@ -614,6 +614,7 @@ def run():
     sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
     sub.add_parser("install",help=DRILL,description=DRILL)
+    sub.add_parser("discard",description=DRILL,help="按编号清理没有完成登记的首装，需另行确认。已登记的服务不会删除")
     give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
     give.add_argument("recipient",choices=("bot-b","bot-c"))
     give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
@@ -638,7 +639,7 @@ def run():
     note.add_argument("--key",help="沿用原号和原文，先查回执")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
-    if args.op in ("install","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
+    if args.op in ("install","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
         raise Error("unbound_write")
     with processing(args.op):
         if args.op=="setup":
@@ -652,6 +653,10 @@ def run():
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
         elif args.op=="resume": result=resume_owner()
         elif args.op=="install": result=issued.install()
+        elif args.op=="discard":
+            need(sys.platform=="darwin","mac_required")
+            from studio import install
+            result=install.discard()
         elif args.op=="bundle": result=issued.bundles()
         elif args.op=="approve": result=issued.approve(args.minutes,two)
         elif args.op=="handoff":
@@ -694,6 +699,24 @@ ISSUED={
     "opening_unknown":"开窗结果未确认。保留原批准，用 pair inspect 查看，再用 pair resume 核验原窗。不要重新批准。",
     "retire_unknown":"永久停用尚未确认。请保留材料，用 pair inspect 查看。确认停用后再执行 stop 关闭原窗。",
     "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
+    "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",
+    "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
+    "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
+    "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
+    "install_name_taken":"同名服务已经存在，不能证明是本次创建的，已停止，没有覆盖。可用 pair discard 结清本机记录，再重新准备一个新名称。",
+    "install_mismatch":"编号、名称、标记或版本与本机记录不符，已停止。请保留记录并核对，不要按同名服务继续或删除。",
+    "install_entry":"服务的公开或预览入口不是关闭状态，已停止。请核对是谁打开的。",
+    "install_binding":"线上版本的绑定与本次安装不符，已停止，没有登记。",
+    "install_store":"没有核实到两个新建的存储类，已停止，没有登记。",
+    "install_gone":"平台上查不到原编号的服务，而本机没有删除它的记录，已停止。请核对账户。",
+    "install_changed":"程序或地址与上次确认的内容不同，已停止。请换回当时的版本，或先清理再重新准备。",
+    "install_damaged":"首装记录损坏或不完整。请保留原件，不要改写或重建。",
+    "install_left":"本机还有一份首装记录，但找不到对应的服务登记，已停止。请保留并核对两份记录。",
+    "install_receipt":"平台现状与安装回执不符，没有批准新一轮。请保留记录并核对服务，不要重装。",
+    "install_missing":"本机没有首装记录，没有可清理的内容。",
+    "discard_unfinished":"上次清理还没有确认完成。请执行 pair discard 继续核对。",
+    "discard_refused":"这个服务已有登记、窗口、依赖，或来历不明，没有删除。",
+    "discard_unproven":"服务没有答复，不能证明里面没有留言，没有删除。",
     "service_missing":"这台设备没有专用服务。"+DRILL,
     "service_unfinished":"专用服务尚未就绪。"+DRILL,
     "service_retired":"此服务已永久停收新窗。原窗须另行核对关闭，不要再次批准。",
@@ -851,7 +874,7 @@ def main():
         if code=="choose_room" and exc.status==403: code="publish_denied"
         hint=ISSUED.get(code) or HINTS.get(code)
         op=sys.argv[1] if len(sys.argv)>1 else ""
-        if op in ("install","bundle","approve","accept","inspect","seal","handoff"):
+        if op in ("install","discard","bundle","approve","accept","inspect","seal","handoff"):
             if code=="unbound_write": hint=DRILL
             elif code=="mac_required": hint="此操作只限所有者端。"+DRILL
             elif code=="not_started": hint="没有已确认的原窗，不能领取。"+DRILL
