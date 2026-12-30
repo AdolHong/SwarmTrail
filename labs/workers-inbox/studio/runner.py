@@ -372,7 +372,6 @@ class Runner:
             self.note("not_started_or_stale",job=jid,reason=str(exc))
 
     def batch(self,data):
-        if data["event"]=="rooms": return target.remember(self.link,data["rooms"])
         need(data["event"]=="inbox","unexpected_event")
         stored=self.store(data["messages"])
         self.acknowledge(stored)
@@ -387,6 +386,7 @@ class Runner:
     def serve(self):
         delay=1.0
         connected=False
+        self.link.rooms=True
         while now()<self.link.cfg["end"]:
             self.lapse()
             try:
@@ -397,7 +397,9 @@ class Runner:
                     backoff,delay=delay,1.0
                     for frame in ws:
                         try:
-                            self.batch(json.loads(frame))
+                            data=json.loads(frame)
+                            if data["event"]=="rooms": target.remember(self.link,data["rooms"])
+                            else: self.batch(data)
                         except Error as exc:
                             if str(exc)!="inactive":
                                 delay=backoff

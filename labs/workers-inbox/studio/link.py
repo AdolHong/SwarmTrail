@@ -272,6 +272,7 @@ class Link:
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
         self.tls=None if self.local else ssl.create_default_context()
+        self.rooms=False        # Set by the running member alone: also hear about changes of its own rooms.
         self.asking=False       # Only while checking a stop: ask the gateway whatever this clock or an old record says.
 
     def headers(self):
@@ -351,7 +352,7 @@ class Link:
         if self.who!="me":
             headers["X-SwarmTrail-Pulse"]="1"
             # An older gateway ignores this. Then the rooms are only known from this device's own reads.
-            headers["X-SwarmTrail-Rooms"]="1"
+            if self.rooms: headers["X-SwarmTrail-Rooms"]="1"
         try:
             with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
                 with from_web(wsurl,sock=sock,ssl=self.tls,proxy=None,compression=None,
