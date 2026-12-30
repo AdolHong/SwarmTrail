@@ -105,6 +105,8 @@ class Outside(unittest.TestCase):
 
     def test_the_local_gateway_is_stopped_and_proven_gone_without_ps(self):
         """The product's own way: its lock, held by the process itself, and the recorded number."""
+        # The gateway inherits how this process treats the signal, and another test in it may have left it ignored.
+        self.addCleanup(signal.signal,signal.SIGTERM,signal.signal(signal.SIGTERM,signal.SIG_DFL))
         base=self.root/"lab"
         cfg=dict(space="0"*32)
         said=[]

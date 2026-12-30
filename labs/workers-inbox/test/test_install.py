@@ -492,26 +492,26 @@ class Install(Case):
             for fault in ("lost","garbage",503):
                 for name,change in changes.items():
                     if fault!="lost" and name!="nothing": continue
-                    for late in (0,4,8,48,10**6):
+                    # Nothing is read at all, so an old list matters as little as any replacement.
+                    for late in (0,4,8,48,10**6) if name=="nothing" else (0,10**6):
                         with self.subTest(fault=fault,change=name,late=late):
                             self.fresh()
                             cloud.fault("POST","versions$",*(["refuse",1,503] if fault==503 else [fault]))
                             self.install(code="install_unknown")
                             looks.clear()
-                            cloud.requests.clear()
                             change()
+                            cloud.requests.clear()
                             cloud.late=late
                             before=copy.deepcopy((cloud.services,cloud.stores))
                             files={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
                             # Each command starts from the files alone, like one after a restart.
                             for _ in range(4):
                                 with patch.object(sys,"stdin",Answer()),self.assertRaisesRegex(link.Error,"^discard_deployed$"): install.discard()
-                            self.sent()
-                            self.assertEqual((cloud.services,cloud.stores,looks),(*before,[]))
+                            self.assertEqual((cloud.requests,cloud.services,cloud.stores,looks),([],*before,[]))
                             self.assertEqual({p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()},files)
                             if fault=="lost": table.append((name,late,0,len(cloud.services),len(cloud.stores)))
         self.assertEqual({row[2:] for row in table},{(0,1,2)})
-        print("可能已部署，共",len(table),"种替换和滞后，各确认 4 次。删除、服务、存储均为",table[0][2:],file=sys.__stderr__)
+        print("可能已部署，共",len(table),"种替换与滞后的组合，各确认 4 次。删除、服务、存储均为",table[0][2:],file=sys.__stderr__)
 
     def test_cleanup_never_deletes_a_known_deployment_that_was_not_registered(self):
         self.cloud.bind=lambda b:b[1:]
