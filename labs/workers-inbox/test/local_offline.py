@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from local_handoff import gateway
+import person
 from studio import cli,link,notice,provision
 from studio.brain import READS,declare
 from studio.owner import Owner
@@ -125,7 +126,7 @@ class Offline(unittest.TestCase):
         module.sqlite3=type("sqlite",(),{"connect":staticmethod(lambda p:real(p,factory=factory))})
 
     def room(self,who="atlas",role="research",wake=True):
-        r=self.owner.write(dict(op="new",key=link.gen(),title="离线留言",kind="dm",
+        r=self.owner.write(dict(op="new",key=self.owner.number(),title="离线留言",kind="dm",
                                 members=[dict(id=who,role=role,wake=wake)]))
         return dict(id=r["room"],rev=r["rev"])
     def inbox(self,who,mid=None):
@@ -158,13 +159,19 @@ class Offline(unittest.TestCase):
                 def work():
                     o=Owner(self.cfg)
                     arm(o)
-                    o.write(m)
+                    person.first(o,m)
                 self.killed(work)
                 again=Owner(self.cfg)
                 self.assertEqual([(p["key"],p["state"]) for p in again.pending()],[(m["key"],local)] if local else [])
                 self.assertEqual(len(again.snapshot(room["id"])["messages"]),remote)
                 if local: self.assertEqual(again.receipt(m["key"])["status"],"stored" if remote else "unknown")
-                first,second=again.write(m),again.write(m)
+                state=self.owner.snapshot()
+                if local=="saved":
+                    # It never left, so a person may look at it and send it.
+                    shown=next(x for x in again.shown(state) if x["key"]==m["key"])["shown"]
+                    first=again.write(m,shown["digest"])
+                else: first=again.write(m) if local else person.first(again,m)
+                second=again.write(m)
                 self.assertEqual((first["id"],second["duplicate"]),(second["id"],True))
                 self.assertEqual(again.pending(),[])
                 with self.assertRaisesRegex(link.Error,"key_conflict"): again.write(dict(m,body="另一段"))
@@ -238,7 +245,7 @@ class Offline(unittest.TestCase):
         def work():
             l=link.Link(self.cfg,"quill")
             self.cut(l,"notice","after")
-            notice.publish(l,room["id"],rev,key,text="设备留言")
+            person.publish(l,room["id"],rev,key,text="设备留言")
         self.killed(work)
         room["rev"]=self.owner.member(room,"iris","review",True)["rev"]
         got=notice.publish(link.Link(self.cfg,"quill"),room["id"],rev,key,text="设备留言")
@@ -261,7 +268,7 @@ class Offline(unittest.TestCase):
                 def work():
                     o=Owner(self.cfg)
                     self.cut(o.link,"post","after")
-                    o.write(body)
+                    person.first(o,body)
                 self.killed(work)
                 cancelled=self.owner.ask(room,"取消",plan)["id"]
                 expired=self.owner.ask(room,"过期",plan,ttl=5)["id"]
@@ -269,7 +276,7 @@ class Offline(unittest.TestCase):
                 nameless=dict(link.message(room,"缺标识",plan))
                 del nameless["key"]
                 with self.assertRaisesRegex(link.Error,"need_key"): self.owner.link.api(nameless)
-                self.owner.write(dict(op="cancel",key=link.gen(),room=room["id"],rev=room["rev"],id=cancelled))
+                self.owner.write(dict(op="cancel",key=self.owner.number(),room=room["id"],rev=room["rev"],id=cancelled))
                 profile=next(p for p in self.owner.snapshot()["people"] if p["id"]==target)
                 self.owner.actor(profile,"revoked")
                 valid=Owner(self.cfg).receipt(body["key"])["answer"]["id"]
@@ -329,7 +336,7 @@ class Offline(unittest.TestCase):
         room=self.room("iris","review",False)
         starts=self.started()
         m=link.message(room,"只留言")
-        mid=self.owner.write(m)["id"]
+        mid=person.first(self.owner,m)["id"]
         self.assertTrue(self.owner.write(m)["duplicate"])
         self.assertTrue(self.owner.link.api(m)["duplicate"])
         frames=self.online("iris")
@@ -348,13 +355,13 @@ class Offline(unittest.TestCase):
         room=dict(id=made["room"],rev=made["rev"])
         room["rev"]=self.owner.member(room,"atlas","research",False,True)["rev"]
         key,rev=link.gen(),room["rev"]
-        send=lambda: notice.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")
+        send=lambda: person.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")
         mid=send()["id"]
         self.owner.member(room,"atlas","research",False)
         # Repeated by hand, the stored note is found by its number. Nothing new is posted without the right.
         self.assertEqual((send()["id"],send()["duplicate"]),(mid,True))
         with self.assertRaisesRegex(link.Error,"publish_denied"):
-            notice.publish(link.Link(self.cfg,"atlas"),room["id"],self.owner.room(room["id"])["rev"],link.gen(),text="在途留言")
+            notice.publish(link.Link(self.cfg,"atlas"),room["id"],self.owner.room(room["id"])["rev"],text="在途留言")
         def lookup():
             out=io.StringIO()
             with patch.object(sys,"argv",["trail","receipt",key,"--from","atlas"]),contextlib.redirect_stdout(out): cli.main()

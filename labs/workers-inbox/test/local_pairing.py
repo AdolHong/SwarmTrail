@@ -290,7 +290,7 @@ class Rehearsal(unittest.TestCase):
     def note(self,window,text):
         owner=Owner(window["cfg"])
         room=owner.create(text,[("atlas","listen")],True)
-        owner.write(link.message(dict(id=room["room"],rev=room["rev"]),text))
+        owner.write(link.message(dict(id=room["room"],rev=room["rev"]),text,key=owner.number()))
 
     def saved(self,device,space):
         path=self.place(device,space)/"atlas.sqlite3"

@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import first
 from studio import link,provision
 from studio.brain import READS,declare
 from studio.owner import Owner
@@ -83,7 +84,7 @@ class Handoff(unittest.TestCase):
                 send(packet)
                 raise link.Error("network",503)
             with patch.object(owner.link,"api",side_effect=lose_response):
-                with self.assertRaisesRegex(link.Error,"network"): owner.write(msg)
+                with self.assertRaisesRegex(link.Error,"network"): first(owner,msg)
             self.assertEqual(len(owner.pending()),1)
         owner=Owner(cfg)
         device=link.Link(cfg,"atlas")

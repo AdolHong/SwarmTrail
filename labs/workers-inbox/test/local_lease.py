@@ -113,6 +113,7 @@ def device(o):
 
 
 class Lab(unittest.TestCase):
+    minutes=4
     def setUp(self):
         link.wheel()
         import websockets
@@ -127,7 +128,7 @@ class Lab(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             url="http://127.0.0.1:"+str(s.getsockname()[1])
-        self.cfg=dict(local=True,url=url,space=gen(),end=now()+240000)
+        self.cfg=dict(local=True,url=url,space=gen(),end=now()+self.minutes*60000)
         proofs=link.prepare(self.cfg,link.IDS)
         self.home=link.folder(self.cfg["space"])
         link.save(link.HOME/"active",self.cfg["space"])

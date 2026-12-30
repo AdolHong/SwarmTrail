@@ -161,7 +161,7 @@ class Pair(Lab):
         return [x for x in map(json.loads,path.read_text().splitlines()) if x["event"]==event] if path.exists() else []
     def cancel(self,room,root):
         owner=Owner(self.cfg)
-        owner.write(dict(op="cancel",key=gen(),room=room["id"],rev=owner.room(room["id"])["rev"],id=root))
+        owner.write(dict(op="cancel",key=owner.number(),room=room["id"],rev=owner.room(room["id"])["rev"],id=root))
     def requests(self,room): return [m for m in self.facts(room)["messages"] if m["kind"]=="request"]
     def note(self,room,who="atlas"):
         """An ordinary note still goes through, whatever happened to the delegation."""

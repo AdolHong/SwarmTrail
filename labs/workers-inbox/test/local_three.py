@@ -22,6 +22,7 @@ from zipfile import ZipFile
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import stand_in
+from person import terminal
 from studio import link
 
 LAB=link.PACKAGE
@@ -140,11 +141,16 @@ class Three(unittest.TestCase):
     # What an assistant program adds for the commands of one conversation.
     within={}
     @classmethod
-    def call(cls,x,*args,stdin="",home=None,ahead=0):
-        """`ahead`: this end's clock is that many hours fast."""
+    def call(cls,x,*args,stdin="",home=None,ahead=0,piped=False):
+        """`ahead`: this end's clock is that many hours fast. `piped`: no terminal, whatever the command is."""
         program=(f"import time;_ns=time.time_ns;time.time_ns=lambda:_ns()+{ahead}*3600*10**9\n" if ahead else "")+(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
-        return subprocess.run([sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],input=stdin,
-            text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within})
+        command=[sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args]
+        env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within}
+        # An original number is only asked about at a terminal. `stdin` is then what the person types there, or the words of a request.
+        if "--key" in args and not piped:
+            words="--stdin" in args
+            return terminal(command,b"yes\n" if words or not stdin else stdin.encode(),stdin if words else None,env=env)
+        return subprocess.run(command,input=stdin,text=True,capture_output=True,timeout=60,env=env)
 
     @classmethod
     def run_(cls,x,*args,**options):

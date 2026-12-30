@@ -10,13 +10,13 @@ from live_studio import create,denied,reread,until,job_states
 from studio import provision
 from studio.brain import audit
 from studio.link import ACTORS,Link,folder,gen,now,save,settings,view
-from studio.notice import publish
+from studio.notice import local,publish
 from studio.owner import Owner
 
 
 def ubuntu_sample(cfg,r,key):
     if cfg["local"]:
-        return publish(Link(cfg,"atlas"),r["id"],r["rev"],key,sample="score")
+        return publish(Link(cfg,"atlas"),r["id"],r["rev"],key,sample="score",fresh=not local(Link(cfg,"atlas"),key))
     # The SSH command names only a local operation, its subscribed room and idempotency key.
     # No message text, evidence, credentials or destination addresses are shipped via SSH.
     revision=cfg["revision"]
@@ -83,7 +83,7 @@ def run(cfg):
         flip("atlas","offline")
         key=gen()
         text="复核完成。这份虚构记录先留作下一轮比较，不自动开工。"
-        note=publish(iris,r["id"],r["rev"],key,text=text)
+        note=publish(iris,r["id"],r["rev"],key,text=text,fresh=True)
         assert publish(iris,r["id"],r["rev"],key,text=text)["duplicate"]
         snap=user.snapshot(r["id"])
         assert not next(d["acked"] for d in snap["delivery"] if d["bot"]=="atlas" and d["msg"]==note["id"])

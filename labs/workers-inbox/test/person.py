@@ -13,7 +13,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import again,link,notice,pair
+from studio import again,link,notice,pair,target
 
 
 def first(owner,m):
@@ -78,3 +78,41 @@ def terminal(command,answer=b"yes\n",stdin=None,early=b"",timeout=90,**kw):
         for t in readers: t.join()
         os.close(master)
     return Seen(p.returncode,got["stdout"].decode(),got["stderr"].decode(),screen.decode(errors="replace"))
+
+
+def publish(device,room,rev,key,**options):
+    """`trail notice` for one number: a new one of this program at first, afterwards the same one with a person who agrees."""
+    return notice.publish(device,room,rev,key,fresh=not notice.local(device,key),agree=asks(),**options)
+
+
+NEW="""import runpy,sys
+number=sys.argv[1]
+sys.argv=sys.argv[2:]
+sys.path.insert(0,sys.argv[0].rpartition("/")[0])
+from studio import notice,owner,pair
+owner.gen=notice.gen=pair.gen=lambda:number
+runpy.run_path(sys.argv[0],run_name="__main__")
+"""
+
+
+def named(args):
+    """The original number in a command that may submit something, and the same command without it."""
+    if "--key" in args:
+        at=args.index("--key")
+        return args[at+1],args[:at]+args[at+2:]
+    if args[0]=="retry": return args[1],None
+    if args[0]=="notice" and args[1] not in ("cancel","list") and len(args)>4 and not args[4].startswith("--"): return args[4],args[:4]+args[5:]
+    return None,args
+
+
+def trail(program,args,home,stdin="",answer="yes\n",typed=False,first=True,**kw):
+    """One command as a person runs it. A test chooses numbers beforehand: one without a record in `home` is what the program
+    makes next. One with a record is asked about at a terminal, and `answer` is typed there. `typed`: the plain command
+    without any terminal, whatever its number is. `first=False`: at a terminal, also with a number that has no record."""
+    key,rest=named(args)
+    python=[sys.executable,"-I","-B"]
+    if key and not typed:
+        if not first or target.taken(home,key,""):
+            return terminal([*python,program,*args],answer.encode(),stdin if "--stdin" in args else None,**kw)
+        if rest is not None: return subprocess.run([*python,"-c",NEW,key,program,*rest],text=True,capture_output=True,input=stdin,timeout=40,**kw)
+    return subprocess.run([*python,program,*args],text=True,capture_output=True,input=stdin,timeout=40,**kw)

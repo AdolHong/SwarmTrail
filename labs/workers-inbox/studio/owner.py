@@ -60,12 +60,15 @@ def select(rooms,needle=None):
 def changed(rooms,m,result):
     """The known rooms after this owner's own write, without another read."""
     if m["op"]=="new":
-        return [*rooms,dict(id=result["room"],rev=result["rev"],title=m["title"],archived=False,members={x["id"]:{} for x in m["members"]})]
+        return [*rooms,dict(id=result["room"],rev=result["rev"],title=m["title"],archived=False,members={x["id"]:dict(role=x["role"],wake=x["wake"],publish=False) for x in m["members"]})]
     for r in rooms:
         if r["id"]!=result.get("room") or "rev" not in result: continue
         r["rev"]=result["rev"]
         if m["op"]=="edit": r.update(title=m["title"],archived=m["archived"])
-        if m["op"]=="member": r["members"].pop(m["bot"],None) if m["role"] is None else r["members"].setdefault(m["bot"],{})
+        if m["op"]=="member":
+            r["members"].pop(m["bot"],None)
+            # The whole right as it was accepted, in the shape in which the gateway shows it.
+            if m["role"] is not None: r["members"][m["bot"]]={k:m.get(k,False) for k in ("role","wake","publish","delegate") if k!="delegate" or m.get(k)}
     return rooms
 
 

@@ -1,6 +1,5 @@
 """An unsent or unanswered number belongs to the conversation it was written for. Loopback only, real 12 second limits."""
 import json
-import os
 import sys
 import threading
 import time
@@ -95,11 +94,11 @@ class Target(unittest.TestCase):
         t.run_("c","pair","stop")
         self.through("a")
         for title,change in (("A–C",False),("A–B",True)):
-            key=os.urandom(16).hex()
             self.relay.hold="view"
             start=time.monotonic()
-            done=t.call("a","say","所有者"+title,"-r",title,"--key",key)
+            done=t.call("a","say","所有者"+title,"-r",title)
             self.assertEqual(done.returncode,1,done.stderr)
+            key=done.stderr.split("编号 ")[1][:32]
             self.assertGreaterEqual(time.monotonic()-start,LIMIT,done.stderr)
             self.assertIn(key,t.run_("a","pending"))
             before=len(self.everywhere())
