@@ -118,6 +118,15 @@ export class AgentMailbox extends DurableObject {
       const now=Date.now()
       check(now<Number(this.env.END),410,'expired')
       const db=this.db()
+      if(m?.op==='door' && who!=='me') {
+        // Before the check of rights: whoever lost them has to be able to say that its work has stopped, and only that.
+        check(!db.draining,409,'draining')
+        if(this.ctx.storage.transactionSync(()=>db.expire(now))) this.notify()
+        this.schedule()
+        const noted=this.ctx.storage.transactionSync(()=>db.door(who,m,now))
+        if(noted==='new') this.notify(['me'])
+        return json({id:m.job,noted:!!noted})
+      }
       db.authenticate(who)
       if(m?.op==='quiesce') {
         check(this.env.LOCAL==='1' && who==='me' && m.space===this.env.SPACE && isID(m.nonce),403)
@@ -147,7 +156,8 @@ export class AgentMailbox extends DurableObject {
         ws.serializeAttachment({who,space:this.env.SPACE,deadline:pulse?now+QUIET_MS:null,
           ...(who!=='me' && req.headers.get('X-SwarmTrail-Rooms')==='1'?{rooms:true}:{})})
         send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),
-          ...(pulse?{heartbeat:HEARTBEAT_MS}:{})})
+          ...(pulse?{heartbeat:HEARTBEAT_MS}:{}),
+          ...(who!=='me' && req.headers.get('X-SwarmTrail-Door')==='1'?{door:true}:{})})
         if(who!=='me') this.notify([who,'me'])
         return new Response(null,{status:101,webSocket:client})
       }

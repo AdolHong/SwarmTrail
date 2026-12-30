@@ -50,11 +50,11 @@ def answers(*methods):
 INSIDE={
     "log of the device: the program records it and goes on, nobody typed anything":{
         "brain":"action_kind bad_evidence model_output",
-        "runner":"action_not_allowed answer_late corrupt_result gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
+        "runner":"action_not_allowed answer_late corrupt_result door_shut gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
         "reviewer":"lease_ending review_cut review_failed review_large review_off review_older review_output review_place review_session review_supervisor review_timeout",
         "host":"model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control","link":"who"},
     "between device and gateway: a claim, a start, a result or a receipt":{
-        "studio-store":"ack_required bad_result claimed lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable policy review_closed session_required start_required unavailable"},
+        "studio-store":"ack_required bad_result claimed lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable not_ended policy review_closed session_required start_required unavailable"},
     "answered to the connected web assistant, not to a command":{
         "mac-worker":"denied grant_ending invalid_result parent_unavailable source_changed tag_in_use trial_limit unavailable",
         "research-worker":"already_replied bad_directory confirmation_expired denied draft_limit grant_ending inbox_full invalid_letter message_conflict no_listener tag_in_use trial_complete trial_limit"},
