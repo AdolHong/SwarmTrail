@@ -157,7 +157,7 @@ REVOKE="""将永久撤销 {}。
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
 
 
-# Shown after a change of rights that also ends work. Never "已停止": no record can prove that.
+# Shown right after a change of rights that also ends work. No device can have confirmed a stop yet, so none is claimed.
 CAUTION="结果被拒也不能证明没有执行，未查明前不要重派。"
 HALTED="若有未完成的委托，网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
 
