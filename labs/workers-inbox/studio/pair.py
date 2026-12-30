@@ -207,9 +207,9 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     try: return post(cfg,me,text,key,room,yes,to,original,first if not new else None,ttl)
     except Unsure: raise
     except Error as e:
-        if e.outside: raise notice.unsure(e,me,key,notice.tried(me,key)) from None
         # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
-        if new and e.status!=503: notice.forget(me,key)
+        if notice.open_ended(e): raise notice.unsure(e,me,key,notice.tried(me,key)) from None
+        if new: notice.forget(me,key)
         raise
 
 
@@ -830,7 +830,7 @@ HINTS={
     "pair_not_online":"网关已开启，但 Mac 成员没有全部上线。执行 ./trail reconnect。",
     "release_not_ready":"未证实两侧发布均已生效。保留登记，核对双方发布结果，勿重发。",
     "deployment_timeout":PENDING_RELEASE,
-    "network":"连接中断。检查网络后重试。发留言时请沿用原编号。",
+    "network":"连接中断。请检查网络。涉及留言时先按原操作编号查询，请勿重发。",
     "key_conflict":"原编号的内容、会话、引用或期限不一致。请在原设备用 trail pair receipt 原操作编号查询，请勿重发。Atlas 也可由所有者用 ./trail receipt 原操作编号 --from atlas 核对。",
     "room_changed":"会话或权限已变更。请先核对当前授权，已提交的留言用 trail pair receipt 原操作编号查询，请勿重发。Atlas 也可由所有者用 ./trail receipt 原操作编号 --from atlas 核对。",
     "host_start_failed":"本机程序启动失败。请查看本次窗口目录里的 host.log。",

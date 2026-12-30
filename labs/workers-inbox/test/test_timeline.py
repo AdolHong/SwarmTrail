@@ -152,7 +152,7 @@ class Timeline(unittest.TestCase):
                 self.assertEqual(sent[0],sent[1])
 
     def test_any_other_refusal_is_passed_on_unchanged(self):
-        for reply in (link.Error("http_403",403),link.Error("publish_denied",403),link.Error("bad_report",400),link.Error("network",503)):
+        for reply in (link.Error("http_403",403),link.Error("publish_denied",403),link.Error("bad_report",400)):
             with tempfile.TemporaryDirectory() as d:
                 room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
                 def api(m):
@@ -163,6 +163,53 @@ class Timeline(unittest.TestCase):
                 with self.assertRaises(link.Error) as got: publish(device,room["id"],1,gen(),text="虚构留言")
                 if not reply.outside: self.assertIs(got.exception,reply)
                 else: self.assertEqual((got.exception.outside,got.exception.status,"http_403" in str(got.exception)),(True,403,True))
+
+    def test_no_verdict_after_sending_is_an_unknown_outcome(self):
+        for reply in (link.Error("network",503),link.Error("internal_failure",500)):
+            with self.subTest(reply=str(reply)),tempfile.TemporaryDirectory() as d:
+                room=dict(id=gen(),rev=1,archived=False,members=dict(atlas=dict(role="review",publish=True)))
+                sent=[]
+                def api(m):
+                    if m["op"]=="view": return dict(rooms=[room])
+                    if m["op"]=="notice": sent.append(m["key"])
+                    raise reply
+                device=type("T",(),dict(home=Path(d),who="atlas"))()
+                device.api=api
+                key=gen()
+                for _ in range(2):
+                    with self.assertRaises(link.Unsure) as got: publish(device,room["id"],1,key,text="虚构留言")
+                    self.assertIn("请勿重发",str(got.exception))
+                    self.assertNotIn("由你确认",str(got.exception))
+                    if reply.status==500: break
+                self.assertEqual(sent,[key])
+
+    def test_a_connection_never_made_has_sent_nothing(self):
+        from studio import notice
+        with tempfile.TemporaryDirectory() as d:
+            room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
+            def api(m):
+                if m["op"]=="view": return dict(rooms=[room])
+                e=link.Error("network",503)
+                e.unsent=True
+                raise e
+            device=type("T",(),dict(home=Path(d),who="iris"))()
+            device.api=api
+            key=gen()
+            with self.assertRaisesRegex(link.Unsure,"没有发出.*由你确认"): publish(device,room["id"],1,key,text="虚构留言")
+            self.assertFalse(notice.tried(device,key))
+
+    def test_a_packet_older_than_the_journal_may_have_been_sent(self):
+        from contextlib import closing
+        from studio import notice
+        with tempfile.TemporaryDirectory() as d:
+            device=type("T",(),dict(home=Path(d),who="iris"))()
+            key=gen()
+            with closing(notice.book(device)) as db, db:
+                db.execute("INSERT INTO notes VALUES(?,?,?)",(key,"{}",link.encoded(dict(key=key))))
+            notice.keep(device,key,"虚构留言")
+            self.assertTrue(notice.tried(device,key))
+            self.assertIn("请勿重发",notice.shown(device))
+            self.assertNotIn("没有发出",notice.shown(device))
 
     def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
         with tempfile.TemporaryDirectory() as d:

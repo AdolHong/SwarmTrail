@@ -46,7 +46,8 @@ def keep(link,key,text,parent=None,ttl=None):
         # A note saved by an older version has its time in the packet, if anywhere.
         old=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
         first=(json.loads(old[0]).get("sent") if old else None) or now()
-        new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent) VALUES(?,?,?,?)",(key,text,first,parent)).rowcount
+        # A packet from before this journal may have been sent. Only a number that is new here is known not to be.
+        new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent,tried) VALUES(?,?,?,?,?)",(key,text,first,parent,int(bool(old)))).rowcount
         saved,first,about=db.execute("SELECT text,first,parent FROM firsts WHERE id=?",(key,)).fetchone()
         if new and not old and ttl is not None:
             db.execute("INSERT INTO note_limits VALUES(?,?)",(key,ttl))
@@ -119,19 +120,34 @@ def shown(link):
     if not rows: return "本机没有待核的留言。"
     return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '只存在本机，没有发出'}"
         +(f"  入库后有效 {r['ttl']} 秒" if "ttl" in r else "")
-        +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else "")+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
+        +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else " 请先按原号核对。"+CONFIRM)+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
 def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
 
+def open_ended(e):
+    """No verdict on this request: a foreign or incomplete answer, a lost or late one, or a failure inside the gateway."""
+    return e.outside or str(e)=="network" or e.status>=500
+
+
 def unsure(e,link,key,submitted):
-    """The answer proves nothing. Say what is known, what it may mean and what to look at before sending again."""
-    what="网关的回执缺少必需的内容，" if str(e)=="incomplete_receipt" else "答复不能确认来自本窗口的网关，"
-    return Unsure(what+("这次提交的结果未知" if submitted else "留言还没有提交")+
-        "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发。编号 "+key+
-        "、原文和首次时间已存在本机。"+("在本机用 trail pair receipt "+key if link.who.startswith("bot-") else
-        "由所有者用 ./trail receipt "+key+" --from "+link.who)+" 只读查询。仍待核对，请勿重发，稍后按原号再次查询。（"+str(e)+"）",e.status)
+    """The answer proves nothing. Say what is known, what it may mean and what to look at before sending again.
+    `submitted` is this device's own record, which counts every doubtful case as submitted."""
+    here="在本机用 trail pair receipt "+key
+    owner="由所有者用 ./trail receipt "+key+" --from "+link.who
+    lookup=here if link.who.startswith("bot-") else here+"，或"+owner if link.who=="atlas" else owner
+    if e.outside:
+        why=("网关的回执缺少必需的内容" if str(e)=="incomplete_receipt" else "答复不能确认来自本窗口的网关")+(
+            "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发")
+    else: why="没有等到网关的答复" if str(e)=="network" else "网关没有完成这次请求"
+    return Unsure(why+"。"+("这次提交的结果未知，可能已经入库" if submitted else "留言还没有提交，没有发出")+
+        "。编号 "+key+"、原文和首次时间已存在本机。"+
+        ("请只按原号查询，"+lookup+" 只读查询。请勿重发，稍后按原号再次查询。" if submitted else "请先按原号核对，"+lookup+" 只读查询。"+CONFIRM)+
+        "（"+str(e)+"）",e.status)
+
+
+CONFIRM="查无记录且会话和权限没有变化时，由你确认后才用原号和原文提交。"
 
 
 def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None):
@@ -152,9 +168,9 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
     submitted=tried(link,key)
     try: packet=compose(link,room,rev,key,intent,first,text,sample,reference,run)
     except Error as e:
-        if e.outside: raise unsure(e,link,key,submitted) from None
+        if open_ended(e): raise unsure(e,link,key,submitted) from None
         # This window's gateway or this device said no before anything was sent.
-        if new and e.status!=503: forget(link,key)
+        if new: forget(link,key)
         raise
     if submitted:
         # Lookup failures already carry the current reason. Never offer to
@@ -165,7 +181,8 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
         result=wants(submit(link,packet,lambda: sending(link,key)),"id",room=room)
     except Error as e:
         settle(link,key,str(e))
-        if e.outside: raise unsure(e,link,key,True) from None
+        # A connection that was never made has sent nothing. The record knows, see link.submit.
+        if open_ended(e): raise unsure(e,link,key,tried(link,key)) from None
         # This window's gateway answered, but does not know the packet. It is older than `sent`.
         # Never strip the field or try again here: the saved bytes and number stay valid after an update.
         if e.status!=400 or str(e)!="invalid_request": raise
