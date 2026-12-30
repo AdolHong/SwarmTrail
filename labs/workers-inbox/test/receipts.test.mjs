@@ -179,3 +179,58 @@ for(const fault of ['missing message','wrong number','wrong operation','other re
     assert.equal(count(),before)
   })
 }
+
+test('only the original sender stops outstanding copies, retaining the first signature and desk history',t=>{
+  const {call,me,room,ack,show,list,db,open}=setup(t)
+  const r=room('atlas'), key=uid(), m={op:'notice',key,...r,body:'虚构留言',data:null,ttl:30}
+  for(const ttl of [0,4,5.1,3601,null,true,'5'])
+    assert.throws(()=>call('atlas',{...m,ttl}),/bad_ttl/)
+  const {id}=call('atlas',m), cancel={op:'cancel',key,id}
+  const view={op:'view',room:r.room,before:null}
+  const row=()=>me(view).messages.find(x=>x.id===id)
+  assert.equal(row().until,row().created+30000)
+  assert.throws(()=>call('atlas',{...m,ttl:31}),/key_conflict/)
+  assert.throws(()=>call('iris',cancel),/notice_unavailable/)
+  assert.throws(()=>call('atlas',{...cancel,id:uid()}),/notice_unavailable/)
+  assert.throws(()=>call('atlas',{...cancel,bot:'iris'}),/owner_only/)
+  assert.throws(()=>me({...cancel,...r,key:uid()}),/already_final/)
+  ack('iris',id)
+  const before=me(view).delivery.find(d=>d.bot==='iris')
+  assert.ok(before.acked)
+  assert.deepEqual(call('atlas',cancel),{id,state:'cancelled'})
+  open()
+  assert.deepEqual(call('atlas',cancel),{id,state:'cancelled',duplicate:true})
+  assert.equal(call('atlas',m).id,id)
+  assert.throws(()=>ack('quill',id),/not_deliverable/)
+  ack('iris',id)
+  assert.deepEqual(me(view).delivery,[before])
+  assert.deepEqual(show(r,id),{state:'partial',acked:1,total:2,reasons:['cancelled']})
+  assert.equal(list(r,id),'主动留言 · 部分签收 · 发起人取消 · 1/2 已签收')
+  assert.deepEqual(row().timeline.filter(e=>e.kind==='cancelled').map(e=>e.by),['atlas'])
+  assert.equal(db.prepare('SELECT count(*) AS n FROM jobs').get().n,0)
+  for(const who of ['iris','atlas']) {
+    const msg=call(who,view).messages[0]
+    for(const field of ['state','reason','receipt','timeline','until']) assert.ok(!Object.hasOwn(msg,field))
+  }
+  assert.deepEqual(call('atlas',{op:'receipt',key}),{status:'stored',id,delivery:'stopped'})
+})
+
+test('pre-deadline notices require original evidence and continuous membership for cancellation',t=>{
+  const {call,me,room,db,open,show}=setup(t)
+  let r=room('atlas')
+  const send=()=>{
+    const key=uid(),{id}=call('atlas',{op:'notice',...r,key,body:'虚构旧留言',data:null})
+    return {op:'cancel',key,id}
+  }
+  const first=send(),second=send(),third=send()
+  db.exec('DELETE FROM note_state')
+  db.prepare('DELETE FROM notice_origin WHERE msg=?').run(third.id)
+  open()
+  assert.throws(()=>call('atlas',third),/incomplete_receipt/)
+  assert.equal(call('atlas',first).state,'cancelled')
+  r=me({op:'member',...r,key:uid(),bot:'atlas',role:null,wake:false})
+  r=me({op:'member',...r,key:uid(),bot:'atlas',role:'research',wake:false,publish:true})
+  assert.throws(()=>call('atlas',second),/notice_unavailable/)
+  assert.equal(show(r,second.id).state,'waiting')
+  assert.equal(show(r,third.id).state,'waiting')
+})

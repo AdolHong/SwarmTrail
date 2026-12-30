@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import closing,contextmanager
 from itertools import combinations
 import sys
 import time
@@ -115,7 +115,7 @@ def leave(cfg):
     return dict(retired=list(seen),verified=sure)
 
 
-def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
+def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     owner=sys.platform=="darwin" and not (PACKAGE/"pair.json").exists() and not issued.bundled()
     if op=="join" and issued.bundled(): return issued.join()
     if op=="retire" and owner: raise Error("owner_stop")
@@ -136,7 +136,10 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None):
     need(settings(cfg["space"])==cfg,"wrong_window")
     if op=="inbox": return inbox(cfg)
     if op=="pending": return notice.shown(Link(cfg,actor(cfg)))
-    if op=="say": return say(cfg,text,key,room,yes,to,reply)
+    if op=="say": return say(cfg,text,key,room,yes,to,reply,ttl)
+    if op=="cancel":
+        result=notice.cancel(Link(cfg,actor(cfg)),key)
+        return "已取消尚未签收的部分。已签收的内容不变。留言编号 "+result["id"]
     if op=="receipt": return receipt(cfg,key)
     if op=="retire": return leave(cfg)
     if op=="start":
@@ -184,7 +187,7 @@ def saved_note(cfg,key):
     return json.loads(row[0]),packet.get("sent") if isinstance(packet,dict) else None
 
 
-def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
+def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     """A person posts one note as this device's member. Number, text and first time are saved here before the first
     read. Until they confirm recipients and text, nothing is submitted, and going back removes a new number."""
     me=Link(cfg,actor(cfg))
@@ -196,11 +199,12 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
         need(len(found)==1,"reply_unavailable")
         original=found[0]
     key=key or gen()
-    first,new=notice.keep(me,key,text,original["id"] if original else None)
+    ttl=notice.lifetime(me,key,ttl)
+    first,new=notice.keep(me,key,text,original["id"] if original else None,ttl)
     if new:
         provision.trace("本次编号 "+key+"，首次保存 "+notice.stamp(first)+"，都已存在本机。没看到回执时请勿重发，"+
                         "在本机用 trail pair receipt 和这个编号只读查询。用 trail pair pending 找回。")
-    try: return post(cfg,me,text,key,room,yes,to,original,first if not new else None)
+    try: return post(cfg,me,text,key,room,yes,to,original,first if not new else None,ttl)
     except Unsure: raise
     except Error as e:
         if e.outside: raise notice.unsure(e,me,key,notice.tried(me,key)) from None
@@ -209,7 +213,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None):
         raise
 
 
-def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None):
+def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=None):
     who=me.who
     try:
         state=provision.snapshot(me)
@@ -244,10 +248,22 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None):
         need(rooms,"room_changed")
         need(named(rooms[0]),"key_conflict")
     else:
-        rooms=[r for r in state["rooms"] if not r["archived"] and r["members"][who].get("publish") and
-               (r["id"]==original["room"] if original else named(r))]
-        if to and not original: rooms=own_room(rooms,(who,to))
-        need(rooms or not original and (room or to),"publish_denied")
+        # Resolve an explicit destination before checking permission. Never fall
+        # back to a different group when the intended room loses its grant.
+        candidates=[own] if original else [r for r in state["rooms"] if named(r)]
+        if to and not original: candidates=own_room(candidates,(who,to))
+        if original or room is not None or to is not None:
+            need(len(candidates)==1,"choose_room")
+            need(not candidates[0]["archived"],"room_changed")
+        rooms=[r for r in candidates if not r["archived"] and r["members"][who].get("publish")
+               and r["members"][who]["role"]!="listen"]
+        if not rooms:
+            if len(candidates)==1 and notice.previously_published(me,candidates[0]["id"]):
+                raise Error("publish_changed",403)
+            # Keep the selection code for existing programmatic callers.
+            # The CLI distinguishes a forbidden selection from an ambiguous one.
+            if not original and (room is not None or to is not None): raise Error("choose_room",403)
+            raise Error("publish_denied",403)
         need(len(rooms)==1,"choose_room")
     target=rooms[0]
     # A device is never told whether another member is paused. The gateway reports if nobody was left.
@@ -258,13 +274,14 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None):
         if before: provision.trace("原操作编号 "+key+" 已查无记录。仅可按原号、原文和原会话再次提交。")
         provision.trace("会话  "+target["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
+                        (f"\n期限  网关入库后 {ttl} 秒，最迟到窗口结束。" if ttl is not None else "")+
                         "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
     if original:
         # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
         try: link.wants(me.api(dict(op="ack",ids=[parent])),acked=1)
         except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
-    result=publish(me,target["id"],target["rev"],key,text=text,parent=parent)
+    result=publish(me,target["id"],target["rev"],key,text=text,parent=parent,ttl=ttl)
     if "delivery" in result:
         # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
         provision.trace("网关已有这条留言，没有重发。"+notice.DELIVERY[result["delivery"]])
@@ -567,6 +584,19 @@ def two():
     except (ValueError,RecursionError): raise Error("invalid_pair") from None
 
 
+@contextmanager
+def processing(op):
+    entered=False
+    try:
+        with provision.exclusive():
+            entered=True
+            yield
+    except Error as exc:
+        if entered or str(exc)!="already_starting" or op not in ("say","receipt","cancel"): raise
+        action={"receipt":"本次查询未发出","say":"本次未发送","cancel":"本次取消请求未发出"}[op]
+        raise Error("本机正在处理其他操作，"+action+"。请稍后按原操作编号查询，请勿重发。（already_starting）",exc.status) from None
+
+
 def run():
     parser=argparse.ArgumentParser(prog="./trail pair",description="Mac 导出配对包，其他设备自主联网。")
     sub=parser.add_subparsers(dest="op",required=True)
@@ -596,17 +626,19 @@ def run():
     sub.add_parser("pending",help="查看本机还没有确认回执的留言和编号，不联网")
     sub.add_parser("receipt",help="按原编号查本机发出的留言是否送达，不重发").add_argument("key")
     sub.add_parser("connect",help="在 Mac 上为三端建立两两会话").add_argument("--yes",action="store_true",help="供脚本使用，跳过确认")
+    sub.add_parser("cancel",help="按本机原操作编号取消本人留言尚未签收的部分").add_argument("key")
     note=sub.add_parser("say",help="向获准的会话发一条留言")
     note.add_argument("text")
     note.add_argument("-r","--room",help="会话名或编号开头。只有一个获准会话时可省略")
     note.add_argument("--to",choices=[p["id"] for p in link.ENDS],help="三端窗口中的收件人，选用你们的两人会话")
     note.add_argument("--reply",help="回复收件箱里的一条消息，填它的编号或开头至少 4 位。收件人就是那条消息所在的会话")
+    note.add_argument("--ttl",type=int,help="入库后有效秒数，5 到 3600，最迟到窗口结束。重试沿用原期限")
     note.add_argument("--key",help="沿用原号和原文，先查回执")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
     if args.op in ("install","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
         raise Error("unbound_write")
-    with provision.exclusive():
+    with processing(args.op):
         if args.op=="setup":
             need(sys.platform=="darwin","mac_required")
             from studio.setup import setup
@@ -646,7 +678,7 @@ def run():
         elif args.op=="connect":
             need(sys.platform=="darwin","mac_required")
             result=connect(args.yes)
-        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to","reply")))
+        else: result=device(args.op,*(getattr(args,k,None) for k in ("text","key","room","yes","to","reply","ttl")))
     print(result if isinstance(result,str) else encoded(result))
 
 
@@ -787,16 +819,20 @@ HINTS={
     "http_410":"网关上的窗口未开启或已结束。请在原管理端核对原窗和批准记录，不要重发。",
     "http_401":"网关还不认识这台设备。请在原管理端核对原窗和批准记录，不要重发。",
     "inactive":"这个成员已被暂停或撤销。请在 Mac 查看成员状态。",
-    "publish_denied":"还没有获准在这个会话发留言。请在 Mac 用 ./trail member 加 --publish 单独授权。",
-    "choose_room":"获准发言的会话不止一个，或名称对不上。请加 -r 和会话名。",
+    "publish_denied":"当前没有发言权。可见会话不代表可以发留言，请联系所有者核对授权。",
+    "publish_changed":"本会话的发言权限已变更，当前没有发言权。已保管的留言仍可签收，请按原操作编号查询，请勿重发。",
+    "bad_ttl":"请将 --ttl 设为 5 到 3600 的整数秒。",
+    "notice_unavailable":"未查到这台设备的发送记录。请核对原发送设备和操作编号，请勿重发。",
+    "already_final":"留言已签收或已停止投递，不能取消。请按原操作编号查询。",
+    "choose_room":"未能确定唯一的目标会话。请用 -r 指定可见的会话名或完整编号。",
     "no_recipient":"这个会话里没有其他能收信的成员，留言没有保存，也没有发出。请在 Mac 把收信的成员加进会话。",
     "not_sent":"已返回，没有提交任何内容。",
     "pair_not_online":"网关已开启，但 Mac 成员没有全部上线。执行 ./trail reconnect。",
     "release_not_ready":"未证实两侧发布均已生效。保留登记，核对双方发布结果，勿重发。",
     "deployment_timeout":PENDING_RELEASE,
     "network":"连接中断。检查网络后重试。发留言时请沿用原编号。",
-    "key_conflict":"这个编号已用于另一段内容或另一个会话，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询原来那条是否已送达。要重试时，编号和原文都不要改。",
-    "room_changed":"会话授权刚有变化，这次没有发送。先由所有者在 Mac 用 ./trail receipt 原操作编号 --from atlas 只读查询是否已送达，再由所有者决定下一步。不要改用别的编号重发。",
+    "key_conflict":"原编号的内容、会话、引用或期限不一致。请在原设备用 trail pair receipt 原操作编号查询，请勿重发。Atlas 也可由所有者用 ./trail receipt 原操作编号 --from atlas 核对。",
+    "room_changed":"会话或权限已变更。请先核对当前授权，已提交的留言用 trail pair receipt 原操作编号查询，请勿重发。Atlas 也可由所有者用 ./trail receipt 原操作编号 --from atlas 核对。",
     "host_start_failed":"本机程序启动失败。请查看本次窗口目录里的 host.log。",
 }
 
@@ -810,6 +846,7 @@ def main():
         raise Error("本机程序没有在运行，或缺少文件。先执行 trail pair start。（not_running）") from None
     except Error as exc:
         code=str(exc)
+        if code=="choose_room" and exc.status==403: code="publish_denied"
         hint=ISSUED.get(code) or HINTS.get(code)
         op=sys.argv[1] if len(sys.argv)>1 else ""
         if op in ("install","bundle","approve","accept","inspect","seal","handoff"):

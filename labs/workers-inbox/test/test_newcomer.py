@@ -224,6 +224,33 @@ class Device(Case):
         # The receipt for the original goes first, in case its answer was lost.
         self.assertEqual(self.signed,[["a"*32]])
 
+    def test_deadline_survives_a_lost_first_read_and_a_lost_receipt(self):
+        cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
+        me=link.Link(cfg,"atlas")
+        with patch.object(link.Link,"api",side_effect=link.Error("http_502",502)):
+            self.assertIn("还没有提交",self.say(cfg,"虚构",key,ttl=30)[0])
+        draft,=notice.pending(me)
+        self.assertEqual((draft["ttl"],draft["submitted"]),(30,False))
+        self.assertIn("有效 30 秒",notice.shown(me))
+        with self.gateway(cfg,[room],sent,refuse="http_502"):
+            self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
+            self.assertFalse(sent)
+            result,shown=self.say(cfg,"虚构",key)
+            self.assertIn("结果未知",result)
+            self.assertIn("入库后 30 秒",shown)
+        self.assertEqual((sent[0]["ttl"],sent[0]["sent"]),(30,draft["first"]))
+        with self.gateway(cfg,[room],sent):
+            self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
+            self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0]["key"],key)
+        self.assertEqual(sent,[sent[0],sent[0]])
+
+    def test_busy_after_acquiring_the_lock_is_not_evidence_of_non_submission(self):
+        with patch.object(pair,"device",side_effect=link.Error("already_starting")) as device,patch.object(
+                sys,"argv",["trail","say","虚构"]):
+            with self.assertRaises(link.Error) as caught: pair.main()
+            device.assert_called_once()
+            self.assertNotIn("本次未发送",str(caught.exception))
+
     def test_a_lost_answer_is_recovered_by_the_number_without_sending_again(self):
         cfg=self.window()
         room,sent,me=self.room(),[],link.Link(cfg,"atlas")

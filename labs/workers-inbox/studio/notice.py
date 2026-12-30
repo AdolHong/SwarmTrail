@@ -22,12 +22,23 @@ def book(link):
         last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)""")
     # 0 while nothing has left this device, even if the exact note is already composed in `notes`.
     grow(db,"firsts","tried","id IN (SELECT id FROM notes)")
+    # Optional deadline, also for a draft saved before the first network read.
+    db.execute("CREATE TABLE IF NOT EXISTS note_limits (id TEXT PRIMARY KEY, ttl INTEGER NOT NULL)")
     # Lets this device show which of its own notes a reply belongs to.
     db.execute("CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY,key TEXT)")
     return db
 
 
-def keep(link,key,text,parent=None):
+def lifetime(link,key,ttl):
+    if ttl is not None:
+        need(type(ttl) is int and 5<=ttl<=3600,"bad_ttl")
+        return ttl
+    with closing(book(link)) as db:
+        row=db.execute("SELECT ttl FROM note_limits WHERE id=?",(key,)).fetchone()
+        return row[0] if row else None
+
+
+def keep(link,key,text,parent=None,ttl=None):
     """Save the number, the words and the first time before anything touches the network.
     Returns the first time, and whether it is new."""
     with closing(book(link)) as db, db:
@@ -37,14 +48,18 @@ def keep(link,key,text,parent=None):
         first=(json.loads(old[0]).get("sent") if old else None) or now()
         new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent) VALUES(?,?,?,?)",(key,text,first,parent)).rowcount
         saved,first,about=db.execute("SELECT text,first,parent FROM firsts WHERE id=?",(key,)).fetchone()
-        need(saved==text and about==parent,"key_conflict")
+        if new and not old and ttl is not None:
+            db.execute("INSERT INTO note_limits VALUES(?,?)",(key,ttl))
+        limit=db.execute("SELECT ttl FROM note_limits WHERE id=?",(key,)).fetchone()
+        need(saved==text and about==parent and (limit[0] if limit else None)==ttl,"key_conflict")
         return first,bool(new and not old)
 
 
 def forget(link,key):
     """Drop a number that was never submitted, once the person went back or this window's gateway ruled it out."""
     with closing(book(link)) as db, db:
-        db.execute("DELETE FROM firsts WHERE id=? AND id NOT IN (SELECT id FROM notes)",(key,))
+        if db.execute("DELETE FROM firsts WHERE id=? AND id NOT IN (SELECT id FROM notes)",(key,)).rowcount:
+            db.execute("DELETE FROM note_limits WHERE id=?",(key,))
 
 
 def settle(link,key,last):
@@ -80,17 +95,30 @@ def found(link,key,ident):
         db.execute("UPDATE firsts SET last=NULL,done=1,tried=1 WHERE id=? AND done=0",(key,))
 
 
+def previously_published(link,room):
+    """A verified local receipt in this same room proves a prior grant."""
+    with closing(book(link)) as db:
+        for intent, in db.execute("""SELECT intent FROM notes JOIN sent ON sent.key=notes.id
+                JOIN firsts ON firsts.id=notes.id WHERE firsts.done=1"""):
+            try: saved=json.loads(intent)
+            except (ValueError,RecursionError,TypeError): continue
+            if isinstance(saved,dict) and saved.get("room")==room: return True
+    return False
+
+
 def pending(link):
     """Notes without a confirmed receipt, read from this device alone."""
     with closing(book(link)) as db:
-        return [dict(key=k,text=text,first=first,last=last,parent=parent,submitted=bool(sent),state="unsure" if sent else "saved") for k,text,first,last,parent,sent in
-                db.execute("SELECT id,text,first,last,parent,tried FROM firsts WHERE done=0 ORDER BY first")]
+        return [dict(key=k,text=text,first=first,last=last,parent=parent,submitted=bool(sent),state="unsure" if sent else "saved") | ({"ttl":ttl} if ttl else {})
+                for k,text,first,last,parent,sent,ttl in db.execute(
+                    "SELECT id,text,first,last,parent,tried,ttl FROM firsts LEFT JOIN note_limits USING(id) WHERE done=0 ORDER BY first")]
 
 
 def shown(link):
     rows=pending(link)
     if not rows: return "本机没有待核的留言。"
     return "\n".join(f"{r['key']}  首次保存 {stamp(r['first'])}  {'提交过，结果待核' if r['submitted'] else '只存在本机，没有发出'}"
+        +(f"  入库后有效 {r['ttl']} 秒" if "ttl" in r else "")
         +(f"（首次原因 {r['last']}）" if r["last"] else "")+(" 请勿重发，稍后按原号再次查询。" if r["submitted"] else "")+("  回复 "+r["parent"] if r["parent"] else "")+"\n  "+r["text"] for r in rows)
 
 
@@ -106,7 +134,7 @@ def unsure(e,link,key,submitted):
         "由所有者用 ./trail receipt "+key+" --from "+link.who)+" 只读查询。仍待核对，请勿重发，稍后按原号再次查询。（"+str(e)+"）",e.status)
 
 
-def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
+def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None):
     need(link.who in DEFAULT and re.fullmatch(ID,room) and re.fullmatch(ID,key) and
          type(rev) is int and rev>0,"invalid_request")
     need((text is None)!=(sample is None),"invalid_request")
@@ -115,10 +143,12 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act):
     else:
         need(link.who=="atlas" and sample in SAMPLES,"unsupported_sample")
     need(parent is None or re.fullmatch(ID,parent),"reply_unavailable")
-    # Left out unless it is a reply, so requests saved by older versions still compare equal.
+    # Omit optional fields unless set so old requests still compare equal.
     reference={"parent":parent} if parent else {}
+    ttl=lifetime(link,key,ttl)
+    if ttl is not None: reference["ttl"]=ttl
     intent=encoded(dict(room=room,rev=rev,text=text,sample=sample,**reference))
-    first,new=keep(link,key,text if text is not None else "sample:"+sample,parent)
+    first,new=keep(link,key,text if text is not None else "sample:"+sample,parent,ttl)
     submitted=tried(link,key)
     try: packet=compose(link,room,rev,key,intent,first,text,sample,reference,run)
     except Error as e:
@@ -215,7 +245,26 @@ def compose(link,room,rev,key,intent,first,text,sample,reference,run):
         return packet
 
 
+def cancel(link,key):
+    """Only an original operation verified against this device can be cancelled."""
+    need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
+    with receipt_errors(key):
+        known=stored(link,key)
+        need(known,"notice_unavailable")
+        result=link.api(dict(op="cancel",key=key,id=known["id"]))
+        return wants(result,id=known["id"],state="cancelled")
+
+
 def main():
+    if sys.argv[1:2]==["cancel"]:
+        p=argparse.ArgumentParser(prog="./trail notice cancel",description="按本机原操作编号取消本人留言尚未签收的部分。")
+        p.add_argument("bot",choices=list(DEFAULT))
+        p.add_argument("key")
+        p.add_argument("--window")
+        a=p.parse_args(sys.argv[2:])
+        cfg=settings(a.window)
+        need(not cfg.get("web"),"owner_only")
+        return print(encoded(cancel(Link(cfg,a.bot),a.key)))
     if sys.argv[1:2]==["list"]:
         p=argparse.ArgumentParser(prog="./trail notice list",description="列出这台设备上还没有确认回执的留言。只读本机，不联网。")
         p.add_argument("bot",choices=list(DEFAULT))
@@ -228,6 +277,7 @@ def main():
     p.add_argument("rev",type=int,help="事先核对的成员版本")
     p.add_argument("key",help="本次投递的 32 位小写十六进制编号，重试时保持不变")
     p.add_argument("--window",help="设备上已启动的窗口编号")
+    p.add_argument("--ttl",type=int,help="入库后有效秒数，5 到 3600，最迟到窗口结束")
     content=p.add_mutually_exclusive_group(required=True)
     content.add_argument("--sample",choices=list(SAMPLES),help="仅 Atlas 可从本机的虚构数据生成实验记录")
     content.add_argument("--stdin",action="store_true",help="从标准输入读取虚构留言")
@@ -236,4 +286,4 @@ def main():
     need(not cfg.get("web"),"请用 ./trail web note 发一封随机测试信。")
     link=Link(cfg,a.bot)
     payload=sys.stdin.read(1202) if a.stdin else None
-    print(encoded(publish(link,a.room,a.rev,a.key,text=payload,sample=a.sample)))
+    print(encoded(publish(link,a.room,a.rev,a.key,text=payload,sample=a.sample,ttl=a.ttl)))

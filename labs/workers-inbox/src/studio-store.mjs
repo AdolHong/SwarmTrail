@@ -366,7 +366,7 @@ export class Studio {
       this.stopDelivery(reason,now,`msg IN
         (SELECT id FROM messages WHERE room=?) AND (? IS NULL OR bot=?)`,r.id,bot,bot)
       this.sql.exec(`UPDATE note_state SET state='cancelled',reason=?
-        WHERE state='queued' AND msg IN (SELECT id FROM messages WHERE room=? AND kind='note' AND who='me')
+        WHERE state='queued' AND msg IN (SELECT id FROM messages WHERE room=? AND kind='note')
         AND NOT EXISTS (SELECT 1 FROM delivery WHERE msg=note_state.msg AND acked IS NULL)`,reason,r.id)
     }
   }
@@ -593,16 +593,38 @@ export class Studio {
         }
         const note=this.one("SELECT id FROM messages WHERE id=? AND room=? AND kind='note' AND who='me'",m.id,r.id)
         check(note,409,'already_final')
-        const meta=this.one('SELECT state FROM note_state WHERE msg=?',m.id)
-        check(meta&&meta.state==='queued',409,'already_final')
-        this.sql.exec("UPDATE note_state SET state='cancelled',reason='cancelled' WHERE msg=?",m.id)
-        this.record('cancelled',now,{msg:m.id,by:'me'})
-        this.stopDelivery('cancelled',now,'msg=?',m.id)
+        this.cancelNote('me',m.id,now)
         return {room:r.id,id:m.id,state:'cancelled'}
       }
     }
     this.save(r,now)
     return {room:r.id,rev:r.rev+1}
+  }
+  cancelNote(who,id,now) {
+    const meta=this.one('SELECT state FROM note_state WHERE msg=?',id)
+    check(meta?.state==='queued',409,'already_final')
+    this.sql.exec("UPDATE note_state SET state='cancelled',reason='cancelled' WHERE msg=?",id)
+    this.record('cancelled',now,{msg:id,by:who})
+    this.stopDelivery('cancelled',now,'msg=?',id)
+  }
+  cancelNotice(who,m,now) {
+    // Only the authenticated publisher's original operation can name a notice.
+    // No room, sender, recipient selection or access to the owner's job controls.
+    check(exact(m,['op','key','id']) && isID(m.key) && isID(m.id),403,'owner_only')
+    const evidence=this.noteEvidence(who,m.key)
+    check(evidence?.answer.id===m.id,404,'notice_unavailable')
+    const r=this.room(evidence.answer.room,who), member=r.members[who]
+    check(this.holds(r,m.id,who),404,'notice_unavailable')
+    check(!r.archived && member.publish===true && member.role!=='listen',403,'publish_denied')
+    const result={id:m.id,state:'cancelled'}
+    if(this.one("SELECT 1 FROM events WHERE msg=? AND kind='cancelled' AND by=?",m.id,who))
+      return {...result,duplicate:true}
+    check(evidence.state==='waiting',409,'already_final')
+    // Older notices have no deadline row. Only a verified outstanding
+    // delivery may acquire one, in this same cancellation transaction.
+    this.sql.exec("INSERT OR IGNORE INTO note_state VALUES(?,?,?,?)",m.id,this.end,'queued',null)
+    this.cancelNote(who,m.id,now)
+    return result
   }
   notice(who,m,digest,now,original=digest) {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
@@ -610,7 +632,10 @@ export class Studio {
     // `sent` is the device's own clock. Older devices leave it out.
     // `parent` is only there on a reply. Neither field changes the digest of a note without it.
     const timed=Object.hasOwn(m,'sent'), reply=Object.hasOwn(m,'parent')
-    check(exact(m,['op','key','room','rev','body','data',...(timed?['sent']:[]),...(reply?['parent']:[])]) && content(m.body,1200) &&
+    const limited=Object.hasOwn(m,'ttl')
+    check(!limited || Number.isInteger(m.ttl) && m.ttl>=5 && m.ttl<=3600,400,'bad_ttl')
+    check(exact(m,['op','key','room','rev','body','data',...(timed?['sent']:[]),...(reply?['parent']:[]),
+      ...(limited?['ttl']:[])]) && content(m.body,1200) &&
       (!timed || Number.isSafeInteger(m.sent) && m.sent>0))
     const r=this.room(m.room,who)
     const member=r.members[who]
@@ -643,6 +668,9 @@ export class Studio {
     // Say only that much. A count would tell the device which other members are paused.
     this.sql.exec('INSERT INTO notice_origin VALUES(?,?,?,?,?)',key,id,digest,original,this.noteSnapshot(id))
     const nobody=this.one('SELECT total FROM audience WHERE msg=?',id).total===0
+    // Without an explicit limit keep the previous lifetime of the window.
+    const until=limited?Math.min(this.end,now+m.ttl*1000):this.end
+    if(!nobody) this.sql.exec("INSERT INTO note_state VALUES(?,?,?,?)",id,until,'queued',null)
     const result={room:r.id,id,...(nobody?{no_recipient:true}:{})}
     this.sql.exec('INSERT INTO journal VALUES(?,?,?,?,?,?)',key,digest,m.op,r.id,pack(result),now)
     return result
@@ -772,7 +800,8 @@ export class Studio {
     }
     out.messages=msgs.reverse().map(m=>{
       const row=mine?msgRow(m):this.shown(room,m,who), note=noteStates.get(m.id)
-      if(note) Object.assign(row,{until:note.until,state:note.state,reason:note.reason})
+      // Device notices expose only the existing aggregate receipt to the sender.
+      if(note && (mine || m.who==='me')) Object.assign(row,{until:note.until,state:note.state,reason:note.reason})
       return row
     })
     if (mine && room.pinned) {
@@ -1041,6 +1070,7 @@ export class Studio {
     if(m.op==='delegate') return this.delegate(who,m,hash,now)
     if(m.op==='delegation') return this.delegation(who,m,hash,now)
     if(m.op==='reviews') return this.reviews(who,m,now)
+    if(m.op==='cancel') return this.cancelNotice(who,m,now)
     if(m.op==='notice') return this.notice(who,m,hash,now,original)
     if(m.op==='ack') return this.ack(who,m,now)
     if(m.op==='receipt' && !Object.hasOwn(m,'digest') && !Object.hasOwn(m,'bot')) return this.mine(who,m)
