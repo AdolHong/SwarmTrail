@@ -370,7 +370,11 @@ class Runner:
             if phase=="started":
                 # Killed between the marker and a saved result. Only the gateway can prove that no yes was given.
                 # Without a claim on record here the question itself could take a lease, so it needs the same right.
-                task=self.claim(jid,attempt) if self.held(jid) or not self.barred(job,plan) else {}
+                try: task=self.claim(jid,attempt) if self.held(jid) or not self.barred(job,plan) else {}
+                except Error as exc:
+                    if exc.outside or exc.status not in (403,404,409) or str(exc) in ("never_cleared","ack_required"): raise
+                    # The work was ended meanwhile. Still hand in what this record knows, which may include an action.
+                    task={}
                 if "cleared" in task and task["cleared"] is None:
                     self.mark(jid,"pending",started=-1)
                     if why:=self.barred(job,plan): return self.note("job_skipped",job=jid,reason=why)
