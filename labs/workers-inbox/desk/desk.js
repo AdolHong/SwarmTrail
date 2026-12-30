@@ -55,6 +55,27 @@ const samples=[
 // A claim is not a start. The gateway says which one is on record.
 const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · 动作已发生，设备记录于 '+short(j.began)+'（设备时间，动作不晚于此刻）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
   cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
+// Same words and same rule as STOPS and halt() in studio/owner.py. The gateway stopping new work is not a stopped device.
+const stops={idle:'已停止，没有启动',unused:'已停止，没有执行',acted:'已停止，动作已发生',
+  waiting:'网关已停止放行，设备未确认，可能还有在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
+  unsure:'网关已停止放行，设备不能确定是否执行',begun:'网关已停止放行，动作已发生，不能确定是否已停止',
+  review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，不能确定复核进程是否已退出',
+  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止'}
+const delegated=m=>m?.data&&typeof m.data==='object'&&!Array.isArray(m.data)?m.data.mode==='delegate':null
+function halt(j,review){
+  if(!['cancelled','expired','unknown'].includes(j.state)) return null
+  if(j.claimed===undefined||j.start===undefined) return 'unclear'
+  if(j.claimed===null&&j.start===null||j.start==='none') return 'idle'
+  if(!['unused','began','cleared'].includes(j.start)) return 'unclear'
+  if(review===null&&j.role==='review') return j.start==='began'?'begun':'unclear'
+  if(review) return {unused:'review_unused',began:'review_acted'}[j.start]??'review'
+  if(j.start==='unused') return 'unused'
+  if(j.start==='began') return j.refused?'acted':'begun'
+  if(j.refused||j.state==='unknown'&&j.reason!=='timeout') return 'unsure'
+  return j.state==='unknown'?'lapsed':'waiting'
+}
+const halted=j=>halt(j,delegated(findMsg(j.root)))
+const stopLine=j=>{const s=halted(j);return s?`停止情况 ${stops[s]}`:''}
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
@@ -67,9 +88,11 @@ const syncing=j=>!!j.reply&&!findMsg(j.reply)
 const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
   j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
+  const open=jobs.filter(j=>j.state==='cancelled'&&!['idle','unused','acted'].includes(halted(j))).length
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
   return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
-    ...others.map(n=>names.filter(x=>x===n).length+' '+n)].join(' · ')
+    ...others.map(n=>names.filter(x=>x===n).length+' '+n),
+    ...(open?[open+' 项未确认停止']:[])].join(' · ')
 }
 function progress(j){
   const p=j.progress
@@ -254,7 +277,7 @@ function detail(){
       ${j.reply&&!syncing(j)?`<button class="jump" data-do="jump" data-id="${j.reply}">${esc(name(j.bot))} · ${role[j.role]}</button>`:
         `<strong>${esc(name(j.bot))} · ${role[j.role]}</strong>`}
       <span>${outcome(j)}</span></div>
-      <div class="meta">${(j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
+      ${stopLine(j)?`<div class="meta">${stopLine(j)}</div>`:''}<div class="meta">${(j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
     ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
     '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
    (data.messages.length?' <section><button class="link" data-do="minutes">保存会话纪要</button><p class="hint">仅下载这件事的结论、依据和全部对话。</p></section>':'')+
@@ -503,7 +526,7 @@ function inspect(id){
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]}${j.state==='running'&&execution(j)||' · '+outcome(j)+execution(j)}</p>
-      <p class="hint">${progress(j)}</p>
+      ${stopLine(j)?`<p class="hint">${stopLine(j)}</p>`:''}<p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>${refused(j)?'拒绝说明':'回信'}</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
     <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`
@@ -594,7 +617,7 @@ async function send(body){
       $('body').focus()
     }
     if(body.op==='new') $('body').focus()
-    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:'已停止后续步骤',
+    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行。设备是否确认停止，请看详情':'未签收的部分不再投递',
       receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:'会话已更新',member:'成员已更新',actor:'Bot 已更新'})[body.op]||'已保存')
   }catch(exc){
     if(!ended){
@@ -776,7 +799,7 @@ document.addEventListener('click',async e=>{
           dialog('取消这条留言？','<p class="hint">尚未签收的收件人不会再收到这条留言。已经签收的内容无法追回。</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         else
-          dialog('取消这条委托？','<p class="hint">停止排队与后续步骤。已经开始的本地推理可能继续，但不会再接收它的结果。</p>',
+          dialog('取消这条委托？','<p class="hint">网关会停止放行后续步骤。已获准的动作仍可能发生一次，它的结果不会再接收。设备是否确认停止，之后看详情。</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         break
       case 'trace':trace(id);break
@@ -788,7 +811,7 @@ document.addEventListener('click',async e=>{
       case 'bot':editBot(id);break
       case 'disable':{
         const p=byId(id)
-        dialog('撤销 '+p.name+' 的身份？','<p class="hint">将此 Bot 从全部会话移除。本次窗口内无法恢复，已收到的内容无法收回。</p>',
+        dialog('撤销 '+p.name+' 的身份？','<p class="hint">将此 Bot 从全部会话移除。本次窗口内无法恢复，已收到的内容无法收回，已获准的动作仍可能发生一次。</p>',
           '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
         break
       }
