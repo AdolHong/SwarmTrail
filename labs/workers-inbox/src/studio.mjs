@@ -157,7 +157,7 @@ export class AgentMailbox extends DurableObject {
           ...(who!=='me' && req.headers.get('X-SwarmTrail-Rooms')==='1'?{rooms:true}:{})})
         send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),
           ...(pulse?{heartbeat:HEARTBEAT_MS}:{}),
-          ...(who!=='me' && req.headers.get('X-SwarmTrail-Door')==='1'?{door:true}:{})})
+          ...(who!=='me'?{1:{door:true},2:{door:2}}[req.headers.get('X-SwarmTrail-Door')]??{}:{})})
         if(who!=='me') this.notify([who,'me'])
         return new Response(null,{status:101,webSocket:client})
       }

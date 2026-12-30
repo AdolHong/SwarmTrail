@@ -78,11 +78,11 @@ test('a wrong claim, another member, running or finished work and a review confi
   same(()=>x.s.door('atlas',x.word({attempt:uid()}),x.now),false)
   same(()=>x.s.door('atlas',x.word({job:uid()}),x.now),false)
   same(()=>x.s.door('iris',x.word(),x.now),false)
-  for(const bad of [{reads:-1},{reads:1.5},{reads:'1'},{open:[9]},{open:[1,1]},{open:[1,2,3]},{doubt:7},{basis:'sure'},{saved:0},{began:0},{extra:1}])
+  for(const bad of [{reads:-1},{reads:1.5},{reads:'1'},{open:[9]},{open:[1,1]},{open:[1,2,3]},{doubt:7},{basis:'sure'},{saved:0},{began:0},{extra:1},{v:1},{v:3},{v:'2'}])
     same(()=>x.s.door('atlas',x.word(bad),x.now),{message:'invalid_request'})
   // It asked for the start again and was refused, so it had done nothing. A later count of steps contradicts that.
   assert.equal(x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt}),'unavailable')
-  same(()=>x.s.door('atlas',x.word(),x.now),false)
+  same(()=>x.s.door('atlas',x.word(),x.now),{message:'door_mismatch'})
   const done=lab(t);done.start();done.call('atlas',done.finish())
   const kept=done.rows()
   assert.equal(done.s.door('atlas',done.word(),done.now),false)
@@ -119,14 +119,14 @@ test('no word, valid, repeated or made up, writes anything but its own row',t=>{
     paused:x=>x.status('paused'),revoked:x=>x.status('revoked')}
   const {began,...zero}=lab(t).word({reads:0,requests:0})
   let kept=0
-  for(const [name,end] of Object.entries(ways)) for(const said of [zero,{...zero,basis:'saved'},{...zero,basis:'none'},{},{open:[2],doubt:3},{began:1}]){
+  for(const [name,end] of Object.entries(ways)) for(const said of [zero,{...zero,basis:'saved'},{...zero,basis:'none'},{},{open:[3]},{open:[3],doubt:3},{open:[3],doubt:3,basis:'saved',v:2},{open:[1]},{began:1}]){
     const x=lab(t,10,['atlas','iris'])
     x.start();x.now=2000;end(x);x.now+=1000
     const before=x.rows(),was=x.view().jobs,own=r=>r.job==='door:'+x.job
     const word={...(said.basis?said:x.word(said)),job:x.job,attempt:x.attempt}
     for(const m of [word,word,{...word,reads:word.reads+1},{...word,saved:1},{...word,attempt:uid()},{...word,job:uid()},{...word,state:'expired'},{...word,basis:'sure'}])
       for(const who of ['atlas','iris']){
-        try { x.s.door(who,m,x.now) } catch(e) { assert.ok(['invalid_request'].includes(e.message),e.stack) }
+        try { x.s.door(who,m,x.now) } catch(e) { assert.ok(['invalid_request','door_mismatch'].includes(e.message),e.stack) }
         const now=x.rows()
         for(const table of Object.keys(before)) assert.deepEqual(table==='refusals'?now[table].filter(r=>!own(r)):now[table],before[table],name+' '+table)
         assert.ok(now.refusals.filter(own).length<=1)
@@ -135,6 +135,52 @@ test('no word, valid, repeated or made up, writes anything but its own row',t=>{
     kept+=x.rows().refusals.filter(own).length
   }
   assert.ok(kept>40,String(kept))
+})
+
+test('a first word that contradicts itself or an earlier one is no evidence, and leaves no trace',t=>{
+  const {began,...plain}=lab(t).word(), zero={...plain,reads:0,requests:0}
+  const cancelled=x=>x.cancel()
+  const unused=x=>{x.cancel();x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt})}
+  const late=x=>{x.cancel();x.refuse('atlas',x.finish())}
+  const unsure=x=>{x.cancel();x.refuse('atlas',{op:'finish',job:x.job,attempt:x.attempt,outcome:'unknown',result:null})}
+  const wrong={
+    'an unanswered step before the last':[cancelled,{...plain,began,open:[1]}],
+    'two unanswered steps':[cancelled,{...plain,began,open:[2,3]}],
+    'a step in doubt before the last':[cancelled,{...plain,began,basis:'saved',doubt:2}],
+    'only requests, one in doubt and all answered':[cancelled,{...plain,began,basis:'saved',reads:0,doubt:2}],
+    'a living process in doubt about a finished step':[cancelled,{...plain,began,doubt:3}],
+    'steps without any record of steps':[cancelled,{...plain,began,basis:'none'}],
+    'steps of a living process without a time':[cancelled,plain],
+    'stopped before it acted':[cancelled,{...plain,began,saved:began-1}],
+    'steps after the permit was given back unused':[unused,{...plain,began}],
+    'a time after the permit was given back unused':[unused,{...zero,began}],
+    'another time than the late result had':[late,{...plain,began:began+1}],
+    'no time where the late result had one':[late,{...plain,basis:'saved'}],
+    'a time where the late result had none':[unsure,{...plain,began}]}
+  const right={
+    ordinary:[late,{...plain,began}],'nothing done':[cancelled,zero],'unused, nothing done':[unused,zero],
+    'last request unanswered':[late,{...plain,began,open:[3]}],'last request perhaps not sent':[late,{...plain,began,open:[3],doubt:3}],
+    'killed at a read':[unsure,{...plain,basis:'saved',doubt:3}],'killed, last answer not saved':[late,{...plain,began,basis:'saved',open:[3]}],
+    'answered without a step':[late,{...zero,began}],'left by an older program':[late,{...zero,began,basis:'none'}],
+    'its clock runs far ahead':[late,{...plain,began,saved:9e12}],'its clock runs behind the gateway':[cancelled,{...plain,began:3,saved:4}]}
+  for(const v of [{},{v:2}]) {
+    for(const [name,[end,m]] of Object.entries(wrong)){
+      const x=lab(t);x.start();x.now=2000;end(x)
+      const before=x.rows(),was=x.branch()
+      for(let i=0;i<2;i++) assert.throws(()=>x.s.door('atlas',{...m,...v,job:x.job,attempt:x.attempt},x.now),{message:'door_mismatch',status:409},name)
+      assert.deepEqual([x.rows(),x.branch()],[before,was],name)
+    }
+    for(const [name,[end,m]] of Object.entries(right)){
+      const x=lab(t);x.start();x.now=2000;end(x)
+      const said={...m,...v,job:x.job,attempt:x.attempt}
+      assert.equal(x.s.door('atlas',said,x.now),'new',name)
+      const kept=x.rows()
+      // Repeated in either form, by a device that was upgraded meanwhile or not. One record, without the version.
+      for(const w of [{},{v:2}]) assert.equal(x.s.door('atlas',{...m,...w,job:x.job,attempt:x.attempt},x.now+9),true,name)
+      assert.deepEqual(x.rows(),kept)
+      assert.ok(!('v' in x.branch().door))
+    }
+  }
 })
 
 test('the kept word survives a reopened store and leaves the tables as they were',t=>{
