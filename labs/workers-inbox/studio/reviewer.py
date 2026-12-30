@@ -288,15 +288,14 @@ def deliver(pipe,text,until):
         code=1
         try:
             signal.signal(signal.SIGTERM,signal.SIG_DFL)
-            at=clock()
-            left=until-at-ARM_MS
-            if left>0:
+            while (left:=until-(at:=clock())-ARM_MS)>0:
                 due(left/1000)
-                # Armed late means due late. Within ARM_MS it is due before the end.
+                # Armed late means due late. Within ARM_MS it is due before the end. Otherwise once more, nothing is out yet.
                 if clock()-at<=ARM_MS:
                     pipe.write(text)
                     pipe.close()
                     code=0
+                    break
         finally: os._exit(code)
     return os.waitpid(pid,0)[1]==0
 
