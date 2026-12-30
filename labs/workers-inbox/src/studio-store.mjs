@@ -34,9 +34,10 @@ export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS 
   WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start,
   CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,CASE WHEN f.acted='no' THEN f.at END AS unused_at,
   CASE WHEN started IS NULL THEN NULL WHEN c.began IS NOT NULL OR state='done' THEN 'yes'
-  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted,f.cause AS door`
-// A device that shut the door behind one claim says so once. The word stands beside the reason in `refusals.cause`, which
-// no version ever read, so an older gateway opens the same window. Anything else in that column is only a reason.
+  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted,
+  (SELECT cause FROM refusals d WHERE d.job='door:'||c.job) AS door`
+// A device that shut the door behind one claim says so once. The word has a row of its own in `refusals`, under 'door:' and
+// the number of the job. No other statement finds it, and an older gateway opens the same window.
 const doorOf=cause=>{
   if(typeof cause!=='string' || !cause.startsWith('{')) return null
   try { return parse(cause).door??null } catch { return null }
@@ -1043,18 +1044,15 @@ export class Studio {
     if(began) this.sql.exec('UPDATE clearance SET began=coalesce(began,?) WHERE job=?',m.began,m.job)
     this.sql.exec('INSERT OR IGNORE INTO refusals VALUES(?,?,?,?)',m.job,now,reason,
       m.op==='start'?'no':began?'yes':'unknown')
-    if(m.op==='start') this.unused(who,m.job)
-    return true
-  }
-  unused(who,job) {
     // The proof that nothing ran can arrive after the deadline. Then the job expired, its outcome is not unknown.
-    const late=this.one("SELECT root FROM jobs WHERE id=? AND state='unknown' AND reason='timeout'",job)
+    const late=m.op==='start' && this.one("SELECT root FROM jobs WHERE id=? AND state='unknown' AND reason='timeout'",m.job)
     if(late) {
-      this.sql.exec("UPDATE jobs SET state='expired' WHERE id=?",job)
+      this.sql.exec("UPDATE jobs SET state='expired' WHERE id=?",m.job)
       this.sql.exec("UPDATE events SET new='expired' WHERE kind='end' AND msg=? AND bot=? AND new='unknown'",late.root,who)
       if(!this.one("SELECT 1 FROM jobs WHERE root=? AND state='unknown'",late.root))
         this.sql.exec("UPDATE jobs SET reason='previous_failed' WHERE root=? AND state='skipped' AND reason='previous_unknown'",late.root)
     }
+    return true
   }
   /** The device says that nothing more will start under this claim, and what had. Kept once, for work that has ended.
    * Paused and revoked members may say it too. They learn nothing but their own number and whether it is on record. */
@@ -1073,17 +1071,14 @@ export class Studio {
     if(!j || j.cleared===null || parse(j.data)?.mode==='delegate') return false
     check(j.state!=='running',409,'not_ended')
     if(!['cancelled','expired','unknown'].includes(j.state)) return false
-    const old=this.one('SELECT cause,acted FROM refusals WHERE job=?',m.job), kept=doorOf(old?.cause)
-    const word=Object.fromEntries([...steps,'open','doubt','basis','saved'].map(k=>[k,m[k]]))
+    // Evidence of a stop, and nothing else. What the job, its times, its refusal and the steps after it say was written by
+    // others and stays as it is, whatever this word claims. Its own row has a key that no job can have.
+    const key='door:'+m.job, kept=doorOf(this.one('SELECT cause FROM refusals WHERE job=?',key)?.cause)
+    const word=Object.fromEntries([...steps,'open','doubt','basis','saved',...('began' in m?['began']:[])].map(k=>[k,m[k]]))
     if(kept) return pack({...kept,at:now})===pack({...word,at:now})
     // It asked for the start after this, so it had not acted. Both cannot be true.
-    if(old?.acted==='no' && total) return false
-    const none=m.basis!=='none' && !total && !m.began
-    if(m.began) this.sql.exec('UPDATE clearance SET began=coalesce(began,?) WHERE job=?',m.began,m.job)
-    const cause=pack({reason:old?.cause??null,door:{...word,at:now}})
-    if(old) this.sql.exec(`UPDATE refusals SET cause=?${none?",acted='no'":''} WHERE job=?`,cause,m.job)
-    else this.sql.exec('INSERT INTO refusals VALUES(?,?,?,?)',m.job,now,cause,none?'no':m.began?'yes':'unknown')
-    if(none) this.unused(who,m.job)
+    if(this.one('SELECT acted FROM refusals WHERE job=?',m.job)?.acted==='no' && total) return false
+    this.sql.exec("INSERT INTO refusals VALUES(?,?,?,'unknown')",key,now,pack({door:{...word,at:now}}))
     return 'new'
   }
   handle(who,m,hash,now,online,original) {

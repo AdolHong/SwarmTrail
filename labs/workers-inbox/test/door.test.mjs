@@ -8,7 +8,7 @@ import {Studio} from '../src/studio-store.mjs'
 
 const uid=()=>randomBytes(16).toString('hex')
 const digest=t=>createHash('sha256').update(t).digest('base64url')
-function lab(t,ttl=300){
+function lab(t,ttl=300,plan=['atlas']){
   const db=new DatabaseSync(':memory:')
   t.after(()=>db.close())
   const sql={exec:(q,...args)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...args)}
@@ -18,7 +18,7 @@ function lab(t,ttl=300){
   const call=(who,m)=>s.handle(who,m,digest(JSON.stringify(m)),x.now,[])
   const room=call('me',{op:'new',key:uid(),title:'停止确认',kind:'group',
     members:[{id:'atlas',role:'research',wake:true},{id:'iris',role:'review',wake:true}]})
-  const root=call('me',{op:'post',key:uid(),...room,body:'虚构委托',plan:['atlas'],mode:'sequence',ttl,parent:null}).id
+  const root=call('me',{op:'post',key:uid(),...room,body:'虚构委托',plan,mode:'sequence',ttl,parent:null}).id
   const view=()=>call('me',{op:'view',room:room.room,before:null})
   const job=view().jobs[0].id, attempt=uid()
   call('atlas',{op:'ack',ids:[root]})
@@ -46,10 +46,11 @@ test('the word of the claiming device is kept once, beside the refusal, and chan
   assert.equal(x.s.door('atlas',x.word(),x.now),'new')
   const after=x.rows()
   for(const name of Object.keys(before)) if(name!=='refusals') assert.deepEqual(after[name],before[name],name)
-  assert.deepEqual({...after.refusals[0],cause:0},{...before.refusals[0],cause:0})
+  assert.deepEqual(after.refusals.filter(r=>r.job!=='door:'+x.job),before.refusals)
+  assert.equal(after.refusals.length,before.refusals.length+1)
   const now=x.branch()
   assert.deepEqual({...now,door:null},was)
-  assert.deepEqual(now.door,{reads:1,requests:2,other:0,open:[],doubt:null,basis:'live',saved:1500,at:3000})
+  assert.deepEqual(now.door,{reads:1,requests:2,other:0,open:[],doubt:null,basis:'live',saved:1500,began:1200,at:3000})
   // The same word again is on record. Another one is not, and the first stays.
   x.now=4000
   assert.equal(x.s.door('atlas',x.word(),x.now),true)
@@ -65,7 +66,7 @@ test('paused and revoked members can say it, and nothing else',t=>{
       assert.throws(()=>x.call('atlas',m),{message:'inactive'})
     assert.equal(x.s.door('atlas',(({began,...w})=>({...w,reads:0,requests:0}))(x.word()),x.now),'new')
     const j=x.branch()
-    assert.deepEqual([j.state,j.reply,j.acted,j.start,j.door.reads],['cancelled',null,'no','unused',0])
+    assert.deepEqual([j.state,j.reply,j.acted,j.start,j.door.reads],['cancelled',null,'unknown','cleared',0])
   }
 })
 
@@ -95,14 +96,45 @@ test('a wrong claim, another member, running or finished work and a review confi
   assert.equal(review.rows().refusals.length,0)
 })
 
-test('after the end of a lease the word is kept, and the outcome stays unknown unless nothing was done',t=>{
-  for(const [steps,state] of [[{},'unknown'],[{reads:0,requests:0,began:null},'expired']]){
+test('after the end of a lease the word is kept, and the outcome stays unknown, also when nothing was done',t=>{
+  for(const steps of [{},{reads:0,requests:0,began:null}]){
     const x=lab(t,10);x.start();x.now=20_000;x.s.expire(x.now)
     assert.equal(x.branch().state,'unknown')
     const {began,...w}=x.word(steps)
     assert.equal(x.s.door('atlas',began===null?w:{...w,began},x.now),'new')
-    assert.deepEqual([x.branch().state,x.branch().door.at],[state,20_000])
+    assert.deepEqual([x.branch().state,x.branch().door.at],['unknown',20_000])
   }
+})
+
+test('no word, valid, repeated or made up, writes anything but its own row',t=>{
+  // Every way a job can stand when the word comes, with the later step that waits for it.
+  const ways={
+    cancelled:x=>x.cancel(),
+    'start refused':x=>{x.cancel();x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt})},
+    'late result refused':x=>{x.cancel();x.refuse('atlas',x.finish())},
+    'cannot tell, refused':x=>{x.cancel();x.refuse('atlas',{op:'finish',job:x.job,attempt:x.attempt,outcome:'unknown',result:null})},
+    lapsed:x=>{x.now=20_000;x.s.expire(x.now)},
+    'lapsed, start refused':x=>{x.now=20_000;x.s.expire(x.now);x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt})},
+    'lapsed, cannot tell':x=>{x.now=20_000;x.s.expire(x.now);x.refuse('atlas',{op:'finish',job:x.job,attempt:x.attempt,outcome:'unknown',result:null})},
+    paused:x=>x.status('paused'),revoked:x=>x.status('revoked')}
+  const {began,...zero}=lab(t).word({reads:0,requests:0})
+  let kept=0
+  for(const [name,end] of Object.entries(ways)) for(const said of [zero,{...zero,basis:'saved'},{...zero,basis:'none'},{},{open:[2],doubt:3},{began:1}]){
+    const x=lab(t,10,['atlas','iris'])
+    x.start();x.now=2000;end(x);x.now+=1000
+    const before=x.rows(),was=x.view().jobs,own=r=>r.job==='door:'+x.job
+    const word={...(said.basis?said:x.word(said)),job:x.job,attempt:x.attempt}
+    for(const m of [word,word,{...word,reads:word.reads+1},{...word,saved:1},{...word,attempt:uid()},{...word,job:uid()},{...word,state:'expired'},{...word,basis:'sure'}])
+      for(const who of ['atlas','iris']){
+        try { x.s.door(who,m,x.now) } catch(e) { assert.ok(['invalid_request'].includes(e.message),e.stack) }
+        const now=x.rows()
+        for(const table of Object.keys(before)) assert.deepEqual(table==='refusals'?now[table].filter(r=>!own(r)):now[table],before[table],name+' '+table)
+        assert.ok(now.refusals.filter(own).length<=1)
+        assert.deepEqual(x.view().jobs.map(j=>({...j,door:null})),was)
+      }
+    kept+=x.rows().refusals.filter(own).length
+  }
+  assert.ok(kept>40,String(kept))
 })
 
 test('the kept word survives a reopened store and leaves the tables as they were',t=>{
