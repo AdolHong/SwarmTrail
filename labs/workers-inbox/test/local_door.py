@@ -10,12 +10,16 @@ through the time the device saved its stop, the gateway's receipt, and the targe
   python3 -I -B test/local_door.py mutant report_before_shut           the same, exits 1 when the check catches it
 Loopback workerd, real SIGSTOP and SIGKILL, fictional data, a model socket with fixed answers.
 """
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -26,6 +30,7 @@ import versions
 import local_action_gate as gate
 from local_action_gate import ASK,Error,Owner,Real,Versions,gen,link,now
 from studio import owner as rules
+from studio.link import Link
 from studio.minutes import minutes
 
 WAITING="网关已停止放行，设备未确认，可能还有一次在途动作"
@@ -133,8 +138,29 @@ class Door(Real):
     def counts(self,jid):
         t=self.target(jid)
         return dict(reads=len(t["reads"]),accepted=len(t["accepted"]))
+    def lines(self,kind,jid=None):
+        return super().lines(kind,jid) if jid else [x.split(" ",3)[3] for x in self.cli("trace",kind).splitlines() if re.match("  停止(情况|证据) ",x)]
     def words(self,root):
-        return next((x.split("停止情况 ",1)[1] for x in self.cli("trace",root).splitlines() if "停止情况 " in x),None)
+        """The device's evidence if there is any, or else how the gateway ended it."""
+        return next(iter(self.lines(root)[::-1]),None)
+    def dump(self):
+        """Every table of the gateway's own database, row by row, from a copy of its files."""
+        found=[]
+        for path in (self.home/"state").rglob("*.sqlite"):
+            with tempfile.TemporaryDirectory(dir=self.tmp) as d:
+                for f in path.parent.glob(path.name+"*"): shutil.copy2(f,d)
+                with closing(sqlite3.connect(Path(d)/path.name)) as s:
+                    names=[n for n, in s.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB '_cf_*' ORDER BY name")]
+                    if "refusals" in names: found.append({n:sorted(map(repr,s.execute(f'SELECT * FROM "{n}"'))) for n in names})
+        one,=found
+        return one
+    def same(self,a,b,jid,word=False):
+        """Nothing differs but the one row of the word itself."""
+        own=lambda r: r.startswith("('door:"+jid)
+        plain=lambda t: {**t,"refusals":[r for r in t["refusals"] if not own(r)]}
+        for name in a: self.assertEqual(plain(a)[name],plain(b)[name],name)
+        self.assertEqual(a.keys(),b.keys())
+        self.assertEqual(sum(map(own,b["refusals"])),int(word))
 
     # The course of one case.
     def begin(self,point,ttl=300,**kw):
@@ -200,7 +226,8 @@ class Door(Real):
         self.assertLessEqual(extra,len({*pending,*([door["doubt"]] if door["doubt"] else [])}),(door,sealed))
         if door["basis"]=="live": self.assertEqual((extra,door["doubt"]),(0,None))
         kind=self.words(root)
-        self.assertTrue(kind.startswith(rules.STOPS["late" if self.jobs(room,root)[self.who]["state"]=="unknown" else "confirmed"]),kind)
+        self.assertTrue(kind.startswith("已确认停止，在到期之后才交回" if self.jobs(room,root)[self.who]["state"]=="unknown" else "已确认停止。设备报告："),kind)
+        self.assertFalse(self.jobs(room,root)[self.who]["state"]=="unknown" and "没有执行" in "".join(self.lines(root)),self.lines(root))
         self.assertIn(kind,minutes(Owner(self.cfg),room["id"]))
         after={}
         later()
@@ -451,7 +478,7 @@ class Sides(Door):
                 self.settle(p:=self.start("iris",model=None))
                 self.end(p[0])
                 self.assertEqual(self.received(root,ids["iris"])["basis"],"none")
-                self.assertEqual(self.words(root),"已确认停止。此前做过什么没有记录")
+                self.assertEqual(self.words(root),"已确认停止。设备报告：此前做过什么没有记录")
                 self.assertEqual(len(self.did(ids["iris"])),acts)
 
 
@@ -488,6 +515,133 @@ class Review(local_delegate.Pair):
                         self.assertEqual(s.execute("SELECT count(*) FROM doors").fetchone(),(0,))
                     self.end(p)
 del local_delegate
+
+
+class Untouched(Door):
+    """The word is evidence. It may not turn an unknown end into "expired", nor write any other line of the business record."""
+    def around(self,how):
+        for point in ("start","check","look.1"):
+            with self.subTest(end=how,point=point),self.gateway():
+                self.model.rows.clear()
+                for q in self.procs: self.end(q)
+                for f in self.tmp.glob("atlas.log*"): f.unlink()
+                room,p,root,jid=self.begin(point,ttl=8 if how=="lease" else 300)
+                self.end_right(how,room,root)
+                self.end(p)
+                # Started again it hands in what it owes under the older rules, and stands right before the word.
+                self.freeze("door.before",self.who)
+                p=self.device(self.who)
+                self.frozen(p,self.who)
+                before,was=self.dump(),self.traced(root,jid)
+                self.same(before,before,jid)
+                p.send_signal(signal.SIGCONT)
+                self.until(lambda: self.saved(jid)["noted"])
+                after,now_=self.dump(),self.traced(root,jid)
+                self.same(before,after,jid,True)
+                self.assertEqual({**now_,"door":None},was)
+                self.assertEqual((now_["state"],now_["acted"]),("unknown" if how=="lease" else "cancelled","unknown"))
+                self.assertIn("停止前没有读取，也没有模型请求",self.words(root))
+                self.assertNotIn("没有执行","".join(self.lines(root)))
+                self.end(p)
+                # Said again, changed, and made up. Then two more starts.
+                said=dict(op="door",job=jid,attempt=self.saved(jid)["attempt"],reads=0,requests=0,other=0,open=[],doubt=None,basis="saved",saved=self.saved(jid)["shut"])
+                api=Link(self.cfg,self.who).api
+                self.assertTrue(api(said)["noted"])
+                for wrong in (dict(reads=3),dict(began=5),dict(attempt=gen()),dict(job=gen())): self.assertFalse(api({**said,**wrong})["noted"])
+                self.assertFalse(Link(self.cfg,"iris").api(said)["noted"])
+                with self.assertRaises(Error): api({**said,"state":"expired"})
+                self.assertEqual(self.dump(),after)
+                for _ in range(2): self.reopen(how=="pause")
+                self.assertEqual(self.dump(),after)
+                self.restore(how,room)
+                print(how,"·",point,"·",now_["state"],now_["start"],now_["acted"],"·",self.lines(root),flush=True)
+    def test_lease(self): self.around("lease")
+    def test_revoke(self): self.around("revoke")
+    def test_pause(self): self.around("pause")
+    def test_cancel(self): self.around("cancel")
+
+
+class Mixed(Sides):
+    """Stopped under a gateway that keeps no such word, and then without any right to connect. The rights never come back."""
+    test_either_side_older_works_and_stays_unconfirmed=test_work_left_by_the_older_device_program=None
+    def under(self,code):
+        link.PACKAGE=code
+        return self.gateway()
+    def leave(self,status):
+        """The old gateway, the new device: stopped at look.3, its rights gone, resumed until the stop is saved."""
+        room,p,root,jid=self.begin("look.3")
+        self.person(status)
+        self.until(lambda: self.jobs(room,root)[self.who]["finished"])
+        p.send_signal(signal.SIGCONT)
+        self.until(lambda: self.saved(jid)["phase"]=="stopped")
+        self.end(p)
+        saved=self.saved(jid)
+        self.assertEqual((bool(saved["shut"]),saved["first"],saved["tries"],saved["noted"]),(True,None,0,None))
+        return room,root,jid
+    def without_rights(self,status):
+        old,new=self.older(),link.PACKAGE
+        self.addCleanup(setattr,link,"PACKAGE",new)
+        with self.under(old):
+            room,root,jid=self.leave(status)
+            kept=self.dump()
+            for n in (1,2):
+                # Tried once for each start, refused, still owed. The older gateway is left as it was.
+                self.reopen(True)
+                self.assertEqual((self.saved(jid)["tries"],self.saved(jid)["noted"]),(n,None))
+                self.assertEqual(self.log(self.who,"door_refused")[-1]["reason"],"inactive")
+                self.assertEqual(self.dump(),kept)
+        counts=self.counts(jid)
+        with self.under(new):
+            self.unconfirmed(room,root,jid)
+            before=self.dump()
+            # The receipt is lost once: killed after the gateway has it.
+            self.freeze("door",self.who)
+            p=self.device(self.who)
+            self.frozen(p,self.who)
+            door=self.received(root,jid)
+            self.assertEqual((door["saved"],self.saved(jid)["noted"]),(self.saved(jid)["shut"],None))
+            self.end(p)
+            for _ in range(2):
+                self.reopen(True)
+                self.assertTrue(self.saved(jid)["noted"])
+                self.assertEqual((self.saved(jid)["tries"],self.received(root,jid)),(4,door))
+            after=self.dump()
+            self.same(before,after,jid,True)
+            self.assertTrue(self.words(root).startswith("已确认停止。设备报告：停止前读取 0 次，模型请求 2 次"))
+            person=next(p for p in Owner(self.cfg).snapshot()["people"] if p["id"]==self.who)
+            job=self.traced(root,jid)
+            self.assertEqual((person["status"],job["state"],job["reply"],len(self.facts(room)["jobs"])),(status,"cancelled",None,1))
+            with self.assertRaisesRegex(Error,"inactive"): Link(self.cfg,self.who).api(link.view())
+        with self.under(old):
+            self.assertEqual(self.traced(root,jid)["state"],"cancelled")
+            self.reopen(True)
+            self.assertEqual((self.dump(),self.saved(jid)["tries"]),(after,4))
+        with self.under(new): self.assertEqual(self.received(root,jid),door)
+        self.assertEqual(self.counts(jid),counts)
+        print(status,"· saved",door["saved"],"· received",door["at"],"· tries 2 refused, 1 receipt lost, 1 repeated · counts",counts,flush=True)
+    def test_paused(self): self.without_rights("paused")
+    def test_revoked_for_good(self): self.without_rights("revoked")
+
+    def test_a_credential_the_gateway_does_not_know(self):
+        """401 before anything else is looked at. Nothing is sent under it, and the stop stays owed on the device."""
+        old,new=self.older(),link.PACKAGE
+        self.addCleanup(setattr,link,"PACKAGE",new)
+        with self.under(old): room,root,jid=self.leave("paused")
+        path=self.base(self.who)/"studio"/self.cfg["space"]/(self.who+".token")
+        good=link.read(path)
+        with self.under(new):
+            before=self.dump()
+            link.save(path,"x"*43)
+            for _ in range(2):
+                self.reopen(True)
+                self.assertEqual(self.log(self.who,"door_kept")[-1],dict(who=self.who,reason="unauthorized",count=1,event="door_kept"))
+                self.assertEqual((self.saved(jid)["tries"],self.saved(jid)["noted"]),(0,None))
+                self.assertEqual(self.dump(),before)
+                self.unconfirmed(room,root,jid)
+            # It was kept: with the credential of this member it is handed in, still without any right.
+            link.save(path,good)
+            self.reopen(True)
+            self.assertTrue(self.received(root,jid))
 
 
 class Mutant(Door):
