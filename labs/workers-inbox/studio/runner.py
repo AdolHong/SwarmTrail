@@ -219,9 +219,14 @@ class Runner:
         CREATE TABLE IF NOT EXISTS admitted (job TEXT PRIMARY KEY, epoch TEXT);
         CREATE TABLE IF NOT EXISTS steps (job TEXT, n INTEGER, kind TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(job,n));
         CREATE TABLE IF NOT EXISTS doors (job TEXT PRIMARY KEY, shut INTEGER, basis TEXT, first INTEGER,
-          tries INTEGER NOT NULL DEFAULT 0, noted INTEGER);
+          tries INTEGER NOT NULL DEFAULT 0, noted INTEGER, reason TEXT);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
+        # An earlier version left a stop that is still owed as NULL. See `shut`.
+        if not any(x[1]=="reason" for x in self.db.execute("PRAGMA table_info(doors)")):
+            with self.db: self.db.execute("ALTER TABLE doors ADD COLUMN reason TEXT")
+        with self.db: self.db.execute("UPDATE doors SET noted=-1 WHERE shut IS NOT NULL AND noted IS NULL")
+        self.settled=set()          # Refused for what it says. Not worth a second try before the next start.
 
     def note(self,event,**fields):
         self.report(event,who=self.link.who,**fields)
@@ -280,8 +285,11 @@ class Runner:
         # A record from before steps were written down says nothing about what was done.
         known=self.db.execute("SELECT 1 FROM doors WHERE job=?",(jid,)).fetchone()
         self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
-        self.db.execute("UPDATE doors SET shut=?,basis=? WHERE job=? AND shut IS NULL",
-                        (now(),"live" if live else "saved" if known else "none",jid))
+        # Never earlier than the action, even if somebody set this clock back meanwhile. -1 is a stop that is still owed. The two
+        # older programs that would send it in a form their own gateways misread only look for NULL.
+        began=(self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,))[0] or 0
+        self.db.execute("UPDATE doors SET shut=?,basis=?,noted=-1 WHERE job=? AND shut IS NULL",
+                        (max(now(),began),"live" if live else "saved" if known else "none",jid))
 
     def word(self,jid):
         """What the gateway is told, built from the saved record alone, so every repetition is the same."""
@@ -289,7 +297,7 @@ class Runner:
             JOIN moments ON moments.job=id WHERE id=?""",(jid,)).fetchone()
         steps=self.db.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,)).fetchall()
         many=lambda kind: sum(k==kind for _,k,_ in steps)
-        return dict(op="door",job=jid,attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
+        return dict(op="door",v=2,job=jid,attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
             open=[n for n,k,s in steps if k=="request" and s!="answered"],
             # Only the last step can be saved without having been taken.
             doubt=next((n for n,_,s in steps if s=="planned"),None),basis=basis,saved=saved,**({"began":began} if began else {}))
@@ -300,25 +308,29 @@ class Runner:
         the word itself decides. An older one refuses it before it looks at anything, and the word waits here."""
         if not (unseen or self.gate()): return
         for jid, in self.db.execute("""SELECT doors.job FROM doors JOIN attempts ON id=doors.job JOIN moments ON moments.job=id
-                WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchall():
+                WHERE phase='stopped' AND noted=-1""").fetchall():
+            if jid in self.settled: continue
             with self.db: self.db.execute("UPDATE doors SET first=coalesce(first,?),tries=tries+1 WHERE job=?",(now(),jid))
             try:
                 got=wants(self.link.api(self.word(jid)),id=jid)
                 if type(got.get("noted")) is not bool: raise Error("incomplete_receipt",200)
             except Error as e:
                 if e.outside or e.status not in (400,403,404,409,410): raise
+                # Kept as owed, with the reason. What the gateway will not take from this word it will not take a moment later.
+                with self.db: self.db.execute("UPDATE doors SET reason=? WHERE job=?",(str(e),jid))
+                if str(e) in ("invalid_request","door_mismatch"): self.settled.add(jid)
                 self.note("door_refused",job=jid,reason=str(e))
                 continue
             # 0 is a final no: the gateway has another word, or never let this claim start.
-            with self.db: self.db.execute("UPDATE doors SET noted=? WHERE job=?",(now() if got["noted"] else 0,jid))
+            with self.db: self.db.execute("UPDATE doors SET noted=?,reason=NULL WHERE job=?",(now() if got["noted"] else 0,jid))
             self.note("door_noted",job=jid,noted=got["noted"])
 
     def mark(self,jid,phase,value=None,started=0,began=None,shut=False):
         with self.db:
-            if shut: self.shut(jid)
             self.db.execute("UPDATE attempts SET phase=?,result=?,started=started+? WHERE id=?",
                             (phase,value,started,jid))
             if began: self.db.execute("UPDATE moments SET began=? WHERE job=?",(began,jid))
+            if shut: self.shut(jid)
 
     def claim(self,jid,attempt,timing=None):
         try:
@@ -474,7 +486,7 @@ class Runner:
     def owing(self):
         """How many stops are saved here and not yet on record at the gateway."""
         return self.db.execute("""SELECT count(*) FROM doors JOIN attempts ON id=job
-            WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchone()[0]
+            WHERE phase='stopped' AND noted=-1""").fetchone()[0]
 
     def recover(self,unseen=False):
         # Finished and expired work is absent from the pending feed, so ask about every open attempt.

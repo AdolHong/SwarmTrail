@@ -384,7 +384,7 @@ class Link:
         self.door=None
         if self.who!="me":
             headers["X-SwarmTrail-Pulse"]="1"
-            headers["X-SwarmTrail-Door"]="1"
+            headers["X-SwarmTrail-Door"]="2"
             # An older gateway ignores both. Then the rooms are only known from this device's own reads.
             if self.rooms: headers["X-SwarmTrail-Rooms"]="1"
         try:
@@ -396,7 +396,7 @@ class Link:
                     # Naming the window is the proof of origin here. Without it nobody we know has answered.
                     if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
                             ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
-                    self.door=ready.get("door") is True
+                    self.door=ready.get("door")==2 and type(ready["door"]) is int
                     if self.who=="me" or ready.get("heartbeat")!=8000:
                         yield ws
                         return
