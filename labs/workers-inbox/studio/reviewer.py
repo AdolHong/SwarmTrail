@@ -32,6 +32,7 @@ from studio.runner import Late,Unopened
 STREAM=256*1024                 # Bytes read back from the program, its own events included.
 MIN_SECONDS,MAX_SECONDS=10,75
 MOST=8                          # Sessions per window on this device, whatever a gateway allows.
+ARM_MS=2                        # The delivery ends this much before its permit, and may take this long to arm its timer.
 SPARE_MS=8000                   # Left of the lease for sending the answer.
 OUTPUT=2000                     # Tokens the service may write, thinking included. Sent with the request.
 EXTRA=2000                      # Allowance for what the program adds by itself. test/local_claude.py measures it.
@@ -249,6 +250,37 @@ def tidy(text):
     return " ".join(re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"," ",text).split())
 
 
+def due(seconds):
+    """Have the system end this process then, whoever else is stopped or gone. The timer lives on in the program it becomes.
+    It covers that one process, not what it starts, and it stands still while the whole machine sleeps."""
+    signal.signal(signal.SIGALRM,signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK,{signal.SIGALRM})
+    signal.setitimer(signal.ITIMER_REAL,seconds)
+
+
+def deliver(pipe,text,until):
+    """Hand the words over by `until` or not at all. True only when they are known to be out.
+    A look at the clock does not help a process that is stopped right after it. So a process of its own does this, under a
+    timer that is armed before the last look: once stopped past the end, the system ends it before it can go on.
+    The caller lives on and still has the program to end."""
+    pid=os.fork()
+    if not pid:
+        code=1
+        try:
+            signal.signal(signal.SIGTERM,signal.SIG_DFL)
+            at=clock()
+            left=until-at-ARM_MS
+            if left>0:
+                due(left/1000)
+                # Armed late means due late. Within ARM_MS it is due before the end.
+                if clock()-at<=ARM_MS:
+                    pipe.write(text)
+                    pipe.close()
+                    code=0
+        finally: os._exit(code)
+    return os.waitpid(pid,0)[1]==0
+
+
 def supervise():
     """A small process between the runner and the session. It outlives a killed runner just long enough to clean up."""
     def say(x): print(encoded(x),flush=True)
@@ -273,8 +305,9 @@ def supervise():
                         continue
                     begun=clock()
                     try: child=subprocess.Popen(spec["cmd"],cwd=spec["cwd"],env=spec["env"],stdin=subprocess.PIPE,
-                                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
-                    except OSError: return say("failed")
+                                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,
+                                                preexec_fn=lambda: due(spec["seconds"]+1))
+                    except (OSError,subprocess.SubprocessError): return say("failed")
                     # A separate empty marker for each pipe survives a lost confirmation.
                     # No other concurrent delivery can clear it. No request data is stored.
                     pending=None
@@ -291,8 +324,10 @@ def supervise():
                         say("late")
                         continue
                     try:
-                        child.stdin.write(go["text"].encode())
+                        out=deliver(child.stdin,go["text"].encode(),go["until"])
                         child.stdin.close()
+                        # Perhaps out, perhaps not. The program ends either way, and nobody claims a zero.
+                        if not out: return say("unsure")
                         # No text, identifiers or counters. A later switch cannot
                         # overtake this record because delivery still holds the lock.
                         if pending:
