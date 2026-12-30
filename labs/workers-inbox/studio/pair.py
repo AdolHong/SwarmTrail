@@ -305,7 +305,10 @@ def repeat(me,state,text,key,room,to,original,ttl):
     place=[(saved.get("packet") or {}).get(k) for k in ("room","rev")]
     need(all(place),"target_unverified")
     known=next((r for r in state["rooms"] if r["id"]==place[0]),None)
-    need(not known or named(me,known,room,to),"key_conflict")
+    if known and not named(me,known,room,to):
+        # Never left, and its conversation is not what it was: that is the reason to give, whatever was named instead.
+        if not notice.tried(me,key): target.original(me,key,state["rooms"])
+        raise Error("key_conflict",409)
     parent=original["id"] if original else None
     def lines(packet,chosen,_):
         if not may(me,chosen): refuse(me,chosen)

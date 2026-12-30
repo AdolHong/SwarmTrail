@@ -149,9 +149,10 @@ class Offline(unittest.TestCase):
         cases=[ # fault, saved locally, stored by the gateway
             ("before outbox commit",lambda o:self.crash_commit(module,"INSERT OR IGNORE INTO outbox"),0,0),
             ("after outbox commit",lambda o:self.cut(o.link,"post","before"),"saved",0),
-            ("connected, before the note that it leaves",lambda o:self.crash_commit(module,"UPDATE outbox SET sent=1"),"saved",0),
+            ("connected, before the note that it leaves",lambda o:self.crash_commit(module,"UPDATE outbox SET sent=1"),"unsure",0),
             ("gateway stored, receipt lost",lambda o:self.cut(o.link,"post","after"),"unsure",1),
             ("before receipt commit",lambda o:self.crash_commit(module,"UPDATE outbox SET answer"),"unsure",1)]
+        left=set()
         for name,arm,local,remote in cases:
             with self.subTest(fault=name):
                 room=self.room()
@@ -162,9 +163,17 @@ class Offline(unittest.TestCase):
                     person.first(o,m)
                 self.killed(work)
                 again=Owner(self.cfg)
-                self.assertEqual([(p["key"],p["state"]) for p in again.pending()],[(m["key"],local)] if local else [])
+                self.assertEqual([(p["key"],p["state"]) for p in again.pending() if p["key"] not in left],[(m["key"],local)] if local else [])
                 self.assertEqual(len(again.snapshot(room["id"])["messages"]),remote)
                 if local: self.assertEqual(again.receipt(m["key"])["status"],"stored" if remote else "unknown")
+                if local=="unsure" and not remote:
+                    # One of its two records says that it left, the other does not. That is no proof, so it is only asked about.
+                    left.add(m["key"])
+                    for digest in (None,"0"*64):
+                        with self.assertRaisesRegex(link.Error,"maybe_sent"): again.write(m,digest)
+                    self.assertEqual(again.snapshot(room["id"])["messages"],[])
+                    self.control(room)
+                    continue
                 state=self.owner.snapshot()
                 if local=="saved":
                     # It never left, so a person may look at it and send it.
@@ -173,7 +182,7 @@ class Offline(unittest.TestCase):
                 else: first=again.write(m) if local else person.first(again,m)
                 second=again.write(m)
                 self.assertEqual((first["id"],second["duplicate"]),(second["id"],True))
-                self.assertEqual(again.pending(),[])
+                self.assertEqual([p for p in again.pending() if p["key"] not in left],[])
                 with self.assertRaisesRegex(link.Error,"key_conflict"): again.write(dict(m,body="另一段"))
                 self.online("atlas")
                 self.assertEqual((len(self.inbox("atlas",first["id"])),len(self.signed(first["id"])),

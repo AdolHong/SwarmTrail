@@ -289,7 +289,7 @@ class Browser(Base):
             if not reached: self.assertEqual(self.again(m)[0],200)
 
     def test_other_operations(self):
-        m=self.lost(op="new",key=gen(),title="新事项",kind="group",members=[dict(id="atlas",role="research",wake=True)])
+        m=self.lost(op="new",title="新事项",kind="group",members=[dict(id="atlas",role="research",wake=True)])
         before,_,added=self.page("新建会话",m)
         self.told(before,"新建会话","新事项","（atlas）","查证","可被点名执行")
         self.assertEqual((added,[r["title"] for r in self.owner.snapshot()["rooms"]].count("新事项")),(1,1))

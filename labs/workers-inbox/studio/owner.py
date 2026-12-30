@@ -241,10 +241,9 @@ class Owner:
             need(room,"target_changed")
             need(named(room),"key_conflict")
             return room
-        pin=target.pinned(self.link,key)
-        room=next((r for r in rooms if pin and r["id"]==pin[0]),None)
-        need(not room or named(room),"key_conflict")
-        return target.original(self.link,key,rooms)
+        room=target.original(self.link,key,rooms)
+        need(named(room),"key_conflict")
+        return room
 
     def forget(self,key):
         target.unpin(self.link,key)
