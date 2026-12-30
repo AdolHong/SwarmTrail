@@ -310,7 +310,10 @@ class Controls(Case):
         """Counted, not judged. The words were out while the right held, and the program is stopped before it reads them."""
         seen,ended,fact=self.measure(4,"withdrawn",frozen=True)
         self.assertLess(seen["delivered"]["at"],ended)
-        self.assertIn("released",seen)
+        self.assertIn("holding",seen)
+        if "released" not in seen:          # Ended by its supervisor before it could go on. Then all words are still there.
+            self.assertLess(ended,seen["exited"]["at"])
+            self.assertEqual((fact["noted"],fact["left"]),(False,fact["size"]))
         self.assertFalse(fact["answer"])
 
 
