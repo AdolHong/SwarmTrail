@@ -99,7 +99,9 @@ function fact(j,review){
   if(j.state==='unknown') return '已到期，结果未知'+(acted?'。'+acted:'')
   return acted||(kind==='unsure'?'网关已停止放行，没有可采用的结果':'网关已停止放行')
 }
+const doubted=j=>['cancelled','expired','unknown'].includes(j.state)&&j.door_doubt===true
 function evidenceOf(j,review){
+  if(doubted(j)) return '未确认。收到过停止报告，但它前后矛盾或缺少内容，不作证据，原件保留待核'
   const d=word(j,review)
   if(!d) return null
   const parts=[`读取 ${d.reads} 次`,`模型请求 ${d.requests} 次`,...(d.other?[`其他动作 ${d.other} 次`]:[])]
@@ -113,7 +115,7 @@ const ending=(j,review)=>{
   return [...(how?['停止情况 '+how]:[]),...(said?['停止证据 '+said]:[])]
 }
 const reviewed=j=>delegated(findMsg(j.root))
-const unsettled=(j,review)=>j.state==='cancelled'&&!notRun.includes(halt(j,review))&&!word(j,review)
+const unsettled=(j,review)=>j.state==='cancelled'&&(doubted(j)||!notRun.includes(halt(j,review))&&!word(j,review))
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)

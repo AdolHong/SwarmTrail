@@ -127,6 +127,7 @@ def word(job,review):
 
 def evidence(job,review):
     """What the device itself reported about its stop. It is no judgement about the work: a zero here is a count, not "没有执行"."""
+    if doubted(job): return DOUBT
     d=word(job,review)
     if not d: return None
     parts=[f"读取 {d['reads']} 次",f"模型请求 {d['requests']} 次",*([f"其他动作 {d['other']} 次"] if d["other"] else [])]
@@ -137,6 +138,14 @@ def evidence(job,review):
     return "。".join(["已确认停止"+("，在到期之后才交回，不能说明到期后没有动作" if late else ""),"设备报告："+done,
         *(["第 "+"、".join(map(str,d["open"]))+" 步的模型请求没有答复记录，可能仍在途或已受理，收不回"] if d["open"] else []),
         *([f"第 {d['doubt']} 步是否真的执行不能确定，已计入"] if d["doubt"] is not None else [])])
+
+
+DOUBT="未确认。收到过停止报告，但它前后矛盾或缺少内容，不作证据，原件保留待核"
+
+
+def doubted(job):
+    """An earlier gateway took a word that is no evidence. This one says so, next to whatever else is on record."""
+    return job["state"] in ("cancelled","expired","unknown") and job.get("door_doubt") is True
 
 
 def ending(job,review):
@@ -171,7 +180,7 @@ def halt(job,review):
 
 def unconfirmed(job,review):
     """Cancelled reads like an end. Say so unless it is on record that nothing ran, or that the device has stopped."""
-    return job["state"]=="cancelled" and halt(job,review) not in NOT_RUN and not word(job,review)
+    return job["state"]=="cancelled" and (doubted(job) or halt(job,review) not in NOT_RUN and not word(job,review))
 
 
 def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):
@@ -436,6 +445,7 @@ class Owner:
                     review=delegated(asked.get(j["root"]))
                     kind=halt(j,review)
                     if j["state"]=="running" and j.get("start") in ("cleared","unrecorded"): text="仍在进行，关闭窗口后可能还会动作，不会再有确认"
+                    elif doubted(j): text=DOUBT
                     elif kind and kind not in NOT_RUN and not word(j,review): text=STOPS[kind]
                     else: continue
                     out.append(dict(id=j["id"],root=j["root"],room=r["title"],bot=j["bot"],state=j["state"],text=text))
