@@ -212,6 +212,8 @@ python3 -I -B test/local_sender.py -v
 python3 -I -B test/local_timeout.py -v
 # 同名重建、缺原目标依据、已保管与到期、群消息部分签收，含真实时限。各例可用 -k 并行
 python3 -I -B test/local_target.py -v
+# 原号绑定全部内容：真实等满 12 秒和短暂失答，逐项改动后按原号再发。设 DESK_PLAYWRIGHT 时连同工作台页面实测
+python3 -I -B test/local_intent.py -v
 # L1 至 L8，本机端到端。两组互相独立，可同时运行
 python3 -I -B test/local_offline.py -k test_1 -k test_2 -k test_3 -v
 python3 -I -B test/local_offline.py -k test_4 -k test_5 -k test_6 -k test_7 -k test_8 -v
