@@ -468,14 +468,16 @@ class Review(local_delegate.Pair):
                     else: self.hold()
                     p=self.receiver()
                     asked=self.ask("atlas","iris",wait=0)
+                    jid=self.job(room,asked["id"])["id"]
                     if point=="check": self.until((self.tmp/"iris.log.frozen").exists)
-                    else: self.until(lambda: self.log("iris","session_opened"),20)
+                    else: self.until(lambda: any(e["job"]==jid for e in self.log("iris","session_opened")),20)
+                    # The mark is set a moment before the process stands.
+                    time.sleep(.2)
                     self.cancel(room,asked["id"])
                     if point=="check":
                         (self.tmp/"iris.log.frozen").unlink()
                         p.send_signal(signal.SIGCONT)
                     else: self.hold(False)
-                    jid=self.job(room,asked["id"])["id"]
                     self.until(lambda: self.journal("iris",jid)[0]=="stopped",30)
                     self.delivered(room,self.note(room))
                     text=self.cli("trace",asked["id"])
