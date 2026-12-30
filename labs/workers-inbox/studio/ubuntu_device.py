@@ -9,7 +9,7 @@ import sys
 from contextlib import closing
 
 from studio import host
-from studio.brain import READS,act,declare,result
+from studio.brain import READS,act,declare,gated,result
 from studio.runner import acted,counts
 from studio.link import Error,Link,folder,gen,grow,need,now,prepare,read,remove_tokens,save,settings,submit,wants
 
@@ -17,8 +17,9 @@ RANKING=r'查(昨晚|今天|前天|同批|[0-9]{4}-[0-9]{2}-[0-9]{2})虚构实�
 QUESTION=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello unknownpc|'+RANKING+r')'
 
 
+@gated
 @declare(READS)
-def answer(home,who,task,report):
+def answer(home,who,task,report,*,permit=None):
     match=re.fullmatch(QUESTION,task["question"]["body"])
     need(match and who=="atlas" and task["role"]=="research" and not task.get("previous"),"invalid_question")
     q=task["question"]
@@ -30,7 +31,7 @@ def answer(home,who,task,report):
     if match[2]=="Hello unknownpc":
         out=result("Hello from unknownpc!","greeting")
     else:
-        out=act(home,who,task,report)
+        out=act(home,who,task,report,permit=permit)
     code="UB-"+secrets.token_hex(4).upper()
     out["body"]=f"unknownpc 回执 {code} · {match[1]}。"+out["body"]
     out["data"]["receipt"]=code
