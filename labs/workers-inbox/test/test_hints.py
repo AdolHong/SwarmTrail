@@ -4,6 +4,7 @@ The codes are read from the programs themselves, so a new one without words fail
 """
 import ast
 import contextlib
+import inspect
 import io
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import cli,delegate,link,notice,pair,target
+from studio import cli,delegate,link,mac,notice,pair,reviewer,target
 
 CODE="[a-z][a-z_]*[a-z]"
 NEXT="请|先|再|用 |执行|查看|核对|不用|稍后|可以|可按"
@@ -44,7 +45,49 @@ def answers(*methods):
     return set().union(*(found[m] for m in methods))
 
 
+# Codes without words, each with the place that keeps it away from a person at a command of the product.
+# A code found anywhere else, or a new one, must get words or an entry here. Both are a decision, not an accident.
+INSIDE={
+    "log of the device: the program records it and goes on, nobody typed anything":{
+        "brain":"action_kind bad_evidence model_output",
+        "runner":"action_not_allowed answer_late corrupt_result gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
+        "reviewer":"lease_ending review_cut review_failed review_large review_off review_older review_output review_place review_session review_supervisor review_timeout",
+        "host":"model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control","link":"who"},
+    "between device and gateway: a claim, a start, a result or a receipt":{
+        "studio-store":"ack_required bad_result claimed lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable policy review_closed session_required start_required unavailable"},
+    "answered to the connected web assistant, not to a command":{
+        "mac-worker":"denied grant_ending invalid_result parent_unavailable source_changed tag_in_use trial_limit unavailable",
+        "research-worker":"already_replied bad_directory confirmation_expired denied draft_limit grant_ending inbox_full invalid_letter message_conflict no_listener tag_in_use trial_complete trial_limit"},
+    "older demonstrations and the research bench, run by the maintainer":{
+        "agents":"already_answered denied full id_conflict revoked","events":"message_conflict","index":"revoked",
+        "research":"dispatch_mismatch evidence_mismatch execution_not_confirmed incomplete_or_ambiguous not_closed not_direct release_changed reply_mismatch unexpected_result unknown_command",
+        "research_device":"changed_manifest manifest usage_device_prepare_start_status_signal_letter_evidence_stop",
+        "ubuntu_device":"invalid_command invalid_parent wrong_device wrong_origin"},
+}
+
+
 class Hints(unittest.TestCase):
+    def test_every_code_of_the_candidate_has_words_or_a_stated_place(self):
+        """All programs, all gateways, no module left out. An entry that no longer exists fails too."""
+        lists=[cli.HINTS,pair.HINTS,pair.ISSUED,pair.RECOVERY_HINTS,delegate.HINTS,reviewer.HINTS,
+               dict(re.findall(r'"(\w+)":"([^"]*)"',inspect.getsource(mac.hint)))]
+        worded=set().union(*lists)
+        found={p.stem:refusals(p.stem) for p in (LAB/"studio").glob("*.py")}
+        for p in (LAB/"src").glob("*.mjs"): found[p.stem]=set(re.findall(r"\d{3},\s*'("+CODE+")'",p.read_text()))
+        self.assertGreater(len(set().union(*found.values())),250)
+        inside={}
+        for places in INSIDE.values():
+            for name,codes in places.items(): inside.setdefault(name,set()).update(codes.split())
+        for name,codes in found.items():
+            with self.subTest(module=name): self.assertEqual(codes-worded,inside.get(name,set())-worded)
+            with self.subTest(module=name,stale=True): self.assertLessEqual(inside.get(name,set()),codes)
+
+    def test_the_words_of_the_local_review_command(self):
+        for code in sorted({"capability","claude_missing","claude_outdated","review_limits","review_untimed","not_confirmed","not_local"}):
+            with self.subTest(code=code),patch.object(reviewer,"run",side_effect=link.Error(code)):
+                with self.assertRaises(link.Error) as e: reviewer.main()
+                self.told(code,str(e.exception).replace(code,""))
+
     def told(self,code,words):
         self.assertIsNotNone(words,code)
         self.assertRegex(words,"[\u4e00-\u9fff]{4}",code)
@@ -72,7 +115,7 @@ class Hints(unittest.TestCase):
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
         words=dict(re.findall(r"(\w+):'([^']*)'",page.split("const errors={")[1].split("\n}\n")[0].split("\nconst ")[0]))
-        for code in sorted({"key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key"}|answers("write","post","room")):
+        for code in sorted({"key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key"}|answers("write","post","room")|{"wake_not_allowed","fixed_dm","bad_pin"}):
             with self.subTest(code=code): self.told(code,words.get(code))
 
     def test_each_command_prints_them(self):

@@ -235,6 +235,11 @@ def hint(exc):
         "invalid_pair":"配对编号无效或已过期。请核对当前授权页的 16 位编号。",
         "closed":"窗口已关闭。可以重新开启连接。",
         "expired":"窗口已到期。可以重新开启连接。",
+        "mac_offline":"这台 Mac 没有连上，没有核验通过。请先开启连接，再试一次。",
+        "invalid_question":"内容不合适，没有发出。请缩短到 1200 字以内后再试。",
+        "invalid_web_record":"网页端的记录不完整，没有采用。请重新发起后再核对。",
+        "missing_receipt":"还没有查到对应的签收记录，不能算完成。请稍后再次核对。",
+        "receipt_mismatch":"签收记录与原消息对不上，没有采用。请核对原消息编号。",
         "network":"网络连接暂时不可用，请先核对在线状态。"
     }.get(str(exc),str(exc))
 

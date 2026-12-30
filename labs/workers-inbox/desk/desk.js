@@ -52,6 +52,7 @@ const errors={
   no_local_record:'本机没有这个编号的操作，没有发出。请核对编号。',bad_room:'会话编号不完整，请重新选择会话。',
   need_key:'编号不完整，请刷新后再试。',closing:'窗口即将到期，没有保存。请新开窗口后再发。',target_changed:'目标已变化，没有发出。请重新选择会话并核对后发送。',busy:'有较多任务正在执行，请先等一部分完成。',
   forbidden:'本机入口已失效，请从终端重新打开工作台。',network:'连接暂时中断。提交结果待核对，请勿直接重复发送。',
+  wake_not_allowed:'旁听成员不能接收委托。请先换成其他角色。',fixed_dm:'私聊的成员固定，群聊最多八位。请另建会话。',bad_pin:'这条消息不能置顶。请核对后再试，进行中的委托要等结束。',
   invalid_request:'请求无法处理，请检查输入。',expired:'本次试用已经到期。',closed:'本次试用已经结束。',
   stop_incomplete:'部分设备尚未确认停用，请用终端执行 ./trail stop 重试。'}
 const samples=[
