@@ -6,6 +6,7 @@
   "engines": { "node": ">=22.19" },
   "scripts": {
     "rehearse": "python3 -IB test/local_issued.py",
+    "rehearse-install": "python3 -IB test/local_install.py",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {

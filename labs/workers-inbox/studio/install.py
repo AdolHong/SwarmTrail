@@ -1,0 +1,415 @@
+"""The first installation of the one service, written by number only. The contract is LOCAL-ISSUER.md.
+
+Two writes: create an empty service, then submit and deploy one version to the number the platform returned. The name
+is random and never used to write. Every write is in the journal before it can leave, and it leaves at most once:
+nothing here retries, follows a redirect or deletes by itself. After an interruption only reads decide. What they
+prove done goes on, what provably never left needs a new yes, and everything else stops.
+"""
+import base64
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from urllib.parse import urlsplit
+
+from agents.agent import encoded
+from studio import cloud,gateway,issued,link,provision
+from studio.link import ID,PACKAGE,Error,gen,need,now,read
+
+MODULES=("issued-worker","studio","studio-store","shared")
+STORES=dict(MAIL="IssuedMailbox",BOOK="RoundBook")
+CLASSES=sorted(STORES.values())
+DATE="2026-08-01"
+WAITS,PAUSE=10,3
+# A plain no: this request changed nothing. Any other failure leaves the result open.
+NO={400,401,403,404,409,413,415,422}
+LATER={"install_unsettled","install_store","cloudflare_read","cloudflare_answer"}
+FACTS=("account","name","mark","worker","version","tag","created")
+# The address of the loopback stand-in. Set only inside a rehearsal child, never by config or environment.
+STAND_IN=None
+
+
+def permit():
+    """THE switch. Writing to the real platform is the owner's decision and stays refused here, before any read or
+    write, whatever was confirmed. LOCAL-ISSUER.md lists what else has to change with it."""
+    if link.ISOLATED and STAND_IN and STAND_IN==provision.API and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}/client/v4",STAND_IN): return
+    raise Error("unbound_write")
+
+
+def address():
+    """Where the ends will find the service. A real address is undecided: its entry stays closed after installing."""
+    raise Error("unbound_write")
+
+
+# The journal
+
+def path(): return link.BASE/"install.json"
+
+
+def keep(j):
+    """On disk before anything depends on it, also when the power fails."""
+    tmp=path().with_suffix(".tmp")
+    with open(os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),"w") as f:
+        f.write(encoded(j)+"\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp,path())
+    folder=os.open(link.BASE,os.O_RDONLY)
+    try: os.fsync(folder)
+    finally: os.close(folder)
+
+
+def load():
+    if not os.path.lexists(path()): return None
+    try:
+        j=read(path())
+        good=(j["v"]==1 and re.fullmatch(ID,j["service"]) and re.fullmatch("swarmtrail-[0-9a-f]{20}",j["name"]) and
+              re.fullmatch("swarmtrail-install-"+ID,j["mark"]) and re.fullmatch(ID,j["account"]) and
+              (j["worker"] is None or re.fullmatch(ID,j["worker"])) and (j["version"] is None or re.fullmatch(cloud.UUID,j["version"])) and
+              j["stage"] in ("approved","removed") and all(s["kind"] in ("create","deploy","delete") and re.fullmatch(ID,s["run"]) and
+              s["state"] in ("about","open","done","refused","unsent") for s in j["log"]))
+    except (ValueError,KeyError,TypeError,RecursionError): good=False
+    need(good,"install_damaged")
+    # Saved before the connection was made, and never after it. So this one did not leave.
+    for step in j["log"]:
+        if step["state"]=="about": step["state"]="unsent"
+    return j
+
+
+def latest(j,kind): return next((s for s in reversed(j["log"]) if s["kind"]==kind),None)
+
+
+# Writing
+
+def deliver(j,kind,method,where,body=None):
+    """One request, sent once. `body` is told the number of this attempt. Returns the platform's own result."""
+    permit()
+    login=cloud.credential()
+    need(load()==j,"record_changed")
+    step=dict(kind=kind,run=gen(),state="about",at=now())
+    raw=encoded(body(step)).encode() if body else None
+    j["log"].append(step)
+    keep(j)
+    at=urlsplit(provision.API+base(j)+where)
+    con=(http.client.HTTPSConnection if at.scheme=="https" else http.client.HTTPConnection)(at.hostname,at.port,timeout=60)
+    try:
+        try: con.connect()
+        except OSError:
+            step["state"]="unsent"
+            keep(j)
+            raise Error("install_not_sent") from None
+        step["state"]="open"
+        keep(j)
+        try:
+            con.request(method,at.path+("?"+at.query if at.query else ""),raw,
+                        {**login,"Content-Type":"application/json","User-Agent":"SwarmTrail-Studio/0.5","Connection":"close"})
+            answer=con.getresponse()
+            data=json.loads(answer.read(cloud.MAX))
+            ok,codes=data["success"],[x["code"] for x in data["errors"]]
+            result=data["result"]
+        except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError,RecursionError): raise Error("install_unknown") from None
+    finally: con.close()
+    if answer.status in NO and ok is False and codes:
+        step.update(state="refused",code=codes[0])
+        keep(j)
+        raise Error("install_name_taken" if kind=="create" and answer.status==409 else "install_refused")
+    need(200<=answer.status<300 and ok is True and (isinstance(result,dict) or kind=="delete"),"install_unknown")
+    return result
+
+
+def base(j): return "/accounts/"+j["account"]
+
+
+def at(j): return "/workers/workers/"+j["worker"]
+
+
+# Reading
+
+def patiently(ask):
+    """Reads may lag behind a write. Something that contradicts the journal is not asked twice."""
+    for left in range(WAITS,-1,-1):
+        try: return ask()
+        except Error as e:
+            if str(e) not in LATER: raise
+            if not left: raise Error("install_store" if str(e)=="install_store" else "install_unknown") from None
+        time.sleep(PAUSE)
+
+
+def mine(j,w,number):
+    """Number, name, mark and closed entries, all of them."""
+    need(isinstance(w,dict) and w.get("id")==number and w.get("name")==j["name"] and w.get("tags")==[j["mark"]],"install_mismatch")
+    entry=w.get("subdomain")
+    need(isinstance(entry,dict) and entry.get("enabled") is False and entry.get("previews_enabled") is False,"install_entry")
+    return w
+
+
+def find(j):
+    """Our service, or None if nothing carries its number, name or mark. Anything in between stops."""
+    listed=cloud.rows(base(j)+"/workers/workers")
+    named={w["id"] for w in listed if w.get("name")==j["name"]}
+    marked={w["id"] for w in listed if j["mark"] in (w.get("tags") or [])}
+    number=j["worker"]
+    if not number:
+        if not named and not marked: return None
+        need(marked,"install_name_taken")
+        need(named==marked and len(marked)==1,"install_mismatch")
+        number,=marked
+        said=(latest(j,"create") or {}).get("answer")
+        need(re.fullmatch(ID,number) and said in (None,number),"install_mismatch")
+    # The platform accepts a name in the same place as a number, and does not say which one wins.
+    need(not any(w.get("name")==number for w in listed) and named|marked<={number},"install_mismatch")
+    try: w=cloud.fetch(base(j)+"/workers/workers/"+number)["result"]
+    except cloud.Missing:
+        need(not named and not marked and not any(w["id"]==number for w in listed),"install_unsettled")
+        return None
+    mine(j,w,number)
+    need(named==marked=={number},"install_unsettled")
+    return w
+
+
+def versions(j):
+    found=cloud.rows(base(j)+at(j)+"/versions")
+    return {v["id"]:(v.get("annotations") or {}).get("workers/tag") for v in found}
+
+
+def stores(j):
+    """Class and number of every store that belongs to this name."""
+    found=[(n.get("class"),n["id"]) for n in cloud.rows(base(j)+"/workers/durable_objects/namespaces") if n.get("script")==j["name"]]
+    need(len({c for c,_ in found})==len(found) and {c for c,_ in found}<=set(CLASSES),"install_mismatch")
+    return dict(found)
+
+
+def used(w):
+    """Whether anything else in the account depends on this service. Its binding to its own stores is not that."""
+    refs=w.get("references")
+    need(isinstance(refs,dict) and all(isinstance(x,list) for x in refs.values()),"cloudflare_answer")
+    return any(not isinstance(r,dict) or r.get("worker_id")!=w["id"] for x in refs.values() for r in x)
+
+
+def blank(j,w):
+    """Created and never touched since."""
+    need(w.get("deployed_on") is None and not used(w) and not versions(dict(j,worker=w["id"])) and not stores(j),"install_mismatch")
+    return w
+
+
+def bindings(j):
+    return [*(dict(type="plain_text",name=k,text=v) for k,v in
+              dict(ORIGIN=j["url"],SERVICE=j["service"],ISSUER=j["pub"],KID=j["kid"],**(dict(LOCAL="1") if j["local"] else {})).items()),
+            *(dict(type="durable_object_namespace",name=k,class_name=v) for k,v in STORES.items())]
+
+
+def verify(j):
+    """Number, name, mark, version, deployment, bindings and new stores, read back. The answer to a write is not enough."""
+    w=find(j)
+    need(w,"install_unsettled")
+    need(not used(w),"install_mismatch")
+    seen=versions(j)
+    need(seen,"install_unsettled")
+    need(seen=={j["version"]:j["tag"]},"install_mismatch")
+    try:
+        v=cloud.fetch(base(j)+at(j)+"/versions/"+j["version"])["result"]
+        live=cloud.fetch(base(j)+"/workers/scripts/"+j["name"]+"/deployments")["result"]["deployments"]
+    except cloud.Missing: raise Error("install_unsettled") from None
+    try:
+        need(live and w.get("deployed_on"),"install_unsettled")
+        need(v["id"]==j["version"] and v["annotations"]["workers/tag"]==j["tag"] and len(live)==1 and
+             [(x["version_id"],x["percentage"]) for x in live[0]["versions"]]==[(j["version"],100)],"install_mismatch")
+        bound={b["name"]:b for b in v["bindings"]}
+        need(len(bound)==len(v["bindings"])==len(bindings(j)) and
+             all(bound.get(b["name"],{}).get(k)==x for b in bindings(j) for k,x in b.items()),"install_binding")
+        have=stores(j)
+        need(j["created"] in (None,CLASSES) and sorted(have)==CLASSES,"install_store")
+        need(all(bound[k]["namespace_id"]==have[c] for k,c in STORES.items()),"install_binding")
+        return dict(deployment=live[0]["id"],stores=have)
+    except (KeyError,TypeError,AttributeError): raise Error("cloudflare_answer") from None
+
+
+# Installing
+
+def content(j,tag=""):
+    return dict(main_module="issued-worker.mjs",compatibility_date=DATE,
+        modules=[dict(name=n+".mjs",content_type="application/javascript+module",
+                      content_base64=base64.b64encode((PACKAGE/"src"/(n+".mjs")).read_bytes()).decode()) for n in MODULES],
+        bindings=bindings(j),exports={c:dict(type="durable-object",storage="sqlite") for c in CLASSES},
+        annotations={"workers/tag":tag,"workers/message":"SwarmTrail first install"})
+
+
+def digest(j): return hashlib.sha256(encoded(content(j)).encode()).hexdigest()
+
+
+def told(j):
+    return ("  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随机生成\n  标记  "+j["mark"]+"\n  地址  "+j["url"]+
+            "\n  新建存储类  "+"、".join(CLASSES)+"\n  公开入口和预览入口  保持关闭")
+
+
+def propose(rec):
+    """Shows what would be written. Nothing is written or saved before the yes."""
+    from studio.setup import account
+    chosen=account()
+    gateway.use(chosen)
+    j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=chosen,name="swarmtrail-"+secrets.token_hex(10),
+           mark="swarmtrail-install-"+gen(),url=address(),local=True,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
+    j["digest"]=digest(j)
+    need(not find(j) and not stores(j),"install_name_taken")
+    issued.yes("准备完成，还没有写入云端。确认后依次发出两次管理写入，各一次，不自动重发：\n"+told(j)+
+        "\n  第 1 次  新建空服务，并先保存返回的编号\n  第 2 次  按这个编号提交程序并部署\n随后只读核对，全部相符才登记。"
+        "中断不会自动删除，清理用 pair discard 另行确认。\n输入 yes 继续，直接回车返回。")
+    keep(j)
+    return j
+
+
+def again(j,kind):
+    what=dict(create="第 1 次写入，新建空服务",deploy="第 2 次写入，按编号 "+str(j["worker"])+" 提交程序并部署")[kind]
+    step=latest(j,kind)
+    why="已核实上次没有生效。" if step else "上次停在这一步之前。"
+    issued.yes(why+"继续原安装需要你重新确认：\n"+told(j)+"\n  将发出  "+what+"\n输入 yes 继续，直接回车返回。")
+
+
+def created(j):
+    """True if the empty service exists, False if it provably was never made. Everything else stops."""
+    step=latest(j,"create")
+    if step and step["state"] in ("open","done"):
+        def there():
+            w=find(j)
+            need(w,"install_unsettled")
+            return blank(j,w)
+        j["worker"]=patiently(there)["id"]
+        step["state"]="done"
+        keep(j)
+        return True
+    need(find(j) is None,"install_mismatch")
+    return False
+
+
+def create(j):
+    made=deliver(j,"create","POST","/workers/workers",
+        lambda step:dict(name=j["name"],tags=[j["mark"]],subdomain=dict(enabled=False,previews_enabled=False)))
+    step=latest(j,"create")
+    need(isinstance(made.get("id"),str) and re.fullmatch(ID,made["id"]),"install_unknown")
+    step["answer"]=made["id"]
+    keep(j)         # The number first, whatever else the answer says.
+    mine(j,made,made["id"])
+    need(created(j),"install_unknown")
+
+
+def deployed(j):
+    step=latest(j,"deploy")
+    if step and step["state"] in ("open","done"):
+        def there():
+            need(find(j),"install_unsettled")
+            seen=versions(j)
+            need(seen,"install_unsettled")
+            need(list(seen.values())==[step["run"][:24]] and step.get("answer") in (None,*seen),"install_mismatch")
+            return [*seen][0]
+        j.update(version=patiently(there),tag=step["run"][:24])
+        step["state"]="done"
+        keep(j)
+        return True
+    w=find(j)
+    need(w,"install_gone")
+    blank(j,w)
+    return False
+
+
+def deploy(j):
+    made=deliver(j,"deploy","POST",at(j)+"/versions?deploy=true",lambda step:content(j,step["run"][:24]))
+    step=latest(j,"deploy")
+    need(isinstance(made.get("id"),str) and re.fullmatch(cloud.UUID,made["id"]),"install_unknown")
+    step["answer"]=made["id"]
+    try: j["created"]=sorted(made["exports_reconciliation"]["created"])
+    except (KeyError,TypeError): j["created"]=[]
+    keep(j)
+    need(deployed(j),"install_unknown")
+
+
+def run(rec):
+    """From wherever the journal stands to a verified service. Returns what the registration adds."""
+    permit()
+    j=load()
+    sure=j is None      # One yes covers both writes, but only within the command that asked for it.
+    if j is None: j=propose(rec)
+    else:
+        need(all(j[k]==rec[k] for k in ("service","pub","kid")),"install_mismatch")
+        need(j["stage"]=="approved" and (latest(j,"delete") or {}).get("state") not in ("open","done"),"discard_unfinished")
+        need(j["url"]==address() and j["digest"]==digest(j),"install_changed")
+        gateway.use(j["account"])
+    for kind,done,write in (("create",created,create),("deploy",deployed,deploy)):
+        if kind=="create" and j["worker"] or kind=="deploy" and j["version"] or done(j): continue
+        if not sure: again(j,kind)
+        sure=True
+        write(j)
+    facts=patiently(lambda:verify(j))
+    provision.trace("已只读核对编号、名称、标记、版本、部署、绑定和两个新存储类。编号 "+j["worker"]+"，累计管理写入 "+
+                    str(sum(s["state"] in ("open","done","refused") for s in j["log"]))+" 次。")
+    return dict(local=j["local"],url=j["url"],receipt=dict({k:j[k] for k in FACTS},**facts))
+
+
+def recheck(rec):
+    """Before every new window: the installation is still the one on the receipt. Reads only."""
+    permit()
+    receipt=rec["receipt"]
+    try: j=dict({k:receipt[k] for k in FACTS},**{k:rec[k] for k in ("service","pub","kid","url","local")},log=[])
+    except (KeyError,TypeError): raise Error("install_damaged") from None
+    gateway.use(j["account"])
+    try: facts=verify(j)
+    except Error as e: raise Error("install_receipt") if str(e).startswith("install_") else e
+    need(all(facts[k]==receipt.get(k) for k in facts),"install_receipt")
+
+
+# Cleaning up, a command of its own
+
+def harmless(j,rec,w):
+    """Nothing but this unfinished installation would be lost."""
+    need(not used(w),"discard_refused")
+    ours={s["run"][:24] for s in j["log"] if s["kind"]=="deploy"}
+    need(set(versions(j).values())<=ours,"discard_refused")
+    if not stores(j): return
+    # With a store there could be a round. Only the service itself can say that there never was one.
+    try: state=issued.look(dict(rec,local=j["local"],url=j["url"]))
+    except Error: raise Error("discard_unproven") from None
+    need(state["round"]==0 and state["state"]=="none","discard_refused")
+
+
+def discard():
+    """Delete the one unfinished installation of this machine by its number. A registered service is never deleted."""
+    permit()
+    j=load()
+    need(j,"install_missing")
+    if j["stage"]!="removed":
+        try: rec=issued.service(ready=False)
+        except Error: raise Error("discard_refused") from None
+        need(rec["state"]=="prepared" and rec["service"]==j["service"],"discard_refused")
+        gateway.use(j["account"])
+        last=latest(j,"delete")
+        tried=latest(j,"create")
+        def gone():
+            need(find(j) is None and not stores(j),"install_unsettled")
+        if not j["worker"] and (not tried or tried["state"] in ("unsent","refused")):
+            # Nothing of ours was ever made. Somebody else may well have the name, so there is nothing to delete either.
+            need(not any(j["mark"] in (w.get("tags") or []) for w in cloud.rows(base(j)+"/workers/workers")),"install_mismatch")
+        elif last and last["state"] in ("open","done"): patiently(gone)
+        elif w:=find(j):
+            j["worker"]=w["id"]
+            harmless(j,rec,w)
+            issued.yes("将按编号删除这次没有完成登记的安装，连同它的空存储，不能撤回：\n"+told(j)+"\n  编号  "+j["worker"]+
+                       "\n只发一次，不带强制选项。输入 yes 删除，直接回车返回。")
+            w=find(j)
+            need(w,"install_gone")
+            harmless(j,rec,w)
+            keep(j)
+            deliver(j,"delete","DELETE",at(j))
+            latest(j,"delete")["state"]="done"
+            keep(j)
+            patiently(gone)
+        else: raise Error("install_gone" if j["worker"] else "install_unknown")
+        j["stage"]="removed"
+        keep(j)
+    # Set aside, not erased. The journal goes last, so an interruption here is finished by the same command.
+    # The key goes along. Its service is gone, so it can no longer open anything.
+    for file in (issued.key(j),issued.record(),path()):
+        if file.exists(): os.replace(file,file.with_name(file.stem+".removed-"+j["name"][-8:]))
+    return dict(removed=j["worker"],name=j["name"])
