@@ -18,6 +18,8 @@ class Platform(Cloud):
         self.services,self.stores={},[]
         self.effects=[]             # (what, number) for each write that changed something.
         self.late=0                 # So many reads still show the state before the next write.
+        self.old=None               # Reads of these paths show that state for as long as this is set.
+        self.stale=0                # How many reads were answered with it.
         self.before=None
         self.skip=()                # Classes a deployment silently does not create.
         self.half=False             # The version is stored, the deployment is not.
@@ -48,8 +50,9 @@ class Platform(Cloud):
         if not (m:=re.fullmatch("/accounts/([0-9a-f]{32})/workers/(workers|scripts|durable_objects)(/.*)?",path)): return super().act(method,path,query,raw)
         if m[1] not in [a["id"] for a in self.accounts]: raise Refuse(403,9109)
         if method=="GET":
-            if self.before and self.late>0:
-                self.late-=1
+            if self.before and (self.late>0 or self.old and re.search(self.old,path)):
+                self.late=max(0,self.late-1)
+                self.stale+=1
                 now=self.services,self.stores
                 self.services,self.stores=self.before
                 try: return self.look(path,m[2],m[3] or "",query)

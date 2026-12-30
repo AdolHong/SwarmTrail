@@ -3,7 +3,8 @@
 Two writes: create an empty service, then submit and deploy one version to the number the platform returned. The name
 is random and never used to write. Every write is in the journal before it can leave, and it leaves at most once:
 nothing here retries, follows a redirect or deletes by itself. After an interruption only reads decide. What they
-prove done goes on, what provably never left needs a new yes, and everything else stops.
+prove done goes on, what provably never left needs a new yes, and everything else stops. Reads may lag, so what they do
+not show proves nothing: that a write had no effect is known only from the journal or from a plain refusal.
 """
 import base64
 import hashlib
@@ -296,16 +297,19 @@ def create(j):
     need(created(j),"install_unknown")
 
 
+def arrived(j,step):
+    """The number of the version this attempt made. Seeing none is no answer."""
+    need(find(j),"install_unsettled")
+    seen=versions(j)
+    need(seen,"install_unsettled")
+    need(list(seen.values())==[step["run"][:24]] and step.get("answer") in (None,*seen),"install_mismatch")
+    return [*seen][0]
+
+
 def deployed(j):
     step=latest(j,"deploy")
     if step and step["state"] in ("open","done"):
-        def there():
-            need(find(j),"install_unsettled")
-            seen=versions(j)
-            need(seen,"install_unsettled")
-            need(list(seen.values())==[step["run"][:24]] and step.get("answer") in (None,*seen),"install_mismatch")
-            return [*seen][0]
-        j.update(version=patiently(there),tag=step["run"][:24])
+        j.update(version=patiently(lambda:arrived(j,step)),tag=step["run"][:24])
         step["state"]="done"
         keep(j)
         return True
@@ -362,14 +366,26 @@ def recheck(rec):
 
 # Cleaning up, a command of its own
 
+def sent(j,kind): return any(s["kind"]==kind and s["state"] in ("open","done") for s in j["log"])
+
+
 def harmless(j,rec,w):
-    """Nothing but this unfinished installation would be lost."""
+    """Nothing but this unfinished installation would be lost. What a list does not show is never the reason."""
     need(not used(w),"discard_refused")
-    ours={s["run"][:24] for s in j["log"] if s["kind"]=="deploy"}
+    ours={s["run"][:24] for s in j["log"] if s["kind"]=="deploy" and s["state"] in ("open","done")}
     need(set(versions(j).values())<=ours,"discard_refused")
-    if not stores(j): return
-    # With a store there could be a round. Only the service itself can say that there never was one.
-    try: state=issued.look(dict(rec,local=j["local"],url=j["url"]))
+    if not ours:
+        # The journal proves that no deployment left this machine, or that the platform plainly refused it.
+        need(w.get("deployed_on") is None and not stores(j),"discard_refused")
+        return
+    # It may be running. Then the platform has to show all of it, which no reading from before the deployment can,
+    # and the service itself has to say that there never was a round.
+    def whole():
+        step=latest(j,"deploy")
+        verify(dict(j,version=arrived(j,step),tag=step["run"][:24]))
+    try:
+        patiently(whole)
+        state=issued.look(dict(rec,local=j["local"],url=j["url"]))
     except Error: raise Error("discard_unproven") from None
     need(state["round"]==0 and state["state"]=="none","discard_refused")
 
@@ -385,13 +401,14 @@ def discard():
         need(rec["state"]=="prepared" and rec["service"]==j["service"],"discard_refused")
         gateway.use(j["account"])
         last=latest(j,"delete")
-        tried=latest(j,"create")
         def gone():
+            # Only after the platform confirmed the deletion. By itself an empty list proves nothing.
             need(find(j) is None and not stores(j),"install_unsettled")
-        if not j["worker"] and (not tried or tried["state"] in ("unsent","refused")):
+        if not j["worker"] and not sent(j,"create"):
             # Nothing of ours was ever made. Somebody else may well have the name, so there is nothing to delete either.
             need(not any(j["mark"] in (w.get("tags") or []) for w in cloud.rows(base(j)+"/workers/workers")),"install_mismatch")
-        elif last and last["state"] in ("open","done"): patiently(gone)
+        elif last and last["state"]=="open": raise Error("discard_unknown")
+        elif last and last["state"]=="done": patiently(gone)
         elif w:=find(j):
             j["worker"]=w["id"]
             harmless(j,rec,w)
@@ -401,7 +418,8 @@ def discard():
             need(w,"install_gone")
             harmless(j,rec,w)
             keep(j)
-            deliver(j,"delete","DELETE",at(j))
+            try: deliver(j,"delete","DELETE",at(j))
+            except Error as e: raise Error("discard_unknown") if str(e)=="install_unknown" else e
             latest(j,"delete")["state"]="done"
             keep(j)
             patiently(gone)
