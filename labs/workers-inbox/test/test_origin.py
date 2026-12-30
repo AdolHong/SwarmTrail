@@ -7,6 +7,7 @@ from pathlib import Path
 import socketserver
 import sqlite3
 import sys
+import time
 import tempfile
 from threading import Thread
 import unittest
@@ -365,9 +366,12 @@ class Origin(unittest.TestCase):
                 with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(m)
                 self.assertEqual(self.state(key),"unsure")
                 self.fault={"receipt":lambda q:self.ok(q,dict(status="unknown"))}
-                before=self.sent(op,key)
+                # The writer is gone, so nothing tells it when the gateway has read its request. Count only after that.
+                end=time.monotonic()+5
+                while not self.sent(op,key) and time.monotonic()<end: time.sleep(.01)
+                self.assertEqual(self.sent(op,key),1)
                 with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(key)
-                self.assertEqual((self.sent(op,key),self.state(key)),(before,"unsure"))
+                self.assertEqual((self.sent(op,key),self.state(key)),(1,"unsure"))
                 self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=full))}
                 Owner(self.cfg).receipt(key)
                 self.assertEqual(self.state(key),"kept")
