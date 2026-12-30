@@ -693,6 +693,9 @@ class Back(Door):
                 # With a connection the versions are compared and nothing is sent. Without one it is tried once for each start.
                 self.assertEqual((now_["owed"],now_["tries"]-tries,now_["reason"]),(True,n*paused,"invalid_request" if paused else None))
                 self.assertEqual(self.dump(),kept)
+            # What was kept stays readable where the older program knows the place, and is nowhere shown as something else.
+            seen=self.traced(root,jid)
+            self.assertEqual((seen["state"],seen["start"],seen["acted"],seen.get("door")),("unknown","cleared","unknown",door if commit=="49d8e2b" else None))
         with self.under(new):
             for _ in range(2): self.reopen(paused)
             last=self.saved(jid)
