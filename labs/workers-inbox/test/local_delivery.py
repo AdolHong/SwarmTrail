@@ -22,6 +22,7 @@ import unittest
 HERE=Path(__file__).resolve()
 sys.path[:0]=[str(HERE.parents[1]),str(HERE.parent)]
 import local_delegate
+import outside
 import versions
 from local_delegate import Owner,verdict
 from studio.link import clock
@@ -110,11 +111,17 @@ class Case(local_delegate.Pair):
             time.sleep(.0005)
         root=Path("/proc")/str(row["pid"])
         try: self.pipe=os.open(root/"fd/0",os.O_RDONLY|os.O_NONBLOCK)
-        except OSError: pass                    # Gone already. What it left is then unknown, not zero.
+        except (FileNotFoundError,ProcessLookupError): pass     # Gone already. What it left is then unknown, not zero.
+        except OSError as e: self.blind=e
         def gone():
             try: return (root/"stat").read_text().rpartition(")")[2].split()[0] in "ZX"
-            except OSError: return True
-        while not gone(): time.sleep(.0005)
+            except (FileNotFoundError,ProcessLookupError): return True
+        # Not being allowed to look is not an ended process.
+        try:
+            while not gone(): time.sleep(.0005)
+        except OSError as e:
+            self.blind=e
+            return
         self.exited=clock()
 
     def measure(self,look,change,read=False,frozen=False):
@@ -125,7 +132,7 @@ class Case(local_delegate.Pair):
             flag,own,theirs=self.tmp/"iris.log.stall",self.tmp/"iris.log.times",self.tmp/"assistant/times.log"
             if change: flag.touch()
             if frozen: (self.tmp/"assistant/hold").touch()
-            self.pipe=self.exited=None
+            self.pipe=self.exited=self.blind=None
             self.over=False
             watch=Thread(target=self.watch,daemon=True)
             watch.start()
@@ -153,6 +160,7 @@ class Case(local_delegate.Pair):
             self.over=True
             watch.join(10)
             self.assertFalse(watch.is_alive(),"the program is still there")
+            if self.blind: raise outside.Unverifiable("无法核实程序是否读过正文或已经退出：缺少查看 /proc 的权限（"+type(self.blind).__name__+"）")
             left=None
             if self.pipe is not None:
                 left=struct.unpack("i",fcntl.ioctl(self.pipe,termios.FIONREAD,b"\0"*4))[0]
@@ -233,4 +241,4 @@ if __name__=="__main__":
     elif sys.argv[1:2]==["supervisor"]: supervisor(sys.argv[2],sys.argv[3])
     else:
         versions.report()
-        unittest.main()
+        outside.main()
