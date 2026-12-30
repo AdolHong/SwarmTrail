@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import re
+import socket
 import sys
 import time
 import types
@@ -25,10 +26,12 @@ CREATE="POST /workers/workers"
 DEPLOY="POST /workers/workers/NUMBER/versions?deploy=true"
 DELETE="DELETE /workers/workers/NUMBER"
 HERE="http://127.0.0.1:9099"
-allowed,strays=set(),[]
+allowed,strays,watching=set(),[],False
 
 
 def watch(event,args):
+    """A hook stays for the life of the process, and other tests run in it too. It counts only while one of these does."""
+    if not watching: return
     if event=="socket.connect" and isinstance(args[1],tuple) and args[1][:2] not in allowed: strays.append(args[1])
     if event=="socket.getaddrinfo" and args[0] not in ("127.0.0.1",None): strays.append(args[0])
 
@@ -41,6 +44,11 @@ class Killed(BaseException): pass
 
 class Install(Case):
     def setUp(self):
+        global watching
+        self.addCleanup(self.unwatched)     # Runs last, also when anything below or in the test fails.
+        strays.clear()
+        allowed.clear()
+        watching=True
         super().setUp()
         self.cloud=Platform()
         self.addCleanup(self.cloud.close)
@@ -52,6 +60,11 @@ class Install(Case):
                 (setup,"fetch_wheel",lambda:None),(issued,"node",lambda *a:dict(pub="a"*43,kid="b"*43)),(issued,"look",lambda rec:self.round)):
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.dict("os.environ",{}))
+
+    def unwatched(self):
+        global watching
+        watching=False
+        self.assertEqual(strays,[])
 
     def tearDown(self):
         self.assertEqual((strays,self.cloud.leaks,self.cloud.unknown),([],[],[]))
@@ -84,6 +97,17 @@ class Install(Case):
                          ("installed",HERE,w["id"],w["versions"][0]["id"]))
         self.assertEqual([k for k,_ in self.cloud.effects],["create","deploy"])
         self.assertEqual(w["subdomain"],dict(enabled=False,previews_enabled=False))
+
+    def test_the_watch_sees_every_other_address_and_ends_with_the_test(self):
+        """Loopback is no exception: only the stand-in is allowed."""
+        with socket.create_server(("127.0.0.1",0)) as other:
+            at=other.getsockname()
+            socket.create_connection(at).close()
+            self.assertEqual(strays,[at])
+            strays.clear()
+            self.unwatched()
+            socket.create_connection(at).close()
+            self.assertEqual(strays,[])
 
     # The ordinary way
 
