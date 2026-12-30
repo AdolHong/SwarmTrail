@@ -64,17 +64,32 @@ const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.stat
   cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 // Same words and same rule as STOPS and halt() in studio/owner.py. The gateway stopping new work is not a stopped device.
 const stops={idle:'没有执行，网关从未准许',unused:'没有执行，设备确认许可没有用上',acted:'动作已发生，结果未采用；没有证据证明已全部停止',
-  waiting:'网关已停止放行，设备未确认，可能还有在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
+  waiting:'网关已停止放行，设备未确认，可能还有一次在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
   unsure:'网关已停止放行，设备不能确定是否执行',begun:'网关已停止放行，动作已发生，不能确定是否已停止',
   review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，不能确定复核进程是否已退出',
-  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止'}
+  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止',
+  confirmed:'已确认停止',late:'结果未知，设备在到期之后才确认停止，不能说明到期后没有动作'}
 const delegated=m=>m?.data&&typeof m.data==='object'&&!Array.isArray(m.data)?m.data.mode==='delegate':null
+const settledKinds=['idle','unused','confirmed']
+function door(j){
+  const d=j.door,number=v=>Number.isSafeInteger(v)&&v>=0
+  return d&&typeof d==='object'&&['reads','requests','other','at','saved'].every(k=>number(d[k]))&&Array.isArray(d.open)&&d.open.every(number)&&
+    (d.doubt===null||number(d.doubt))&&['live','saved','none'].includes(d.basis)?d:null
+}
+function stopText(j,kind){
+  if(!['confirmed','late'].includes(kind)) return stops[kind]
+  const d=door(j),parts=[`读取 ${d.reads} 次`,`模型请求 ${d.requests} 次`,...(d.other?[`其他动作 ${d.other} 次`]:[])]
+  return [stops[kind],d.basis==='none'?'此前做过什么没有记录':d.reads+d.requests+d.other?'停止前'+parts.join('，'):'停止前没有读取，也没有模型请求',
+    ...(d.open.length?[`第 ${d.open.join('、')} 步的模型请求没有答复记录，可能仍在途或已受理，收不回`]:[]),
+    ...(d.doubt!==null?[`第 ${d.doubt} 步是否真的执行不能确定，已计入`]:[])].join('。')
+}
 function halt(j,review){
   if(!['cancelled','expired','unknown'].includes(j.state)) return null
   if(j.claimed===undefined||j.start===undefined) return 'unclear'
   if(j.claimed===null&&j.start===null||j.start==='none') return 'idle'
   if(!['unused','began','cleared'].includes(j.start)) return 'unclear'
   if(review===null&&j.role==='review') return j.start==='began'?'begun':'unclear'
+  if(!review&&door(j)) return j.state==='unknown'?'late':'confirmed'
   if(review) return {unused:'review_unused',began:'review_acted'}[j.start]??'review'
   if(j.start==='unused') return 'unused'
   if(j.start==='began') return j.refused?'acted':'begun'
@@ -82,7 +97,7 @@ function halt(j,review){
   return j.state==='unknown'?'lapsed':'waiting'
 }
 const halted=j=>halt(j,delegated(findMsg(j.root)))
-const stopLine=j=>{const s=halted(j);return s?`停止情况 ${stops[s]}`:''}
+const stopLine=j=>{const s=halted(j);return s?`停止情况 ${stopText(j,s)}`:''}
 const uid=()=>crypto.randomUUID().replaceAll('-','')
 const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const byId=id=>data?.people.find(p=>p.id===id)
@@ -95,7 +110,7 @@ const syncing=j=>!!j.reply&&!findMsg(j.reply)
 const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
   j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
-  const open=jobs.filter(j=>j.state==='cancelled'&&!['idle','unused'].includes(halted(j))).length
+  const open=jobs.filter(j=>j.state==='cancelled'&&!settledKinds.includes(halted(j))).length
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
   return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
     ...others.map(n=>names.filter(x=>x===n).length+' '+n),
@@ -737,9 +752,17 @@ document.addEventListener('click',async e=>{
   if(act==='dismiss') return dismiss()
   if(act==='close') return $('dialog').close()
   if(act==='refresh') return schedule()
-  if(act==='stop') return dialog('结束本次试用？',
-    '<p class="hint">关闭网关窗口，清空本次云端消息，并停止两端的试用模型。仅关闭网页可以稍后继续。</p>',
-    '结束并清空',()=>({op:'stop',confirm:true}),true)
+  if(act==='stop'){
+    let left=null
+    try { left=(await api({op:'doubts'})).jobs } catch {}
+    if(ended) return
+    return dialog('结束本次试用？',
+      '<p class="hint">关闭网关窗口，清空本次云端消息，并停止两端的试用模型。仅关闭网页可以稍后继续。</p>'+
+      (!Array.isArray(left)?'<p class="hint">没有核对到是否还有设备未确认停止的委托，不能当作没有。</p>':
+        left.length?`<p>有 ${left.length} 项设备没有确认停止。关闭后网关不再保留记录，也不会再收到确认。需要时先抄下清单。</p>
+        <ul class="history">${left.map(x=>`<li class="hint">${esc(name(x.bot))} · 委托 ${esc(x.root)} · 子任务 ${esc(x.id)} · ${esc(x.text)}</li>`).join('')}</ul>`:''),
+      '结束并清空',()=>({op:'stop',confirm:true}),true)
+  }
   if(!data) return
   const bind=room?keyFor(room):{}
   try {

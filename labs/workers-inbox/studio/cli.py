@@ -2,11 +2,12 @@
 import argparse
 import datetime
 import json
+import sqlite3
 import sys
 
-from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors,WORDS
+from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,save,settings,gen,receipt_errors,WORDS
 from studio.notice import stamp
-from studio.owner import Owner,LABEL,STOPS,delegated,execution,halt,may_have_run,roles,select,unconfirmed
+from studio.owner import Owner,LABEL,STOPS,delegated,execution,halt,may_have_run,roles,select,stopped as stopped_text,unconfirmed
 from studio import provision,target as targets,timeline
 from studio.timeline import outcome,refused
 
@@ -126,7 +127,7 @@ def trace_lines(data):
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
-        if stop:=halt(job,review): lines.append("  停止情况 "+STOPS[stop])
+        if stop:=halt(job,review): lines.append("  停止情况 "+stopped_text(job,stop))
         progress=job.get("progress")
         if progress:
             lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
@@ -159,6 +160,21 @@ REVOKE="""将永久撤销 {}。
 # Shown after a change of rights that also ends work. Never "已停止": no record can prove that.
 CAUTION="结果被拒也不能证明没有执行，未查明前不要重派。"
 HALTED="若有未完成的委托，网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
+
+
+def unfinished(cfg):
+    """Before the window forgets everything: name the work whose device has not confirmed a stop, and keep the list here."""
+    try: left=Owner(cfg).doubts()
+    except (Error,OSError,ValueError,KeyError,TypeError,sqlite3.Error):
+        return provision.trace("没有核对到是否还有设备未确认停止的委托，不能当作没有。")
+    if not left: return
+    save(folder(cfg["space"])/"unconfirmed.json",dict(at=now(),jobs=left))
+    provision.trace(f"有 {len(left)} 项设备没有确认停止。关闭窗口后网关不再保留记录，也不会再收到确认。")
+    for x in left: provision.trace(f"  {x['bot']} · 委托 {x['root']} · 子任务 {x['id']} · {x['text']}")
+    provision.trace("清单已保存在本机窗口目录的 unconfirmed.json。")
+    if sys.stdin.isatty():
+        provision.trace("仍要关闭请输入 yes，直接回车返回。")
+        need(sys.stdin.readline(16).strip()=="yes","not_closed")
 
 
 def run():
@@ -195,6 +211,7 @@ def run():
         return show(dict(online=online,offline=absent),"原窗口在线 "+"、".join(online),
                     "仍离线 "+"、".join(absent) if absent else "所有启用的成员均已连接。")
     if cmd=="stop":
+        if provision.stopped(cfg) is None: unfinished(cfg)
         with provision.exclusive():
             left=provision.retire(cfg)
             need(not left,"stop_no_key" if "gateway" in left and not provision.held(cfg) else
@@ -327,6 +344,7 @@ def run():
     return show(done,*(["网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace "+target+" 查看。"+CAUTION] if request else []))
 
 HINTS={
+    "not_closed":"没有关闭，窗口仍开着。",
     **WORDS,
     **targets.HINTS,
     "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
