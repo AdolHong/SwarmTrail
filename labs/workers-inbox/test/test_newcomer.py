@@ -243,8 +243,11 @@ class Device(Case):
         self.assertEqual((sent[0]["ttl"],sent[0]["sent"]),(30,draft["first"]))
         with self.gateway(cfg,[room],sent):
             self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
+            self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0],"maybe_sent")
+            self.stored=(key,)
             self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0]["key"],key)
-        self.assertEqual(sent,[sent[0],sent[0]])
+            self.stored=()
+        self.assertEqual(len(sent),1)
 
     def test_a_kept_number_only_goes_to_the_room_it_was_written_for(self):
         cfg,room=self.window(),self.room()
@@ -291,13 +294,13 @@ class Device(Case):
             self.assertEqual([p["key"] for p in notice.pending(me)],[key])
             # The conversation has moved on meanwhile, which would refuse a new submission.
             with self.gateway(cfg,[dict(room,rev=9)],sent):
-                self.assertEqual(self.say(cfg,"再来一句",key,yes=True)[0],"room_changed")
+                self.assertEqual(self.say(cfg,"再来一句",key,yes=True)[0],"maybe_sent")
                 self.stored=(key,)
                 self.assertEqual(recover(),"f"*32 if key=="c"*32 else "e"*32)
             self.assertEqual(notice.pending(me),[])
             self.stored=()
         self.assertEqual(len(sent),2)
-        # A refusal cannot authorize a resend. An explicit unknown can.
+        # Neither a refusal nor an explicit unknown authorizes a resend of what may have arrived.
         with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"第三句","d"*32)
         with self.gateway(cfg,[room],sent):
             api=link.Link.api
@@ -307,8 +310,8 @@ class Device(Case):
             with patch.object(link.Link,"api",older):
                 self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"owner_only")
                 self.assertEqual(len(sent),3)
-            self.assertEqual(self.say(cfg,"第三句","d"*32)[0]["id"],"a"*32)
-        self.assertEqual(sent[-1],sent[-2])
+            self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"maybe_sent")
+        self.assertEqual(len(sent),3)
 
     def test_lookup_and_retry_require_the_same_complete_receipt(self):
         cfg=self.window()
@@ -405,11 +408,22 @@ class Device(Case):
         with self.gateway(cfg,[room],sent,refuse="http_502"):
             self.say(cfg,"虚构",key)
         self.assertEqual(len(sent),1)
+        for rev in (3,2):
+            with self.gateway(cfg,[dict(room,rev=rev)],sent):
+                result,text=self.say(cfg,"虚构",key)
+                self.assertEqual(result,"maybe_sent")
+                self.assertNotRegex(text,"再次提交|输入 yes")
+                self.assertEqual(len(sent),1)
+        # This one was composed, but its connection was never made.
+        key,sent=link.gen(),[]
+        me=link.Link(cfg,"atlas")
+        first,_=notice.keep(me,key,"虚构")
+        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None)
+        self.assertEqual(notice.pending(me)[-1]["state"],"saved")
         with self.gateway(cfg,[dict(room,rev=3)],sent):
             result,text=self.say(cfg,"虚构",key)
-            self.assertEqual(result,"room_changed")
+            self.assertEqual((result,sent),("room_changed",[]))
             self.assertNotRegex(text,"再次提交|输入 yes")
-            self.assertEqual(len(sent),1)
         with self.gateway(cfg,[room],sent):
             api=link.Link.api
             def observe(client,m):
@@ -418,11 +432,11 @@ class Device(Case):
             with patch.object(link.Link,"api",observe):
                 result,text=self.say(cfg,"虚构",key,answer="")
                 self.assertEqual(result,"not_sent")
-                self.assertEqual(len(sent),1)
+                self.assertEqual(len(sent),0)
                 self.assertLess(text.index("查询"),text.index("再次提交"))
                 self.assertLess(text.index("再次提交"),text.index("输入 yes"))
                 self.assertEqual(self.say(cfg,"虚构",key)[0]["key"],key)
-                self.assertEqual(sent,[sent[0],sent[0]])
+                self.assertEqual(len(sent),1)
 
     def test_retry_repeats_the_same_note_and_refuses_other_text(self):
         cfg=self.window()
@@ -436,10 +450,13 @@ class Device(Case):
         with self.gateway(cfg,rooms,sent):
             self.assertEqual(self.say(cfg,"换了内容",key,yes=True)[0],"key_conflict")
             self.assertEqual(self.say(cfg,"再来一句",key,room="另一件事",yes=True)[0],"key_conflict")
-            self.assertEqual(self.say(cfg,"再来一句",key,answer="\n")[0],"not_sent")
+            # Nobody is asked to confirm what cannot go out any more.
+            result,text=self.say(cfg,"再来一句",key,answer="yes\n")
+            self.assertEqual((result,"输入 yes" in text),("maybe_sent",False))
+            self.stored=(key,)
             self.assertEqual(self.say(cfg,"再来一句",key,room="首次留言")[0]["key"],key)
-        self.assertEqual(len(sent),2)
-        self.assertEqual(sent[0],sent[1])
+            self.stored=()
+        self.assertEqual(len(sent),1)
         self.assertEqual(notice.pending(link.Link(cfg,"atlas")),[])
         # Whether the first one arrived is looked up by the owner. A fresh number could deliver it twice.
         for code in ("key_conflict","room_changed"):
@@ -456,8 +473,8 @@ class Device(Case):
         # A bare 400 may come from anywhere, so the old gateway is named as a possibility only.
         self.assertRegex(result,"可能是网关版本较旧，也可能.*核对网关版本.*先不要重发")
         self.assertIn(key,result)
-        with self.gateway(cfg,rooms,sent): self.assertEqual(self.say(cfg,"你好",key)[0]["key"],key)
-        self.assertEqual(sent[0],sent[1])
+        with self.gateway(cfg,rooms,sent): self.assertEqual(self.say(cfg,"你好",key)[0],"maybe_sent")
+        self.assertEqual(len(sent),1)
         self.assertIsInstance(sent[0]["sent"],int)
 
     def test_an_older_device_record_retries_unchanged_and_a_reply_needs_received_mail(self):
@@ -473,11 +490,16 @@ class Device(Case):
         db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(dict(room=room["id"],rev=2,text="旧留言",sample=None)),link.encoded(old)))
         db.commit();db.close()
         with self.gateway(cfg,[room],sent):
+            # That version did not note whether the note had left.
+            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0],"maybe_sent")
+            self.assertEqual(sent,[])
+            self.stored=(key,)
             self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0]["key"],key)
+            self.stored=()
             self.assertEqual(self.say(cfg,"回一句",reply="ab"*4,yes=True)[0],"reply_unavailable")
             self.say(cfg,"普通留言",yes=True)
-        self.assertEqual(sent[0],old)
-        self.assertNotIn("parent",sent[1])
+        self.assertEqual([m["body"] for m in sent],["普通留言"])
+        self.assertNotIn("parent",sent[0])
 
     def test_retry_does_not_label_a_legacy_import_time_as_first_save(self):
         cfg=self.window()
@@ -488,9 +510,9 @@ class Device(Case):
             db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(intent),link.encoded(old)))
         with self.gateway(cfg,[room],sent):
             result,shown=self.say(cfg,"旧留言",key,yes=True)
-            self.assertEqual(result["key"],key)
+            self.assertEqual(result,"maybe_sent")
             self.assertNotIn("首次保存",shown)
-        self.assertEqual(sent,[old])
+        self.assertEqual(sent,[])
 
     def test_bot_notice_never_asks_for_input(self):
         cfg=self.window()

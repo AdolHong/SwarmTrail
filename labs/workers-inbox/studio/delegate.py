@@ -16,9 +16,9 @@ import sys
 import time
 
 from agents.agent import encoded
-from studio import target
+from studio import again,target
 from studio.notice import stamp
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants,WORDS,CLOSED
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
@@ -112,24 +112,31 @@ class Asker:
         key=keys(number)[0]
         fresh,self.fresh=self.fresh==number,None
         intent,saved,first=self.rows("SELECT intent,packet,first FROM asks WHERE id=?",key)[0]
-        try:
-            seen=self.look(number)
-            if seen["status"]=="stored": return seen
-            # Confirmed before and now missing is a contradiction, not leave to send it again.
-            if self.local(number)[2]: raise Error("incomplete_receipt",200)
-            packet=json.loads(saved) if saved else self.compose(number,first,fresh,**json.loads(intent))
-        except Error as e:
+        def state():
+            sent,_,closed=self.local(number)
+            return again.CLOSED if closed else again.MAYBE if sent else again.DRAFT
+        def look():
+            try: seen=self.look(number)
+            except Error as e:
+                refused(e)
+                raise
+            return None if seen["status"]=="unknown" else seen
+        def ready():
+            try: return self.compose(number,first,fresh,saved and json.loads(saved),**json.loads(intent))
+            except Error as e:
+                refused(e)
+                raise
+        def refused(e):
             # This window's gateway or this device said no before anything was sent.
             # A changed target rules out this number, not the record of it.
-            if not saved and not e.outside and e.status!=503 and str(e) not in target.HINTS: self.rows("DELETE FROM asks WHERE id=?",key)
-            raise
-        # The lookup that follows decides. It reads the same record whether or not this answer is complete.
-        try: submit(self.link,packet,lambda: self.rows("UPDATE asks SET tried=1 WHERE id=?",key))
-        except Error as e:
+            if state()==again.DRAFT and not saved and not e.outside and e.status!=503 and str(e) not in target.HINTS: self.rows("DELETE FROM asks WHERE id=?",key)
+        def failed(e):
             # The gateway judged this very number and stored nothing. Anything else keeps the saved bytes.
             if not e.outside and e.status in (400,403,404,409,413,429): self.rows("DELETE FROM asks WHERE id=?",key)
-            raise
-        return self.look(number)
+        def left(): self.rows("UPDATE asks SET tried=1 WHERE id=?",key)
+        # Even a new number is looked up, as it always was. The lookup at the end reads the record whether or not the
+        # answer to the submission is complete.
+        return again.once(self.link,key,state=state,look=look,ready=ready,mark=left,done=lambda _: None,failed=failed) or self.look(number)
 
     def choose(self,rooms,to,room):
         rooms=[r for r in rooms if not r["archived"] and set(r["members"])=={self.link.who,to} and
@@ -141,16 +148,17 @@ class Asker:
         need(len(granted)==1,"choose_room")
         return granted[0]
 
-    def compose(self,number,first,fresh,to,body,ttl,room):
+    def compose(self,number,first,fresh,packet,to,body,ttl,room):
         """The exact request to send. Sends nothing itself."""
         key,_,lock=keys(number)
-        state=self.link.api(view())
+        state=whole(self.link.api(view()),"rooms")
         target.remember(self.link,state["rooms"])
         if fresh: chosen=self.choose(state["rooms"],to,room)
         else:
             chosen,rev=target.original(self.link,key,state["rooms"])
             need(chosen["members"][self.link.who].get("delegate"),"delegate_denied")
-            need(chosen["rev"]==rev,"target_changed")
+            need(chosen["rev"]==rev and (not packet or (packet["room"],packet["rev"])==(chosen["id"],rev)),"target_changed")
+            if packet: return packet
         packet=dict(op="delegate",key=key,room=chosen["id"],rev=chosen["rev"],to=to,body=body,ttl=ttl,sent=first,lock=lock)
         self.rows("UPDATE asks SET packet=? WHERE id=?",encoded(packet),key)
         return packet
@@ -197,6 +205,7 @@ def show(data,mine=None):
 HINTS={
     **WORDS,
     **target.HINTS,
+    **again.HINTS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "not_yours":"本对话没有用过这个编号。没有发出请求。--key 只用来重试本对话自己的委托，新的委托不要带它。",
     "delegate_denied":"没有委托权，或已被撤回。请所有者在两人会话中授予。没有发出请求。",

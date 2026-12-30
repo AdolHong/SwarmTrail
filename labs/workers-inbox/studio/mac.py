@@ -8,7 +8,7 @@ import sys
 import time
 from contextlib import closing
 
-from studio import provision,target
+from studio import again,provision,target
 from studio.brain import READS,act,declare,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
 from studio.notice import keep,publish
@@ -57,7 +57,8 @@ def note(cfg):
     target.pin(link,saved["key"],dict(id=saved["room"],rev=saved["rev"]))
     try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"])
     except Error as e:
-        if not e.outside and e.status in (403,404,409): path.unlink()
+        # A number that may have left stays the only one.
+        if not e.outside and e.status in (403,404,409) and str(e) not in again.HINTS: path.unlink()
         raise
     path.unlink()
     return result

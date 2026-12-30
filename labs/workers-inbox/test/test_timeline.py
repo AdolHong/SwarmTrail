@@ -122,11 +122,14 @@ class Timeline(unittest.TestCase):
             device.api=api
             key=gen()
             with self.assertRaises(link.Unsure): publish(device,room["id"],1,key,text="虚构留言")
-            publish(device,room["id"],1,key,text="虚构留言")
-            # Unknown now conflicts with the confirmed local mapping.
-            with self.assertRaises(link.Unsure): publish(device,room["id"],1,key,text="虚构留言")
+            # It may have arrived, and an unknown answer does not rule that out.
+            with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
+            self.assertEqual(len(sent),1)
+            # Unknown conflicts with a confirmed local mapping.
+            other=gen()
+            publish(device,room["id"],1,other,text="虚构留言")
+            with self.assertRaises(link.Unsure): publish(device,room["id"],1,other,text="虚构留言")
             self.assertEqual(len(sent),2)
-            self.assertEqual(sent[0],sent[1])
             self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
 
     def test_older_gateway_keeps_the_note_and_asks_for_an_update_first(self):
@@ -148,6 +151,12 @@ class Timeline(unittest.TestCase):
                 # One attempt, no silent retry and no stripped copy.
                 self.assertEqual(len(sent),1)
                 old.clear()
+                if reply.outside:
+                    # Nobody knows who answered, so the note may have arrived.
+                    with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
+                    self.assertEqual(len(sent),1)
+                    continue
+                # This window's own gateway refused the only submission. Unchanged, the note may go out after the update.
                 self.assertEqual(publish(device,room["id"],1,key,text="虚构留言")["id"],"a"*32)
                 self.assertEqual(sent[0],sent[1])
 

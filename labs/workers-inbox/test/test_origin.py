@@ -360,10 +360,14 @@ class Origin(unittest.TestCase):
                     with self.assertRaisesRegex(Error,"network"): Owner(self.cfg).retry(key)
                 self.assertEqual((self.sent(op,key),self.state(key)),(0,"saved"))
                 # It leaves, and the process ends before any answer. Only the record can tell the two apart.
-                self.fault={"receipt":lambda q:self.ok(q,dict(status="unknown"))}
-                with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt):
-                    with patch.object(Owner,"receipt",return_value=dict(status="unknown")): Owner(self.cfg).retry(key)
+                m=dict(m,key=gen())
+                key=m["key"]
+                with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(m)
                 self.assertEqual(self.state(key),"unsure")
+                self.fault={"receipt":lambda q:self.ok(q,dict(status="unknown"))}
+                before=self.sent(op,key)
+                with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(key)
+                self.assertEqual((self.sent(op,key),self.state(key)),(before,"unsure"))
                 self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=full))}
                 Owner(self.cfg).receipt(key)
                 self.assertEqual(self.state(key),"kept")
@@ -426,7 +430,10 @@ class Origin(unittest.TestCase):
                 self.assertEqual((self.sent("notice",key),listed(key)["state"],listed(key)["submitted"]),(0,"saved",False))
                 self.assertIn(key,notice.shown(Link(self.cfg,"iris")))
                 self.assertIn("没有发出",notice.shown(Link(self.cfg,"iris")).split(key)[1])
+                answer=self.fault["receipt"]
+                self.fault["receipt"]=lambda q:self.ok(q,dict(status="unknown"))
                 with self.assertRaisesRegex(Error,"缺少必需的内容.*"+key): send(key)
+                self.fault["receipt"]=answer
                 self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"unsure"))
                 self.assertIn("提交过，结果待核",notice.shown(Link(self.cfg,"iris")).split(key)[1])
                 if part.get("id")!=full["id"]:
@@ -448,7 +455,9 @@ class Origin(unittest.TestCase):
         self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
         with patch.object(mac,"control",return_value=dict(room=room)),self.assertRaisesRegex(Error,"incomplete_receipt"): mac.note(self.cfg)
         with patch.object(mac,"control",return_value=dict(room=room,rev=1)):
+            self.fault["receipt"]=lambda q:self.ok(q,dict(status="unknown"))
             with self.assertRaises(Error): mac.note(self.cfg)
+            self.fault["receipt"]=confirmed
             path=link.folder(self.cfg["space"])/"greeting"
             key=link.read(path)["key"]
             full["id"]=gen()

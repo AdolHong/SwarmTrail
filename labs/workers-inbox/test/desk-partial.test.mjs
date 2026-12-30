@@ -12,7 +12,7 @@ async function desk(view) {
   const nodes={},events={}
   const element=()=>({innerHTML:'',textContent:'',value:'',hidden:false,open:false,dataset:{},
     scrollHeight:0,clientHeight:0,scrollTop:0,classList:{add(){},remove(){},toggle(){}},
-    querySelector:()=>null,insertAdjacentHTML(){},setAttribute(){},focus(){},showModal(){this.open=true},close(){this.open=false}})
+    querySelector:()=>null,insertAdjacentHTML(){},setAttribute(){},removeAttribute(){},focus(){},showModal(){this.open=true},close(){this.open=false}})
   const $=id=>nodes[id]??=element()
   const context=vm.createContext({console,AbortSignal,TextDecoderStream,setTimeout:()=>0,clearTimeout(){},
     requestAnimationFrame(){},crypto:webcrypto,history:{replaceState(){}},location:{hash:'#t'},
@@ -21,7 +21,7 @@ async function desk(view) {
       addEventListener:(name,fn)=>{events[name]=fn}},
     fetch:async(path,o)=>path==='/changes'?new Promise(()=>{}):
       Promise.resolve(view(JSON.parse(o.body))).then(value=>({
-        ok:!value.status,status:value.status||200,json:async()=>structuredClone(value)}))})
+        ok:!(value.status>0),status:value.status>0?value.status:200,json:async()=>structuredClone(value)}))})
   vm.runInContext(script,context)
   const idle=()=>new Promise(r=>setTimeout(r,20))
   await idle()
@@ -169,6 +169,30 @@ test('the banner separates what never left this machine from what may have arriv
   uncertain=[entry(2,'unsure'),entry(1,'saved')]
   await x.refresh()
   assert.match(x.$('banner').innerHTML,/1 条操作已发出，结果不明；1 条只存在本机，没有发出。最早一条结果不明/)
+})
+
+test('a retry is offered only beside everything it would send, and carries the digest of just that',async()=>{
+  const text='<img src=x onerror=1>&"'+'长'.repeat(200)+'末尾'
+  const shown={rows:[['会话','<b>分支</b>（群聊）'],['点名','Iris（iris）']],intent:'提问',text,digest:'D"1'}
+  let entry={key:hex(1),op:'post',room:ROOM,at:1,state:'saved',shown}
+  const asked=[],x=await desk(m=>{asked.push(m);return m.op==='receipt'?{status:'unknown',local:'saved'}:{...page([],[]),uncertain:[entry]}})
+  const html=()=>x.$('banner').innerHTML
+  for(const word of ['&lt;b&gt;分支&lt;/b&gt;（群聊）','Iris（iris）','提问','&lt;img src=x onerror=1&gt;&amp;&quot;','末尾</div></details>','首次保存','data-shown="D&quot;1"',
+    '点击后先查询；只有网关明确查无、依据齐全、内容和会话及权限都没变时，才按原号提交一次']) assert.ok(html().includes(word),word)
+  assert.doesNotMatch(html(),/<img|<b>/)
+  assert.match(x.$('explain').textContent,/请先按原编号核对/)
+  // Without the digest there is only the lookup, whether the machine says why or the page alone knows the number.
+  for(const other of [undefined,{rows:[['会话','不能核对']],intent:'提问',text,why:'target_unverified'},{rows:[['会话','原会话已变化']],intent:'提问',text,why:'target_changed'}]){
+    entry={...entry,shown:other}
+    await x.refresh()
+    assert.match(html(),/data-do="receipt"/)
+    assert.doesNotMatch(html(),/data-do="retry"|点击后先查询/)
+  }
+  // The changed one can never be stored any more once the gateway does not have it. It no longer blocks the conversation.
+  await x.click('receipt',hex(1))
+  assert.doesNotMatch(x.$('explain').textContent,/请先按原编号核对/)
+  assert.match(html(),/只能查询/)
+  assert.deepEqual(asked.filter(m=>m.op!=='view').map(m=>m.op),['receipt'])
 })
 
 // 62 records with the request on the older page. Both branches end, their answers arrive one at a time.

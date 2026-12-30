@@ -227,7 +227,7 @@ class Recovery(unittest.TestCase):
                 for c in api.call_args_list:
                     self.assertEqual(c.args[0],dict(op="receipt",key=cmd["key"],digest=link.proof(link.encoded(cmd))))
 
-    def test_uncertain_post_retries_same_key(self):
+    def test_uncertain_post_is_only_looked_up(self):
         with patch("studio.owner.Link",return_value=self.transport):
             o=Owner({})
             cmd={"op":"post","key":gen(),"room":gen(),"body":"仅留言"}
@@ -237,11 +237,10 @@ class Recovery(unittest.TestCase):
             self.assertNotIn("body",o.pending()[0])
             other=Owner({})
             with self.assertRaisesRegex(Error,'key_conflict'): other.write(dict(cmd,body="edited"))
-            self.assertEqual(other.retry(cmd["key"])["id"],self.transport.id)
-            self.assertEqual([m["op"] for m in self.transport.sent],["post","receipt","post"])
-            self.assertEqual(self.transport.sent[0],self.transport.sent[2])
-            self.assertTrue(other.write(cmd)["duplicate"])
-            self.assertEqual(other.pending(),[])
+            for again in (lambda:other.retry(cmd["key"]),lambda:other.write(cmd)):
+                with self.assertRaisesRegex(Error,"maybe_sent"): again()
+            self.assertEqual([m["op"] for m in self.transport.sent],["post","receipt","receipt"])
+            self.assertEqual([p["key"] for p in other.pending()],[cmd["key"]])
 
 
 class Trace(unittest.TestCase):
@@ -274,8 +273,8 @@ class Trace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             transport=MockLink(Path(d))
             root=gen()
-            msg=dict(id=root,kind="note",body="离线留言",state="expired",reason="expired",created=1)
-            page=dict(rooms=[dict(id=transport.room,title="r")],messages=[msg],
+            msg=dict(id=root,root=root,who="me",kind="note",body="离线留言",state="expired",reason="expired",created=1)
+            page=dict(rooms=[dict(id=transport.room,title="r",rev=1,archived=False,members={})],people=[],messages=[msg],
                       delivery=[dict(msg=root,bot="atlas",acked=None)],
                       jobs=[dict(id=gen(),root=root,bot="atlas",state="queued")],next=None)
             transport.api=lambda body: page

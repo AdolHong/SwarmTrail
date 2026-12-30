@@ -30,6 +30,7 @@ class Ledger:
         self.entries[0]["body"]=chr(96)*3+"\n<script>untrusted()</script>\n![third party](https://test.invalid/)"
     def pending(self):
         return []
+    def shown(self,data): return self.pending()
     def window_check(self): return "0A1B-2C3D-4E5F"
     def snapshot(self,rid=None,before=None):
         self.calls.append((rid,before))
@@ -162,6 +163,7 @@ class TestNotice(unittest.TestCase):
         self.approved=True
         self.sent=[]
         self.hits=0
+        self.unsent=True
 
     def api(self,q):
         if q["op"]=="view":
@@ -170,7 +172,9 @@ class TestNotice(unittest.TestCase):
         if q["op"]=="receipt": return {"status":"unknown"}
         self.sent.append(q)
         if len(self.sent)==1:
-            raise Error("network",503)
+            lost=Error("network",503)
+            lost.unsent=self.unsent
+            raise lost
         return {"id":gen(),"room":q["room"],"duplicate":True}
 
     def generate(self,*args,**kwargs):
@@ -194,6 +198,14 @@ class TestNotice(unittest.TestCase):
         self.assertEqual(self.sent[0],self.sent[1])
         self.assertNotIn("plan",self.sent[0])
         self.assertNotIn("who",self.sent[0])
+
+    def test_a_note_that_may_have_left_is_only_looked_up(self):
+        self.unsent=False
+        def go(): return notice.publish(self.link,self.rid,3,self.key,sample="score",run=self.generate)
+        with self.assertRaisesRegex(Error,"network"): go()
+        for _ in range(2):
+            with self.assertRaisesRegex(Error,"maybe_sent"): go()
+        self.assertEqual((len(self.sent),self.hits,notice.pending(self.link)[0]["state"]),(1,1,"unsure"))
 
 
 if __name__=="__main__":

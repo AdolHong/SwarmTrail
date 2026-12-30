@@ -14,7 +14,7 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,link,notice,provision,target
+from studio import again,host,issued,link,notice,provision,target
 from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
@@ -215,7 +215,7 @@ def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
     except Error as e:
         # A lost connection proves nothing, so the number stays. Any other refusal here came before a submission.
         if notice.open_ended(e): raise notice.unsure(e,me,key,notice.tried(me,key)) from None
-        if new: notice.forget(me,key)
+        if new and str(e) not in again.HINTS: notice.forget(me,key)
         raise
 
 
@@ -255,7 +255,7 @@ def choose(me,rooms,room,to,original):
 def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=None):
     who=me.who
     try:
-        state=provision.snapshot(me)
+        state=link.whole(provision.snapshot(me),"rooms")
     except Error as exc:
         if notice.tried(me,key):
             notice.settle(me,key,str(exc))
@@ -274,14 +274,16 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         try: when=notice.stamp(retry_first)
         except (ValueError,OverflowError,OSError): pass
         else: provision.trace("原操作编号 "+key+"，首次保存 "+when+"。")
+    def asked():
+        """Nobody is asked to confirm a number that cannot go out any more. `publish` decides again as it submits."""
+        there=again.clear(notice.state(me,key),lambda: notice.held(me,key))
+        return there and dict(id=there["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
     if before:
         # A retry repeats the saved request. It can neither change the text nor move to another room.
         need(before["text"]==text and before.get("parent")==parent,"key_conflict")
         need(all(named(me,r,room,to) for r in state["rooms"] if r["id"]==before["room"]),"key_conflict")
         # Ask first. A stored note is finished here, also when the conversation has changed since.
-        with link.receipt_errors(key):
-            if known:=notice.stored(me,key):
-                return dict(id=known["id"],key=key,recovered=True,**({"reply_to":parent} if parent else {}))
+        if known:=asked(): return known
         # The saved request names its room by number and version. A room of the same name is another one.
         chosen=next((r for r in state["rooms"] if r["id"]==before["room"]),None)
         need(chosen and not chosen["archived"],"target_changed")
@@ -291,6 +293,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         need(named(me,chosen,room,to),"key_conflict")
         if not may(me,chosen): refuse(me,chosen)
         need(chosen["rev"]==rev,"target_changed")
+        if known:=asked(): return known
     else:
         chosen=choose(me,state["rooms"],room,to,original)
         target.pin(me,key,chosen)
@@ -309,7 +312,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         # The mail is saved here, but the answer to its receipt may have been lost. Signing again changes nothing.
         try: link.wants(me.api(dict(op="ack",ids=[parent])),acked=1)
         except Error as e: raise Error("reply_unavailable",404) if str(e)=="not_deliverable" else e
-    result=publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl)
+    result=publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl,fresh=retry_first is None)
     if "delivery" in result:
         # Found by its number, not sent again. A lookup does not say how many members were left to receive it.
         provision.trace("网关已有这条留言，没有重发。"+notice.DELIVERY[result["delivery"]])
@@ -780,6 +783,7 @@ def recovery_error(code):
 HINTS={
     **link.WORDS,
     **target.HINTS,
+    **again.HINTS,
     "stop_incomplete":RECOVERY_HINTS["stop_incomplete"],
     "invalid_sent":RECOVERY_HINTS["invalid_sent"],
     "mac_required":"这一步在 Mac 上执行。",

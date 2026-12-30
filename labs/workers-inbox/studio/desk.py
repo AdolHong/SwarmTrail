@@ -139,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"stop_incomplete"},409)
             if op=="view":
                 data=owner.snapshot(body.get("room"),body.get("before"))
-                data.update(local=owner.cfg["local"],uncertain=owner.pending(),window_check=owner.window_check())
+                data.update(local=owner.cfg["local"],uncertain=owner.shown(data),window_check=owner.window_check())
                 for m in data["messages"]:
                     if m.get("timeline"): m["history"]=timeline.lines(m)
             elif op=="minutes":
@@ -153,8 +153,8 @@ class Handler(BaseHTTPRequestHandler):
                     if (owner.local(body["key"]) or {}).get("state")!="stored" or not (exc.outside or exc.status>=500 or str(exc)=="key_conflict"): raise
                     return self.output({"error":"closed_unverified"},502)
             elif op=="retry":
-                need(isinstance(body.get("key"),str),"invalid_request")
-                data=owner.retry(body.get("key"))
+                need(set(body)<={"op","key","shown"} and isinstance(body.get("key"),str),"invalid_request")
+                data=owner.confirm(body["key"],body.get("shown"))
             elif op=="stop":
                 need(body.get("confirm") is True,"invalid_request")
                 # The gateway socket closes before host cleanup. Keep this HTTP handler
@@ -166,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
                 hub.stopped.set()
                 data={"closed":True}
             elif op in WRITES:
-                data=owner.write(body)
+                data=owner.write(body,first=True)
             else:
                 return self.output({"error":"unknown_action"},400)
             self.output(data)
