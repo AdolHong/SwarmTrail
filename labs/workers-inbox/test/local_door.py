@@ -430,6 +430,7 @@ class Sides(Door):
         root,ids=self.ask(room,["iris"])
         self.frozen(p[0])
         self.withdraw("revoke",room,root)
+        time.sleep(.05)     # Taking the right back takes a few ms. The last yes is good for 10, and has to be over.
         p[0].send_signal(signal.SIGCONT)
         self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
         time.sleep(.5)
