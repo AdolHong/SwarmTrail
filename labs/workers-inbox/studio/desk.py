@@ -142,6 +142,9 @@ class Handler(BaseHTTPRequestHandler):
                 data.update(local=owner.cfg["local"],uncertain=owner.shown(data),window_check=owner.window_check())
                 for m in data["messages"]:
                     if m.get("timeline"): m["history"]=timeline.lines(m)
+            elif op=="number":
+                need(set(body)=={"op"},"invalid_request")
+                data={"key":owner.number()}
             elif op=="minutes":
                 need(isinstance(body.get("room"),str),"invalid_request")
                 data={"minutes":minutes(owner,body["room"])}
@@ -153,8 +156,8 @@ class Handler(BaseHTTPRequestHandler):
                     if (owner.local(body["key"]) or {}).get("state")!="stored" or not (exc.outside or exc.status>=500 or str(exc)=="key_conflict"): raise
                     return self.output({"error":"closed_unverified"},502)
             elif op=="retry":
-                need(set(body)<={"op","key","shown"} and isinstance(body.get("key"),str),"invalid_request")
-                data=owner.confirm(body["key"],body.get("shown"))
+                need(set(body)<={"op","key","shown"} and isinstance(body.get("key"),str) and isinstance(body.get("shown",""),str),"invalid_request")
+                data=owner.retry(body["key"],body.get("shown"))
             elif op=="stop":
                 need(body.get("confirm") is True,"invalid_request")
                 # The gateway socket closes before host cleanup. Keep this HTTP handler
@@ -166,7 +169,8 @@ class Handler(BaseHTTPRequestHandler):
                 hub.stopped.set()
                 data={"closed":True}
             elif op in WRITES:
-                data=owner.write(body,first=True)
+                # Only a number from `number` is new. One that is saved here needs the digest, and this way brings none.
+                data=owner.write(body)
             else:
                 return self.output({"error":"unknown_action"},400)
             self.output(data)
@@ -182,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
 class Desk(ThreadingHTTPServer):
     daemon_threads=False
     block_on_close=True
+    # The default of 5 waiting connections lets the system reset a burst of tabs before this program sees them.
+    request_queue_size=128
     def get_request(self):
         sock,addr=super().get_request()
         sock.settimeout(15)

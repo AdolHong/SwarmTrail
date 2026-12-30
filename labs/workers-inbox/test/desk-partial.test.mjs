@@ -173,7 +173,7 @@ test('the banner separates what never left this machine from what may have arriv
 
 test('a retry is offered only beside everything it would send, and carries the digest of just that',async()=>{
   const text='<img src=x onerror=1>&"'+'长'.repeat(200)+'末尾'
-  const shown={rows:[['会话','<b>分支</b>（群聊）'],['点名','Iris（iris）']],intent:'提问',text,digest:'D"1'}
+  const told=[['会话','<b>分支</b>（群聊）'],['点名','Iris（iris）'],['意图','提问'],['内容',text],['首次保存','2026-01-01']],shown={lines:told,digest:'D"1'}
   let entry={key:hex(1),op:'post',room:ROOM,at:1,state:'saved',shown}
   const asked=[],x=await desk(m=>{asked.push(m);return m.op==='receipt'?{status:'unknown',local:'saved'}:{...page([],[]),uncertain:[entry]}})
   const html=()=>x.$('banner').innerHTML
@@ -182,7 +182,7 @@ test('a retry is offered only beside everything it would send, and carries the d
   assert.doesNotMatch(html(),/<img|<b>/)
   assert.match(x.$('explain').textContent,/请先按原编号核对/)
   // Without the digest there is only the lookup, whether the machine says why or the page alone knows the number.
-  for(const other of [undefined,{rows:[['会话','不能核对']],intent:'提问',text,why:'target_unverified'},{rows:[['会话','原会话已变化']],intent:'提问',text,why:'target_changed'}]){
+  for(const other of [undefined,...['unproven','target_unverified','maybe_sent','was_refused','target_changed'].map(why=>({lines:[['会话','不能核对'],...told.slice(2)],why}))]){
     entry={...entry,shown:other}
     await x.refresh()
     assert.match(html(),/data-do="receipt"/)

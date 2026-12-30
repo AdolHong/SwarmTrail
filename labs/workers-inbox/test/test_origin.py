@@ -8,11 +8,13 @@ import socketserver
 import sqlite3
 import sys
 import tempfile
+import time
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import asks,first,number,typing
 from studio import cli,desk,link,mac,notice,pair,provision,target,ubuntu_device
 from studio.brain import READS,declare
 from studio.delegate import Asker,keys
@@ -221,7 +223,7 @@ class Origin(unittest.TestCase):
                 cmd=self.post()
                 foreign=lambda m: list(copies(m))[which][1]
                 self.fault=dict(post=foreign,receipt=foreign,view=foreign,close=foreign)
-                for call in (lambda: Owner(self.cfg).write(cmd),lambda: Owner(self.cfg).retry(cmd["key"]),
+                for call in (lambda: first(Owner(self.cfg),cmd),lambda: Owner(self.cfg).write(cmd),lambda: Owner(self.cfg).retry(cmd["key"]),
                              lambda: Owner(self.cfg).receipt(cmd["key"]),lambda: Owner(self.cfg).snapshot()):
                     with self.assertRaisesRegex(Error,"network" if which==6 else "http_200"): call()
                     self.assertIn(cmd["key"],self.pending())
@@ -240,11 +242,11 @@ class Origin(unittest.TestCase):
         self.serve(r,1,[dict(event="inbox",messages=[self.msg],jobs=[self.job])])
         self.assertEqual(r.db.execute("SELECT phase,started FROM attempts").fetchone(),("done",1))
         cmd=self.post()
-        Owner(self.cfg).write(cmd)
+        first(Owner(self.cfg),cmd)
         self.assertEqual(self.pending(),[])
         no=lambda status,error: (*self.verdict(status,error)[:3],"chunked")
         self.fault={"post":no(409,"room_changed"),"stream":no(410,"closed")}
-        with self.assertRaisesRegex(Error,"room_changed"): Owner(self.cfg).write(self.post())
+        with self.assertRaisesRegex(Error,"room_changed"): first(Owner(self.cfg),self.post())
         self.assertEqual(self.pending(),[])
         self.assertIsNone(self.serve(self.runner()))
 
@@ -272,12 +274,12 @@ class Origin(unittest.TestCase):
     def pending(self): return [p["key"] for p in Owner(self.cfg).pending()]
 
     def test_owner_keeps_the_number_on_first_send_retry_and_lookup(self):
-        self.kept=gen()
         for name,page in self.pages():
             with self.subTest(page=name):
+                self.kept=gen()
                 cmd=self.post()
                 self.fault={"post":page,"receipt":page}
-                with self.assertRaises(Error): Owner(self.cfg).write(cmd)
+                with self.assertRaises(Error): first(Owner(self.cfg),cmd)
                 self.assertIn(cmd["key"],self.pending())
                 with self.assertRaises(Error): Owner(self.cfg).retry(cmd["key"])
                 self.assertIn(cmd["key"],self.pending())
@@ -292,9 +294,9 @@ class Origin(unittest.TestCase):
 
     def test_lost_receipt_then_json_403_keeps_the_stored_item_findable(self):
         """The reviewed case: the gateway has the item, and a non-business 403 answers the next call."""
-        self.kept=gen()
         for path in ("retry","receipt"):
             with self.subTest(path=path):
+                self.kept=gen()
                 cmd=self.post()
                 owner=Owner(self.cfg)
                 send=owner.link.api
@@ -302,7 +304,7 @@ class Origin(unittest.TestCase):
                     send(m)
                     raise Error("network",503)
                 with patch.object(owner.link,"api",side_effect=lose),self.assertRaisesRegex(Error,"network"):
-                    owner.write(cmd)
+                    first(owner,cmd)
                 page=(403,b'{"error":"forbidden"}',None,0)
                 self.fault={"post":page,"receipt":page}
                 with self.assertRaisesRegex(Error,"http_403"): getattr(Owner(self.cfg),path)(cmd["key"])
@@ -349,11 +351,12 @@ class Origin(unittest.TestCase):
             yield k+" not usable",dict(full,**{k:0 if isinstance(v,int) else "x"})
 
     def test_saved_here_sent_and_kept_are_three_states_for_every_write(self):
+        target.remember(Link(self.cfg,"me"),[dict(id=self.msg["room"],rev=2,title="虚构",archived=False,members=dict(iris=dict(role="review",wake=True)))])
         for m,full in self.writes():
             m=dict(m,key=gen())
             op,key=m["op"],m["key"]
             with self.subTest(op=op):
-                with self.cut(op),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(m)
+                with self.cut(op),self.assertRaises(KeyboardInterrupt): first(Owner(self.cfg),m)
                 self.assertEqual((self.sent(op,key),self.state(key)),(0,"saved"))
                 # Nobody listens: the connection fails before the request leaves.
                 with patch("http.client.HTTPConnection.connect",side_effect=OSError):
@@ -362,8 +365,11 @@ class Origin(unittest.TestCase):
                 # It leaves, and the process ends before any answer. Only the record can tell the two apart.
                 m=dict(m,key=gen())
                 key=m["key"]
-                with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(m)
+                with patch("http.client.HTTPConnection.getresponse",side_effect=[KeyboardInterrupt]),self.assertRaises(KeyboardInterrupt): first(Owner(self.cfg),m)
                 self.assertEqual(self.state(key),"unsure")
+                for _ in range(100):    # The server reads it on a thread of its own.
+                    if self.sent(op,key): break
+                    time.sleep(.02)
                 self.fault={"receipt":lambda q:self.ok(q,dict(status="unknown"))}
                 before=self.sent(op,key)
                 with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(key)
@@ -378,8 +384,13 @@ class Origin(unittest.TestCase):
                 with self.subTest(op=m["op"],answer=name):
                     m=dict(m,key=gen())
                     op,key=m["op"],m["key"]
+                    if op=="post":
+                        # Every message has a number of its own.
+                        fresh=gen()
+                        part={k:fresh if v==full["id"] else v for k,v in part.items()}
+                        full=dict(full,id=fresh)
                     self.fault={op:lambda q:self.ok(q,part),"receipt":lambda q:self.ok(q,dict(status="stored",answer=part))}
-                    for call in (lambda:Owner(self.cfg).write(m),lambda:Owner(self.cfg).receipt(key),lambda:Owner(self.cfg).retry(key),
+                    for call in (lambda:first(Owner(self.cfg),m),lambda:Owner(self.cfg).receipt(key),lambda:Owner(self.cfg).retry(key),
                                  lambda:Owner(self.cfg).write(m)):
                         with self.assertRaisesRegex(Error,"incomplete_receipt"): call()
                         self.assertEqual(self.state(key),"unsure")
@@ -416,9 +427,11 @@ class Origin(unittest.TestCase):
 
     def test_a_device_note_keeps_the_same_three_states_and_needs_its_number(self):
         room=self.msg["room"]
-        view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))]))
+        view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))],people=[]))
         listed=lambda key:next((p for p in notice.pending(Link(self.cfg,"iris")) if p["key"]==key),dict(state="kept"))
-        send=lambda key:notice.publish(Link(self.cfg,"iris"),room,1,key,text="虚构留言")
+        send=lambda key:notice.publish(Link(self.cfg,"iris"),room,1,key,text="虚构留言",agree=asks())
+        def new(key):
+            with number(key): notice.publish(Link(self.cfg,"iris"),room,1,text="虚构留言")
         full=dict(room=room,id=gen())
         for name,part in self.broken(full):
             with self.subTest(answer=name):
@@ -426,7 +439,7 @@ class Origin(unittest.TestCase):
                 full["id"]=gen()
                 if name.startswith("room"): part["id"]=full["id"]
                 self.fault=dict(view=view,notice=lambda q:self.ok(q,part),receipt=lambda q:self.ok(q,dict(status="stored",delivery="waiting",**{k:v for k,v in part.items() if k=="id"})))
-                with self.cut("notice"),self.assertRaises(KeyboardInterrupt): send(key)
+                with self.cut("notice"),self.assertRaises(KeyboardInterrupt): new(key)
                 self.assertEqual((self.sent("notice",key),listed(key)["state"],listed(key)["submitted"]),(0,"saved",False))
                 self.assertIn(key,notice.shown(Link(self.cfg,"iris")))
                 self.assertIn("没有发出",notice.shown(Link(self.cfg,"iris")).split(key)[1])
@@ -450,7 +463,7 @@ class Origin(unittest.TestCase):
         key=gen()
         full["id"]=gen()
         self.fault["notice"]=lambda q:self.ok(q,dict(room=room))
-        with self.assertRaises(Error): send(key)
+        with self.assertRaises(Error): new(key)
         with patch.object(pair,"actor",return_value="iris"): self.assertIn(full["id"],pair.receipt(self.cfg,key))
         self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
         with patch.object(mac,"control",return_value=dict(room=room)),self.assertRaisesRegex(Error,"incomplete_receipt"): mac.note(self.cfg)
@@ -465,6 +478,7 @@ class Origin(unittest.TestCase):
 
     @patch.dict("os.environ",CLAUDE_CODE_SESSION_ID="00000000-0000-0000-0000-000000000001",CODEX_THREAD_ID="")
     def test_a_lookup_for_another_device_and_a_delegation_need_their_fields(self):
+        self.enterContext(typing())
         room=self.msg["room"]
         for part in (dict(id=gen()),dict(room=room),{}):
             self.fault={"receipt":lambda q:self.ok(q,dict(status="stored",answer=part))}
@@ -476,17 +490,17 @@ class Origin(unittest.TestCase):
         full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
         link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
         asker=lambda:Asker(Link(self.cfg,"atlas"))
-        target.remember(Link(self.cfg,"atlas"),[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])
+        target.remember(Link(self.cfg,"atlas"),[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review")))])
         key=asker().keep("iris","虚构")
-        self.fault=dict(view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(delegate=True),iris={}))])),
+        self.fault=dict(view=lambda q:self.ok(q,dict(rooms=[dict(id=room,rev=1,title="t",archived=False,members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review")))])),
                         delegation=lambda q:self.ok(q,dict(status="unknown")),delegate=lambda q:self.ok(q,dict(room=room)))
         with self.cut("delegate"),self.assertRaises(KeyboardInterrupt): asker().send(key)
         self.assertEqual((self.sent("delegate",keys(key)[0]),asker().submitted(key)),(0,False))
         seen=[]
         def look(q):
-            # Unknown before the request, then stored but cut down.
+            # Unknown before the person is asked and before the request, then stored but cut down.
             seen.append(1)
-            return self.ok(q,dict(status="unknown") if len(seen)==1 else {k:v for k,v in full.items() if k!="id"})
+            return self.ok(q,dict(status="unknown") if len(seen)<=2 else {k:v for k,v in full.items() if k!="id"})
         self.fault["delegation"]=look
         with self.assertRaisesRegex(Error,"incomplete_receipt"): asker().send(key)
         self.assertEqual((self.sent("delegate",keys(key)[0]),asker().submitted(key)),(1,True))
@@ -551,9 +565,9 @@ class Origin(unittest.TestCase):
 
     def test_the_lists_name_the_state_in_words(self):
         saved,unsure=self.post(),self.post()
-        with self.cut("post"),self.assertRaises(KeyboardInterrupt): Owner(self.cfg).write(saved)
+        with self.cut("post"),self.assertRaises(KeyboardInterrupt): first(Owner(self.cfg),saved)
         self.fault={"post":(502,b"",None,0)}
-        with self.assertRaises(Error): Owner(self.cfg).write(unsure)
+        with self.assertRaises(Error): first(Owner(self.cfg),unsure)
         with patch.object(sys,"argv",["trail","pending"]),patch("studio.cli.settings",return_value=self.cfg),contextlib.redirect_stdout(io.StringIO()) as out: cli.main()
         lines={x.split()[1]:x for x in out.getvalue().splitlines() if x.startswith("post")}
         self.assertIn("只存在本机，没有发出",lines[saved["key"]])
@@ -563,14 +577,16 @@ class Origin(unittest.TestCase):
         for status,error in ((409,"room_changed"),(403,"wake_denied"),(429,"busy"),(429,"window_full")):
             with self.subTest(error=error):
                 self.fault={"post":self.verdict(status,error)}
-                with self.assertRaisesRegex(Error,error): Owner(self.cfg).write(self.post())
-                self.assertEqual(self.pending(),[])
+                cmd=self.post()
+                with self.assertRaisesRegex(Error,error): first(Owner(self.cfg),cmd)
+                # Too much work right now took nothing in and ends by itself. It stays listed for one more try.
+                self.assertEqual(cmd["key"] in self.pending(),error=="busy")
 
     def test_unrecognised_success_page_does_not_settle_an_owner_write(self):
         for body in (b"{}",b"[]",b'{"ok":true}'):
             cmd=self.post()
             self.fault={"post":(200,body,None,0)}
-            with self.assertRaisesRegex(Error,"http_200"): Owner(self.cfg).write(cmd)
+            with self.assertRaisesRegex(Error,"http_200"): first(Owner(self.cfg),cmd)
             self.assertIn(cmd["key"],self.pending())
 
     def hub(self,tries=3):

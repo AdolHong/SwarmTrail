@@ -17,7 +17,6 @@ import time
 
 from agents.agent import encoded
 from studio import again,target
-from studio.notice import stamp
 from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
 
 OPEN=("queued","running")
@@ -66,6 +65,8 @@ class Asker:
             grow(db,"asks","tried","packet IS NOT NULL")
             # Set by the first complete receipt. An older version never noted one, so its rows stay open.
             grow(db,"asks","closed","0")
+            # The message that the first complete receipt named. Another one later is not the same request.
+            db.execute("CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY,msg TEXT NOT NULL,room TEXT NOT NULL)")
             # Only a digest of each number, so that no other journal of this machine takes it for a new one.
             db.execute("CREATE TABLE IF NOT EXISTS used (id TEXT PRIMARY KEY)")
             return db.execute(sql,args).fetchall()
@@ -85,26 +86,61 @@ class Asker:
         answer=data.get("answer")
         if not (data.get("state") in (*STATE,"expired","cancelled","waiting","skipped") and data.get("to") in DEFAULT and
                 "answer" in data and (answer is None or isinstance(wants(answer,"id").get("body"),str))): raise Error("incomplete_receipt",200)
-        row=self.rows("SELECT intent FROM asks WHERE id=?",key)
+        row=self.rows("SELECT packet FROM asks WHERE id=?",key)
+        # Without its record this conversation may still read its answer, but there is nothing to close.
         if row:
-            wants(data,to=json.loads(row[0][0])["to"])
+            packet=self.exact(row[0][0])
+            named=self.rows("SELECT msg,room FROM kept WHERE id=?",key)
+            # Original packet, number, message and room have to belong together, or nothing here changes.
+            if not (again.sound(packet,key) and packet["op"]=="delegate" and (packet["to"],packet["room"],packet["lock"])==(data["to"],data["room"],keys(number)[2]) and
+                    (not named or named[0]==(data["id"],data["room"])) and
+                    not self.rows("SELECT 1 FROM kept WHERE msg=? AND id<>?",data["id"],key)): raise Error("incomplete_receipt",200)
+            self.rows("INSERT OR IGNORE INTO kept VALUES(?,?,?)",key,data["id"],data["room"])
             self.rows("UPDATE asks SET closed=1,tried=1 WHERE id=? AND closed=0",key)
         return data
+
+    @staticmethod
+    def exact(text):
+        try: return json.loads(text) if text else None
+        except (ValueError,TypeError,RecursionError): return None
+
+    def standing(self,number):
+        mine=self.local(number)
+        return mine and again.standing(self.link,keys(number)[0],bool(mine[0]),bool(mine[2]))
+
+    def record(self,number):
+        """The saved original for the shared check. Before the first read its room is only known from what was saved with it."""
+        key,_,lock=keys(number)
+        row=self.rows("SELECT intent,packet,first FROM asks WHERE id=?",key)
+        if not row: return None
+        said,packet,first=self.exact(row[0][0]),self.exact(row[0][1]),row[0][2]
+        basis=target.basis(self.link,key)
+        if not isinstance(said,dict): return None
+        if row[0][1] is None: packet=dict(op="delegate",key=key,room=basis and basis["room"],rev=basis and basis["rev"],sent=first,lock=lock,
+                                          **{k:said[k] for k in ("to","body","ttl") if k in said})
+        return dict(packet=packet,first=first,basis=basis,agrees=isinstance(packet,dict) and packet.get("lock")==lock and set(said)=={"to","body","ttl","room"} and
+                    all(packet.get(k)==said[k] for k in ("to","body","ttl")))
+
+    def absent(self,number):
+        """A number without a record here. Looks it up, changes nothing and always raises."""
+        self.look(number)
+        raise Error("not_yours")
 
     def keep(self,to,body,ttl=300,room=None,number=None):
         """The words and the first time are kept before the first read leaves this device. Returns the original number."""
         need(isinstance(body,str) and body.strip() and len(body)<=1200 and 5<=ttl<=3600,"invalid_request")
         intent=encoded(dict(to=to,body=body,ttl=ttl,room=room))
         if number is None:
-            number=gen()
-            self.rows("INSERT INTO asks(id,intent,packet,first) VALUES(?,?,NULL,?)",keys(number)[0],intent,now())
+            number,first=gen(),now()
+            self.rows("INSERT INTO asks(id,intent,packet,first) VALUES(?,?,NULL,?)",keys(number)[0],intent,first)
+            again.made(self.link,keys(number)[0],first)
             self.rows("INSERT INTO used VALUES(?)",proof(number))
             self.fresh=number
             target.guess(self.link,keys(number)[0],lambda rooms: self.choose(rooms,to,room))
             return number
         row=self.rows("SELECT intent FROM asks WHERE id=?",keys(number)[0])
         # A number from somewhere else must not turn into a second request.
-        need(row,"not_yours")
+        if not row: self.absent(number)
         need(row[0][0]==intent,"key_conflict")
         return number
 
@@ -112,31 +148,22 @@ class Asker:
         key=keys(number)[0]
         fresh,self.fresh=self.fresh==number,None
         intent,saved,first=self.rows("SELECT intent,packet,first FROM asks WHERE id=?",key)[0]
-        def state():
-            sent,_,closed=self.local(number)
-            return again.CLOSED if closed else again.MAYBE if sent else again.DRAFT
-        def look():
-            try: seen=self.look(number)
-            except Error as e:
-                refused(e)
-                raise
+        def look(_):
+            seen=self.look(number)
             return None if seen["status"]=="unknown" else seen
         def ready():
-            try: return self.compose(number,first,fresh,saved and json.loads(saved),**json.loads(intent))
+            try: return self.compose(number,first,fresh,self.exact(self.rows("SELECT packet FROM asks WHERE id=?",key)[0][0]),**json.loads(intent))
             except Error as e:
-                refused(e)
+                # This window's gateway or this device said no before a new request was sent. It leaves nothing behind.
+                if fresh and not saved and not e.outside and e.status!=503 and str(e) not in target.HINTS:
+                    self.rows("DELETE FROM asks WHERE id=?",key)
+                    again.forget(self.link,key)
                 raise
-        def refused(e):
-            # This window's gateway or this device said no before anything was sent.
-            # A changed target rules out this number, not the record of it.
-            if state()==again.DRAFT and not saved and not e.outside and e.status!=503 and str(e) not in target.HINTS: self.rows("DELETE FROM asks WHERE id=?",key)
-        def failed(e):
-            # The gateway judged this very number and stored nothing. Anything else keeps the saved bytes.
-            if not e.outside and e.status in (400,403,404,409,413,429): self.rows("DELETE FROM asks WHERE id=?",key)
         def left(): self.rows("UPDATE asks SET tried=1 WHERE id=?",key)
-        # Even a new number is looked up, as it always was. The lookup at the end reads the record whether or not the
-        # answer to the submission is complete.
-        return again.once(self.link,key,state=state,look=look,ready=ready,mark=left,done=lambda _: None,failed=failed) or self.look(number)
+        # The lookup at the end reads the record whether or not the answer to the submission is complete. Standard input
+        # has carried the words, so only the terminal can say yes.
+        return again.once(self.link,key,fresh=fresh,state=lambda: self.standing(number),record=lambda: self.record(number),look=look,ready=ready,
+                          agree=again.typed(own_text=True),save=lambda _: None,mark=left,done=lambda _: None,failed=lambda _: None) or self.look(number)
 
     def choose(self,rooms,to,room):
         rooms=[r for r in rooms if not r["archived"] and set(r["members"])=={self.link.who,to} and
@@ -153,15 +180,18 @@ class Asker:
         key,_,lock=keys(number)
         state=whole(self.link.api(view()),"rooms")
         target.remember(self.link,state["rooms"])
-        if fresh: chosen=self.choose(state["rooms"],to,room)
+        if fresh:
+            chosen=self.choose(state["rooms"],to,room)
+            target.pin(self.link,key,chosen)
         else:
-            chosen,rev=target.original(self.link,key,state["rooms"])
+            chosen=target.original(self.link,key,state["rooms"])
             need(chosen["members"][self.link.who].get("delegate"),"delegate_denied")
-            need(chosen["rev"]==rev and (not packet or (packet["room"],packet["rev"])==(chosen["id"],rev)),"target_changed")
-            if packet: return packet
-        packet=dict(op="delegate",key=key,room=chosen["id"],rev=chosen["rev"],to=to,body=body,ttl=ttl,sent=first,lock=lock)
-        self.rows("UPDATE asks SET packet=? WHERE id=?",encoded(packet),key)
-        return packet
+        if not packet:
+            packet=dict(op="delegate",key=key,room=chosen["id"],rev=chosen["rev"],to=to,body=body,ttl=ttl,sent=first,lock=lock)
+            self.rows("UPDATE asks SET packet=? WHERE id=?",encoded(packet),key)
+        if fresh: return packet,None
+        return packet,[["会话",str(chosen.get("title"))+"（"+chosen["id"]+"）"],["点名",to],["意图",f"委托对方做一次只读复核，入库后 {ttl} 秒内有效"],
+                       ["内容",body],["首次保存",again.when(first)]]
 
     def wait(self,number,seconds,data=None):
         """Only looks. A lost connection is retried until the time is up."""
@@ -180,12 +210,15 @@ class Asker:
             time.sleep(min(1.5,max(.05,end-time.monotonic())))
 
 
-def show(data,mine=None):
+def show(data,mine=None,state=None):
+    if mine and state in (again.REFUSED,again.REJECTED) and (data is None or data["status"]=="unknown"):
+        return ["网关拒绝过这条委托，没有执行。首次保存 "+again.when(mine[1])+"。"+("当时正在执行的任务太多。请等一部分完成，再由你在终端里用原命令加 --key 核对并再交一次，只有这一次机会。" if state==again.REFUSED else
+                "这个编号不能再提交，只能查询。仍需要时请新发一条。")]
     if mine and mine[2] and (data is None or data["status"]=="unknown"):
-        return ["本机已有网关的回执，提交已结案。首次保存 "+stamp(mine[1])+"。"+("" if data is None else "本次却未查到记录，")+
+        return ["本机已有网关的回执，提交已结案。首次保存 "+again.when(mine[1])+"。"+("" if data is None else "本次却未查到记录，")+
                 "这次无法核实最新状态。请勿重发，稍后在本对话里用原编号查询。"]
     if mine and (data is None or data["status"]=="unknown"):
-        return [("本机记为已提交，结果待核。" if mine[0] else "本机有这条委托的草稿，没有发出。")+"首次保存 "+stamp(mine[1])+"。"+
+        return [("本机记为已提交，结果待核。" if mine[0] else "本机有这条委托的草稿，没有发出。")+"首次保存 "+again.when(mine[1])+"。"+
                 ("网关有没有收到，这次无法得知。" if data is None else "网关目前没有它的记录，先前的提交可能还在途中。" if mine[0] else "网关没有收到。")+
                 "没有重发，"+("请勿重发，" if mine[0] else "")+"稍后在本对话里用原编号查询。"]
     if data is None: return ["暂时连不上网关。没有重发，请稍后在本对话里用原编号查询。"]
@@ -216,7 +249,7 @@ HINTS={
     "bad_delegation":"网关不接受这个请求。没有发出。网关版本可能较旧，请先更新网关。",
     "room_changed":"会话设置刚刚变化。没有发出请求，请重新发一条。",
     "choose_room":"有多个符合的会话，请用 --room 指定。",
-    "key_conflict":"没有发出。这个编号只代表首次保存的那条委托，对象、正文、期限和会话有一项不同就不能再用。要按新内容发，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
+    "key_conflict":"没有发出。这个编号只代表首次保存的那条委托，对象、正文、期限和会话有一项不同就不能再用。要按新内容发，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
     "owner_only":"网关版本较旧，不支持委托。请先更新网关。",
 }
 
@@ -230,7 +263,7 @@ def main():
     else:
         p.add_argument("to",help="对方的完整编号")
         p.add_argument("--stdin",action="store_true",required=True,help="从标准输入读取委托正文，对方只能看到这些")
-        p.add_argument("--key",help="重试本对话的同一条委托时用的原编号，内容必须相同")
+        p.add_argument("--key",help="按原号再交本对话已存的同一条委托，内容必须相同。先查询，再由你在终端亲手确认")
         p.add_argument("--room",help="会话名或编号开头")
         p.add_argument("--ttl",type=int,default=300,help="几秒内有效")
     p.add_argument("--wait",type=int,default=0 if looking else 100,help="最多等待几秒")
@@ -257,5 +290,5 @@ def main():
             hint=("没有得到网关的确认，"+("结果未知。" if looking or asker.submitted(number) else "委托还没有提交。原文已存在本机，编号见上一行。")+
                   "可能是网关版本较旧，也可能是别的页面作答，请核对网关版本，先不要重发。在本对话里用原编号查询："+"./trail delegation "+a.bot+" "+number)
         raise Error(hint+"（"+str(e)+"）" if hint else str(e),e.status) from None
-    local=dict(local="stored" if mine[2] else "unsure" if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
-    print(encoded(dict(data or {"status":"unreachable"},key=number,**local)) if a.json else "\n".join(show(data,mine)))
+    local=dict(local="stored" if mine[2] else {again.REFUSED:"busy",again.REJECTED:"refused"}.get(asker.standing(number),"unsure") if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
+    print(encoded(dict(data or {"status":"unreachable"},key=number,**local)) if a.json else "\n".join(show(data,mine,asker.standing(number))))

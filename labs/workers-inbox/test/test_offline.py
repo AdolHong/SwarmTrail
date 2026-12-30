@@ -7,7 +7,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
+from person import first
 from studio import cli,link,minutes
 from studio.link import Error,gen
 from studio.owner import Owner
@@ -99,7 +100,7 @@ class Sender(Base):
             with self.subTest(refusal=str(refusal)):
                 m=link.message({"id":gen(),"rev":1},"虚构留言")
                 self.net.fail=Error("network",503)
-                with self.assertRaisesRegex(Error,"network"): self.owner().write(m)
+                with self.assertRaisesRegex(Error,"network"): first(self.owner(),m)
                 self.net.fail=refusal
                 with self.assertRaises(Error): self.owner().retry(m["key"])
                 self.assertIn(m["key"],[p["key"] for p in self.owner().pending()])
@@ -110,9 +111,9 @@ class Sender(Base):
             m=link.message({"id":gen(),"rev":1},"虚构留言")
             self.net.fail=Error("network",503)
             if lost:
-                with self.assertRaises(Error): self.owner().write(m)
+                with self.assertRaises(Error): first(self.owner(),m)
             self.net.fail=Error("room_changed",409)
-            with self.assertRaisesRegex(Error,"maybe_sent" if lost else "room_changed"): self.owner().retry(m["key"]) if lost else self.owner().write(m)
+            with self.assertRaisesRegex(Error,"maybe_sent" if lost else "room_changed"): self.owner().retry(m["key"]) if lost else first(self.owner(),m)
             self.assertEqual([p["key"] for p in self.owner().pending()],[m["key"]] if lost else [])
             self.assertEqual(sum(x["op"]=="post" and x["key"]==m["key"] for x in self.net.sent),1)
 

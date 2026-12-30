@@ -65,15 +65,15 @@ class Hints(unittest.TestCase):
     def test_the_new_refusals_are_among_them(self):
         """The scan itself must see them, or it would pass by finding nothing."""
         self.assertLessEqual({"target_changed","target_unverified"},refusals("target"))
-        self.assertLessEqual({"key_conflict","intent_unverified","draft_only","was_refused","no_local_record","not_shown"},refusals("owner"))
+        self.assertLessEqual({"key_conflict","intent_unverified","draft_only","was_refused","no_local_record","no_record"},refusals("owner"))
         self.assertLessEqual({"key_conflict","target_changed","target_unverified"},refusals("notice"))
-        self.assertLessEqual({"maybe_sent","still_sending"},refusals("again"))
+        self.assertLessEqual({"maybe_sent","still_sending","unproven","no_record","was_refused","page_stale","not_shown","not_typed","not_sent"},refusals("again"))
         self.assertLessEqual({"key_conflict","notice_limit","reply_unavailable"},answers("notice"))
 
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
         words=dict(re.findall(r"(\w+):'([^']*)'",page.split("const errors={")[1].split("\n}\n")[0].split("\nconst ")[0]))
-        for code in sorted(refusals("again")|refusals("original")|{"not_shown","key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified","page_stale"}|answers("write","post","room")):
+        for code in sorted((refusals("again")-{"not_typed","not_sent"})|refusals("original")|{"not_shown","key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified","page_stale"}|answers("write","post","room")):
             with self.subTest(code=code): self.told(code,words.get(code))
 
     def test_each_command_prints_them(self):

@@ -1,7 +1,8 @@
 """Which conversation a saved but unsent operation was written for. Local records only, never a right to send.
 
 A name and the same members can come back as another conversation. So a draft keeps the immutable room number, its
-version and its members, from the list of rooms this identity could last see. Without that record nobody can tell.
+version, its members and their rights, from the list of rooms this identity could last see. Without that record nobody
+can tell.
 """
 from contextlib import closing
 import json
@@ -31,9 +32,16 @@ def seen(link):
     return json.loads(row[0]) if row else []
 
 
+def rights(members):
+    """Members with what each may do, as far as this identity is shown it. None if somebody's role is missing."""
+    if not isinstance(members,dict) or not members or not all(isinstance(p,dict) and p.get("role") for p in members.values()): return None
+    return {who:{k:p[k] for k in ("role","wake","publish","delegate") if k in p and (k!="delegate" or p[k])} for who,p in members.items()}
+
+
 def pin(link,key,room):
-    """`members` is left out where a person named the exact number and version. The version covers them."""
-    members=encoded(sorted(room["members"])) if room.get("members") is not None else None
+    """Without known members the number still names its room, but that is no evidence to submit it again."""
+    members=rights(room.get("members"))
+    members=members and encoded(members)
     with closing(book(link)) as db, db: db.execute("INSERT OR REPLACE INTO targets VALUES(?,?,?,?)",(key,room["id"],room["rev"],members))
 
 
@@ -51,13 +59,24 @@ def pinned(link,key):
     with closing(book(link)) as db: return db.execute("SELECT room,rev,members FROM targets WHERE key=?",(key,)).fetchone()
 
 
-def original(link,key,rooms):
-    """The one room this number may still go to. Says no more than that it changed or cannot be checked."""
+def basis(link,key):
+    """Room, version, members and rights as they were when the number was saved, or None if any of it is missing."""
     row=pinned(link,key)
-    need(row,"target_unverified")
-    found=next((r for r in rooms if r["id"]==row[0]),None)
-    need(found and not found["archived"] and (row[2] is None or encoded(sorted(found["members"]))==row[2]),"target_changed")
-    return found,row[1]
+    try: members=json.loads(row[2]) if row and row[2] else None
+    except ValueError: members=None
+    # An older version kept only names.
+    if not (row and isinstance(row[0],str) and type(row[1]) is int and row[1]>0 and members and rights(members)==members): return None
+    return dict(room=row[0],rev=row[1],members=members)
+
+
+def original(link,key,rooms):
+    """The one room this number may still go to, with everything as it was. Says no more than that it changed or cannot be
+    checked."""
+    was=basis(link,key)
+    need(was,"target_unverified")
+    found=next((r for r in rooms if r["id"]==was["room"]),None)
+    need(found and not found["archived"] and found["rev"]==was["rev"] and rights(found["members"])==was["members"],"target_changed")
+    return found
 
 
 def taken(home,key,own):
@@ -73,6 +92,6 @@ def taken(home,key,own):
     return False
 
 
-AGAIN="没有发出。原操作编号不能再提交，仍可按原号查询。仍要发送时，请重新选择并核对会话和收件人，不带 --key 再发一次，确认后使用新编号。"
+AGAIN="没有发出。原操作编号不能再提交，仍可按原号查询。仍要发送时，请重新选择并核对会话和收件人，不带原号再发一次，由程序生成新编号。"
 HINTS={"target_changed":"目标已变化：原会话、成员或授权与首次保存时不同，"+AGAIN,
        "target_unverified":"无法核实原目标：本机没有这个编号对应的原会话记录，"+AGAIN}

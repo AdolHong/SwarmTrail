@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import stand_in
+from person import typing
 from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
 from studio.link import Error,gen,now
@@ -371,6 +372,7 @@ class Asking(Case):
         link.prepare(self.cfg,["atlas"])
         self.asker=Asker(link.Link(self.cfg,"atlas"))
         self.within(CLAUDE_CODE_SESSION_ID=self.A)
+        self.enterContext(typing())
     def within(self,**env):
         p=patch.dict(os.environ,{x:env.get(x,"") for x in delegate.ASSISTANTS})
         p.start()
@@ -378,14 +380,14 @@ class Asking(Case):
 
     def test_an_unproven_first_read_loses_nothing_and_a_refusal_leaves_nothing(self):
         asker=self.asker
-        room,sent=gen(),[]
+        room,message,sent=gen(),gen(),[]
         self.fault=Error("http_200",200)
-        members=dict(atlas=dict(delegate=True),iris={})
+        members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review"))
         def api(m):
             if self.fault: raise self.fault
             if m["op"]=="view": return dict(rooms=[dict(id=room,rev=3,title="t",archived=False,members=members)])
             if m["op"]=="delegate": sent.append(m)
-            elif sent: return dict(status="stored",state="queued",id=gen(),room=room,to="iris",answer=None)
+            elif sent: return dict(status="stored",state="queued",id=message,room=room,to="iris",answer=None)
             else: return dict(status="unknown")
         asker.link.api=api
         target.remember(asker.link,[dict(id=room,rev=3,title="t",archived=False,members=members)])
@@ -415,17 +417,17 @@ class Asking(Case):
         self.assertEqual(len(asker.rows("SELECT 1 FROM asks")),1)
 
     def test_a_kept_request_never_moves_to_a_rebuilt_room(self):
-        members=dict(atlas=dict(delegate=True),iris={})
+        members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review"))
         room=lambda **kw: dict(dict(id=gen(),rev=3,title="t",archived=False,members=members),**kw)
         first=room()
         for known,rooms,said in ((True,[dict(first,archived=True),room()],"target_changed"),(False,[first],"target_unverified"),(True,[first],None)):
             with self.subTest(said=said):
-                asker,sent,down=Asker(link.Link(self.cfg,"atlas")),[],[True]
+                asker,message,sent,down=Asker(link.Link(self.cfg,"atlas")),gen(),[],[True]
                 def api(m):
                     if down[0]: raise Error("network",503)
                     if m["op"]=="view": return dict(rooms=rooms)
                     if m["op"]=="delegate": sent.append(m)
-                    return dict(status="stored",state="queued",id=gen(),room=first["id"],to="iris",answer=None) if sent else dict(status="unknown")
+                    return dict(status="stored",state="queued",id=message,room=first["id"],to="iris",answer=None) if sent else dict(status="unknown")
                 asker.link.api=api
                 target.remember(asker.link,[first] if known else [])
                 number=asker.keep("iris","x")
@@ -446,7 +448,9 @@ class Asking(Case):
             with self.subTest(env=env):
                 self.assertFalse(set(delegate.keys(number))&set(mine))
                 # Retrying with a number seen elsewhere must not become a second request.
-                with self.assertRaisesRegex(Error,"not_yours"): self.asker.keep("iris","x",number=number)
+                with patch.object(self.asker.link,"api",return_value=dict(status="unknown")) as api:
+                    with self.assertRaisesRegex(Error,"not_yours"): self.asker.keep("iris","x",number=number)
+                self.assertEqual([c.args[0]["op"] for c in api.call_args_list],["delegation"])
         self.assertEqual(len(self.asker.rows("SELECT 1 FROM asks")),1)
 
     def test_no_reliable_conversation_means_no_request(self):

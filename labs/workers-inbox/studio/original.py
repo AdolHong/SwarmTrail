@@ -1,12 +1,10 @@
 """What a person has to see before the desk may send an original operation once more: where, whom, what for, which words.
 
-`tell` reads one saved packet beside what the gateway shows right now. The packet belongs to this owner. A room that
+`tell` reads one saved original beside what the gateway shows right now. The packet belongs to this owner. A room that
 changed, was archived or cannot be seen any more is never described from its present state, only called unavailable.
 """
-import json
-
-from agents.agent import encoded
-from studio.link import Error,need,proof
+from studio import again,target
+from studio.link import Error,need
 
 LABEL={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 MODE={"sequence":"按顺序接力","parallel":"各自回答","panel":"先讨论再汇总","audit":"查证后双人复核"}
@@ -90,18 +88,37 @@ def stands(m,rooms,people,text):
     except (KeyError,TypeError,AttributeError): raise Error("target_unverified") from None
 
 
-def tell(raw,rooms,people,text,maybe=False):
-    """`digest` covers the exact packet and every line shown with it. Without one there is nothing to confirm."""
+def tell(record,rooms,people,text):
+    """Every line that describes one saved original as it stands now. Raises where anything has changed or cannot be checked."""
+    m=record["packet"]
+    rows=stands(m,rooms,people,text)
+    if m.get("room") is not None:
+        room=next(r for r in rooms if r["id"]==m["room"])
+        need(record["basis"] and target.rights(room["members"])==record["basis"]["members"],"target_changed")
+    return [*rows,["意图",intent(m)],["内容",words(m) or "没有另外的内容"],["首次保存",again.when(record["first"])]]
+
+
+def describe(link,key,state,record,rooms,people,text):
+    """The same lines for the desk, with the digest of what may be confirmed, or with `why` there is nothing to confirm.
+    What cannot be offered is still named, as far as its own packet tells."""
     try:
-        m=json.loads(raw)
-        out=dict(intent=intent(m),text=words(m))
-    except (KeyError,TypeError,ValueError,AttributeError): return dict(rows=[],intent=None,text=None,why="target_unverified")
-    try: out["rows"]=stands(m,rooms,people,text)
+        again.complete(link,key,record)
+        lines=tell(record,rooms,people,text)
     except Error as e:
-        changed=str(e)=="target_changed"
-        # The numbers of the people asked are part of the packet. Nothing here tells how they or the room are now.
-        asked=[["点名","、".join(m["plan"])]] if m["op"]=="post" and m["plan"] else []
-        return dict(out,rows=[["会话",GONE if changed and m.get("room") else "不能核对"],*asked],why="target_changed" if changed else "target_unverified")
+        why=str(e) if str(e) in ("unproven","target_changed") else "target_unverified"
+        return dict(lines=partial(record and record["packet"],record and record["first"],why),why=why)
+    if state==again.REJECTED: return dict(lines=lines,why="was_refused")
     # Described, but not offered: it may have been submitted already.
-    if maybe: return dict(out,why="maybe_sent")
-    return dict(out,digest=proof(encoded([raw,out["rows"],out["intent"],out["text"]])))
+    if state not in (again.DRAFT,again.REFUSED): return dict(lines=lines,why="maybe_sent")
+    return dict(lines=lines,digest=again.seal(state,record,lines))
+
+
+def partial(m,first,why):
+    m=m if isinstance(m,dict) else {}
+    def of(f,*missing):
+        try: return f(m) or missing[-1]
+        except (KeyError,TypeError,AttributeError): return missing[0]
+    # The numbers of the people asked are part of the packet. Nothing here tells how they or the room are now.
+    asked=[["点名","、".join(map(str,m["plan"]))]] if isinstance(m.get("plan"),list) and m["plan"] else []
+    return [["会话",GONE if why=="target_changed" and m.get("room") else "不能核对"],*asked,["意图",of(intent,"不能识别","不能识别")],
+            ["内容",of(words,"不能识别","没有另外的内容")],["首次保存",again.when(first)]]
