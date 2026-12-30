@@ -125,6 +125,12 @@ class Case(local_delegate.Pair):
             return
         self.exited=clock()
 
+    def release(self,pid,flag):
+        """A test that failed halfway must not leave its stopped process behind."""
+        try:
+            if flag.encode() in Path(f"/proc/{pid}/cmdline").read_bytes(): os.kill(pid,signal.SIGKILL)
+        except (FileNotFoundError,ProcessLookupError): pass
+
     def measure(self,look,change,read=False,frozen=False):
         """One delegation. The supervisor stops right after its nth look, holding what it saw, until the right has ended."""
         with self.gateway():
@@ -143,6 +149,7 @@ class Case(local_delegate.Pair):
             if change:
                 pid=Path(str(flag)+".pid")
                 self.until(pid.exists)
+                self.addCleanup(self.release,int(pid.read_text()),str(flag))
                 if read: self.until(lambda: any(x["event"]=="read" for x in self.rows(theirs)))
                 if frozen:
                     program=next(x["pid"] for x in self.rows(own) if x["event"]=="child")
