@@ -4,7 +4,7 @@ import datetime
 import json
 import sys
 
-from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors
+from studio.link import DEFAULT,Error,Unsure,folder,message,need,now,read,settings,gen,receipt_errors,WORDS
 from studio.notice import stamp
 from studio.owner import Owner,LABEL,execution,may_have_run,roles,select
 from studio import provision,target as targets,timeline
@@ -307,6 +307,7 @@ def run():
     return show(owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target)))
 
 HINTS={
+    **WORDS,
     **targets.HINTS,
     "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
@@ -334,17 +335,19 @@ HINTS={
     "choose_room":"请用 ./trail rooms 查看会话，再用 -r 选择一个。",
     "ambiguous_id":"存在多个匹配项，请使用更长的编号。",
     "bad_id":"请提供至少 4 位消息编号。",
-    "not_found":"没有找到这条记录。",
+    "not_found":"没有找到这条记录。请核对编号和会话。",
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
+    "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
     "draft_only":"本机有这个编号的草稿，没有发出，没有可以原样重试的提交。原条件都不变时，请用原命令加 --key 和这个编号提交。有任何改动，请不带 --key 再发一次，确认后使用新编号。",
     "was_refused":"这个编号被网关拒绝过，没有入库，这次也没有发出。仍要发送时，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
     "intent_unverified":"无法核实原内容：旧版本只保存了原文，没有保存它是留言还是委托、点名了谁、期限多久。没有发出。原编号和首次保存时间都保留，仍可按原号查询。仍要发送时，请重新选择并核对，不带 --key 再发一次，确认后使用新编号。",
     "letters_only":"这个窗口只收发留言，不能执行任务或委托。没有保存，也没有发出。",
+    "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
     "bad_members":"请检查成员名单。私聊只可选择一位。",
-    "private_reference":"这次引用超出收件人的会话范围。",
-    "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名。",
+    "private_reference":"这次引用超出收件人的会话范围。请去掉引用，或只选能看到原消息的成员。",
+    "need_reviewers":"双人复核需要按查证、复核、复核、汇总的顺序点名，请调整 --to 后再发。",
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "delegate_denied":"旁听成员不能发起委托。",

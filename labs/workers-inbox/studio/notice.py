@@ -297,6 +297,18 @@ def cancel(link,key):
 
 
 def main():
+    """The same words as `trail pair`. Here the number is typed by the caller, so a new one is a new number, not a left-out --key."""
+    try: run()
+    except Unsure: raise
+    except Error as e:
+        # `pair` imports this module, so it is only read here.
+        from studio.pair import HINTS
+        hint=HINTS.get(str(e))
+        if not hint: raise
+        raise Error(hint.replace("不带 --key 再发一次","换一个新的 32 位编号再发一次")+"（"+str(e)+"）",e.status) from None
+
+
+def run():
     if sys.argv[1:2]==["cancel"]:
         p=argparse.ArgumentParser(prog="./trail notice cancel",description="按本机原操作编号取消本人留言尚未签收的部分。")
         p.add_argument("bot",choices=list(DEFAULT))

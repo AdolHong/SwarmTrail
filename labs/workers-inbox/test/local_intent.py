@@ -83,6 +83,8 @@ class Case(local_lease.Lab):
         self.assertEqual(self.stored(),before,(args,done.stdout,done.stderr))
         self.assertEqual((done.returncode,done.stdout),(1,""),args)
         self.assertNotIn("Traceback",done.stderr)
+        # Words a person can read, not the bare code.
+        self.assertRegex(done.stderr,"SwarmTrail · [^（]*[\u4e00-\u9fff]{4}",args)
         for word in words: self.assertIn(word,done.stderr,args)
 
     def kept(self,key):

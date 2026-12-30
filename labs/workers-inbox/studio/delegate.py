@@ -18,7 +18,7 @@ import time
 from agents.agent import encoded
 from studio import target
 from studio.notice import stamp
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants,WORDS
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
@@ -185,6 +185,7 @@ def show(data,mine=None):
 
 
 HINTS={
+    **WORDS,
     **target.HINTS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "not_yours":"本对话没有用过这个编号。没有发出请求。--key 只用来重试本对话自己的委托，新的委托不要带它。",

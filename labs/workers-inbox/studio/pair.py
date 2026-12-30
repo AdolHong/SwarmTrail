@@ -778,11 +778,12 @@ def recovery_error(code):
 
 
 HINTS={
+    **link.WORDS,
     **target.HINTS,
     "stop_incomplete":RECOVERY_HINTS["stop_incomplete"],
     "invalid_sent":RECOVERY_HINTS["invalid_sent"],
     "mac_required":"这一步在 Mac 上执行。",
-    "reply_unavailable":"不能回复这个编号。只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
+    "reply_unavailable":"不能回复这个编号。请先用 pair inbox 核对，只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
     "three_only":"这条命令只用于已有的三端原窗。请在原管理端核对登记，勿新建。",
     "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
     "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",

@@ -105,6 +105,36 @@ def ended(e):
     return not e.outside and (e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"))
 
 
+# What every command says about a refusal that is not special to it. Each names what happened and what to do next.
+WORDS={
+    "invalid_request":"请求内容不合适，这次没有发出。正文为 1 到 1200 字，编号、版本和期限要完整，请核对后再发。",
+    "too_large":"内容太长，这次没有发出。请缩短后再发。",
+    "bad_operation":"操作或编号不合适，这次没有发出。请核对命令，编号为 32 位小写十六进制。",
+    "need_key":"请提供完整的 32 位操作编号，没有发出，也没有查询。",
+    "unsupported_sample":"只有 Atlas 能发本机的虚构实验记录，这次没有发出。请改用 --stdin 写正文，或换成可选的记录名。",
+    "missing":"没有读到所需的本机结果，这次没有发出。请核对本机程序和数据后再发。",
+    "owner_only":"这条命令只限所有者端，或网关版本较旧。没有发出，请在所有者的电脑上执行，或先更新网关。",
+    "incomplete_receipt":"网关作了答，但回执缺少必需的内容，不能算已保存。没有重发，请稍后按原号只读查询。",
+    "bad_actor":"没有这个成员，这次没有发出。请核对完整的成员编号。",
+    "bad_room":"会话编号不完整，这次没有发出。请核对完整的会话编号。",
+    "room_unavailable":"找不到这个会话，或你不在其中，这次没有发出。请重新选择并核对会话。",
+    "archived":"会话已归档，这次没有发出。请先恢复会话，或换一个会话。",
+    "capability":"该成员没有这项能力，这次没有发出。请核对角色。",
+    "not_allowed":"这个身份没有权限，这次没有发出。请所有者核对成员和凭据。",
+    "bad_report":"实验记录的格式不合适，这次没有发出。请核对本机数据，或改发普通留言。",
+    "bad_post":"正文或点名名单不合适，没有保存，也没有发出。请检查后再发。",
+    "reply_unavailable":"没有能引用的这封来信，这次没有发出。请用本设备收件箱里的消息编号，或不加引用再发。",
+    "notice_limit":"这个成员在本窗口的主动留言已到上限，没有保存。请所有者结束后重开窗口，或改由所有者转达。",
+    "room_limit":"本窗口的会话数已到上限，没有新建。请使用已有会话。",
+    "window_full":"本窗口的记录已满，没有保存。请所有者结束后重开窗口。",
+    "busy":"正在执行的任务太多，没有保存。请等一部分完成后再发。",
+    "closing":"窗口即将到期，没有保存。请所有者新开窗口后再发。",
+    "expired":"窗口已到期，这次没有发出。请所有者核对窗口。",
+    "closed":"窗口已关闭，这次没有发出。请所有者核对窗口。",
+    "inactive":"成员已被暂停或撤销，这次没有发出。请所有者核对成员状态。",
+}
+
+
 def need(value, error):
     if not value:
         raise Error(error)
