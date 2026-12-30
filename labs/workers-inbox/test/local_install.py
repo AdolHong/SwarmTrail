@@ -140,6 +140,7 @@ class First(Trial):
         watch.begin()
         with subprocess.Popen(["node","test/platform-local.mjs",cls.port],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             text=True,env=dict(PATH=os.environ["PATH"],HOME=str(root))) as cls.gateway:
+            outside.children.append(cls.gateway)
             try:
                 start=time.monotonic()
                 if self.faults: self.broken()

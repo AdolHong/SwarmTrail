@@ -4,6 +4,7 @@ Three HOMEs, three unpacked folders, three processes, and only the commands a pe
 substituted: the gateway runs in local workerd instead of a deployment, and sys.platform is set for each end.
 No credential is copied between HOMEs, except in the last test, which shows what a copied HOME can do.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -190,6 +191,14 @@ class Three(unittest.TestCase):
 
     def delivered(self,x,key): return self.until(lambda:"即已送达" in self.status(x,key))
 
+    def live(self,x):
+        """The members this end's host still runs."""
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(15)
+            c.connect(str(self.at(x)/"ctl"))
+            c.sendall(b'{"op":"status"}\n')
+            return json.loads(c.makefile("rb").readline())["live"]
+
     @staticmethod
     def wake(pid):
         """Lets a frozen process go on. One that has ended needs nothing."""
@@ -310,7 +319,11 @@ class Three(unittest.TestCase):
         os.kill(int(pid.read_text()),15)
         time.sleep(1)
         log=(self.at("a")/"emulator.log").open("a")
-        type(self).gateway=subprocess.Popen(["node",str(LAB/"studio/emulator.mjs"),str(self.at("a"))],stdout=log,stderr=log,start_new_session=True)
+        # Like the one it replaces, it holds the lock for as long as it runs.
+        lock=(self.at("a")/"emulator.lock").open("a")
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        type(self).gateway=subprocess.Popen(["node",str(LAB/"studio/emulator.mjs"),str(self.at("a"))],stdout=log,stderr=log,start_new_session=True,pass_fds=(lock.fileno(),))
+        lock.close()
         log.close()
         pid.write_text(str(self.gateway.pid)+"\n")
         self.until(lambda:self.call("a","status").returncode==0 and self.online()=={"bot-a","bot-b","bot-c"},40)
@@ -606,6 +619,8 @@ class Three(unittest.TestCase):
         self.assertIn("不再投递",self.status("a",waiting["key"]))
         self.assertNotRegex(self.status("a",waiting["key"]),"撤销|暂停|移出")
         os.kill(frozen,signal.SIGCONT)
+        # Its host is its parent, whose own handle says that it ended. Asking also collects it, so nobody needs `ps`.
+        self.until(lambda:"bot-c" not in self.live("c"))
         outside.until_gone(frozen)
         self.assertIn("不再投递",self.status("a",waiting["key"]))
         for args in (("start",),("say","还在吗","--to","bot-a","--yes")): self.refuses("inactive","c","pair",*args)
