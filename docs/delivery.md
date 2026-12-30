@@ -1,5 +1,27 @@
 # Wheel candidates
 
+## Versions and scope
+
+[`ci/candidates.json`](../ci/candidates.json) lists each version with its
+modules, the SHA-256 of its complete normalized wheel and whether a reviewer
+approved it. The driver takes the version from `pyproject.toml` and the commit
+from the checkout.
+
+| Version | State | Contents |
+| --- | --- | --- |
+| `0.1.0.dev0` | Approved. Needs a checkout with that version | 13 modules |
+| `0.2.1.dev1` | Listed, **not approved**. Rehearsal only | All 69 files the build puts under `swarmtrail/` |
+
+An unlisted version cannot be built, rehearsed or verified here. A listed one
+that is not approved can only be rehearsed. A wheel that differs from its
+listed digest is refused in every mode.
+
+The wheel holds `src/swarmtrail` only. It does **not** contain the M2 workbench
+in [`labs/workers-inbox`](../labs/workers-inbox/README.md), which has its own
+`package.json`, does not import `swarmtrail` and runs from a source checkout.
+Its device archives come from its own `trail` command. The M1 preview has a
+separate build, see [mailbox](mailbox.md).
+
 ## Build and test locally
 
 Start at a clean, trusted Git checkout on macOS or Linux. Use Python 3.11 or
@@ -11,16 +33,26 @@ uv cache. Set `UV_CACHE_DIR` if needed. From the repository root run
 python3 -I ci/candidate.py
 ```
 
-This command works with a single commit. It exports the committed inputs to
+On an unapproved version this stops with `not approved for delivery`. To run the
+same build, rejection, install and uninstall checks without keeping anything:
+
+```sh
+python3 -I ci/candidate.py --rehearse
+```
+
+A rehearsal is not a delivery and approves nothing.
+
+The driver works with a single commit. It exports the committed inputs to
 private temporary storage, runs `python3 -I ci/check.py full` there, then
 builds **only a wheel** offline. Missing dependencies or any failed check stop
-delivery. The command checks all 13 package modules and [LICENSE](../LICENSE)
+delivery. The command checks every listed package file and [LICENSE](../LICENSE)
 against the export and allows only five additional metadata files. It rewrites
 the ZIP with fixed timestamps, permissions and no compression or extra fields.
-A reviewed SHA-256 in [the driver](../ci/candidate.py) covers every resulting byte,
+The listed SHA-256 in [the manifest](../ci/candidates.json) covers every resulting byte,
 including the entry point, version and RECORD. A changed source module,
 packaging tool or metadata may require reviewing a new digest and updating the
-version, file lists and tests together. Never accept a new hash automatically.
+version and its manifest entry together. Never accept a new hash automatically.
+Only a reviewer sets `approved`. The driver never writes the manifest.
 
 The driver runs rejection tests against the actual bundle, installs the
 verified wheel into a second empty environment with constrained runtime
@@ -36,7 +68,7 @@ checks pass. Existing output is reused only if it verifies exactly.
 
 | File | Purpose |
 | --- | --- |
-| `swarmtrail-0.1.0.dev0-py3-none-any.whl` | Installable candidate |
+| `swarmtrail-<version>-py3-none-any.whl` | Installable candidate |
 | `SHA256SUMS` | SHA-256 of the wheel |
 | `manifest.json` | Source commit, package, version, tested Python, wheel and digest |
 | `NOTES.txt` | Highlights and limits |
@@ -57,7 +89,7 @@ printf 'Trial directory %s\n' "$trial"
 uv --offline --no-config --no-python-downloads venv --python 3.11 "$trial/venv"
 uv --offline --no-config --no-python-downloads pip install \
   --python "$trial/venv/bin/python" --only-binary :all: --link-mode copy \
-  -c ci/requirements.txt "$bundle/swarmtrail-0.1.0.dev0-py3-none-any.whl"
+  -c ci/requirements.txt "$bundle"/swarmtrail-*-py3-none-any.whl
 "$trial/venv/bin/python" -I -c 'from importlib.metadata import version; print(version("swarmtrail"))'
 "$trial/venv/bin/swarmtrail" --help
 ```
@@ -91,7 +123,10 @@ Review dispatch access, default branch protections and artifact visibility
 before enabling the workflow. A manual run requires network access for
 Actions, the run-status query and public dependency preparation.
 
-Run `python3 -I ci/test_candidate_workflow.py` locally with Ruby, Bash and jq
+The workflow has no rehearsal option, so on an unapproved version it fails.
+
+Run `python3 -I ci/test_candidate_versions.py` for the version rules. The driver
+runs it too. Run `python3 -I ci/test_candidate_workflow.py` locally with Ruby, Bash and jq
 to check the workflow structure and simulate the gate offline. These tests
 do not validate hosted runners, external action availability or service access.
 
