@@ -115,7 +115,7 @@ class Recheck(Real):
         fresh=lambda: o.room(room["id"])
         {"revoke":lambda: o.member(fresh(),"atlas","research",False),"role":lambda: o.member(fresh(),"atlas","advice",True),
          "remove":lambda: o.member(fresh(),"atlas",None,False),"archive":lambda: o.edit(fresh(),archived=True),"pause":lambda: self.person("paused"),
-         "cancel":lambda: o.write(dict(op="cancel",key=gen(),room=room["id"],rev=fresh()["rev"],id=root))}[kind]()
+         "cancel":lambda: o.write(dict(op="cancel",key=o.number(),room=room["id"],rev=fresh()["rev"],id=root))}[kind]()
     def restore(self,kind,room):
         o=Owner(self.cfg)
         if kind=="pause": self.person("active")

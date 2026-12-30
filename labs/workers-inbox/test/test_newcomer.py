@@ -453,8 +453,8 @@ class Device(Case):
                     if left:
                         with self.gateway(cfg,[room],[],refuse="http_502"): self.say(cfg,"虚构",key)
                     else:
-                        first,_=notice.keep(me,key,"虚构")
-                        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None)
+                        first,_=notice.keep(me,key,"虚构",fresh=True)
+                        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None,True,None)
                     rest=list(answers)
                     with self.gateway(cfg,[room],sent):
                         api=link.Link.api

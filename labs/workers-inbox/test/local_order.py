@@ -56,7 +56,7 @@ class Order(Real):
         fresh=lambda: owner.room(room["id"])
         if change=="revoke": owner.member(fresh(),self.who,self.role,False)
         if change=="pause": self.person("paused")
-        if change=="cancel": owner.write(dict(op="cancel",key=gen(),room=room["id"],rev=fresh()["rev"],id=root))
+        if change=="cancel": owner.write(dict(op="cancel",key=owner.number(),room=room["id"],rev=fresh()["rev"],id=root))
         job=self.until(lambda: next((j for j in [self.jobs(room,root)[self.who]] if j["finished"]),None))
         at=now()
         self.assertEqual(job["state"],"unknown" if change=="lease" else "cancelled")

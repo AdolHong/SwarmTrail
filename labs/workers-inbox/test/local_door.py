@@ -183,7 +183,7 @@ class Door(Real):
         o=Owner(self.cfg)
         if how=="revoke": o.member(o.room(room["id"]),self.who,self.role,False)
         if how=="pause": self.person("paused")
-        if how=="cancel": o.write(dict(op="cancel",key=gen(),room=room["id"],rev=o.room(room["id"])["rev"],id=root))
+        if how=="cancel": o.write(dict(op="cancel",key=o.number(),room=room["id"],rev=o.room(room["id"])["rev"],id=root))
         self.until(lambda: self.jobs(room,root)[self.who]["finished"],15)
         self.assertEqual(self.jobs(room,root)[self.who]["state"],"unknown" if how=="lease" else "cancelled")
     def restore(self,how,room):

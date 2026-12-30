@@ -21,6 +21,7 @@ import unittest
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import local_action_gate
 import local_stop
+import person
 import versions
 from local_order import Order,Owner,gen,link,now
 
@@ -50,8 +51,10 @@ class Lab(Order):
         # The wheel is what a device is given. An older program looks for it in the same place.
         wheel=self.base(name)/"websockets.whl"
         if not wheel.exists(): wheel.symlink_to(link.PACKAGE/"node_modules/websockets.whl")
-        return subprocess.run([sys.executable,"-I","-B",str((code or link.PACKAGE)/"trail"),*args],input=text,text=True,
-            capture_output=True,timeout=30,env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)})
+        env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)}
+        # An older program takes any number and asks nobody. This one makes its own, and asks about a saved one at a terminal.
+        if not code: return person.trail(str(link.PACKAGE/"trail"),list(args),d,stdin=text,env=env)
+        return subprocess.run([sys.executable,"-I","-B",str(code/"trail"),*args],input=text,text=True,capture_output=True,timeout=30,env=env)
     def message(self,room,mid): return next(m for m in self.facts(room)["messages"] if m["id"]==mid)
     def received(self,name,mid): return [e for e in self.log(name,"received") if e["id"]==mid]
 
@@ -188,7 +191,10 @@ class Window(Lab):
             self.assertEqual(self.message(room,two)["until"],self.cfg["end"])
             keep(two)
             again,refused=self.notice(room,"旧草稿",key=draft,check=False)
-            print("旧草稿按原号",refused.returncode,refused.stderr.strip()[:80],flush=True)
+            # The older program kept less than what this one needs before a number may go out again. Not even a yes changes that.
+            print("旧草稿按原号",refused.returncode,refused.stderr.strip()[-120:],flush=True)
+            self.assertEqual(refused.returncode,1)
+            self.assertNotIn("旧草稿",[m["body"] for m in self.facts(room)["messages"]])
             _,short=self.notice(room,"新反向留言，有期限","--ttl","5")
             _,long_=self.notice(room,"新反向留言，期限较长","--ttl","600")
             keep(short,long_)
