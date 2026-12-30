@@ -23,7 +23,7 @@ import unittest
 HERE=Path(__file__).resolve()
 sys.path.insert(0,str(HERE.parent))
 import local_lease
-from local_lease import BeforeStart,Error,Lab,Owner,append,gen,link,now
+from local_lease import Error,Lab,Owner,append,gen,link,now
 import versions
 
 OLD="095b881"
@@ -130,7 +130,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 
 
 class Gate(Lab):
-    freeze,frozen,traced=BeforeStart.freeze,BeforeStart.frozen,BeforeStart.traced
+    freeze,frozen,traced=local_lease.BeforeStart.freeze,local_lease.BeforeStart.frozen,local_lease.BeforeStart.traced
     more={}
     program=HERE
     def device(self,who,name=None,crash=None,hold=None,gate=False,legacy=False,code=None,**more):

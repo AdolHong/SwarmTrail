@@ -745,6 +745,7 @@ for name in [x for x in dir(local_target.Target) if x.startswith("test_")]: seta
 for name in [x for x in dir(Table) if x.startswith("test_")]:
     for here in (Owned,Lookups): setattr(here,name,None)
     for here in (Say,Retry,Notice,Delegate): setattr(here,name,getattr(Table,name)) if name not in here.__dict__ else None
+del here        # Or it is one more name for the last class, and the loader runs that twice.
 
 
 if __name__=="__main__": unittest.main()

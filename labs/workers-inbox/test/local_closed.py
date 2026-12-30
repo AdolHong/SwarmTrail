@@ -328,6 +328,7 @@ class Device(Words,local_target.Target):
 # Only the setup is shared. These cases run in their own files.
 for base,here in ((local_target.Target,Device),(local_intent.Page,Page)):
     for name in [x for x in dir(base) if x.startswith("test_") and x not in vars(here)]: setattr(here,name,None)
+del base,here   # Or they are more names for two classes, and the loader runs those here as well.
 
 
 if __name__=="__main__": unittest.main()

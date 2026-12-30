@@ -29,7 +29,7 @@ HERE=Path(__file__).resolve()
 sys.path[:0]=[str(HERE.parents[1]),str(HERE.parent)]
 import versions
 import local_action_gate as gate
-from local_action_gate import ASK,Error,Owner,Real,Versions,gen,link,now
+from local_action_gate import ASK,Error,Owner,Real,gen,link,now
 from studio import owner as rules
 from studio.link import Link
 from studio.minutes import minutes
@@ -420,7 +420,7 @@ class Sides(Door):
     old="d59f799"
     def older(self):
         gate.OLD,kept=self.old,gate.OLD
-        try: return Versions.older(self)
+        try: return gate.Versions.older(self)
         finally: gate.OLD=kept
     def withdrawn(self,**kw):
         self.model.rows.clear()

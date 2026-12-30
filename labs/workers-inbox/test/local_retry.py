@@ -303,6 +303,7 @@ class Browser(Base):
 # Only the setup is shared. These cases run in their own file.
 for here in (Base,Server,Browser):
     for name in [x for x in dir(local_intent.Page) if x.startswith("test_")]: setattr(here,name,None)
+del here        # Or it is one more name for the last class, and the loader runs that twice.
 
 
 if __name__=="__main__": unittest.main()
