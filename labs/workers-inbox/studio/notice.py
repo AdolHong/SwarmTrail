@@ -246,7 +246,26 @@ def stored(link,key):
 
 
 def lookup(link,key):
+    """Read the state, then have the gateway confirm it. The other end may sign, or delivery may end, between the two.
+    Then the confirmation is refused although nothing is missing, and only a new read followed by its own
+    confirmation counts. Any other refusal, and one without a changed delivery, stays what it is."""
     result=link.api(dict(op="receipt",key=key))
+    for last in (False,False,True):
+        try: return confirm(link,key,result)
+        except Error as e:
+            if last or e.status!=409 or str(e)!="incomplete_receipt": raise
+            again=link.api(dict(op="receipt",key=key))
+            if not moved(result,again): raise
+            result=again
+
+
+def moved(before,after):
+    """The same stored note, and nothing but its delivery is different."""
+    return (isinstance(after,dict) and before.get("status")==after.get("status")=="stored" and before.get("delivery")!=after.get("delivery") and
+            {**before,"delivery":None}=={**after,"delivery":None})
+
+
+def confirm(link,key,result):
     with closing(book(link)) as db:
         if result=={"status":"unknown"}:
             if db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone():
@@ -262,8 +281,7 @@ def lookup(link,key):
     parent=result.get("parent")
     need(isinstance(packet,dict) and packet.get("op")=="notice" and packet.get("key")==key and
          (parent is None or parent==packet.get("parent")),"incomplete_receipt")
-    # Confirmation is read-only and bound to the saved operation, number and
-    # displayed status. A changed delivery between reads needs a fresh lookup.
+    # Confirmation is read-only and bound to the saved operation, number and displayed status.
     verify=dict(id=result["id"],delivery=delivery,parent=parent,original=proof(saved[0]))
     need(link.api(dict(op="receipt",key=key,verify=verify))=={"status":"verified"},"incomplete_receipt")
     found(link,key,result["id"])

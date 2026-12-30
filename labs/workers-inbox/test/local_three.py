@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import shutil
@@ -142,9 +143,9 @@ class Three(unittest.TestCase):
     # What an assistant program adds for the commands of one conversation.
     within={}
     @classmethod
-    def call(cls,x,*args,stdin="",home=None,ahead=0):
-        """`ahead`: this end's clock is that many hours fast."""
-        program=(f"import time;_ns=time.time_ns;time.time_ns=lambda:_ns()+{ahead}*3600*10**9\n" if ahead else "")+(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+RUN
+    def call(cls,x,*args,stdin="",home=None,ahead=0,extra=""):
+        """`ahead`: this end's clock is that many hours fast. `extra`: runs first in this one command."""
+        program=(f"import time;_ns=time.time_ns;time.time_ns=lambda:_ns()+{ahead}*3600*10**9\n" if ahead else "")+(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+extra+RUN
         return subprocess.run([sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args],input=stdin,
             text=True,capture_output=True,timeout=60,env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within})
 
@@ -346,6 +347,36 @@ class Three(unittest.TestCase):
         self.delivered("a",first["key"])
         self.assertIn("所有启用的成员均已连接",self.run_("a","reconnect"))
         self.assertEqual((len(self.inbox("b","先发后收")),len(self.inbox("c","后发先收"))),(1,1))
+
+    def test_4b_signed_between_the_two_reads_of_one_lookup(self):
+        """A lookup reads the state and then confirms it. The other end may sign in between, which is no missing evidence."""
+        self.run_("b","pair","stop")
+        self.until(lambda:"bot-b" not in self.online())
+        note=self.say("a","b","两次读取之间签收")
+        reads,go=self.root/"reads",self.root/"go"
+        extra=f"""
+import time
+api=link.Link.api
+def held(self,m):
+    if m["op"]=="receipt":
+        with open({str(reads)!r},"a") as f: print("verify" in m,file=f)
+        end=time.monotonic()+40
+        while "verify" in m and not Path({str(go)!r}).exists():
+            if time.monotonic()>end: raise AssertionError("never released")
+            time.sleep(.02)
+    return api(self,m)
+link.Link.api=held
+"""
+        with ThreadPoolExecutor(1) as pool:
+            asked=pool.submit(self.call,"a","pair","receipt",note["key"],extra=extra)
+            try:
+                self.until(lambda:reads.exists() and "True" in reads.read_text())
+                self.run_("b","pair","start")
+                self.until(lambda:self.raw("a",dict(op="receipt",key=note["key"]))["delivery"]=="delivered")
+            finally: go.touch()
+            done=asked.result()
+        self.assertEqual((done.returncode,"即已送达" in done.stdout),(0,True),done.stderr)
+        self.assertEqual(reads.read_text().split(),["False","True"]*2)
 
     def reply(self,x,original,text,*more): return json.loads(self.run_(x,"pair","say",text,"--reply",original,"--yes",*more))
 

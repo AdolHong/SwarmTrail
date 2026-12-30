@@ -400,6 +400,36 @@ class Device(Case):
                             self.assertIn("请勿重发",str(missing.exception))
                             self.assertEqual(counts(),(0,1,1,0))
 
+    def test_a_state_that_changes_between_the_two_reads_is_read_and_confirmed_again(self):
+        cfg=self.window()
+        room,sent,me,key=self.room(),[],link.Link(cfg,"atlas"),"b"*32
+        with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"虚构",key)
+        at=dict(status="stored",id="a"*32,delivery="waiting")
+        done,stopped=dict(at,delivery="delivered"),dict(at,delivery="stopped")
+        no=link.Error("incomplete_receipt",409)
+        for name,answers,result in (
+                ("signed",[at,no,done,"yes"],"delivered"),("ended",[at,no,stopped,"yes"],"stopped"),
+                ("twice",[at,no,done,no,stopped,"yes"],"stopped"),
+                ("never settles",[at,no,done,no,at,no],None),               # Three rounds, then it stays unproven.
+                ("unchanged",[at,no,at],None),("another note",[at,no,dict(done,id="f"*32)],None),
+                ("another original",[at,no,dict(done,parent="f"*32)],None),("gone",[at,no,dict(status="unknown")],None),
+                ("not an object",[at,no,[]],None),("refused otherwise",[at,link.Error("owner_only",403)],None),
+                ("confirmation lost",[at,link.Error("http_502",502)],None),("not confirmed",[at,dict(status="stored")],None)):
+            with self.subTest(name):
+                left=list(answers)
+                asked=[]
+                def api(l,m):
+                    asked.append("verify" in m)
+                    if "verify" in m and isinstance(left[0],str): self.assertEqual(m["verify"]["delivery"],result)
+                    given=left.pop(0)
+                    if isinstance(given,link.Error): raise given
+                    return {"status":"verified"} if given=="yes" else given
+                with patch.object(link.Link,"api",api):
+                    if result: self.assertEqual(notice.lookup(me,key)["delivery"],result)
+                    else:
+                        with self.assertRaises(link.Error): notice.lookup(me,key)
+                self.assertEqual((left,asked),([],[bool(i%2) for i in range(len(answers))]))
+
     def test_only_an_eligible_miss_can_offer_a_retry(self):
         cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
         with self.gateway(cfg,[room],sent,refuse="http_502"):
