@@ -196,15 +196,19 @@ def submit(link,packet,mark,**kw):
     return result
 
 
+# A complete receipt was kept here before. A lost answer now takes nothing back, and proves nothing new either.
+CLOSED="本机已结案，这次无法核实最新状态"
+
+
 @contextmanager
-def receipt_errors(key):
-    """For explicit read-only lookups. Report only the caller's own number and the reason."""
+def receipt_errors(key,known="仍待核对"):
+    """For explicit read-only lookups. Report only the caller's own number, the reason, and what is `known` here."""
     try: yield
     except Unsure: raise  # Already explained, including a lookup after local completion.
     except Error as exc:
-        if not exc.outside and str(exc)!="network": raise
+        if not exc.outside and str(exc)!="network" and exc.status<500: raise
         reason="回执缺少必要证据或与原操作不符" if str(exc)=="incomplete_receipt" else "未获得可核实的网关答复"
-        raise Unsure(f"{reason}。原操作编号 {key} 仍待核对，请勿重发，稍后按原号再次查询。（{exc}）",exc.status) from None
+        raise Unsure(f"{reason}。原操作编号 {key} {known}，请勿重发，稍后按原号再次查询。（{exc}）",exc.status) from None
 
 
 def wants(value,*ids,rev=False,**same):

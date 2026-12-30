@@ -10,7 +10,7 @@ import sys
 from agents.agent import encoded
 from studio import target
 from studio.brain import act
-from studio.link import DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,submit,view,wants
+from studio.link import CLOSED,DEFAULT,ID,Error,Link,Unsure,grow,need,now,proof,receipt_errors,settings,submit,view,wants
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -135,6 +135,14 @@ def local(link,key):
         return row or ((1,None) if db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone() else None)
 
 
+def closed(link,key):
+    """A complete receipt was kept here. No later failure to look it up opens the record again."""
+    with closing(book(link)) as db: return bool(db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone())
+
+
+def known(link,key): return CLOSED if closed(link,key) else "仍待核对"
+
+
 def stamp(ms): return datetime.fromtimestamp(ms/1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
 
@@ -153,6 +161,7 @@ def unsure(e,link,key,submitted):
         why=("网关的回执缺少必需的内容" if str(e)=="incomplete_receipt" else "答复不能确认来自本窗口的网关")+(
             "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发")
     else: why="没有等到网关的答复" if str(e)=="network" else "网关没有完成这次请求"
+    if closed(link,key): return Unsure(why+"。原操作编号 "+key+" "+CLOSED+"。请勿重发，稍后"+lookup+" 只读查询。（"+str(e)+"）",e.status)
     return Unsure(why+"。"+("这次提交的结果未知，可能已经入库" if submitted else "留言还没有提交，没有发出")+
         "。编号 "+key+"、原文和首次时间已存在本机。"+
         ("请只按原号查询，"+lookup+" 只读查询。请勿重发，稍后按原号再次查询。" if submitted else "请先按原号核对，"+lookup+" 只读查询。"+further(link,key))+
@@ -165,7 +174,7 @@ def composed(link,key):
 
 def further(link,key):
     if not composed(link,key) and not target.pinned(link,key): return "本机无法核实原目标，不能用原号提交。仍要发送时，请重新选择并核对目标，用新编号发送。"
-    return "查无记录且原会话、成员和权限没有变化时，由你确认后才用原号和原文提交。目标已变化时，请重新选择并核对目标，用新编号发送。"
+    return "只有网关明确查无记录，且内容、期限、原会话、成员和权限都没有变化时，请重新核对，由你确认后才用原号和原文提交。没有可核实的答复时只查询，请勿提交。目标已变化时，请重新选择并核对目标，用新编号发送。"
 
 
 def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=None):
@@ -200,7 +209,7 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
         # Lookup failures already carry the current reason. Never offer to
         # submit on the strength of a refusal or an incomplete response.
         with receipt_errors(key):
-            if known:=stored(link,key): return dict(known,room=room,duplicate=True)
+            if there:=stored(link,key): return dict(there,room=room,duplicate=True)
     try:
         result=wants(submit(link,packet,lambda: sending(link,key)),"id",room=room)
     except Error as e:
@@ -210,8 +219,8 @@ def publish(link,room,rev,key,*,text=None,sample=None,parent=None,run=act,ttl=No
         # This window's gateway answered, but does not know the packet. It is older than `sent`.
         # Never strip the field or try again here: the saved bytes and number stay valid after an update.
         if e.status!=400 or str(e)!="invalid_request": raise
-        raise Error("网关不接受这条留言的格式，需要先更新网关，再用原编号 "+key+
-                    " 原样提交。留言已存在本机，没有自动重试。（gateway_outdated）",400) from None
+        raise Error("网关不接受这条留言的格式，需要先更新网关。编号 "+key+
+                    "、原文和首次时间已存在本机，没有自动重试。更新后先按原号只读查询。"+further(link,key)+"（gateway_outdated）",400) from None
     found(link,key,result["id"])
     return result
 
@@ -228,11 +237,11 @@ def stored(link,key):
         path=link.home/(link.who+"-notes.sqlite3")
         if path.exists():
             settle(link,key,str(exc))
-            if str(exc)=="incomplete_receipt":
-                # A failed lookup says nothing about the outcome already recorded here.
-                with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
-                    if db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone():
-                        raise Unsure(f"原操作编号 {key} 本机已结案，仅本次查证材料不全。请勿重发，稍后按原号再次查询。（incomplete_receipt）",exc.status) from None
+            # A failed lookup says nothing about the outcome already recorded here.
+            if open_ended(exc) and closed(link,key):
+                if str(exc)=="incomplete_receipt":
+                    raise Unsure(f"原操作编号 {key} 本机已结案，仅本次查证材料不全，这次无法核实最新状态。请勿重发，稍后按原号再次查询。（incomplete_receipt）",exc.status) from None
+                with receipt_errors(key,CLOSED): raise
         raise
 
 
@@ -241,7 +250,7 @@ def lookup(link,key):
     with closing(book(link)) as db:
         if result=={"status":"unknown"}:
             if db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone():
-                raise Unsure(f"原操作编号 {key} 本机已结案，本次却未查到记录。请勿重发，稍后按原号再次查询。（incomplete_receipt）")
+                raise Unsure(f"原操作编号 {key} 本机已结案，本次却未查到记录，这次无法核实最新状态。请勿重发，稍后按原号再次查询。（incomplete_receipt）")
             need(not db.execute("SELECT 1 FROM sent WHERE key=?",(key,)).fetchone(),"incomplete_receipt")
             return None
         saved=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
@@ -290,10 +299,12 @@ def cancel(link,key):
     """Only an original operation verified against this device can be cancelled."""
     need(isinstance(key,str) and re.fullmatch(ID,key),"need_key")
     with receipt_errors(key):
-        known=stored(link,key)
-        need(known,"notice_unavailable")
-        result=link.api(dict(op="cancel",key=key,id=known["id"]))
-        return wants(result,id=known["id"],state="cancelled")
+        there=stored(link,key)
+        need(there,"notice_unavailable")
+    # The note itself is settled by now. Only whether the rest was stopped can still be unknown.
+    with receipt_errors(key,CLOSED):
+        result=link.api(dict(op="cancel",key=key,id=there["id"]))
+        return wants(result,id=there["id"],state="cancelled")
 
 
 def main():

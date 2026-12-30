@@ -167,12 +167,12 @@ def receipt(cfg,key):
     me=Link(cfg,actor(cfg))
     # Two separate facts: what this device has saved, and what the gateway says now.
     mine=notice.local(me,key)
-    here=("本机没有这个编号的留言。" if not mine else ("本机记为提交过，结果待核。" if mine[0] else "本机有这个编号的草稿，没有发出。")+
+    here=("本机没有这个编号的留言。" if not mine else ("本机已结案。" if (done:=notice.closed(me,key)) else "本机记为提交过，结果待核。" if mine[0] else "本机有这个编号的草稿，没有发出。")+
           ("首次保存 "+notice.stamp(mine[1])+"。" if mine[1] else ""))
     try:
         with link.receipt_errors(key): result=notice.stored(me,key)
     except Error:
-        provision.trace(here+"网关有没有收到，这次无法得知。")
+        provision.trace(here+("这次无法核实最新状态。" if mine and done else "网关有没有收到，这次无法得知。"))
         raise
     if not result:
         if not mine: return "未查到这台设备的发送记录。"+here+"网关也没有收到。请核对原发送设备和操作编号，请勿重发。"
@@ -259,7 +259,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
     except Error as exc:
         if notice.tried(me,key):
             notice.settle(me,key,str(exc))
-            with link.receipt_errors(key): raise
+            with link.receipt_errors(key,notice.known(me,key)): raise
         raise
     target.remember(me,state.get("rooms"))
     if original:

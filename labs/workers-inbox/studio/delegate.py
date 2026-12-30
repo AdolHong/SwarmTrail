@@ -18,7 +18,7 @@ import time
 from agents.agent import encoded
 from studio import target
 from studio.notice import stamp
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants,WORDS
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,submit,view,wants,WORDS,CLOSED
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
@@ -64,6 +64,8 @@ class Asker:
             # Without the original number. No packet yet means that nothing was submitted. `first` is when the words were saved.
             db.execute("CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,first INTEGER)")
             grow(db,"asks","tried","packet IS NOT NULL")
+            # Set by the first complete receipt. An older version never noted one, so its rows stay open.
+            grow(db,"asks","closed","0")
             # Only a digest of each number, so that no other journal of this machine takes it for a new one.
             db.execute("CREATE TABLE IF NOT EXISTS used (id TEXT PRIMARY KEY)")
             return db.execute(sql,args).fetchall()
@@ -71,8 +73,9 @@ class Asker:
     def submitted(self,number): return bool(self.rows("SELECT 1 FROM asks WHERE id=? AND tried=1",keys(number)[0]))
 
     def local(self,number):
-        """What this device alone knows: whether the request may have left, and when it was first saved."""
-        return (self.rows("SELECT tried,first FROM asks WHERE id=?",keys(number)[0]) or [None])[0]
+        """What this device alone knows: whether the request may have left, when it was first saved, and whether the
+        gateway once confirmed that it holds it."""
+        return (self.rows("SELECT tried,first,closed FROM asks WHERE id=?",keys(number)[0]) or [None])[0]
 
     def look(self,number):
         key,opener,_=keys(number)
@@ -83,7 +86,9 @@ class Asker:
         if not (data.get("state") in (*STATE,"expired","cancelled","waiting","skipped") and data.get("to") in DEFAULT and
                 "answer" in data and (answer is None or isinstance(wants(answer,"id").get("body"),str))): raise Error("incomplete_receipt",200)
         row=self.rows("SELECT intent FROM asks WHERE id=?",key)
-        if row: wants(data,to=json.loads(row[0][0])["to"])
+        if row:
+            wants(data,to=json.loads(row[0][0])["to"])
+            self.rows("UPDATE asks SET closed=1,tried=1 WHERE id=? AND closed=0",key)
         return data
 
     def keep(self,to,body,ttl=300,room=None,number=None):
@@ -110,6 +115,8 @@ class Asker:
         try:
             seen=self.look(number)
             if seen["status"]=="stored": return seen
+            # Confirmed before and now missing is a contradiction, not leave to send it again.
+            if self.local(number)[2]: raise Error("incomplete_receipt",200)
             packet=json.loads(saved) if saved else self.compose(number,first,fresh,**json.loads(intent))
         except Error as e:
             # This window's gateway or this device said no before anything was sent.
@@ -166,6 +173,9 @@ class Asker:
 
 
 def show(data,mine=None):
+    if mine and mine[2] and (data is None or data["status"]=="unknown"):
+        return ["本机已有网关的回执，提交已结案。首次保存 "+stamp(mine[1])+"。"+("" if data is None else "本次却未查到记录，")+
+                "这次无法核实最新状态。请勿重发，稍后在本对话里用原编号查询。"]
     if mine and (data is None or data["status"]=="unknown"):
         return [("本机记为已提交，结果待核。" if mine[0] else "本机有这条委托的草稿，没有发出。")+"首次保存 "+stamp(mine[1])+"。"+
                 ("网关有没有收到，这次无法得知。" if data is None else "网关目前没有它的记录，先前的提交可能还在途中。" if mine[0] else "网关没有收到。")+
@@ -232,9 +242,11 @@ def main():
         data=asker.wait(number,max(0,a.wait),data)
     except Error as e:
         hint=HINTS.get(str(e))
-        if e.outside or e.status==503:
+        if (e.outside or e.status>=500) and number and (asker.local(number) or (0,0,0))[2]:
+            hint="没有得到网关的确认。原编号 "+number+" "+CLOSED+"。请勿重发，稍后在本对话里用原编号查询：./trail delegation "+a.bot+" "+number
+        elif e.outside or e.status==503:
             hint=("没有得到网关的确认，"+("结果未知。" if looking or asker.submitted(number) else "委托还没有提交。原文已存在本机，编号见上一行。")+
                   "可能是网关版本较旧，也可能是别的页面作答，请核对网关版本，先不要重发。在本对话里用原编号查询："+"./trail delegation "+a.bot+" "+number)
         raise Error(hint+"（"+str(e)+"）" if hint else str(e),e.status) from None
-    local=dict(local="unsure" if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
+    local=dict(local="stored" if mine[2] else "unsure" if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
     print(encoded(dict(data or {"status":"unreachable"},key=number,**local)) if a.json else "\n".join(show(data,mine)))

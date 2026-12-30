@@ -462,7 +462,7 @@ class Origin(unittest.TestCase):
             with self.assertRaisesRegex(Error,"incomplete_receipt"): Owner(self.cfg).device_receipt("iris",gen())
             key=gen()
             with patch.object(sys,"argv",["trail","receipt",key,"--from","iris"]),patch.object(cli,"settings",return_value=self.cfg), \
-                    self.assertRaisesRegex(Error,key+" 仍待核对，请勿重发，稍后按原号再次查询.*incomplete_receipt"):
+                    self.assertRaisesRegex(Error,key+" 是否结案以发出它的设备为准，这次无法核实最新状态，请勿重发，稍后按原号再次查询.*incomplete_receipt"):
                 cli.main()
         full=dict(status="stored",id=gen(),room=room,to="iris",state="done",until=1,answer=dict(id=gen(),body="虚构",data={}))
         link.save(link.folder(self.cfg["space"])/"atlas.token","A"*43)
