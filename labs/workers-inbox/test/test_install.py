@@ -143,7 +143,7 @@ class Install(Case):
             with self.subTest(isolated=isolated,stand_in=stand_in,api=api),patch.object(link,"ISOLATED",isolated), \
                     patch.object(install,"STAND_IN",stand_in),patch.object(provision,"API",api):
                 self.install(code="unbound_write")
-                self.discard(code="unbound_write")
+                self.discard(code="discard_closed")
                 with self.assertRaisesRegex(link.Error,"unbound_write"): install.recheck({})
         # Even a journal that says everything was confirmed opens nothing.
         self.install(yes=1,code="not_confirmed")
@@ -155,8 +155,33 @@ class Install(Case):
             with self.assertRaisesRegex(link.Error,"unbound_write"): install.create(j)
         self.assertEqual(self.cloud.requests,[])
         with patch.object(link,"ISOLATED",False):
-            for op in ("install","discard"):
-                with patch.object(sys,"argv",["pair",op]),self.assertRaisesRegex(link.Error,"真实首装未开放.*unbound_write"): pair.main()
+            for op,text in (("install","真实首装未开放.*unbound_write"),("discard","不提供删除.*discard_closed")):
+                with patch.object(sys,"argv",["pair",op]),self.assertRaisesRegex(link.Error,text): pair.main()
+
+    def test_opening_the_installation_does_not_open_the_deletion(self):
+        real="https://api.cloudflare.com/client/v4"
+        def lost(): self.cloud.fault("POST","versions$","lost"); self.install(code="install_unknown")
+        def deleted(): self.unfinished(); self.cloud.fault("DELETE","workers","lost"); self.discard(code="discard_unknown")
+        def confirmed():
+            self.unfinished()
+            self.cloud.meanwhile=lambda kind:setattr(self.cloud,"late",10**6)
+            self.discard(code="install_unknown")
+        for prepare in (self.unfinished,lost,deleted,confirmed):
+            self.fresh()
+            prepare()
+            j=install.load()
+            kept={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
+            self.cloud.requests.clear()
+            before=copy.deepcopy((self.cloud.services,self.cloud.stores))
+            for isolated,api in ((True,real),(False,real),(False,self.cloud.url),(True,self.cloud.url)):
+                with self.subTest(prepare=prepare.__name__,isolated=isolated,api=api),patch.object(install,"permit",lambda:None), \
+                        patch.object(install,"STAND_IN",None),patch.object(provision,"API",api),patch.object(link,"ISOLATED",isolated):
+                    install.permit()
+                    self.assertEqual(self.discard(code="discard_closed"),0)
+                    with self.assertRaisesRegex(link.Error,"^discard_closed$"): install.deliver(j,"delete","DELETE",install.at(j))
+                    with patch.object(sys,"argv",["pair","discard"]),self.assertRaisesRegex(link.Error,"不提供删除.*记录都已保留.*人工核对.*不要换名重装"): pair.main()
+            self.assertEqual((self.cloud.requests,self.cloud.services,self.cloud.stores),([],*before))
+            self.assertEqual({p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()},kept)
 
     # Interruptions
 

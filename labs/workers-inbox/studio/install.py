@@ -41,6 +41,13 @@ def permit():
     raise Error("unbound_write")
 
 
+def removable():
+    """Deleting is for the loopback stand-in only, and has its own check on purpose: opening permit() must not open this.
+    The platform has no conditional deletion, so what somebody else writes there meanwhile would be lost with it."""
+    if link.ISOLATED and STAND_IN and STAND_IN==provision.API and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}/client/v4",STAND_IN): return
+    raise Error("discard_closed")
+
+
 def address():
     """Where the ends will find the service. A real address is undecided: its entry stays closed after installing."""
     raise Error("unbound_write")
@@ -89,6 +96,7 @@ def latest(j,kind): return next((s for s in reversed(j["log"]) if s["kind"]==kin
 def deliver(j,kind,method,where,body=None):
     """One request, sent once. `body` is told the number of this attempt. Returns the platform's own result."""
     permit()
+    if method=="DELETE": removable()
     login=cloud.credential()
     need(load()==j,"record_changed")
     step=dict(kind=kind,run=gen(),state="about",at=now())
@@ -385,8 +393,9 @@ def empty(j):
 
 
 def discard():
-    """Delete the empty service of an installation whose program provably never got there, by its number."""
-    permit()
+    """Delete the empty service of an installation whose program provably never got there, by its number.
+    Only in the stand-in. Everywhere else it ends here, before anything is read or changed."""
+    removable()
     j=load()
     need(j,"install_missing")
     if j["stage"]!="removed":
