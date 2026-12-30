@@ -48,7 +48,7 @@ class Local(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
-def generate(role, task, prompt, fields, *, socket_path=None, report=record, sent=None):
+def generate(role, task, prompt, fields, *, socket_path=None, report=record, ready=None, sent=None):
     sock=socket_path or ROOT/("mac-host" if role=="mac" else "host")/"model.sock"
     require(sock.is_socket() and sock.stat().st_uid==os.getuid(),"expected local model socket")
     conn=Local("localhost",timeout=100)
@@ -60,7 +60,11 @@ def generate(role, task, prompt, fields, *, socket_path=None, report=record, sen
         response_format={"type":"json_object","schema":schema})
     start=time.monotonic()
     try:
-        conn.request("POST","/v1/chat/completions",json.dumps(data),{"Content-Type":"application/json"})
+        body=json.dumps(data)
+        conn.connect()
+        # Everything slow is done. `ready` may still refuse, and then nothing has been sent.
+        if ready: ready()
+        conn.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json"})
         if sent: sent()
         r=conn.getresponse()
         require(r.status==200,"local inference failed")

@@ -28,6 +28,12 @@ def declare(kind,name=None):
     return mark
 
 
+def gated(action):
+    """The action takes `permit` and calls permit.enter() itself right before every model request and every read."""
+    action.gated=True
+    return action
+
+
 def permitted(action,*,delegated=False):
     """May a device start this without a person? Anything undeclared may not."""
     kind,name=getattr(action,"kind",None),getattr(action,"approval",None)
@@ -116,7 +122,7 @@ OTHER_TIME=(r"上周|本周|这周|上个月|上月|今年|去年|明天|后天|
             r"\d+月|\d+日|[一二三四五六七八九十0-9]+天前|\d{4}/|\d{4}年|\d+号")
 
 
-def dated_ranking(path,task,model,metric,report):
+def dated_ranking(path,task,model,metric,report,enter):
     question=task["question"]
     q=question["body"]
     quote=task.get("quote") or {}
@@ -146,10 +152,16 @@ def dated_ranking(path,task,model,metric,report):
             return result("缺少提交时间，无法核实相对日期。","missing")
         sent=datetime.fromtimestamp(question["created"]/1000,SHANGHAI)
         day=(sent.date()-timedelta(days=offset)).isoformat()
+    # Asked outside the try blocks: a refusal is not a missing record.
+    enter()
     try:
         meta=read(path.with_suffix(".date.json"))
         if not isinstance(meta,dict) or not day or meta.get("day")!=day:
             return result(f"{day} 没有获准的虚构实验记录，结果未知。","missing",sample_date=day)
+    except (OSError,ValueError,TypeError,KeyError,Error):
+        return result("缺少可核对的实验记录，结果未知。","missing")
+    enter()
+    try:
         rows=read(path)
         order=ranked(rows,metric)
         source=fingerprint(rows)
@@ -166,14 +178,15 @@ def dated_ranking(path,task,model,metric,report):
                   value=item[metric],source=source)
 
 
-def research(path,task,model,report=log):
+def research(path,task,model,report=log,enter=lambda:None):
     q=task["question"]["body"]
     metric=choose(q,task["quote"],model)
     if not metric:
         return result("本轮样本没有足够依据。可查得分、耗时或损失，暂不建议选定实验。","missing")
     if (re.search(DAY+"|"+OTHER_TIME+"|第",q) or
             ((task.get("quote") or {}).get("data") or {}).get("type")=="ranking"):
-        return dated_ranking(path,task,model,metric,report)
+        return dated_ranking(path,task,model,metric,report,enter)
+    enter()
     try: rows=read(path)
     except (OSError,ValueError,Error):
         return result("缺少可核对的实验记录，结果未知。","missing")
@@ -341,8 +354,10 @@ def advice(task,model):
     return result(text,"advice",references=[v["id"] for v in selected])
 
 
+@gated
 @declare(READS)
-def act(home,who,task,report=log,*,web_iris=False):
+def act(home,who,task,report=log,*,web_iris=False,permit=None):
+    enter=permit.enter if permit else lambda: None
     task=dict(task,bot=who)
     def model(label,prompt,options):
         field={"type":"string"}
@@ -350,14 +365,14 @@ def act(home,who,task,report=log,*,web_iris=False):
             field["enum"]=options
         def measured(_,**event):
             report("model",who=who,job=task["id"],task=label,ms=event["ms"],tokens=event["tokens"])
-        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured,
+        answer=generate(who,label,prompt,{"choice":field},socket_path=home/"m.sock",report=measured,ready=enter,
                         sent=lambda: report("model_sent",who=who,job=task["id"],task=label))
         need(isinstance(answer["choice"],str) and (not options or answer["choice"] in options),"model_output")
         return answer["choice"]
     if re.search(BLOCK,task["question"]["body"],re.I):
         return result("超出本次授权范围。只处理虚构消息和实验记录。","refused")
     if task["role"]=="research" and (who=="atlas" or (web_iris and who=="iris")):
-        return research(home/"fixture.json",task,model,report)
+        return research(home/"fixture.json",task,model,report,enter)
     if task["role"] in ("review","editor"):
         return review(task,model,task["role"]=="editor")
     if task["role"]=="advice":

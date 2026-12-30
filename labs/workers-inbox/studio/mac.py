@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 
 from studio import provision,target
-from studio.brain import READS,act,declare,result
+from studio.brain import READS,act,declare,gated,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
 from studio.notice import keep,publish
 from studio.runner import counts
@@ -21,15 +21,16 @@ def receipt():
     return "MAC-"+secrets.token_hex(4).upper()
 
 
+@gated
 @declare(READS)
-def answer(home,who,task,report):
+def answer(home,who,task,report,*,permit=None):
     match=re.fullmatch(QUERY,task["question"]["body"])
     need(match and task["role"]=="research" and who=="iris" and
          not task.get("quote") and not task.get("previous"),"invalid_question")
     if match[2]=="Hello Mac":
         out=result("Hello from Mac!","greeting")
     else:
-        out=act(home,who,task,report,web_iris=True)
+        out=act(home,who,task,report,web_iris=True,permit=permit)
     # Only the local runner knows the nonce. It is persisted with the result before delivery.
     code=receipt()
     out["body"]=f"Mac 回执 {code} · {match[1]}。"+out["body"]

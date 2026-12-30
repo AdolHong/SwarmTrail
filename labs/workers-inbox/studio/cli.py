@@ -5,7 +5,7 @@ import json
 import sys
 
 from studio.link import DEFAULT,Error,Unsure,folder,need,now,read,settings,gen,receipt_errors
-from studio.owner import Owner,LABEL,execution,may_have_run,roles,select
+from studio.owner import Owner,LABEL,STOPS,delegated,execution,halt,may_have_run,roles,select,unconfirmed
 from studio import provision,target as targets,timeline
 from studio.timeline import outcome,refused
 
@@ -88,11 +88,12 @@ NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":
       "not_used":"该支已获准但未执行。如仍需要，由本人新开委托。"}
 
 
-def tally(jobs):
+def tally(jobs,review=False):
     names=[outcome(j) for j in jobs]
     parts=[f"{names.count(n)} {n}" for n in dict.fromkeys(names)]
     whole=all(n=="已回复" for n in names)
-    return f"分支 {len(jobs)} · "+" · ".join(parts)+("" if whole else " · 未全部完成")
+    open_=sum(unconfirmed(j,review) for j in jobs)
+    return f"分支 {len(jobs)} · "+" · ".join(parts)+("" if whole else " · 未全部完成")+(f" · {open_} 项未确认停止" if open_ else "")
 
 
 def trace_lines(data):
@@ -117,10 +118,13 @@ def trace_lines(data):
         lines.append(d["bot"]+" · "+(clock(d["acked"])+" 已签收" if d["acked"] else "待签收"))
     for d in stopped: lines.append(d["bot"]+" · 未送达 · "+reasons.get(d["reason"],d["reason"]))
     answers={m["id"]:m["body"] for m in data.get("answers",[])}
-    if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"]))
+    # An answer carries its own data, not the request's, so there the kind of work is not on record.
+    review=delegated(msg) if msg["kind"]=="request" else None
+    if msg["kind"]=="request" and data["jobs"]: lines.append(tally(data["jobs"],review))
     for job in data["jobs"]:
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
+        if stop:=halt(job,review): lines.append("  停止情况 "+STOPS[stop])
         progress=job.get("progress")
         if progress:
             lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
@@ -142,9 +146,13 @@ def trace_lines(data):
 
 
 REVOKE="""将永久撤销 {}。
-停止  它立刻不能再读取和发送。还没签收的留言不再投递，未完成的任务关闭
+停止  它立刻不能再读取和发送。还没签收的留言不再投递，未完成的任务不再放行。已获准的动作仍可能发生一次，以设备确认为准
 保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
+
+
+# Shown after a change of rights that also ends work. Never "已停止": only a device can confirm that.
+HALTED="若有未完成的委托，网关已停止放行。设备是否确认停止，用 ./trail trace 委托编号 查看。已签收的留言不受影响。"
 
 
 def run():
@@ -197,7 +205,9 @@ def run():
     def conversation(data):
         lines=[f"{m['id'][:8]}  {m['who']}  "+(f"回复 {m['parent'][:8]}  " if m.get("parent") and m["kind"]=="note" else "")+m["body"] for m in data["messages"]]
         for root in dict.fromkeys(j["root"] for j in data["jobs"]):
-            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j) for j in data["jobs"] if j["root"]==root))
+            review=delegated(next((m for m in data["messages"] if m["id"]==root),None))
+            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j)+("（未确认停止）" if unconfirmed(j,review) else "")
+                                                  for j in data["jobs"] if j["root"]==root))
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
     if cmd=="pending":
@@ -230,7 +240,7 @@ def run():
                 provision.trace(REVOKE.format(bot["name"]+"（"+bot["device"]+"）"))
                 need(sys.stdin.readline(16).strip()=="yes","not_revoked")
             res=owner.actor(bot,a.state or bot["status"],a.name)
-            return show(res,"已更新 "+a.bot)
+            return show(res,"已更新 "+a.bot,*([HALTED] if a.state in ("paused","revoked") else []))
         if cmd=="rooms":
             return show(state["rooms"],*([f"{r['id'][:8]}  {r['title']}  "+("已归档" if r["archived"] else "、".join(r["members"])) for r in state["rooms"]] or ["暂无会话。"]))
         if cmd=="people":
@@ -267,9 +277,11 @@ def run():
         return show({"minutes":text},text.rstrip())
     if cmd=="history": return conversation(owner.snapshot(rid,a.before))
     if cmd=="rename": return show(owner.edit(r,title=a.title))
-    if cmd in ("archive","restore"): return show(owner.edit(r,archived=cmd=="archive"))
-    if cmd=="remove": return show(owner.member(r,a.bot,None,False))
-    if cmd=="member": return show(owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
+    if cmd=="restore": return show(owner.edit(r,archived=False))
+    if cmd in ("archive","remove","member"):
+        done=(owner.edit(r,archived=True) if cmd=="archive" else owner.member(r,a.bot,None,False) if cmd=="remove" else
+              owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
+        return show(done,"已保存 "+done["room"],HALTED)
     if cmd in ("ask","say"):
         parent=owner.find_message(rid,a.reply)["id"] if a.reply else None
         plan=[x.strip().lstrip("@") for x in a.to.split(",")] if cmd=="ask" else []
@@ -279,9 +291,12 @@ def run():
             if not a.json: print(f"已入库  {answer['id']}  ·  {r['title']}",flush=True)
             return conversation(owner.wait(rid,answer["id"],a.wait))
         return show(answer,"已入库  "+answer["id"])
-    target=owner.find_message(rid,a.id)["id"]
+    found=owner.find_message(rid,a.id)
+    target=found["id"]
     if cmd=="wait": return conversation(owner.wait(rid,target))
-    return show(owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target)))
+    request=cmd=="cancel" and found.get("kind")=="request"
+    done=owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target))
+    return show(done,*(["网关已停止放行。设备是否确认停止，用 ./trail trace "+target+" 查看。"] if request else []))
 
 HINTS={
     **targets.HINTS,

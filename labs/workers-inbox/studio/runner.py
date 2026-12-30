@@ -1,7 +1,6 @@
 """A push consumer. The local inbox, attempt ID and result survive process restarts."""
 import argparse
 import fcntl
-from functools import partial
 import hashlib
 import json
 import os
@@ -75,6 +74,8 @@ EFFECTS={"model_sent","fixture_read","session_opened"}
 # They keep the gap before the action small. They cannot close it.
 HOLD_MS=10
 WAIT_MS=1000
+# How often one step may look its permit up when the answers come too late.
+RECHECKS=3
 
 
 class Late(Exception):
@@ -83,6 +84,55 @@ class Late(Exception):
 
 class Unopened(Error):
     """The process that would act tried and could not. Nothing ran."""
+
+
+class Permit:
+    """The gateway's yes, carried to the point where the action takes effect. Kept in memory only, never saved."""
+    def __init__(self,ask,recheck):
+        self.ask=ask
+        self.recheck=recheck
+        self.entered=False
+        self.refused=None
+        self.renew()
+
+    def renew(self):
+        try: self.heard,self.end=self.ask()
+        except Error as e:
+            self.refused=e
+            raise
+        self.void=min(self.heard+HOLD_MS,self.end)
+
+    def hold(self):
+        """Return with a yes that is valid now. One that got too old is asked for again, a refusal ends the work."""
+        if self.refused: raise self.refused
+        while clock()>=self.void: self.renew()
+
+    def enter(self):
+        """Call right before every model request and every read. A pause after this look stays invisible.
+        After the first effect the start is never asked for again: to the gateway that question means nothing has run.
+        A repeated claim is looked up instead. Anything but a fresh, matching yes ends the work, and nothing runs twice."""
+        if self.refused: raise self.refused
+        if not self.entered:
+            self.hold()
+            # Set before the effect. A request that breaks off half way may have arrived.
+            self.entered=True
+            return
+        try:
+            for _ in range(RECHECKS):
+                if clock()>=self.end: raise Error("lease_ended",409)
+                if clock()<self.void: return
+                # The end of the lease stays where the first yes put it.
+                heard=self.recheck()
+                if heard is not None: self.void=min(heard+HOLD_MS,self.end)
+            if clock()<self.void: return
+            raise Error("lease_ended" if clock()>=self.end else "answer_late",409)
+        except Error as e:
+            self.refused=e
+            raise
+
+    def spend(self):
+        """A model request takes seconds. What was known before it says nothing about the step after it."""
+        self.void=0
 
 
 class Runner:
@@ -201,7 +251,7 @@ class Runner:
         return t-timing["heard"]<HOLD_MS and timing["heard"]-timing["sent"]<limit and t<timing["sent"]+left
 
     def perform(self,job,attempt,task,waited,go=None):
-        """Save the marker, ask, look at the clock, act. Nothing blocks between the yes and the action."""
+        """Save the marker, ask, look at the clock, act. A plain action looks again at its first real effect."""
         jid=job["id"]
         if task["lease"]<=now(): raise Error("stale_lease",409)
         self.note("starting",job=jid,root=job["root"],role=task["role"])
@@ -210,43 +260,71 @@ class Runner:
         def effect():
             # Taken after the fact, so it is never earlier than the action. It can be later, by any pause in between.
             if seen: return
-            seen.extend((now(),clock()<timing["sent"]+yes["left"]))
+            seen.extend((now(),clock()<permit.end))
             with self.db: self.db.execute("UPDATE moments SET began=? WHERE job=?",(seen[0],jid))
         def told(event,**fields):
             if event in EFFECTS: effect()
+            if event=="model_sent": permit.spend()
             self.report(event,**fields)
-        # A separate process gets the time after which the go is void. It can refuse even if this one was stopped.
-        plain=None if go else partial(self.do,self.link.home,self.link.who,task,told)
         limit=min(WAIT_MS,max(100,2*waited))
-        while True:
+        def ask():
+            nonlocal limit
+            while True:
+                timing={}
+                try:
+                    # Judged again for every repeated question, not only before the first.
+                    if not permitted(go if go is not None else self.do,delegated=go is not None): raise Error("action_not_allowed",409)
+                    yes=self.link.api(dict(op="start",job=jid,attempt=attempt),timing=timing)
+                    wants(yes,id=jid)
+                    if type(yes.get("left")) is not int: raise Error("incomplete_receipt",200)
+                except Error:
+                    # This process knows that it has not acted, so the marker can be taken back.
+                    self.mark(jid,"pending",started=-1)
+                    raise
+                if self.fresh(timing,yes["left"],limit): return timing["heard"],timing["sent"]+yes["left"]
+                limit=min(WAIT_MS,2*limit)
+        def recheck():
+            """Is this claim still good? The same claim again changes nothing at the gateway while the work is running.
+            Sent directly: Runner.claim would write to the journal, and ask() would take the start back."""
+            nonlocal limit
             timing={}
-            try:
-                # Judged again for every repeated question, not only before the first.
-                if not permitted(go if go is not None else self.do,delegated=go is not None): raise Error("action_not_allowed",409)
-                yes=self.link.api(dict(op="start",job=jid,attempt=attempt),timing=timing)
-                wants(yes,id=jid)
-                if type(yes.get("left")) is not int: raise Error("incomplete_receipt",200)
-            except Error:
-                # This process knows that it has not acted, so the marker can be taken back.
-                self.mark(jid,"pending",started=-1)
-                raise
-            if self.fresh(timing,yes["left"],limit):
-                try: data,outcome=go(min(timing["heard"]+2*HOLD_MS,timing["sent"]+yes["left"]),told) if go else plain(),"done"
-                except Late: continue
-                except Exception as e:
-                    self.note("model_error",job=jid,kind=type(e).__name__)
-                    data,outcome=None,"failed"
-                    if go and not seen:
-                        # Another process was asked to act and never said that it did. Its word is the only evidence.
-                        if isinstance(e,Unopened): self.mark(jid,"started",started=-1)
-                        else: outcome="unknown"
-                        return outcome,None,None
-                # Without a report from inside, all that is known is that it happened before this line.
-                effect()
-                # `in_lease` compares on this device's own running clock. False means only: not proven in time.
-                self.note("started",job=jid,root=job["root"],role=task["role"],began=seen[0],in_lease=seen[1])
-                return outcome,data,seen[0]
+            got=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True),timing=timing)
+            wants(got,id=jid,room=task["room"])
+            wants(got.get("question"),id=task["question"]["id"])
+            if got.get("lease")!=task["lease"] or type(got.get("cleared")) is not int: raise Error("incomplete_receipt",200)
+            if timing["heard"]-timing["sent"]<limit: return timing["heard"]
             limit=min(WAIT_MS,2*limit)
+        permit=Permit(ask,recheck)
+        def plain():
+            # An action that cannot look for itself gets its only look here.
+            gated=getattr(self.do,"gated",False)
+            (permit.hold if gated else permit.enter)()
+            data=self.do(self.link.home,self.link.who,task,told,**({"permit":permit} if gated else {}))
+            # An action must not turn a refusal into an answer.
+            if permit.refused: raise permit.refused
+            return data
+        while True:
+            # A separate process gets the time after which the go is void. It can refuse even if this one was stopped.
+            try: data,outcome=go(min(permit.heard+2*HOLD_MS,permit.end),told) if go else plain(),"done"
+            except Late:
+                permit.renew()
+                continue
+            except Exception as e:
+                # Refused at the first effect, so there was none. The marker has been taken back.
+                if permit.refused and not permit.entered: raise permit.refused
+                if permit.refused: self.note("permit_lost",job=jid,reason=str(permit.refused))
+                self.note("model_error",job=jid,kind=type(e).__name__)
+                data,outcome=None,"failed"
+                if go and not seen:
+                    # Another process was asked to act and never said that it did. Its word is the only evidence.
+                    if isinstance(e,Unopened): self.mark(jid,"started",started=-1)
+                    else: outcome="unknown"
+                    return outcome,None,None
+            # Without a report from inside, all that is known is that it happened before this line.
+            effect()
+            # `in_lease` compares on this device's own running clock. False means only: not proven in time.
+            self.note("started",job=jid,root=job["root"],role=task["role"],began=seen[0],in_lease=seen[1])
+            return outcome,data,seen[0]
 
     def lapse(self,every=False):
         """Close claims whose lease ended before a start, even when no gateway answers."""
@@ -325,7 +403,11 @@ class Runner:
             if phase=="started":
                 # Killed between the marker and a saved result. Only the gateway can prove that no yes was given.
                 # Without a claim on record here the question itself could take a lease, so it needs the same right.
-                task=self.claim(jid,attempt) if self.held(jid) or not self.barred(job,plan) else {}
+                try: task=self.claim(jid,attempt) if self.held(jid) or not self.barred(job,plan) else {}
+                except Error as exc:
+                    if exc.outside or exc.status not in (403,404,409) or str(exc) in ("never_cleared","ack_required"): raise
+                    # The work was ended meanwhile. Still hand in what this record knows, which may include an action.
+                    task={}
                 if "cleared" in task and task["cleared"] is None:
                     self.mark(jid,"pending",started=-1)
                     if why:=self.barred(job,plan): return self.note("job_skipped",job=jid,reason=why)
