@@ -36,7 +36,7 @@ const nextStep={await_device:'等待设备上线签收，不用重发。',await_
   check_device:'请按子任务编号核对接收端执行记录，未查明前不要重派。'}
 // Same words as CAUTION in studio/cli.py.
 const caution='结果被拒也不能证明没有执行，未查明前不要重派。'
-const halting='若有未完成的委托，网关已停止放行，设备是否确认停止请看详情。'+caution
+const halting='若有未完成的委托，网关已停止放行，这不代表设备已经停下。执行情况请看详情。'+caution
 const actorState={active:'正常',paused:'暂停',revoked:'已撤销'}
 const errors={
   room_changed:'成员或会话已变更。请核对成员和角色，再重新发送。',bad_members:'请选择合适的成员。私聊只能选一位。',
@@ -59,7 +59,7 @@ const samples=[
 const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · 动作已发生，设备记录于 '+short(j.began)+'（设备时间，动作不晚于此刻）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
   cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
 // Same words and same rule as STOPS and halt() in studio/owner.py. The gateway stopping new work is not a stopped device.
-const stops={idle:'已停止，没有启动',unused:'已停止，没有执行',acted:'已停止，动作已发生',
+const stops={idle:'没有执行，网关从未准许',unused:'没有执行，设备确认许可没有用上',acted:'动作已发生，结果未采用；没有证据证明已全部停止',
   waiting:'网关已停止放行，设备未确认，可能还有在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
   unsure:'网关已停止放行，设备不能确定是否执行',begun:'网关已停止放行，动作已发生，不能确定是否已停止',
   review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，不能确定复核进程是否已退出',
@@ -91,7 +91,7 @@ const syncing=j=>!!j.reply&&!findMsg(j.reply)
 const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
   j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
 function tally(jobs){
-  const open=jobs.filter(j=>j.state==='cancelled'&&!['idle','unused','acted'].includes(halted(j))).length
+  const open=jobs.filter(j=>j.state==='cancelled'&&!['idle','unused'].includes(halted(j))).length
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
   return [names.filter(n=>n===phase.done).length+' / '+jobs.length+' '+phase.done,
     ...others.map(n=>names.filter(x=>x===n).length+' '+n),
@@ -624,7 +624,7 @@ async function send(body){
       $('body').focus()
     }
     if(body.op==='new') $('body').focus()
-    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行。设备是否确认停止，请看详情。'+caution:'未签收的部分不再投递',
+    toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行，这不代表设备已经停下。执行情况请看详情。'+caution:'未签收的部分不再投递',
       receipt:'已查到原回执，未重发',retry:'已按原号重试',edit:body.archived?'会话已归档。'+halting:'会话已更新',member:'成员已更新。'+halting,
       actor:body.status==='active'?'Bot 已更新':'Bot 已更新。'+halting})[body.op]||'已保存')
   }catch(exc){
@@ -807,7 +807,7 @@ document.addEventListener('click',async e=>{
           dialog('取消这条留言？','<p class="hint">尚未签收的收件人不会再收到这条留言。已经签收的内容无法追回。</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         else
-          dialog('取消这条委托？','<p class="hint">网关会停止放行后续步骤。已获准的动作仍可能发生一次，它的结果不会再接收。设备是否确认停止，之后看详情。'+caution+'</p>',
+          dialog('取消这条委托？','<p class="hint">网关会停止放行后续步骤。已获准的动作仍可能发生一次，它的结果不会再接收。这不代表设备已经停下，执行情况之后看详情。'+caution+'</p>',
             '确认取消',()=>({op:'cancel',...bind,id}),true)
         break
       case 'trace':trace(id);break
@@ -819,7 +819,7 @@ document.addEventListener('click',async e=>{
       case 'bot':editBot(id);break
       case 'disable':{
         const p=byId(id)
-        dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，是否停下以设备确认为准。</p>',
+        dialog('撤销 '+p.name+' 的身份？','<p class="hint">以网关确认撤销为准。确认后，此 Bot 会从全部会话移除，本次窗口内无法恢复。已收到的内容无法收回。已获准的动作仍可能发生一次，撤销不能证明设备已经停下。</p>',
           '确认撤销',()=>({op:'actor',key:uid(),bot:id,name:p.name,previous:p.status,status:'revoked'}),true)
         break
       }

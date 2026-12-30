@@ -150,14 +150,14 @@ def trace_lines(data):
 
 REVOKE="""将永久撤销 {}。
 生效  以网关确认撤销为准。确认后它不能再读取和发送，还没签收的留言不再投递，未完成的任务不再放行
-在途  已获准的动作仍可能发生一次，是否停下以设备确认为准
+在途  已获准的动作仍可能发生一次，撤销不能证明设备已经停下
 保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
 
 
-# Shown after a change of rights that also ends work. Never "已停止": only a device can confirm that.
+# Shown after a change of rights that also ends work. Never "已停止": no record can prove that.
 CAUTION="结果被拒也不能证明没有执行，未查明前不要重派。"
-HALTED="若有未完成的委托，网关已停止放行。设备是否确认停止，用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
+HALTED="若有未完成的委托，网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
 
 
 def run():
@@ -301,7 +301,7 @@ def run():
     if cmd=="wait": return conversation(owner.wait(rid,target))
     request=cmd=="cancel" and found.get("kind")=="request"
     done=owner.write(dict(op=cmd,key=gen(),room=rid,rev=r["rev"],id=target))
-    return show(done,*(["网关已停止放行。设备是否确认停止，用 ./trail trace "+target+" 查看。"+CAUTION] if request else []))
+    return show(done,*(["网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace "+target+" 查看。"+CAUTION] if request else []))
 
 HINTS={
     **targets.HINTS,

@@ -1,4 +1,4 @@
-"""What the owner is told about work that ended: the gateway stopped letting it start, or the device has confirmed.
+"""What the owner is told about work that ended, and which record each sentence rests on. None proves that a device stopped.
 
 The words change nothing about the standard. Whether an action ran is still counted outside the device's records.
 Loopback workerd, real SIGSTOP and SIGKILL, fictional data. The desk is read in a real headless Chromium, never a stub:
@@ -44,15 +44,19 @@ class Rule(unittest.TestCase):
         self.assertEqual(words,rules.STOPS)
         self.assertEqual(got,[rules.halt(*c) for c in cases])
         for (job,review),kind in zip(cases,got):
-            # "Stopped" needs the gateway's proof that nothing was allowed, or the device's own word. Anything missing is no proof.
-            if kind in rules.STOPPED:
+            # "Did not run" needs the gateway's proof that nothing was allowed, or the device's own word. Anything missing is no proof.
+            if kind in rules.NOT_RUN:
                 self.assertTrue("claimed" in job and "start" in job)
                 self.assertTrue(kind=="idle" or review is False or job["role"]!="review" and review is None)
-                self.assertTrue(kind!="acted" or job.get("refused"))
+                self.assertTrue(job["start"] in ("none","unused") or job["claimed"] is None and job["start"] is None)
+            if kind=="acted": self.assertTrue(job["start"]=="began" and job.get("refused"))
+            if kind and job["state"]=="cancelled": self.assertEqual(rules.unconfirmed(job,review),kind not in rules.NOT_RUN)
             if job.get("start")=="began" and kind and "claimed" in job: self.assertIn("动作已发生",words[kind])
             if job["state"] in ("cancelled","expired","unknown"): self.assertTrue(kind)
             else: self.assertIsNone(kind)
-        self.assertEqual({k for k in words if words[k].startswith("已停止")},rules.STOPPED)
+        self.assertEqual({k for k in words if words[k].startswith("没有执行")},rules.NOT_RUN)
+        # Not one of them says that the device, or everything, has stopped.
+        for text in words.values(): self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
         print(len(cases),"combinations",flush=True)
 
     def test_an_older_gateway_or_device_is_never_called_stopped(self):
@@ -63,7 +67,7 @@ class Rule(unittest.TestCase):
                 text="\n".join(cli.trace_lines(dict(room=gen(),message=root,delivery=[],
                     jobs=[dict(id=gen(),root=root["id"],bot="iris",role="review",state=state,reply=None,**job)])))
                 self.assertIn("停止情况 "+rules.STOPS["unclear"],text)
-                self.assertNotIn("已停止，",text)
+                self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
 
     def test_a_review_by_another_bot_is_not_called_stopped(self):
         for start,refused in (("cleared",None),("cleared",9),("unused",None),("began",9)):
@@ -112,7 +116,7 @@ class Shown(Order):
         found=lambda t: re.findall(r"停止情况 (.+)",t)
         print(f"{label}: 命令行 {found(text)} · 工作台详情 {found(seen['dialog'])} · 工作台侧栏 {found(seen['side'])} · 列表 {seen['list']}",flush=True)
         self.assertEqual((found(text),found(seen["dialog"]),found(seen["side"])),([want],)*3)
-        for where in (text,seen["list"]): self.assertEqual("项未确认停止" in where,want not in (IDLE,UNUSED,ACTED,LAPSED))
+        for where in (text,seen["list"]): self.assertEqual("项未确认停止" in where,want not in (IDLE,UNUSED,LAPSED) and self.jobs(room,root)[self.who]["state"]=="cancelled")
         record=minutes(Owner(self.cfg),room["id"])
         self.assertEqual(want in record,self.traced(root,next(iter(self.jobs(room,root).values()))["id"])["claimed"] is not None)
         return text,seen
@@ -211,7 +215,7 @@ class Shown(Order):
             root,jid=self.ordered(room,300)
             shown=self.cli("cancel",room["id"],root)
             self.assertIn("网关已停止放行",shown)
-            self.assertNotIn("已停止，",shown)
+            self.assertNotRegex(shown,"(?<!网关)(?<!是否)已停止")
             self.told("从未领取",room,root,IDLE)
             self.cli("member",room["id"],self.who,self.role,"--wake","--publish")
             shown=self.cli("member",room["id"],self.who,self.role,"--wake")          # Only the right to post is taken back.

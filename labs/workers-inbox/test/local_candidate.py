@@ -83,7 +83,7 @@ class Notes(Lab):
             self.until(lambda: self.message(room,expired)["receipt"].get("reasons")==["expired"])
             shown=self.cli("cancel",room["id"],root)
             self.assertIn("网关已停止放行",shown)
-            self.assertNotIn("已停止，",shown)
+            self.assertNotRegex(shown,"(?<!网关)(?<!是否)已停止")
             def look(stop,tally):
                 for mid,words in ((cancelled,"发起人取消"),(expired,"等待过期"),(open_,None)):
                     text,seen=self.cli("trace",mid),self.read(room,mid)

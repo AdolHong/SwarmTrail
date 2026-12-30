@@ -87,14 +87,15 @@ def may_have_run(job):
     return bool(job.get("claimed") or job.get("started")) and job.get("start") not in ("none","unused")
 
 
-# The gateway stops new work at once. That says nothing about the device, so "已停止" needs the device's own word or the
-# gateway's record that nothing was ever allowed. desk/desk.js has the same words and the same rule.
-STOPS={"idle":"已停止，没有启动","unused":"已停止，没有执行","acted":"已停止，动作已发生",
+# What the records prove, and no more. "没有执行" needs the gateway's record that nothing was ever allowed, or the device's
+# word that the permit was not used. No record proves that a process or an effect outside has ended, so nothing here says so.
+# desk/desk.js has the same words and the same rule.
+STOPS={"idle":"没有执行，网关从未准许","unused":"没有执行，设备确认许可没有用上","acted":"动作已发生，结果未采用；没有证据证明已全部停止",
        "waiting":"网关已停止放行，设备未确认，可能还有在途动作","lapsed":"网关已停止放行，设备未确认，结果未知",
        "unsure":"网关已停止放行，设备不能确定是否执行","begun":"网关已停止放行，动作已发生，不能确定是否已停止",
        "review":"网关已停止放行，不能确定复核进程是否已退出","review_unused":"网关已停止放行，没有执行，不能确定复核进程是否已退出",
        "review_acted":"网关已停止放行，动作已发生，不能确定复核进程是否已退出","unclear":"网关已停止放行，记录不足，不能确定是否已停止"}
-STOPPED={"idle","unused","acted"}
+NOT_RUN={"idle","unused"}
 
 
 def delegated(request):
@@ -104,7 +105,7 @@ def delegated(request):
 
 
 def halt(job,review):
-    """What is known about work that ended without a result, or None. The end of a lease, a lost connection and time never count as a stop."""
+    """What is known about work that ended without a result, or None. Nothing in the record counts as a stop of the device."""
     if job["state"] not in ("cancelled","expired","unknown"): return None
     if "claimed" not in job or "start" not in job: return "unclear"
     start,refused=job["start"],job.get("refused")
@@ -114,7 +115,7 @@ def halt(job,review):
     if review is None and job.get("role")=="review": return "begun" if start=="began" else "unclear"
     if review: return {"unused":"review_unused","began":"review_acted"}.get(start,"review")
     if start=="unused": return "unused"
-    # Refused after the action returned, or after a restart. Either way that process has ended.
+    # A time and a refusal say that the action was reported, perhaps later by another process. Not that anything has ended.
     if start=="began": return "acted" if refused else "begun"
     # A device that came back and could not tell, or that reported so before the end.
     if refused or job["state"]=="unknown" and job.get("reason")!="timeout": return "unsure"
@@ -122,8 +123,8 @@ def halt(job,review):
 
 
 def unconfirmed(job,review):
-    """Cancelled reads like an end. Say so when the device has not confirmed one."""
-    return job["state"]=="cancelled" and halt(job,review) not in STOPPED
+    """Cancelled reads like an end. Say so unless it is on record that nothing ran."""
+    return job["state"]=="cancelled" and halt(job,review) not in NOT_RUN
 
 
 def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):

@@ -22,7 +22,7 @@ class Wording(unittest.TestCase):
         self.assertIn("await_reply:'"+cli.NEXT["await_reply"]+"'",DESK)
         for part in ("获准启动不代表已经执行","可能晚于动作"): self.assertIn(part,cli.NEXT["await_reply"])
         self.assertIn("const caution='"+cli.CAUTION+"'",DESK)
-        for part in ("以网关确认撤销为准","已获准的动作仍可能发生一次，是否停下以设备确认为准"):
+        for part in ("以网关确认撤销为准","已获准的动作仍可能发生一次，撤销不能证明设备已经停下"):
             self.assertIn(part,cli.REVOKE)
             self.assertIn(part,DESK)
 
@@ -42,7 +42,9 @@ class Wording(unittest.TestCase):
 
     def test_no_change_of_rights_claims_a_stopped_device(self):
         for text in (cli.HALTED,cli.REVOKE,*re.findall(r"^const (?:caution|halting)=.*",DESK,re.M)):
-            self.assertNotRegex(text,"(?<!网关)已停止")
+            self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
+        # And what is shown about one branch: "没有执行" for two records only, "已停止" for none.
+        for kind,text in cli.STOPS.items(): self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
 
 
 if __name__=="__main__": unittest.main()
