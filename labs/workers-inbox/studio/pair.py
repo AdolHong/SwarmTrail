@@ -251,6 +251,8 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         # Resolve an explicit destination before checking permission. Never fall
         # back to a different group when the intended room loses its grant.
         candidates=[own] if original else [r for r in state["rooms"] if named(r)]
+        # An archived conversation only counts when no live one matches, as in `connect`. A lost grant still stops here.
+        if not original: candidates=[r for r in candidates if not r["archived"]] or candidates
         if to and not original: candidates=own_room(candidates,(who,to))
         if original or room is not None or to is not None:
             need(len(candidates)==1,"choose_room")

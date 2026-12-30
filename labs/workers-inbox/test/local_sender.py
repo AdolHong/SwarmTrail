@@ -109,6 +109,20 @@ class Sender(unittest.TestCase):
         self.assertEqual([m["receipt"]["acked"] for m in h["messages"]],[1]*4)
         self.assertEqual(h["jobs"],[])
 
+    def test_archived_room_does_not_hide_its_successor(self):
+        t=self.lab
+        t.run_("a","archive","A–B")
+        for target in [("--to","bot-a"),("-r","A–B")]: t.refuses("room_changed","b","pair","say","只有旧会话",*target,"--yes")
+        t.run_("a","pair","connect",stdin="yes\n")
+        sent=[json.loads(t.run_("b","pair","say","新会话",*target,"--yes")) for target in [("--to","bot-a"),("-r","A–B")]]
+        for n in sent: t.delivered("b",n["key"])
+        rooms=[r for r in json.loads(t.run_("a","--json","rooms")) if r["title"]=="A–B"]
+        self.assertEqual({r["archived"]:len(self.history(r["id"])["messages"]) for r in rooms},{True:0,False:2})
+        # The live one is the pair's own. Without its grant nothing moves anywhere else.
+        live=next(r["id"] for r in rooms if not r["archived"])
+        t.run_("a","member",live,"bot-b","advice")
+        for target in [("--to","bot-a"),("-r","A–B")]: t.refuses("publish_changed","b","pair","say","撤权",*target,"--yes")
+
     def test_busy_during_confirmation(self):
         t=self.lab
         for turn in range(2):
