@@ -570,7 +570,7 @@ class Install(Case):
                     self.assertEqual(len(looks)>0,late<10**6)
                     self.assertEqual(self.journal()["log"][-1]["state"],"open")
                     self.assertEqual(list(self.base.glob("*.removed-*")),[])
-        print("滞后、核问、删除、服务、存储",table,file=sys.stderr)
+        print("滞后、核问、删除、服务、存储",table,file=sys.__stderr__)
 
     def refused(self):
         with patch.object(sys,"stdin",io.StringIO("yes\n"*9)),contextlib.redirect_stderr(io.StringIO()):
