@@ -222,10 +222,13 @@ class Residual(Paused):
 
 class Unstopped(Gate):
     def test_N2_revoked_while_the_yes_is_valid(self):
-        """Counted, not judged. The process runs on; the yes is 0 or 8 ms old when the action looks at it."""
+        """Counted, not judged. The process runs on; the yes is 0 or 8 ms old when the action looks at it.
+        Only a revocation the gateway confirmed is a sample of one that came first. A conflict withdrew nothing."""
         with self.gateway():
             for busy in (0,8):
-                before=after=0
+                before=after=none=0
+                other=dict(rounds=0,acted=0)
+                codes=[]
                 yes=self.tmp/"iris.log.yes"
                 p=self.start("iris",busy=busy or .01)
                 self.settle(p)
@@ -237,15 +240,23 @@ class Unstopped(Gate):
                     root,ids=self.ask(room,["iris"])
                     deadline=time.monotonic()+10
                     while not yes.exists(): self.assertLess(time.monotonic(),deadline)
+                    done=True
                     try: owner.member(room,"iris","review",False)
-                    except Error as e: self.assertEqual(e.status,409)
+                    except Error as e:
+                        self.assertEqual(e.status,409)
+                        done=False
+                        codes.append(str(e))
                     revoked=now()
                     self.until(lambda: self.journal("iris",ids["iris"])[0] in ("done","stopped"))
                     acts=self.did_at(ids["iris"])
                     self.assertLessEqual(len(acts),1)
-                    if acts: before,after=before+(acts[0]<=revoked),after+(acts[0]>revoked)
+                    if not done: other=dict(rounds=other["rounds"]+1,acted=other["acted"]+len(acts))
+                    elif acts: before,after=before+(acts[0]<=revoked),after+(acts[0]>revoked)
+                    else: none+=1
                 self.end(p[0])
-                print(f"N2 yes held {busy} ms: 12 rounds, acted before the revocation returned {before}, after it {after}",flush=True)
+                print(f"N2 yes held {busy} ms: 12 rounds · revocation confirmed {before+after+none}: acted before it returned {before}, after it {after}, not at all {none}"
+                      f" · refused {other['rounds']} ({', '.join(sorted(set(codes))) or 'none'}): acted {other['acted']}",flush=True)
+                self.assertEqual(before+after+none+other["rounds"],12)
 
 
 class Real(Gate):

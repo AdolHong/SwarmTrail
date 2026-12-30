@@ -29,7 +29,8 @@ def declare(kind,name=None):
 
 
 def gated(action):
-    """The action takes `permit` and calls permit.enter() itself right before every model request and every read."""
+    """The action takes `permit` and calls permit.enter() itself right before every model request and every read.
+    That looks at the clock each time and asks the gateway only when the last yes is over 10 ms old."""
     action.gated=True
     return action
 

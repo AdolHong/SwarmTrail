@@ -109,6 +109,7 @@ class Permit:
 
     def enter(self):
         """Call right before every model request and every read. A pause after this look stays invisible.
+        Each call looks at the clock, not at the gateway: within HOLD_MS two steps share one yes.
         After the first effect the start is never asked for again: to the gateway that question means nothing has run.
         A repeated claim is looked up instead. Anything but a fresh, matching yes ends the work, and nothing runs twice."""
         if self.refused: raise self.refused

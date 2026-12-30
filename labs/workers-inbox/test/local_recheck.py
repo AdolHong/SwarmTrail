@@ -1,4 +1,4 @@
-"""After the first model request a device looks its permit up again before each later step.
+"""After the first model request a device looks at its permit before each later step, and asks again once it is over 10 ms old.
 
 Q1 to Q13 without Q8, which is claim-repeat.test.mjs. Model requests, reads and lookups are counted outside the device.
 Every device talks to the gateway through a small relay in this process, which counts and can break one answer.
