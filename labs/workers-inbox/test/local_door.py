@@ -645,6 +645,81 @@ class Mixed(Sides):
             self.assertTrue(self.received(root,jid))
 
 
+class Books(Sides):
+    """The device's own database, which this version gives two more tables, under the version before and after it."""
+    test_either_side_older_works_and_stays_unconfirmed=test_work_left_by_the_older_device_program=None
+    NEW=dict(steps=["job","n","kind","state"],doors=["job","shut","basis","first","tries","noted","reason"])
+    def tables(self):
+        with closing(sqlite3.connect(f"file:{self.book('iris')}?mode=ro",uri=True)) as s:
+            self.assertEqual(s.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+            names=[n for n, in s.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            return ({n:[c[1] for c in s.execute(f"PRAGMA table_info({n})")] for n in names},
+                    {n:sorted(map(repr,s.execute(f"SELECT * FROM {n}"))) for n in names})
+    def done(self,code=None):
+        """One ordinary job, on whichever program the device has."""
+        room=self.dm("iris","review")
+        self.settle(p:=self.start("iris",model=None,code=code))
+        root,ids=self.ask(room,["iris"])
+        self.until(lambda: self.jobs(room,root)["iris"]["state"]=="done")
+        self.end(p[0])
+        self.assertEqual(self.did(ids["iris"]),["iris"])
+        return root,ids["iris"],"done",1
+    def cut(self,code=None):
+        """095b881 does not look again inside its action, so it still acts once. That is its known fault. This one may not."""
+        root,jid=self.withdrawn(code=code)
+        acts=len(self.did(jid))
+        if self.old!="095b881" or not code: self.assertEqual(acts,0)
+        return root,jid,"cancelled",acts
+    def there_and_back(self,version):
+        self.old=version
+        old,new=self.older(),link.PACKAGE
+        self.addCleanup(setattr,link,"PACKAGE",new)
+        known=[]
+        def same():
+            for root,jid,state,acts in known: self.assertEqual((self.traced(root,jid)["state"],len(self.did(jid))),(state,acts))
+        link.PACKAGE=old
+        with self.gateway(): known+=[self.done(old),self.cut(old)]
+        columns,rows=self.tables()
+        self.assertFalse(set(self.NEW)&set(columns))
+        # Upgraded: two tables more, and not one older column or row is different.
+        link.PACKAGE=new
+        with self.gateway():
+            self.settle(p:=self.start("iris",model=None))
+            self.end(p[0])
+            self.assertEqual(self.tables()[0],{**columns,**self.NEW})
+            self.assertEqual({n:v for n,v in self.tables()[1].items() if n in rows},rows)
+            # The older program kept no word of a stop, and this one does not make one up for work that was over before.
+            self.assertIsNone(self.received(*known[1][:2]))
+            known+=[self.done(),self.cut()]
+            root,jid=known[-1][:2]
+            door=self.received(root,jid)
+            self.assertTrue(door and self.words(root).startswith("已确认停止"))
+            same()
+        kept=self.tables()
+        # Taken back: the older program works on beside them and leaves them alone.
+        link.PACKAGE=old
+        with self.gateway():
+            known+=[self.done(old),self.cut(old)]
+            same()
+            self.assertNotIn("door",self.traced(root,jid))
+        now_=self.tables()
+        self.assertEqual(now_[0],kept[0])
+        for n in self.NEW: self.assertEqual(now_[1][n],kept[1][n])
+        # And forward again. Nothing runs twice, and only what this version saw has a stop.
+        link.PACKAGE=new
+        with self.gateway():
+            for _ in range(2):
+                self.settle(p:=self.start("iris",model=None))
+                self.end(p[0])
+            same()
+            self.assertEqual(self.received(root,jid),door)
+            self.assertIsNone(self.received(*known[-1][:2]))
+            self.assertEqual({n:self.tables()[1][n] for n in self.NEW},{n:kept[1][n] for n in self.NEW})
+        print(version,"· tables",sorted(columns),"+",sorted(self.NEW),"· jobs",[x[2:] for x in known],flush=True)
+    def test_095b881(self): self.there_and_back("095b881")
+    def test_48b655f(self): self.there_and_back("48b655f")
+
+
 class Back(Door):
     """The gateway goes back to one of the two versions that kept such a word in another way, 5f3af87 also as a judgement about the
     work. They may not take one from this device, and nothing of theirs may be rewritten by it."""

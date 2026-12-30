@@ -1,8 +1,8 @@
 """What only shows once the three finished branches are one program.
 
 Notes: a note from a device that was cancelled or ran out, next to a request that was withdrawn from a stopped device.
-Only the request may speak of a stop, and no record proves that the device has stopped.
-Versions: one window of commit 095b881 is upgraded to this program and taken back, twice, on the same files.
+Only the request may speak of a stop, and "已确认停止" only once the device has said so.
+Versions: one window of 095b881, and one of 48b655f, is upgraded to this program and taken back, twice, on the same files.
 Loopback workerd, real SIGSTOP, fictional data. The desk is read in a real headless Chromium:
   DESK_PLAYWRIGHT=/path/to/playwright/index.mjs python3 -I -B test/local_candidate.py -v
 """
@@ -117,7 +117,11 @@ class Window(Lab):
             with closing(sqlite3.connect(f"file:{path}?mode=ro",uri=True)) as db: out[path.name]=db.execute("PRAGMA integrity_check").fetchone()[0]
         return out
 
-    def test_a_window_of_the_older_program_is_upgraded_and_taken_back(self):
+    def test_a_window_of_095b881_is_upgraded_and_taken_back(self): self.there_and_back("095b881")
+    def test_a_window_of_48b655f_is_upgraded_and_taken_back(self): self.there_and_back("48b655f")
+    def there_and_back(self,version):
+        self.addCleanup(setattr,local_action_gate,"OLD",local_action_gate.OLD)
+        local_action_gate.OLD=version
         old,new=self.older(),link.PACKAGE
         self.addCleanup(setattr,link,"PACKAGE",new)
         self.use(False)
