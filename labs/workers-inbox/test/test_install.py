@@ -606,7 +606,11 @@ class Install(Case):
                 # An empty list, a full one and one that lags all leave it open. Only the platform's own yes would not.
                 for late in (0,8,10**6):
                     self.cloud.late=late
+                    self.asked.clear()
+                    before=list(self.cloud.requests)
                     self.assertEqual(self.discard(code="discard_unknown"),0)
+                    # The login is looked up once each time, and that is all.
+                    self.assertEqual((self.cloud.requests,self.asked),(before,[1]))
                     self.install(code="discard_unfinished")
                 self.sent(DELETE)
                 self.assertEqual((install.path().read_bytes(),len(list(self.base.glob("*.removed-*")))),(kept,0))
