@@ -12,6 +12,12 @@ from the checkout.
 | `0.1.0.dev0` | Approved. Needs a checkout with that version | 13 modules |
 | `0.2.1.dev1` | Listed, **not approved**. Rehearsal only | All 69 files the build puts under `swarmtrail/` |
 
+On 2026-12-30 the owner decided not to approve `0.2.1.dev1`. Its 69 files include
+nine experimental modules that the M1 build refuses: `desk_agent.py`,
+`origin_agent.py`, `local_bridge.py`, `review_bridge.py`, `receiver.py`,
+`receiver_endpoint.py`, `receiver_import.py`, `_receiver_lookup.py` and
+`_review_lab.py`. Before any release a minimal list has to be reviewed separately.
+
 An unlisted version cannot be built, rehearsed or verified here. A listed one
 that is not approved can only be rehearsed. A wheel that differs from its
 listed digest is refused in every mode.
