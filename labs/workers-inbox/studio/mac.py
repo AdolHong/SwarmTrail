@@ -10,7 +10,7 @@ from contextlib import closing
 
 from studio import provision
 from studio.brain import READS,act,declare,gated,result
-from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
+from studio.link import HOME,VERSION,Error,Link,folder,gen,need,now,read,save,settings,view,wants
 from studio.notice import publish
 from studio.runner import counts
 
@@ -61,7 +61,7 @@ def launch(minutes):
                 return old
         provision.trace("核对现有的 Cloudflare 测试项目…")
         name,origin,url=provision.existing_project()
-        cfg=dict(web=True,local=False,space=gen(),end=now()+minutes*60000,
+        cfg=dict(web=True,version=VERSION,local=False,space=gen(),end=now()+minutes*60000,
                  name=name,origin=origin,url=url,revision=provision.release()[0])
         proofs=provision.control(cfg,"Mac","prepare")
         try:
