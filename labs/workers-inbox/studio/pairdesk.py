@@ -7,7 +7,7 @@ from threading import Lock
 import webbrowser
 
 from studio import page
-from studio.endpoint import Endpoint,LONGEST,Letters,called
+from studio.endpoint import Endpoint,LONGEST,Letters,TWICE,called
 from studio.link import Error,need
 from studio.pair import ISSUED,HINTS,cancel,receipt
 from studio.original import when
@@ -40,7 +40,7 @@ class Handler(page.Page):
         except Error as e:
             # `kept`: the note is on this machine under its number, so the page may let go of the text. Otherwise it holds on to it.
             key=getattr(e,"key",None)
-            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，不要重发。" if key else ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
+            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+TWICE if key else ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
             self.output(dict(state(end),error=text,kept=bool(key)),200)
         except (KeyError,TypeError,ValueError,RecursionError): self.output({"error":"invalid_request"},400)
 

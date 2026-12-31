@@ -39,7 +39,15 @@ async function act(m) {
   } catch { said='本机工作台没有答复，输入的内容还在。请先看下面的记录里有没有这一条，再决定是否重发。' }
   busy=false; draw()
 }
-$('write').addEventListener('submit',e=>{ e.preventDefault(); if($('body').value.trim()) act({op:'say',body:$('body').value,reply}) })
+const doubled=body=>data?.notes.some(m=>m.mine&&m.unsure&&m.body===body)
+$('write').addEventListener('submit',e=>{
+  e.preventDefault()
+  const body=$('body').value
+  if(busy||!body.trim()) return
+  // The person decides, before anything leaves. Going back sends nothing and keeps the words.
+  if(doubled(body)&&!confirm('同样内容的上一条结果不明，可能已经入库。再发会是一条新的，对方可能收到两条。仍要发送吗？')) return
+  act({op:'say',body,reply})
+})
 $('body').addEventListener('input',()=>data&&draw())
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-do]')

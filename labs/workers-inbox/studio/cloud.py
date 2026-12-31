@@ -1,7 +1,7 @@
 """Read-only view of the user's Cloudflare account. This module can only send GET requests.
 
 wrangler's own listings are not enough to decide what is live: they leave out the final stage of a Pages
-deployment, and its delete command goes ahead when the dependency check is refused. See PAIRING-TRIAL.md.
+deployment, and its delete command goes ahead when the dependency check is refused.
 """
 from email.utils import parsedate_to_datetime
 import http.client

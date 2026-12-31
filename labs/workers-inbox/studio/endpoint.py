@@ -260,6 +260,7 @@ WORDS={"waiting":("网关已保管，还没有交给对方","已交给对方电�
        "expired":("过期未送达","到期仍未收到签收，对方可能已存下"),"cancelled":("已取消，未送达","已取消，但先前已交出，对方可能已存下"),
        "stopped":("因撤销停止，未送达","因撤销停止，先前已交出，对方可能已存下")}
 LOST="本机没有原文"
+TWICE="仍要发送，可以用原内容再写一条，会是新的编号，对方可能收到两条。"
 
 
 def waiting(row): return any(d["state"]=="waiting" for d in json.loads(row["record"])["to"])
@@ -302,6 +303,10 @@ class Letters:
     def lines(self): return [*([ENDED.get(self.end.get("ended"),"网关已不再接受这台电脑（"+self.end.get("ended")+"）。")] if self.end.get("ended") else []),*(gone(self.view) if self.view else [])]
 
     def about(self,r): return "回复 "+r["in_reply_to"][:8]+"「"+" ".join(self.body(r["in_reply_to"]).split())[:40]+"」  " if r["in_reply_to"] else ""
+
+    def doubled(self,text):
+        """Whether these very words went out before and nobody knows what became of them."""
+        return any(r["tried"] and not r["record"] and r["body"]==text for r in self.sent)
 
     def one(self,r):
         return (r["key"]+"  "+when(r["made"])+"  "+state(r,r["id"] in self.answered)+"\n  "+self.about(r)+(r["body"] or LOST))

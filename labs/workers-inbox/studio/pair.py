@@ -12,7 +12,7 @@ from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
 from studio import host,issued,link,provision,real
-from studio.endpoint import ENDED,Endpoint,LONGEST,LOST,Letters,MOST,called,config,find,waiting
+from studio.endpoint import ENDED,Endpoint,LONGEST,LOST,Letters,MOST,TWICE,called,config,find,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 from studio.original import when
 
@@ -59,6 +59,7 @@ def say(end,text,reply=None,ttl=None,yes=False):
         view=end.look()
         to=[e for e in view["endpoints"] if e["endpoint"]!=view["me"] and not e["revoked"]]
         need(to,"no_recipient")
+        if shown.doubled(text): provision.trace("同样内容的上一条结果不明，可能已经入库。这次会另发一条新的，对方可能收到两条。")
         if not yes:
             provision.trace("收件  "+"、".join(called(e["identity"])+("" if e["online"] else "，离线") for e in to)+
                             ("\n回复  "+original[:8]+"  "+" ".join(shown.body(original).split())[:40] if original else "")+"\n内容  "+text+
@@ -67,7 +68,7 @@ def say(end,text,reply=None,ttl=None,yes=False):
         key=end.say(text,original,ttl or MOST)
     except Error as e:
         if getattr(e,"key",None):
-            raise Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，不要重发。（"+str(e)+"）",e.status) from None
+            raise Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+TWICE+"（"+str(e)+"）",e.status) from None
         provision.trace("没有发出，也没有保存。原文如下，可以复制后再发：\n"+text)
         raise
     return dict(key=key,id=end.rows("SELECT id FROM sent WHERE key=?",key)[0]["id"])
@@ -88,7 +89,7 @@ def receipt(key):
     elif end.get("ended"): asked=ENDED.get(end.get("ended"),"")
     elif not row["record"] or waiting(row):
         try:
-            if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。" if row["tried"] else "。")
+            if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+TWICE if row["tried"] else "。")
         except Error as e: asked="这次没有问到网关，以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
     shown=Letters(end)
     return shown.one(next(r for r in shown.sent if r["key"]==key))+("\n"+asked if asked else "")
@@ -314,7 +315,7 @@ ISSUED={
     "conversation_unavailable":"服务上没有这个对话，没有保存。请用 pair status 核对配对。",
     "note_unavailable":"当前配对里没有这台电脑写的这条留言，没有取消。请核对编号。",
     "bad_body":"留言要有内容，最长 4000 字。请修改后再发。",
-    "already_connected":"另一份收信程序正用同一个身份在线。请先核对是不是有人复制了这台电脑的文件，是的话请撤销这台电脑。",
+    "already_connected":"另一份收信程序正用同一个身份在线。刚断过网或断过电的，等约 90 秒会自动恢复，不用处理。一直这样，请核对是不是有人复制了这台电脑的文件，是的话请撤销这台电脑。",
     "host_busy":"本机收信程序没有回应。请稍后重试，或重新登录这台电脑。",
 }
 
@@ -326,12 +327,12 @@ HINTS={
     "reply_unavailable":"不能回复这个编号。请先核对收件箱，只能回复这台电脑已经签收的消息。没有保存，也没有发出。",
     "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",
     "host_unready":"本机程序在这台设备上启动不了，没有写入云端。请核对 python3 能否运行、磁盘空间和主目录的权限，再重试。",
-    "model_unusable":"推理程序在这台设备上运行不了，没有写入云端。请按 PAIRING.md 的模型一节重新安装。",
+    "model_unusable":"推理程序在这台设备上运行不了，没有写入云端。请重新安装。",
     "not_started":NO_WINDOW,
     "need_key":"请提供发送时显示的完整操作编号。",
-    "npm_ci_needed":"缺少部署工具。核对原窗时可用 npm ci --ignore-scripts --no-fund --no-audit 补齐依赖。安装不能解除首建限制。",
-    "not_logged_in":"未登录或无法确认原管理授权。仅在核验原窗时检查原管理端登录状态。登录不能解除首建限制。",
-    "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试，做法见 PAIRING.md。",
+    "npm_ci_needed":"缺少安装服务要用的工具。请在程序目录执行 npm ci，再重试。",
+    "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。请在程序目录执行 npx wrangler login，再重试。",
+    "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试。",
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
     "project_missing":"缺少原网关登记。"+BLOCKED,
@@ -360,8 +361,8 @@ HINTS={
     "wheel_missing":"缺少通信组件。请从原安装包核对并补齐匹配组件。"+BLOCKED,
     "wheel_download":"通信组件下载失败。检查网络和 python3 -m pip 是否可用，再重试。",
     "wheel_mismatch":"通信组件与核对过的版本不符，已停止。请重新传输配对包。",
-    "model_missing":"模型文件或推理程序不完整。请按 PAIRING.md 的模型一节补齐。只收发留言不需要模型。",
-    "model_mismatch":"模型文件不完整或版本不对。请按 PAIRING.md 重新下载。",
+    "model_missing":"模型文件或推理程序不完整。请补齐。只收发留言不需要模型。",
+    "model_mismatch":"模型文件不完整或版本不对。请重新下载。",
     "expired":"窗口已到期。保留记录，勿换窗或重发。",
     "closed":"窗口已关闭。保留记录，勿换窗或重发。",
     "window_exists":"这个包在本机的登记已停用或对不上。保留记录，勿换窗或重发。",

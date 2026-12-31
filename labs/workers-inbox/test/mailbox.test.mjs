@@ -216,3 +216,14 @@ test('a full year of records is removed in parts, and nobody reads them meanwhil
   assert.equal(await count(),15000)
   for(const n of [5000,0]) { await s.lever({pairing:p.id,tick:true}); assert.equal(await count(),n) }
 })
+
+test('a program of another version is refused before anything is read or written, whatever it asks',async t=>{
+  const s=await service(t), p=await s.paired(), note=await s.say(p,'bot-a','同版写的'), tables=['pairing','endpoints','notes','deliveries','conversations']
+  const dump=async()=>JSON.stringify(await Promise.all(tables.map(x=>s.lever({pairing:p.id,sql:'SELECT * FROM '+x}))))
+  const before=await dump()
+  for(const version of ['0.1','9.9','']) for(const m of [view,{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'异版',ttl:60},{op:'cancel',key:note.key},
+    {op:'status',keys:[note.key]},{op:'revoke',endpoint:p.ends['bot-b'].id,code:p.code}])
+    assert.equal((await s.ask(p.ends['bot-a'],m,426,{headers:{'X-SwarmTrail-Version':version}})).error,'version_mismatch',version+' '+m.op)
+  assert.equal(await dump(),before)
+  assert.equal((await s.ask(p.ends['bot-a'],view)).me,p.ends['bot-a'].id)
+})

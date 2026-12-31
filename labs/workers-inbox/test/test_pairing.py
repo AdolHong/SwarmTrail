@@ -180,9 +180,51 @@ class Pairing(unittest.TestCase):
         key,=[r["key"] for r in self.end.rows("SELECT key FROM sent")]
         self.assertIn(key,why)
         self.assertNotIn("没有发出",why+shown)
+        self.assertIn("对方可能收到两条",why)
+        # Anew by the person's own hand: warned first, another number, and the first record stays as it was.
+        before=self.end.rows("SELECT * FROM sent")
+        asked=self.gateway(lambda m: view if m["op"]=="view" else self.record(m["key"]))
+        self.assertIn("not_sent",(said:=self.run_("say",text,stdin="\n"))[0])
+        self.assertIn("对方可能收到两条",said[1])
+        self.assertEqual((self.end.rows("SELECT * FROM sent"),[m for m in asked if m["op"]=="say"]),(before,[]))
+        self.assertIsNone(self.run_("say",text,stdin="yes\n")[0])
+        rows=self.end.rows("SELECT * FROM sent ORDER BY made,rowid")
+        self.assertEqual((len(rows),rows[0]),(2,before[0]))
+        self.assertNotEqual(rows[1]["key"],key)
+        self.assertEqual([m["key"] for m in asked if m["op"]=="say"],[rows[1]["key"]])
         self.assertIn("bad_body",self.run_("say","字"*4001,"--yes")[0])
         self.assertIn("bad_ttl",self.run_("say","字","--yes","--ttl","2592001")[0])
         self.assertIn("not_sent",self.run_("say","字",stdin="\n")[0])
+
+    def test_at_the_daily_limit_a_note_was_plainly_not_sent_and_everything_else_goes_on(self):
+        """The refusal comes after the text had left. It is still a plain no of this gateway, not an unknown outcome."""
+        view=dict(me=ME,endpoints=[dict(endpoint=e,identity=i,sys="Linux",revoked=None,online=True,issuer=e==ME) for e,i in ((ME,"bot-a"),(PEER,"bot-b"))],conversations=[dict(id=TALK)])
+        limit=Error("daily_limit",429)
+        limit.more=dict(next=now()+3600_000)
+        self.end.run("INSERT INTO sent(key,conversation,body,ttl,made,tried) VALUES(?,?,?,?,?,1)","c"*32,TALK,"早先的",60,now())
+        def answer(m):
+            if m["op"]=="view": return view
+            if m["op"]=="say": return limit
+            if m["op"]=="status": return dict(notes=[self.record(k) for k in m["keys"]])
+            if m["op"]=="cancel": return self.record(m["key"],"cancelled")
+            if m["op"]=="ack": return dict(notes=[dict(id=n["id"],state="acked") for n in m["notes"]])
+            count=dict(unsent=0,unsure=0)
+            return dict(endpoint=m["endpoint"],at=now(),by=ME,to=count,issuer=False,**{"from":count})
+        asked=self.gateway(answer)
+        why,shown=self.run_("say","超过上限的话","--yes")
+        self.assertIn("24 小时内已写满 200 条",why)
+        self.assertIn("没有发出，也没有保存",shown)
+        self.assertNotRegex(why+shown,"结果不明|可能已经")
+        self.assertEqual([r["body"] for r in self.end.rows("SELECT body FROM sent")],["早先的"])
+        self.assertEqual(sum(m["op"]=="say" for m in asked),1)
+        self.end.take([self.note("照样收信")])
+        self.assertEqual(self.end.rows("SELECT state FROM received"),[dict(state="acked")])
+        self.assertIsNone(self.run_("receipt","c"*32)[0])
+        self.assertIn("已取消",self.run_("cancel","c"*32)[1])
+        self.assertIn("已撤销 Linux",self.run_("revoke","bot-b",stdin="yes\n"+"a"*32+"\n")[1])
+        # Without its name on the list the same answer would read as an unknown outcome.
+        with patch.object(link,"LIMITS",link.LIMITS-{"daily_limit"}): self.assertFalse(link.verdict(limit))
+        self.assertTrue(link.verdict(limit))
 
     def test_a_missing_original_is_said_and_never_left_blank(self):
         self.end.run("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,'acked')",gen(),gen(),TALK,PEER,"b"*32,"答","d",1,2)
