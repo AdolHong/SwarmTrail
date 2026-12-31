@@ -161,7 +161,14 @@ def bundle():
     path=secure(link.BASE/"bundles")/(OTHER+".zip")
     path.unlink(missing_ok=True)
     info=dict(v=2,version=link.VERSION,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=OTHER)
-    return pair.packed(path,{"service.json":info},provision.release(pair.FILES)[1],wheel)
+    made=pair.packed(path,{"service.json":info},provision.release(pair.FILES)[1],wheel)
+    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上执行下面一整行。摘要相符才会解包。看到 FAILED 或「失败」就停下，不要继续安装，请重新传一次。\n\n"+unpacking(made["sha256"])+"\n")
+    return made
+
+
+def unpacking(sha256):
+    """For the shell of the other computer. Nothing is unpacked unless the file is the very one that was made here."""
+    return "(cd ~ && echo '"+sha256+"  "+OTHER+".zip' | sha256sum -c -) && unzip -q ~/"+OTHER+".zip -d ~/swarmtrail && chmod 700 ~/swarmtrail"
 
 
 def package():

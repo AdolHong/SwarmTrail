@@ -231,8 +231,8 @@ class Trial:
     def rehearse(self,root):
         self.root=root
         self.home={x:root/x for x in "ab"}
-        self.code=dict(a=LAB,b=root/"xb")
-        for d in (*self.home.values(),self.code["b"],root/"gw",root/"bin"): d.mkdir(mode=0o700)
+        self.code=dict(a=LAB,b=self.home["b"]/"swarmtrail")
+        for d in (*self.home.values(),root/"gw",root/"bin"): d.mkdir(mode=0o700)
         (root/"bin/systemctl").symlink_to("/bin/true")
         self.fake()
         with socket.socket() as s:
@@ -259,11 +259,20 @@ class Trial:
 
     def unpack(self):
         self.step("Mac","pair bundle · 无密钥程序包，交给 Linux")
-        made=json.loads(self.do("a","bundle"))
+        shown=self.command("a","pair","bundle")
+        made=json.loads(shown.stdout)
         assert hashlib.sha256(Path(made["file"]).read_bytes()).hexdigest()==made["sha256"]
-        with ZipFile(made["file"]) as z:
-            assert not any("install" in p or p.endswith((".pem","token","grant")) for p in z.namelist())
-            z.extractall(self.code["b"])
+        with ZipFile(made["file"]) as z: assert not any("install" in p or p.endswith((".pem","token","grant")) for p in z.namelist())
+        # The line that the Mac shows, in a shell of the other computer: first with a file that was damaged on the way.
+        line,=re.findall("^\\(cd ~ .*$",shown.stderr,re.M)
+        assert made["sha256"] in line
+        there=self.home["b"]/"bot-b.zip"
+        def run(): return subprocess.run(["sh","-c",line],env=dict(PATH=os.environ["PATH"],HOME=str(self.home["b"])),capture_output=True).returncode
+        blob=Path(made["file"]).read_bytes()
+        there.write_bytes(blob[:-1]+bytes([blob[-1]^1]))
+        assert run()!=0 and not self.code["b"].exists()
+        there.write_bytes(blob)
+        assert run()==0 and self.code["b"].stat().st_mode&0o777==0o700
 
     def story(self):
         begun=time.monotonic()
