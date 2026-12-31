@@ -92,7 +92,6 @@ def device(o):
         append(o["log"],json.dumps(dict(kw,event=event)))
         if event=="session_opened" and crash=="opened": die()
     runner=Runner(client,None,report,reviewer=Reviewer(cfg,o["who"]))
-    if o["old"]: runner.asks_review,runner.do=lambda job: False,declare(READS)(lambda *a: dict(body="没有实验数据",data={"type":"missing"}))
     if o["backwards"]:
         batch=runner.batch
         runner.batch=lambda data: batch(dict(data,jobs=data["jobs"][::-1]))
