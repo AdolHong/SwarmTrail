@@ -1,5 +1,7 @@
 # 执行权、租约到期与恢复裁决
 
+> **不在 M2 范围，默认不开放。** 早期实验的记录，代码保留。M2 只有[两台电脑互发留言](LETTERS.md)，本页的命令在那里用不了。文中提到的真机步骤没有做，也不安排。
+
 适用于 Studio 工作台的点名委托。只覆盖本机多进程实验，全部为虚构数据。真实断网、两台真机和 Cloudflare 上的复验见文末。
 
 ## 谁可以执行
@@ -215,7 +217,7 @@ macOS 上只查了官方资料和公开源码，**没有在 Mac 上实测**：
 | 第二台设备仍直接连接网关 | 401 `unauthorized`，进程退出。收件 0，不影响第一台收件 |
 | 负责人批准更换 | `./trail stop` 关闭原窗口，重新导出并给新设备配对。旧设备的凭据在新窗口无效，旧会话和旧任务也不会带过去 |
 
-更换前先处理完原窗口的未决项，结果未知的按下文在旧设备上核对。每台设备自己生成密钥，**任何步骤都不需要复制密钥或数据库**。用例为 `test/local_pairing.py` 的 `test_second_device_is_refused_and_a_replacement_needs_a_new_window`。
+更换前先处理完原窗口的未决项，结果未知的按下文在旧设备上核对。每台设备自己生成密钥，**任何步骤都不需要复制密钥或数据库**。
 
 ## 中断后怎么处理
 
@@ -263,7 +265,7 @@ macOS 上只查了官方资料和公开源码，**没有在 Mac 上实测**：
 
 | 情况 | 原编号 | 怎么做 |
 |---|---|---|
-| **同一窗口**，断网、重启、重新部署或答复未知 | 有效，只能查询 | 先按原编号查。每个编号只提交一次，要再发就用原内容另发一条，见 [PAIRING.md](PAIRING.md#编号只提交一次) |
+| **同一窗口**，断网、重启、重新部署或答复未知 | 有效，只能查询 | 先按原编号查。每个编号只提交一次，要再发就用原内容另发一条 |
 | **关闭窗口并重新配对后的新窗口** | 无效 | 新窗口没有旧消息和旧任务，也查不到旧编号。先在旧窗口留下的记录里核对上次做到哪一步，确认仍需要再作为新的一条发送。查不到不表示没有发生 |
 
 ## 一个窗口只用一个版本
@@ -320,7 +322,7 @@ python3 -I -c 'import json,sqlite3,sys;r=sqlite3.connect("file:"+sys.argv[1]+"?m
 | 启动 1，无结果或 `"outcome": "unknown"`，启动时间为 `null` | 执行库无法判断。到动作的目标处按子任务编号查独立记录 |
 | `null` | 这台设备没有该任务，不能推断动作为 0。核对成员、窗口编号和子任务编号是否对应 |
 
-脚本与现场都用这一套判断，程序中为 `studio/runner.py` 的 `verdict`：三行依次为 `no`、`yes`、`unsure`，最后一行为没有记录。`device evidence` 的 `counts` 和 `live_recovery.py`、`live_pair.py` 都调用它。领取和裸标记不算启动，`unsure` 不算 1 次，也不算 0 次。
+脚本与现场都用这一套判断，程序中为 `studio/runner.py` 的 `verdict`：三行依次为 `no`、`yes`、`unsure`，最后一行为没有记录。`device evidence` 的 `counts` 和 `live_recovery.py` 都调用它。领取和裸标记不算启动，`unsure` 不算 1 次，也不算 0 次。
 
 3. 目标处也没有可信记录时，保持未知。不要因为查不到就当作没发生。
 
@@ -363,7 +365,6 @@ ChatGPT 查到 `unknown` 时，回复另带 `next_step`，要求先到执行设�
 ```sh
 python3 -I -B test/local_lease.py -v
 python3 -I -B test/local_version.py -v
-python3 -I -B test/local_pairing.py -v
 python3 -I -B test/test_lease.py -v
 python3 -I -B test/test_origin.py -v
 node --test test/origin.test.mjs

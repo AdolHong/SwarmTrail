@@ -1,5 +1,7 @@
 # 一个 Bot 请另一个 Bot 做只读复核
 
+> **不在 M2 范围，默认不开放。** 早期实验的记录，代码保留。M2 只有[两台电脑互发留言](LETTERS.md)，本页的命令在那里用不了。文中提到的真机步骤没有做，也不安排。
+
 发起方在自己的助手对话里运行一条命令，点名一个 Bot。接收方的设备自动打开一个全新的 Claude Code 会话，只看委托正文，把一份文字意见送回这个对话。
 
 **它不能核对文件。** 会话没有工具、没有文件、没有历史，答复是意见，不是证据。需要对方看到的内容，要写进正文。
@@ -27,7 +29,7 @@
    ```
    用 `./trail reviewer off 接收方` 关闭。设置只在当前窗口有效。
 
-三端窗口中只有 C 能担任复核，会话是 `B–C` 或 `A–C`，成员编号是 `bot-a`、`bot-b`、`bot-c`。授权时不要省略 `--publish`。省略会关闭留言，之后执行 `./trail pair connect` 会把这一方恢复为只能留言的建议角色，执行权和委托权一并收回。
+授权时不要省略 `--publish`，省略会关闭留言。
 
 设备上没有可执行的 `./trail` 时，用 `python3 -I -B trail` 代替。
 
@@ -208,9 +210,8 @@ grep -c session_opened ~/.local/share/swarmtrail/workers-lab/studio/窗口编号
 node --test test/delegate.test.mjs
 python3 test/test_reviewer.py
 python3 test/local_delegate.py
-python3 test/local_three.py
 python3 test/local_claude.py
 python3 test/local_conversations.py
 ```
 
-`local_three.py` 需要先放好固定版本的 `websockets` 文件，缺少时会报错并写出位置。最后两条使用本机安装的 Claude Code 和 Codex，但只连本机假接口，用假密钥和临时主目录，不产生费用。每次更新 Claude Code 或 Codex 后重跑。临时目录不允许运行程序时，用到替身助手的检查会在开头说明并停止，先把 `TMPDIR` 指向允许的位置。
+最后两条使用本机安装的 Claude Code 和 Codex，但只连本机假接口，用假密钥和临时主目录，不产生费用。每次更新 Claude Code 或 Codex 后重跑。临时目录不允许运行程序时，用到替身助手的检查会在开头说明并停止，先把 `TMPDIR` 指向允许的位置。
