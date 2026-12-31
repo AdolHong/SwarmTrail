@@ -451,7 +451,8 @@ def registration():
 def revoked():
     """For another version number. Whether this machine has the gateway's own word that its last pairing is over, and what
     was still undecided in it. That stays as it was in the records here: nothing is sent again, settled or guessed."""
-    from studio.endpoint import ACTIVE,Endpoint,Letters,config
+    from studio.endpoint import ACTIVE,Endpoint,config
+    from studio.shown import Letters
     if (link.HOME/"opening").exists(): return False,""
     if not ACTIVE.exists(): return True,""
     end=Endpoint(config(old=True),offline=True)

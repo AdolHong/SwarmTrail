@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
 let token=location.hash.slice(1)||sessionStorage.getItem('pair')
 if(location.hash) { history.replaceState(null,'','/'); sessionStorage.setItem('pair',token) }
-let data,reply=null,busy=false,shown,said=''
+let data,reply=null,busy=false,turn=0,shown,said=''
 async function api(m) {
   const r=await fetch('/action',{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(m)})
   if(!r.ok) throw Error()
@@ -30,7 +30,7 @@ function draw() {
 }
 async function act(m) {
   if(busy) return
-  busy=true; draw()
+  busy=true; turn++; draw()
   try {
     const r=await api(m)
     data=r; said=r.error||r.said||''
@@ -58,7 +58,7 @@ document.addEventListener('click',e=>{
   else act({op:d.do,key:d.key})
 })
 async function poll() {
-  if(!busy&&!document.hidden) try { const r=await api({op:'view'}); if(!busy) { data=r; draw() } }
+  if(!busy&&!document.hidden) try { const at=turn, r=await api({op:'view'}); if(at===turn) { data=r; draw() } }   // Read before an action began, it is older than its result.
   catch { $('who').textContent='本机工作台已关闭，请在终端重新执行 pair desk。输入的内容还在。' }
   setTimeout(poll,2000)
 }

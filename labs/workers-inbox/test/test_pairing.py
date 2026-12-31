@@ -4,6 +4,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import time
 from threading import Thread
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,8 @@ import urllib.request
 
 from letters_case import Case,LAB,ME,PEER,TALK
 from studio import endpoint,host,issued,link,pair,pairdesk
-from studio.endpoint import Endpoint,Letters
+from studio.endpoint import Endpoint
+from studio.shown import Letters,QUIET
 from studio.link import Error,gen,now
 
 STEP="""import os,sys;sys.path.insert(0,%r)
@@ -25,7 +27,7 @@ def api(self,m,**kw):
 link.Link.api=api
 if where=='stored': e.sign=lambda ids: os._exit(9)
 import json
-e.say(text) if where!='stored' and where!='ack' else e.take(json.loads(text))
+e.say(text) if where!='stored' and where!='ack' else e.hear(dict(event="notes",notes=json.loads(text)))
 """%str(LAB)
 
 
@@ -55,8 +57,8 @@ class Pairing(Case):
             self.stopped(json.dumps([n]),where)
             self.assertEqual(self.end.rows("SELECT body,state FROM received"),[dict(body="来信",state=None)])
         asked=self.gateway(lambda m:dict(notes=[dict(id=x["id"],state="acked") for x in m["notes"]]))
-        self.end.take([n])
-        self.end.take([n])
+        self.end.hear(dict(event="notes",notes=[n]))
+        self.end.hear(dict(event="notes",notes=[n]))
         self.assertEqual(self.end.rows("SELECT body,state FROM received"),[dict(body="来信",state="acked")])
         self.assertEqual(asked,[dict(op="ack",notes=[dict(id=n["id"],digest=n["digest"])])]*2)
 
@@ -78,8 +80,8 @@ class Pairing(Case):
     def test_only_the_very_text_that_was_handed_over_is_signed(self):
         kept=self.note()
         asked=self.gateway(lambda m:dict(notes=[dict(id=x["id"],state="acked") for x in m["notes"]]))
-        self.end.take([self.note(digest="x"*43),self.note(id="x"),{},None,dict(kept,body="别的"),kept])
-        self.end.take([dict(self.note("换了"),id=kept["id"])])
+        self.end.hear(dict(event="notes",notes=[self.note(digest="x"*43),self.note(id="x"),{},None,dict(kept,body="别的"),kept]))
+        self.end.hear(dict(event="notes",notes=[dict(self.note("换了"),id=kept["id"])]))
         self.assertEqual([[n["id"] for n in m["notes"]] for m in asked],[[kept["id"]]])
         self.assertEqual([r["body"] for r in self.end.rows("SELECT body FROM received")],["来信"])
 
@@ -87,13 +89,13 @@ class Pairing(Case):
         self.gateway(lambda m:self.record(m["key"]))
         key=self.end.say("一")
         for state,pushed,want in (("waiting",True,"已交给对方电脑"),("waiting",False,"已交给对方电脑"),("acked",True,"对方已签收"),("waiting",True,"对方已签收")):
-            self.end.adopt({key:self.record(key,state,pushed)})
+            self.end.adopt(dict(op="say",key=key),self.record(key,state,pushed))
             self.assertIn(want,Letters(self.end).one(self.end.rows("SELECT * FROM sent")[0]))
         self.gateway(lambda m:dict(notes=[dict(key=key,state="unknown")]))
         self.assertEqual(self.end.ask([key]),[key])
         self.assertIn("对方已签收",pair.receipt(key))
         for bad in (dict(digest="x"*43),dict(id="x"),dict(to=[]),dict(to=[dict(state="done",pushed=True)])):
-            with self.assertRaisesRegex(Error,"incomplete_receipt"): self.end.adopt({key:dict(self.record(key),**bad)})
+            with self.assertRaisesRegex(Error,"incomplete_receipt"): self.end.adopt(dict(op="say",key=key),dict(self.record(key),**bad))
 
     def test_the_words_never_call_a_note_undelivered_once_it_was_handed_over(self):
         self.gateway(lambda m:self.record(m["key"]))
@@ -101,7 +103,7 @@ class Pairing(Case):
         for state in ("expired","cancelled","stopped"):
             for pushed in (False,True):
                 self.end.run("UPDATE sent SET record=NULL")
-                self.end.adopt({key:self.record(key,state,pushed)})
+                self.end.adopt(dict(op="say",key=key),self.record(key,state,pushed))
                 text=pair.receipt(key)
                 self.assertEqual("未送达" in text,not pushed,text)
                 self.assertEqual("可能已存下" in text,pushed,text)
@@ -164,7 +166,7 @@ class Pairing(Case):
         self.assertNotRegex(why+shown,"结果不明|可能已经")
         self.assertEqual([r["body"] for r in self.end.rows("SELECT body FROM sent")],["早先的"])
         self.assertEqual(sum(m["op"]=="say" for m in asked),1)
-        self.end.take([self.note("照样收信")])
+        self.end.hear(dict(event="notes",notes=[self.note("照样收信")]))
         self.assertEqual(self.end.rows("SELECT state FROM received"),[dict(state="acked")])
         self.assertIsNone(self.run_("receipt","c"*32)[0])
         self.assertIn("已取消",self.run_("cancel","c"*32)[1])
@@ -188,7 +190,7 @@ class Pairing(Case):
     def test_a_revocation_is_seen_at_a_glance_and_outlives_the_connection(self):
         out=dict(at=now(),by=ME,to=dict(unsent=2,unsure=1),**{"from":dict(unsent=0,unsure=3)})
         self.end.put("view",dict(self.view(out),seen=now()))
-        self.end.over("pairing_gone")
+        self.end.adopt(dict(op="refused"),"pairing_gone")
         for text in (pair.inbox(),pair.pending(),pair.status(),"\n".join(pairdesk.state(self.end)["lines"])):
             self.assertRegex(text,r"已撤销 Linux（bot-b），20\d\d-.*由 Mac（bot-a） 执行.*发给它的，从未交出 2 条，已交出未签收 1 条（结果未知.*它发出的，从未交出 0 条，已交出未签收 3 条")
             self.assertIn("云端记录已清理",text)
@@ -214,7 +216,7 @@ class Pairing(Case):
         self.assertIn("revoked",self.run_("start")[0])
         self.end.put("ended","version_mismatch")
         self.gateway(lambda m:self.view())
-        with patch.object(Endpoint,"running",side_effect=[False,True,True,True]),patch.object(host,"spawn",side_effect=lambda *a,**kw:self.end.confirm()): self.assertTrue(self.end.start())
+        with patch.object(Endpoint,"running",side_effect=[False,*[True]*9]),patch.object(host,"spawn",side_effect=lambda *a,**kw:self.end.adopt(dict(op="heard"),None)): self.assertEqual(self.end.start(),"online")
 
     def test_the_file_for_the_login_starts_only_the_receiver_again_after_a_crash(self):
         cfg=dict(endpoint.config(),proxy="secret")
@@ -264,25 +266,74 @@ class Pairing(Case):
         self.assertEqual(shown(),("没有上线",)*2)
         with patch.object(Endpoint,"running",return_value=True):
             self.assertEqual(shown(),("正在连接，还没有确认",)*2)
-            with patch.object(host,"spawn"),patch("time.sleep"): self.assertFalse(self.end.start())
-            self.assertIn("还没有确认",pair.online(False))
-            self.end.confirm()
+            with patch.object(host,"spawn"),patch("time.sleep"): self.assertEqual(self.end.start(),"connecting")
+            self.end.adopt(dict(op="heard"),None)
             for text in shown(): self.assertRegex(text,r"^在线，20\d\d-.* 看到$")
-            self.assertTrue(self.end.start())
+            self.assertEqual(self.end.start(),"online")
             # The line stands, but the gateway does not count this computer among those online.
             view=self.view()
             view["endpoints"][0]["online"]=False
             self.gateway(lambda m:view)
-            self.assertFalse(self.end.start())
-            self.end.put("joined",now()-endpoint.QUIET*1000)
+            self.assertEqual(self.end.start(),"doubtful")
+            for text in shown(): self.assertRegex(text,"^待确认，.* 看到时网关没有把本机算作在线$")
+            self.end.put("joined",now()-QUIET*1000)
             for text in shown(): self.assertRegex(text,"^待确认，.* 看到时在线$")
-            self.end.confirm()
+            self.end.adopt(dict(op="heard"),None)
             # Any program of this machine may be the first to hear it. In the same step nobody is online any more.
             self.gateway(lambda m:Error("revoked",410))
             with patch.object(link.Link,"api",side_effect=Error("revoked",410)),self.assertRaisesRegex(Error,"revoked"): self.end.start()
             self.assertEqual(shown(),("已撤销",)*2)
-            with self.assertRaisesRegex(Error,"revoked"): self.end.confirm()
+            with self.assertRaisesRegex(Error,"revoked"): self.end.adopt(dict(op="heard"),None)
             self.assertEqual((shown(),self.end.get("joined")),(("已撤销",)*2,None))
+
+    def test_start_tells_what_is_on_record_at_the_end_and_not_what_the_answer_said(self):
+        """The answer to its last question is held up while something else happens on this machine."""
+        away=self.view()
+        away["endpoints"][0]["online"]=False
+        def later(**more): return dict(away,now=now()+50,**more)
+        def revoked(): self.end.adopt(dict(op="refused"),"revoked")
+        def offline():
+            time.sleep(.002)
+            self.end.adopt(dict(op="view"),later())
+        def dropped(): self.end.away()
+        def died(): self.end.away(); running.return_value=False
+        for meanwhile,want in ((lambda:None,"online"),(offline,"doubtful"),(dropped,"connecting"),(died,"off"),(revoked,"revoked")):
+            with self.subTest(want),patch.object(Endpoint,"running",return_value=True) as running:
+                self.end.run("DELETE FROM facts WHERE name IN ('view','ended')")
+                self.end.adopt(dict(op="heard"),None)
+                def held(m):
+                    yes=self.view()
+                    meanwhile()
+                    return yes
+                self.gateway(held)
+                why,out=self.run_("start")
+                if want=="revoked": self.assertIn("已被撤销",why)
+                else: self.assertEqual((why,out.strip()),(None,pair.STARTED[want]))
+                self.assertEqual("已上线" in out,want=="online")
+
+    def test_a_late_view_from_before_does_not_come_back(self):
+        old=self.view()
+        new=self.view(now=old["now"]+5)
+        new["endpoints"][1]["online"]=False
+        for v in (new,old):
+            self.gateway(lambda m:v)
+            self.assertFalse(self.end.look()["endpoints"][1]["online"])
+        self.assertRegex(pairdesk.state(self.end)["peers"][0]["standing"],"^离线")
+
+    def test_an_answer_that_was_lost_does_not_matter_once_the_news_is_here(self):
+        """The receiver heard of it first. The command goes by what is on record, not by its own missing answer."""
+        def lost(state):
+            def answer(m):
+                self.end.adopt(dict(op="settled"),dict(event="settled",notes=[self.record(m["key"],state,state=="acked")]))
+                return Error("network",503)
+            return answer
+        self.gateway(lost("acked"))
+        key=self.end.say("到了")
+        self.assertEqual(Letters(self.end).state(self.end.rows("SELECT * FROM sent")[0]),"对方已签收")
+        self.gateway(lambda m:self.record(m["key"]))
+        key=self.end.say("取消")
+        self.gateway(lost("cancelled"))
+        self.assertIn("已取消，未送达",pair.cancel(key))
 
     def test_whatever_is_shown_from_memory_carries_its_time_and_grows_doubtful(self):
         self.gateway(lambda m:self.view() if m["op"]=="view" else self.record(m["key"],"waiting",True))
@@ -291,7 +342,7 @@ class Pairing(Case):
         page=lambda:pairdesk.state(self.end)
         for old in (False,True):
             if old:
-                past=now()-endpoint.QUIET*1000-1
+                past=now()-QUIET*1000-1
                 self.end.put("view",dict(self.end.get("view"),seen=past))
                 record=json.loads(self.end.rows("SELECT record FROM sent")[0]["record"])
                 self.end.run("UPDATE sent SET record=?",json.dumps(dict(record,seen=past)))
@@ -303,17 +354,55 @@ class Pairing(Case):
             for start in ("对方","今天") if not old else ("对方","待确认"): self.assertRegex(next(x for x in lines if x.startswith(start)).split("），")[-1],want)
             self.assertIn("待确认" if old else "看到",pair.pending())
         # An end is a fact and needs no time.
-        self.end.adopt({key:self.record(key,"acked",True)})
+        self.end.adopt(dict(op="say",key=key),self.record(key,"acked",True))
         self.assertEqual(page()["notes"][0]["state"],"对方已签收")
 
     def test_the_words_come_back_however_early_the_command_stops(self):
         text="很长的一段 原文"
-        self.end.over("revoked")
+        self.end.adopt(dict(op="refused"),"revoked")
         self.assertIn(text,self.run_("say",text,"--yes")[1])
         endpoint.ACTIVE.unlink()
         why,shown=self.run_("say",text,"--yes")
         self.assertIn("not_paired_here",why)
         self.assertIn(text,shown)
+
+    def test_every_action_on_the_page_answers_with_what_is_true_after_it(self):
+        server=pairdesk.build(endpoint.config())
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(**m):
+            r=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/action",json.dumps(m).encode(),{"Authorization":"Bearer "+server.secret,"Content-Type":"application/json"})
+            found=json.loads(urllib.request.urlopen(r).read())
+            return found,next((n for n in found["notes"] if n["key"]==m.get("key")),None)
+        def fresh():
+            self.end.run("DELETE FROM facts WHERE name='ended'")
+            self.gateway(lambda m:self.record(m["key"]))
+            key=self.end.say("一")
+            self.end.adopt(dict(op="heard"),None)
+            return key
+        final=lambda state,pushed:lambda m:dict(notes=[self.record(k,state,pushed) for k in m["keys"]]) if m["op"]=="status" else self.record(m["key"],state,pushed)
+        with patch.object(Endpoint,"running",return_value=True):
+            for op,answer,word in (("receipt",final("acked",True),"对方已签收"),("receipt",final("expired",False),"过期未送达"),("cancel",final("cancelled",False),"已取消，未送达"),
+                                   ("cancel",lambda m:Error("already_final",409) if m["op"]=="cancel" else final("acked",True)(m),"对方已签收")):
+                with self.subTest(op+word):
+                    key=fresh()
+                    self.assertTrue(ask(op="view",key=key)[1]["open"])
+                    self.gateway(answer)
+                    found,note=ask(op=op,key=key)
+                    self.assertEqual((note["state"],note["open"],found["ended"]),(word,False,False))
+            # The gateway says at this very question that this computer is out.
+            for op in ("receipt","cancel","say"):
+                with self.subTest(op):
+                    key=fresh()
+                    def out(self_,m,**kw):
+                        if link.LEAVING.get(): link.LEAVING.get()()
+                        raise Error("revoked",410)
+                    with patch.object(link.Link,"api",out): found,note=ask(op=op,key=key,body="没发出的",reply=None)
+                    self.assertEqual((found["ended"],found["standing"],note["open"],found["left"]),(True,"已撤销",False,""))
+                    self.assertTrue(any("已被撤销" in x for x in found["lines"]))
+                    self.assertFalse(found.get("kept"))
+                    self.assertNotIn("没有问到网关",found.get("said",""))
 
     def test_the_code_is_typed_as_it_was_written_down_and_a_slip_is_not_sent(self):
         code=issued.code()

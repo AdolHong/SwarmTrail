@@ -12,7 +12,8 @@ from unittest.mock import patch
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
 from studio import endpoint,issued,link,pair
-from studio.endpoint import Endpoint,digest
+from studio.answers import digest
+from studio.endpoint import Endpoint
 from studio.link import Error,gen,now
 
 ME,PEER,TALK=gen(),gen(),gen()
@@ -43,14 +44,14 @@ class Case(unittest.TestCase):
 
     def view(self,out=None,**more):
         """`out`: since when and by whom the other computer is revoked."""
-        return dict(dict(pairing=link.read(endpoint.ACTIVE),me=ME,now=now(),over=None,conversations=[dict(id=TALK,title="Mac 和 Linux")],room=dict(max=200,left=199,next=None,longest=4000),
-            endpoints=[dict(endpoint=e,identity=i,sys=s,issuer=e==ME,online=True,revoked=out if e==PEER else None) for e,i,s in ((ME,"bot-a","macOS"),(PEER,"bot-b","Linux"))]),**more)
+        return dict(dict(pairing=link.read(endpoint.ACTIVE),me=ME,now=now(),over=out["at"] if out else None,conversations=[dict(id=TALK,title="Mac 和 Linux")],room=dict(max=200,left=199,next=None,longest=4000),
+            endpoints=[dict(endpoint=e,identity=i,sys=s,issuer=e==ME,online=e==ME or not out,revoked=out if e==PEER else None) for e,i,s in ((ME,"bot-a","macOS"),(PEER,"bot-b","Linux"))]),**more)
 
     def record(self,key,state="waiting",pushed=False,**more):
         """As the gateway writes it. Every note has its own number there."""
         row,=self.end.rows("SELECT * FROM sent WHERE key=?",key)
         return dict(dict(key=key,id=key[::-1],conversation=TALK,endpoint=ME,in_reply_to=row["in_reply_to"],digest=digest(key,TALK,row["in_reply_to"],row["body"] or ""),stored=STORED,until=STORED+row["ttl"]*1000,
-                    to=[dict(endpoint=PEER,state=state,pushed=pushed,at=None if state=="waiting" else STORED+9)]),**more)
+                    to=[dict(endpoint=PEER,state=state,pushed=pushed,at=None if state=="waiting" else STORED+row["ttl"]*1000 if state=="expired" else STORED+9)]),**more)
 
     def note(self,body="来信",**more):
         n=dict(id=gen(),key=gen(),conversation=TALK,endpoint=PEER,in_reply_to=None,body=body,stored=STORED,until=STORED+9000)

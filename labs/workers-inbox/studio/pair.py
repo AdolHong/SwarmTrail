@@ -12,11 +12,12 @@ from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
 from studio import host,issued,link,provision,real
-from studio.endpoint import ENDED,Endpoint,LONGEST,LOST,Letters,MOST,TWICE,called,config,find,observed,peer,waiting
-from studio.link import ID,Error,Unsure,need,verdict
+from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
+from studio.shown import ENDED,LOST,Letters,called,waiting
+from studio.link import ID,Error,Unsure,need,verdict
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","endpoint","issued","pair","page","pairdesk")),
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk")),
        "desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
@@ -44,6 +45,9 @@ def hidden():
 def pasted():
     try: return json.loads(line("请粘贴 Linux 上 pair join 输出的一整行。"))
     except (ValueError,RecursionError): raise Error("invalid_pair") from None
+
+
+TWICE="仍要发送，可以用原内容再写一条，会是新的编号，对方可能收到两条。"
 
 
 def say(end,text,reply=None,ttl=None,yes=False):
@@ -90,12 +94,13 @@ def receipt(key):
     except Error: current=None
     asked=""
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
-    elif end.get("ended"): asked=ENDED.get(end.get("ended"),"")
-    elif not row["record"] or waiting(row):
+    elif not end.get("ended") and (not row["record"] or waiting(row)):
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+TWICE if row["tried"] else "。")
         except Error as e: asked=missed(e)+"以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
     shown=Letters(end)
+    # The question itself may have brought the last word.
+    if shown.ended and end.cfg["space"]==current: asked=ENDED.get(shown.ended,"")
     return shown.one(next(r for r in shown.sent if r["key"]==key))+("\n"+asked if asked else "")
 
 
@@ -107,6 +112,8 @@ def cancel(key):
     try: end.cancel(key)
     except Error as e:
         if verdict(e): raise
+        row,=end.rows("SELECT * FROM sent WHERE key=?",key)
+        if row["record"] and not waiting(row): return receipt(key)       # The receiver has heard how it ended.
         raise Unsure("取消的结果不明。用 pair receipt "+key+" 只读查询。（"+str(e)+"）",e.status) from None
     return receipt(key)
 
@@ -115,7 +122,7 @@ def pending():
     """What is still undecided, from the records here alone. The two kinds are never mixed: one never left, the other may have arrived."""
     end=Endpoint(config(old=True),offline=True)
     shown=Letters(end)
-    rows=end.unsettled()
+    rows=shown.unsettled()
     def part(title,these): return [title+"  "+str(len(these))+" 条",*map(shown.one,these)] if these else []
     handed=lambda r: any(d["pushed"] and d["state"]=="waiting" for d in json.loads(r["record"])["to"])
     kept=[r for r in rows if r["record"]]
@@ -136,13 +143,10 @@ def status():
         old=""
     except Error as e: old=missed(e)+"以下是本机最后知道的。（"+str(e)+"）"
     shown=Letters(end)
-    view=shown.view or dict(endpoints=[],room={})
-    room=view["room"]
-    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+end.standing(),
-        "收信程序  "+("在运行" if end.running() else "没有运行"+("" if end.get("ended") else "，用 pair start")),
-        *("对方  "+called(e["identity"])+"，"+peer(e,view) for e in view["endpoints"] if e["endpoint"]!=cfg["endpoint"]),
-        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),
-        observed("今天还能写  "+str(room["left"])+" / "+str(room["max"])+" 条",view["seen"]) if room and not end.get("ended") else ""]))
+    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+shown.standing,
+        "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.ended else "，用 pair start")),
+        *("对方  "+name+"，"+text for name,text in shown.peers),
+        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),shown.room("今天还能写  {left} / {max} 条")]))
 
 
 def autostart(on):
@@ -228,12 +232,12 @@ def run():
         elif args.op=="bundle": result=issued.bundle()
         elif args.op=="join": result=issued.join()
         elif args.op=="approve": result=issued.approve(pasted,line)
-        elif args.op=="accept": result=online(issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip()))
+        elif args.op=="accept": result=STARTED[issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip())]
         elif args.op=="inspect": result=issued.inspect()
         elif args.op=="start":
             cfg=config()
             host.route_for(cfg,Endpoint(cfg,offline=True).running())
-            result=online(Endpoint(cfg).start())
+            result=STARTED[Endpoint(cfg).start()]
         elif args.op=="stop": result="已下线。配对不变，用 pair start 再上线。" if Endpoint(config(old=True),offline=True).stop() else "本来就没有上线。"
         elif args.op=="autostart": result=autostart(args.on=="on")
         elif args.op=="status": result=status()
@@ -249,7 +253,10 @@ def run():
     print(result if isinstance(result,str) else encoded(result))
 
 
-def online(yes): return "已上线。" if yes else "正在连接，还没有确认。收信程序在后台运行，会一直重试。用 pair status 查看。"
+# After `pair start`, by what is on record then. A revoked computer gets the words of its refusal instead.
+STARTED={"online":"已上线。","connecting":"正在连接，还没有确认。收信程序在后台运行，会一直重试。用 pair status 查看。",
+         "doubtful":"待确认。收信程序在运行，但网关现在没有把这台电脑算作在线，会自动重连。用 pair status 查看。",
+         "off":"没有上线。收信程序没有在运行。请再执行一次 pair start。"}
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"

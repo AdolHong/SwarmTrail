@@ -12,12 +12,13 @@ async function page(answer,yes=true) {
   const nodes={}, on={}, sent=[], asked=[]
   const $=id=>nodes[id]??={id,value:'',innerHTML:'',textContent:'',hidden:false,disabled:false,scrollHeight:0,scrollTop:0,clientHeight:0,focus(){},
     addEventListener:(name,f)=>{on[id+'.'+name]=f}}
-  const context=vm.createContext({console,setTimeout:()=>0,location:{hash:'#t'},history:{replaceState(){}},sessionStorage:{getItem:()=>null,setItem(){}},
+  let again
+  const context=vm.createContext({console,setTimeout:f=>{again=f;return 0},location:{hash:'#t'},history:{replaceState(){}},sessionStorage:{getItem:()=>null,setItem(){}},
     confirm:text=>{asked.push(text);return yes},document:{hidden:false,getElementById:$,addEventListener:(name,f)=>{on[name]=f}},
     fetch:async(_,o)=>{ const m=JSON.parse(o.body); sent.push(m); await null; const r=answer(m); if(r instanceof Error) throw r; return {ok:true,json:async()=>structuredClone(r)} }})
   vm.runInContext(script,context)
   await idle()
-  return {$,asked,says:()=>sent.filter(m=>m.op==='say'),sent,
+  return {$,asked,poll:()=>again(),says:()=>sent.filter(m=>m.op==='say'),sent,
     write(text) { $('body').value=text }, submit:()=>on['write.submit']({preventDefault(){}}),
     click:async d=>{ on.click({target:{closest:()=>({dataset:d})}}); await idle() }}
 }
@@ -51,4 +52,17 @@ test('looking up and cancelling never send a note, and markup stays text',async(
   await x.click({do:'receipt',key:'b'.repeat(32)}); await x.click({do:'cancel',key:'b'.repeat(32)})
   assert.deepEqual(x.sent.map(m=>m.op),['view','receipt','cancel'])
   assert.doesNotMatch(x.$('notes').innerHTML,/<img/)
+})
+test('an action is drawn as it answers, and a look that began before it cannot bring the old state back',async()=>{
+  const key='b'.repeat(32), open=view([note({state:'等待',open:true})]), out={...view([note({state:'等待'})]),standing:'已撤销',ended:true,left:''}
+  let late, after=open
+  const x=await page(m=>m.op==='view'?(late??after):(after=out))
+  x.write('草稿')
+  assert.match(x.$('notes').innerHTML,/data-do="cancel"/)
+  late=open
+  const old=x.poll()          // Asked first, answered last.
+  await x.click({do:'receipt',key}); await old
+  assert.match(x.$('who').textContent,/已撤销/)
+  assert.doesNotMatch(x.$('notes').innerHTML,/data-do="cancel"/)
+  assert.deepEqual([x.$('send').disabled,x.$('body').value],[true,'草稿'])
 })

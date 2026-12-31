@@ -14,7 +14,8 @@ import subprocess
 import sys
 
 from studio import answers,host,link,provision,real
-from studio.endpoint import ACTIVE,Endpoint,called,config
+from studio.endpoint import ACTIVE,Endpoint,config
+from studio.shown import called
 from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure
 
 PART="[A-Za-z0-9_-]+"
@@ -141,7 +142,7 @@ def look(rec):
         if str(e)=="service_retired": retired(rec)
         if (e.outside or str(e)=="network") and not isinstance(e,link.Mismatch): raise Error("status_unknown") from None
         raise
-    need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"] and state.get("state") in ("none","opening","open","over") and
+    need(set(state)=={"service","kid","now","pairing","state"} and state.get("service")==rec["service"] and state.get("kid")==rec["kid"] and state.get("state") in ("none","opening","open","over") and
          (state.get("pairing") is None if state["state"]=="none" else answers.number(state.get("pairing"))),"wrong_service")
     return state
 
@@ -300,8 +301,9 @@ def approve(answer,ask):
 
 def finish(rec,opening):
     """Send the opening. The same one may be sent again: the service opens it once and gives the same answer."""
+    from studio import pair
     pairing=opening["pairing"]
-    try: need(Owner(rec,pairing).api({k:v for k,v in opening.items() if k!="pairing"}).get("opened")==pairing,"incomplete_receipt")
+    try: need(Owner(rec,pairing).api({k:v for k,v in opening.items() if k!="pairing"})=={"opened":pairing},"incomplete_receipt")
     except Error as e:
         if e.outside or str(e)=="network": raise Error("opening_unknown") from None
         # Only these prove that this pairing was never opened. Any other no may follow an opening whose answer was lost.
@@ -311,9 +313,9 @@ def finish(rec,opening):
             provision.trace("网关明确拒绝了这次配对。刚才抄下的撤销码作废。")
         elif str(e) in ("pairing_over","service_retired"): (HOME/"opening").unlink()
         raise
-    online=enter(config(pairing))
+    link_=enter(config(pairing))
     (HOME/"opening").unlink()
-    provision.trace("已配对。"+("Mac 已上线。" if online else "Mac 正在连接，还没有确认。")+"把下面一行交给 Linux，在那里执行 pair accept。")
+    provision.trace("已配对。Mac "+pair.STARTED[link_]+"把下面一行交给 Linux，在那里执行 pair accept。")
     return read(folder(pairing)/"handover")
 
 
@@ -370,14 +372,9 @@ def revoke(target,ask,secret):
     except Error as x:
         if x.outside or str(x)=="network": raise Error("revoke_unknown") from None
         raise
-    try: out=answers.revoked(done,e,[x["endpoint"] for x in view["endpoints"]])
+    try: end.adopt(dict(op="revoke",endpoint=e["endpoint"]),done)
     except Error: raise Error("revoke_unknown") from None
     if done["issuer"] and not bundled(): retired(service(ready=False))
-    for x in view["endpoints"]:
-        if x is e: x.update(revoked=out,online=False)
-    # As of the revocation. A view that was asked for before it and comes later is older than this one.
-    end.put("view",dict(view,now=max(view["now"],out["at"]),seen=now()))
-    if e["endpoint"]==mine: end.over("revoked")
     return end
 
 
@@ -388,7 +385,7 @@ def recode(ask,secret):
     old=typed(secret)
     new=code()
     show(new,ask)
-    try: need(end.api(dict(op="recode",code=old,next=digest(end.cfg["space"],new))).get("changed") is True,"incomplete_receipt")
+    try: end.put_to("recode",code=old,next=digest(end.cfg["space"],new))
     except Error as e:
         if e.outside or str(e)=="network": raise Error("recode_unknown") from None
         provision.trace("没有更换。刚才显示的新码作废，请划掉。")

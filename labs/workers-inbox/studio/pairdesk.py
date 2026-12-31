@@ -7,18 +7,18 @@ from threading import Lock
 import webbrowser
 
 from studio import page
-from studio.endpoint import Endpoint,LONGEST,Letters,TWICE,called,observed,peer
+from studio.endpoint import Endpoint,LONGEST
+from studio.shown import Letters,called
 from studio.link import Error,need
-from studio.pair import ISSUED,HINTS,cancel,receipt
+from studio.pair import ISSUED,HINTS,TWICE,cancel,receipt
 from studio.original import when
 
 
 def state(end):
+    """Made after whatever was done. An action answers with this, and the page draws it as it is."""
     shown=Letters(end)
-    view=shown.view or {}
-    room=view.get("room") or {}
-    return dict(me=called(end.who),standing=end.standing(),ended=bool(end.get("ended")),lines=shown.lines(),longest=LONGEST,left=observed("24 小时内还能写 "+str(room["left"])+" 条",view["seen"]) if room else None,
-                peers=[dict(name=called(e["identity"]),standing=peer(e,view)) for e in view.get("endpoints",[]) if e["endpoint"]!=view["me"]],
+    return dict(me=called(end.who),standing=shown.standing,ended=bool(shown.ended),lines=shown.lines(),longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
+                peers=[dict(name=name,standing=text) for name,text in shown.peers],
                 notes=[dict(m,at=when(m["at"])[:16],who=called(m["who"])) for m in shown.all()[-500:]])
 
 
@@ -32,11 +32,12 @@ class Handler(page.Page):
             need(self.path=="/action" and self.headers.get_content_type()=="application/json" and 0<int(self.headers.get("Content-Length","0"))<=65536,"invalid_request")
             m=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if m["op"]=="view": return self.output(state(end))
+            said=""
             with self.server.turn:
                 if m["op"]=="say": Endpoint(self.server.cfg).say(m["body"],m["reply"])
-                elif m["op"] in ("receipt","cancel"): return self.output(dict(state(end),said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])))
+                elif m["op"] in ("receipt","cancel"): said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])
                 else: raise Error("invalid_request")
-            self.output(state(end))
+            self.output(dict(state(end),said=said))
         except Error as e:
             # `kept`: the note is on this machine under its number, so the page may let go of the text. Otherwise it holds on to it.
             key=getattr(e,"key",None)

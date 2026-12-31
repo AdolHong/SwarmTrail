@@ -1,11 +1,12 @@
 """An answer counts for what was asked, and for nothing else. Every record in here is complete and well formed; only one thing is wrong with it."""
 import contextlib
+import json
 import sqlite3
 import unittest
 
 from letters_case import Case,ME,NONE,PEER,STORED,TALK
 from studio import pair,pairdesk
-from studio.endpoint import Letters
+from studio.shown import Letters
 from studio.link import Error,gen,now
 
 
@@ -82,9 +83,9 @@ class Answers(Case):
         a,b,old=(self.note(x) for x in "甲乙旧")
         ok=lambda m:dict(notes=[dict(id=n["id"],state="acked") for n in m["notes"]])
         self.gateway(ok)
-        self.end.take([old])
+        self.end.hear(dict(event="notes",notes=[old]))
         self.gateway(lambda m:Error("network",503))
-        with self.assertRaises(Error): self.end.take([a,b])
+        with self.assertRaises(Error): self.end.hear(dict(event="notes",notes=[a,b]))
         A,B,O=(dict(id=n["id"],state="acked") for n in (a,b,old))
         for name,notes in dict(other_row=[dict(O,state="expired"),B],crossed=[B,A],fewer=[A],more=[A,B,dict(O,state="expired")],twice=[A,A],other_word=[A,dict(B,state="done")],none=[]).items():
             with self.subTest(name),self.same():
@@ -94,7 +95,7 @@ class Answers(Case):
         self.end.sign([a["id"],b["id"]])
         with self.subTest("signed stays signed"),self.same():
             self.gateway(lambda m:dict(notes=[dict(id=n["id"],state="expired") for n in m["notes"]]))
-            self.end.take([a])
+            self.end.hear(dict(event="notes",notes=[a]))
         self.assertEqual({r["state"] for r in self.end.rows("SELECT state FROM received")},{"acked"})
 
     def test_a_final_state_is_never_exchanged_for_another_and_the_clash_is_kept_for_a_person(self):
@@ -114,11 +115,21 @@ class Answers(Case):
                 self.assertIn("待核",self.text(key))
                 self.assertIn("待核",next(m["state"] for m in pairdesk.state(self.end)["notes"] if m["key"]==key))
 
-    def test_older_news_takes_nothing_back_and_handed_over_only_becomes_true(self):
-        for state,pushed,want in (("waiting",True,"已交给对方电脑"),("waiting",False,"已交给对方电脑"),("expired",False,"对方可能已存下"),("waiting",False,"对方可能已存下"),("expired",True,"对方可能已存下")):
-            self.end.hear(dict(event="settled",notes=[self.record(self.one,state,pushed)]))
-            self.assertIn(want,self.text(self.one))
-            self.assertNotIn("待核",self.text(self.one))
+    def test_older_news_changes_neither_the_record_nor_the_time_it_was_seen(self):
+        self.end.hear(dict(event="settled",notes=[self.record(self.one,"expired",True)]))
+        self.gateway(lambda m:dict(notes=[self.record(k,"waiting",True) for k in m["keys"]]))
+        self.end.ask([self.two])
+        past=now()-300_000
+        for key in (self.one,self.two):
+            row,=self.end.rows("SELECT record FROM sent WHERE key=?",key)
+            self.end.run("UPDATE sent SET record=? WHERE key=?",json.dumps(dict(json.loads(row["record"]),seen=past)),key)
+        with self.same():
+            self.gateway(lambda m:dict(notes=[self.record(k) for k in m["keys"]]))
+            self.end.ask([self.one,self.two])
+        self.assertRegex(self.text(self.two),"待确认，.*看到时已交给对方电脑")
+        self.gateway(lambda m:dict(notes=[self.record(k,"waiting",True) for k in m["keys"]]))
+        self.end.ask([self.two])
+        self.assertRegex(self.text(self.two),"已交给对方电脑.*，20.* 看到")
 
     def test_news_without_a_question_counts_only_for_notes_of_this_machine(self):
         good=self.record(self.one,"acked",True)
@@ -132,9 +143,9 @@ class Answers(Case):
         kept=self.note()
         ack=self.gateway(lambda m:dict(notes=[dict(id=n["id"],state="acked") for n in m["notes"]]))
         with contextlib.redirect_stdout(None):
-            self.end.take([kept,kept,self.note(conversation=gen()),self.note(endpoint=gen()),self.note(endpoint=ME),self.note(until=STORED),self.note(id=self.record(self.one)["id"]),
-                           dict(kept,id=gen()),dict(kept,stored=STORED+1),self.note(in_reply_to="x")])
-            self.end.take([kept])
+            self.end.hear(dict(event="notes",notes=[kept,kept,self.note(conversation=gen()),self.note(endpoint=gen()),self.note(endpoint=ME),self.note(until=STORED),self.note(id=self.record(self.one)["id"]),
+                           dict(kept,id=gen()),dict(kept,stored=STORED+1),self.note(in_reply_to="x")]))
+            self.end.hear(dict(event="notes",notes=[kept]))
         self.assertEqual([r["id"] for r in self.end.rows("SELECT id FROM received")],[kept["id"]])
         self.assertEqual([[n["id"] for n in m["notes"]] for m in ack],[[kept["id"]]]*2)
         self.assertEqual(pair.inbox().count("来信"),1)
@@ -174,7 +185,7 @@ class Answers(Case):
 
     def test_a_number_from_elsewhere_is_reported_only_from_its_own_record(self):
         ask=gen()
-        other=dict(self.record(self.one),endpoint=PEER)
+        other=dict(self.record(self.one),endpoint=PEER,to=[dict(self.record(self.one)["to"][0],endpoint=ME)])
         for notes in ([other],[],[dict(other,key=ask,conversation=gen())],[dict(other,key=ask),other]):
             self.gateway(lambda m:dict(notes=notes))
             why,shown=self.run_("receipt",ask)
