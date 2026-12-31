@@ -497,7 +497,7 @@ class Browser(Page):
                 m=self.lost(plan=plan,body="<img src=x onerror=alert(1)>\n虚构"+mode)
                 sent,had,before=list(self.relay.sent),self.stored()[0],self.journal("outbox.sqlite3")
                 shown,copied=self.page(["look"],["click",COPY],["look"])
-                self.says(shown["banner"],("事项","意图  留言" if not plan else "提问，按顺序接力","虚构"+mode,"首次保存",MAYBE,"用原内容另写一条"))
+                self.says(shown["banner"],("事项","意图\n留言" if not plan else "提问，按顺序接力","虚构"+mode,"首次保存",MAYBE,"用原内容另写一条"))
                 self.assertEqual((copied["body"],copied["mode"],copied["named"],copied["send"]),(m["body"],mode,0,not plan))
                 self.says(copied["toast"],(MAYBE,"没有发送","重新确认对象"))
                 self.assertEqual((self.relay.sent,self.stored()[0],self.journal("outbox.sqlite3")),(sent,had,before))

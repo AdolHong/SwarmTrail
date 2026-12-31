@@ -221,7 +221,7 @@ class Person(Version):
                 try:
                     self.until(lambda: "版本不一致" in server.hub.link)
                     self.assertIn(SAYS.format("0.2",link.VERSION),server.hub.link)
-                    for op in (link.view(),dict(op="cancel",key=Owner(self.cfg).number(),room=room["id"],rev=1,id=root)):
+                    for op in (link.view(),dict(op="cancel",key=server.hub.owner.number(),room=room["id"],rev=1,id=root)):
                         con=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
                         host="127.0.0.1:"+str(server.server_port)
                         con.request("POST","/action",json.dumps(op),{"Content-Type":"application/json","Host":host,"Origin":"http://"+host,"Authorization":"Bearer "+server.secret})
