@@ -10,6 +10,8 @@ LAB=Path(__file__).resolve().parents[1]
 BLOCKS=re.findall(r"```sh\n(.*?)```",(LAB/"LOCAL-ISSUER.md").read_text(),re.S)
 WITH_GIT,=[b for b in BLOCKS if "git clone" in b and "$TREE" in b]
 WITHOUT,=[b for b in BLOCKS if "hashlib" in b]
+INSTALL,=[b for b in BLOCKS if "npm ci" in b]
+DOWNLOAD,=[b for b in BLOCKS if "curl" in b]
 
 
 class Source(unittest.TestCase):
@@ -34,12 +36,28 @@ class Source(unittest.TestCase):
         subprocess.run(["tar","xf","s.tar"],cwd=self.root,check=True)
         self.folder=self.root/("SwarmTrail-"+self.commit)
 
-    def check(self,block,tree=None):
-        done=subprocess.run(["bash","-c",block+"\npwd"],cwd=self.root,env=dict(PATH=os.environ["PATH"],HOME=str(self.root),COMMIT=self.commit,TREE=tree or self.tree,GIT_CONFIG_GLOBAL="/dev/null"),capture_output=True,text=True)
-        return "内容相符" in done.stdout,"请停下，不要继续安装" in done.stdout,done.stdout.strip().endswith("/labs/workers-inbox")
+    def check(self,block,commit=None,tree=None):
+        """What the person sees, whether the commands report success, and whether the installation that is pasted right after them runs."""
+        npm=self.root/"bin/npm"
+        npm.parent.mkdir(exist_ok=True)
+        npm.write_text("#!/bin/sh\necho INSTALLED in $PWD\n")
+        npm.chmod(0o755)
+        env=dict(PATH=str(npm.parent)+":"+os.environ["PATH"],HOME=str(self.root),COMMIT=commit or self.commit,TREE=tree or self.tree,GIT_CONFIG_GLOBAL="/dev/null")
+        def run(text): return subprocess.run(["bash","-c",text],cwd=self.root,env=env,capture_output=True,text=True)
+        # Interactive shells go on after a command that failed, so the installation has to refuse by itself.
+        pasted=subprocess.run(["bash","--norc","-i"],input=block+"echo RESULT $?\n"+INSTALL,cwd=self.root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True).stdout
+        if "git clone" in block: subprocess.run(["rm","-rf",str(self.folder.parent/("SwarmTrail-"+(commit or self.commit)))],check=True)
+        chained=run("{ "+block+"} && echo NEXT").stdout
+        good="核对通过" in pasted
+        self.assertEqual("请停下，不要继续安装" in pasted,not good)
+        self.assertEqual("RESULT 0" in pasted,good)
+        self.assertEqual("NEXT" in chained,good)
+        self.assertEqual(re.findall("^INSTALLED in .*/(SwarmTrail-.*)$",pasted,re.M),["SwarmTrail-"+self.commit+"/labs/workers-inbox"] if good else [])
+        return good,"确实来自这个提交" in pasted
 
     def test_the_unpacked_files_are_checked_without_git_and_a_mismatch_goes_no_further(self):
-        self.assertEqual(self.check(WITHOUT),(True,False,True))
+        # The same contents, but nothing here shows which commit they are from, and the commands do not claim it.
+        self.assertEqual(self.check(WITHOUT),(True,False))
         lab=self.folder/"labs/workers-inbox"
         for name,change,back in (("content",lambda:(lab/"raw").write_bytes(b"x"),lambda:(lab/"raw").write_bytes(bytes(range(256)))),
                                  ("mode",lambda:(lab/"a.txt").chmod(0o755),lambda:(lab/"a.txt").chmod(0o644)),
@@ -48,17 +66,25 @@ class Source(unittest.TestCase):
                                  ("name",lambda:(lab/"a-b").rename(lab/"a-c"),lambda:(lab/"a-c").rename(lab/"a-b"))):
             with self.subTest(name):
                 change()
-                self.assertEqual(self.check(WITHOUT),(False,True,False))
+                self.assertEqual(self.check(WITHOUT),(False,False))
                 back()
-                self.assertEqual(self.check(WITHOUT),(True,False,True))
-        self.assertEqual(self.check(WITHOUT,"0"*40),(False,True,False))
+                self.assertEqual(self.check(WITHOUT),(True,False))
+        self.assertEqual(self.check(WITHOUT,tree="0"*40),(False,False))
+        self.assertEqual(self.check(WITHOUT,commit="0"*40),(False,False))
 
     def test_with_git_the_commit_and_its_tree_have_to_be_the_given_ones(self):
         block=WITH_GIT.replace("https://github.com/AdolHong/SwarmTrail.git",str(self.root/"repo"))
         self.assertNotEqual(block,WITH_GIT)
-        for tree,want in ((self.tree,(True,False,True)),("0"*40,(False,True,False))):
-            subprocess.run(["rm","-rf",str(self.folder)],check=True)
-            self.assertEqual(self.check(block,tree),want)
+        for commit,tree,good in ((None,None,True),(None,"0"*40,False),("0"*40,None,False),("main",None,False)):
+            with self.subTest(commit=commit,tree=tree):
+                subprocess.run(["rm","-rf",str(self.folder),str(self.root/"SwarmTrail-main")],check=True)
+                self.assertEqual(self.check(block,commit,tree),(good,good))
+        # Nothing could be fetched at all.
+        subprocess.run(["rm","-rf",str(self.folder)],check=True)
+        self.assertEqual(self.check(block.replace(str(self.root/"repo"),str(self.root/"nowhere"))),(False,False))
+
+    def test_the_download_names_the_commit_and_not_a_branch(self):
+        self.assertIn('curl -fL -o source.tar.gz "https://github.com/AdolHong/SwarmTrail/archive/$COMMIT.tar.gz" &&\n',DOWNLOAD)
 
 
 if __name__=="__main__": unittest.main()

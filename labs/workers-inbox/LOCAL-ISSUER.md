@@ -472,25 +472,39 @@ COMMIT=换成40位受验提交号
 TREE=换成40位目录树编号
 ```
 
+两种核对能证明的不一样：
+
+| | 内容与定版一致 | 确实来自这个提交 |
+| --- | --- | --- |
+| 有 git | 证明了。每个文件都算进目录树编号 | 证明了。提交编号由目录树、作者、说明和前一个提交算出，git 取回时会重新算 |
+| 没有 git | 证明了，算法相同 | **证明不了。** 压缩包里没有可以核对的提交记录，目录和文件名里的提交号只是写上去的 |
+
 **有 git 的人**　取得并核对：
 
 ```sh
-git clone -q --no-checkout https://github.com/AdolHong/SwarmTrail.git "SwarmTrail-$COMMIT"
-cd "SwarmTrail-$COMMIT" && git checkout -q --detach "$COMMIT"
-[ "$(git rev-parse HEAD 'HEAD^{tree}')" = "$(printf '%s\n' "$COMMIT" "$TREE")" ] && [ -z "$(git status --porcelain --ignored)" ] && echo 内容相符 && cd labs/workers-inbox || echo "内容不符，请停下，不要继续安装"
+CHECKED=
+(
+  git clone -q --no-checkout https://github.com/AdolHong/SwarmTrail.git "SwarmTrail-$COMMIT" &&
+  cd "SwarmTrail-$COMMIT" &&
+  git checkout -q --detach "$COMMIT" &&
+  [ "$(git rev-parse HEAD 'HEAD^{tree}')" = "$(printf '%s\n' "$COMMIT" "$TREE")" ] &&
+  [ -z "$(git status --porcelain --ignored)" ]
+) && cd "SwarmTrail-$COMMIT/labs/workers-inbox" && CHECKED=$PWD && echo "核对通过：内容与定版一致，确实来自这个提交" ||
+  { echo "核对没有通过，请停下，不要继续安装"; false; }
 ```
 
-**没有 git 的人**　先下载并解开。已有压缩包就改名为 `source.tar.gz` 放进来，跳过第一行。已有解开的目录，就改名为 `SwarmTrail-提交号` 放进来，两行都跳过：
+**没有 git 的人**　从固定提交的地址下载并解开。地址里写的是 40 位提交号，不是分支名，分支名指的内容会变。已有压缩包就改名为 `source.tar.gz` 放进来，跳过第一行。已有解开的目录，就改名为 `SwarmTrail-提交号` 放进来，两行都跳过：
 
 ```sh
-curl -fL -o source.tar.gz "https://github.com/AdolHong/SwarmTrail/archive/$COMMIT.tar.gz"
+curl -fL -o source.tar.gz "https://github.com/AdolHong/SwarmTrail/archive/$COMMIT.tar.gz" &&
 tar xzf source.tar.gz
 ```
 
 再核对解开的内容。这几行只读文件，不运行里面的任何程序：
 
 ```sh
-python3 -I - "SwarmTrail-$COMMIT" "$TREE" <<'EOF' && cd "SwarmTrail-$COMMIT/labs/workers-inbox"
+CHECKED=
+python3 -I - "SwarmTrail-$COMMIT" "$TREE" <<'EOF' && cd "SwarmTrail-$COMMIT/labs/workers-inbox" && CHECKED=$PWD || { echo "核对没有通过，请停下，不要继续安装"; false; }
 import hashlib,os,sys
 def number(kind,data): return hashlib.sha1(b"%s %d\0"%(kind,len(data))+data).digest()
 def tree(folder):
@@ -503,24 +517,24 @@ def tree(folder):
         found.append((name+b"/"*(mode==b"40000"),mode+b" "+name+b"\0"+x))
     return number(b"tree",b"".join(x for _,x in sorted(found)))
 same=tree(sys.argv[1]).hex()==sys.argv[2]
-print("内容相符" if same else "内容不符，请停下，不要继续安装")
+if same: print("核对通过：内容与定版一致。没有证明它来自哪个提交")
 sys.exit(not same)
 EOF
 ```
 
-两种办法都要看到「内容相符」才继续，这时已经在演练目录里。
+两种办法都要看到「核对通过」才继续，这时已经在演练目录里。没有通过时返回值不是 0，也不会进入演练目录，第 2 步的命令会拒绝执行。
 
-看到「内容不符」就停在这里：不要装依赖，不要运行里面的程序，也不要换别的版本。先确认两个编号没有抄错、解开后没有打开或改动过文件，然后删掉重新下载一次。仍然不符，请告诉验收安排方。装过依赖以后目录里会多出文件，再核对必然不符，所以要在第 2 步之前做。
+看到「核对没有通过」就停在这里：不要装依赖，不要运行里面的程序，也不要换别的版本。先看上面有没有 git、下载或解压的报错，再确认两个编号没有抄错、解开后没有打开或改动过文件，然后删掉重新下载一次。仍然不符，请告诉验收安排方。装过依赖以后目录里会多出文件，再核对必然不符，所以要在第 2 步之前做。
 
-想从另一处核对目录树编号，可以在浏览器打开 `https://api.github.com/repos/AdolHong/SwarmTrail/git/commits/提交号`，看 `tree` 下面的 `sha`。
+没有 git 又想知道这份内容是不是那个提交的，在浏览器打开 `https://api.github.com/repos/AdolHong/SwarmTrail/git/commits/提交号`，看 `tree` 下面的 `sha` 是不是同一个目录树编号。这是 GitHub 的说法，不是本机算出来的。要在本机证明，只能用有 git 的那一种。
 
 ### 第 2 步，安装主依赖
 
 ```sh
-npm ci --ignore-scripts --no-fund --no-audit
+cd "${CHECKED:?第 1 步还没有核对通过，不要安装}" && npm ci --ignore-scripts --no-fund --no-audit
 ```
 
-它按 `package-lock.json` 安装锁定的版本，主要是 Miniflare 5.20261217.1、workerd 1.20261217.1 和 wrangler 4.177.0。不要改用 `npm install`，也不要升级。
+它按 `package-lock.json` 安装锁定的版本，主要是 Miniflare 5.20261217.1、workerd 1.20261217.1 和 wrangler 4.177.0。不要改用 `npm install`，也不要升级。换过终端窗口就先重做第 1 步的核对。
 
 **必须先做这一步，再做第 3 步。** `npm ci` 每次都会清空 `node_modules` 目录，先放进去的通信轮包会被一起删掉。以后重做第 2 步，也要重做第 3 步。
 
