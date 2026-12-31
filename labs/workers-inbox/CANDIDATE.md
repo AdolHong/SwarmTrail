@@ -32,19 +32,56 @@
 
 ## 成绩
 
-Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账户、真机、真实代理或模型。@WHERE@
+Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账户、真机、真实代理或模型。全部在同一提交 d3f32b8 上，从干净副本跑，并行 3 个，负载 1 至 3。之后只改了本文件。
 
 | 套件 | 首跑 | 复跑 |
 |---|---|---|
-@TABLE@
+| 主项目 `ci/check.py full` | 通过 | |
+| `npm test` | 226/226 | |
+| `unittest discover` | 256/256 | |
+| 两端演练 `local_issued.py`，平常、故障、分步 | 3 次都通过 | |
+| 按编号首装和更新 `local_install.py`，平常、故障、分步 | 3 次都通过 | |
+| 断电后自动恢复 `local_reconnect.py` | 通过 | |
+| 代理 `local_route.py` | 9/9 | |
+| `local_ownership.py` | 40/40 | |
+| 旧工作台浏览器 `local_desk.mjs` | 5/5 | |
+| `local_once.py`、`local_offline.py`、`local_partial.py` | 22/22、8/8、8/8 | |
+| `local_version.py`、`local_preserve.py` | 7/7、5/5 | |
+| `local_handoff.py`、`local_candidate.py` | 2/2、1/1 | |
+
+没有需要复跑的。前一提交 3376d12 上跑过同样一轮，有 2 条失败，改的都是程序，用例没动，然后整轮重跑：
+
+- `local_ownership.py`：改提示时去掉了用例要求的「部署工具」一词，已放回。
+- `local_version.py`：更新程序自己另写了一处版本号比较，已改为只用规定的那一处。
+
+新的留言网页 `pair.js` 只用替身页面测过（`pair-page.test.mjs`，3 条），没有在真实浏览器里跑。
 
 ### 照走一遍说明
 
-@WALK@
+从 `git clone` 得到的干净副本和两个空的家目录开始，按 [LETTERS.md](LETTERS.md) 的顺序执行。由写说明的一方自己走，**不代表新人能自助装好**。29 条命令都成功。
+
+| 要人动手的 | 次数 | 这次怎样做的 |
+|---|---|---|
+| 装依赖 `npm ci`，下载通信组件 | 各 1 | 真的执行，npm 用了本机缓存 |
+| `npx wrangler login` 和真实安装的 3 次确认 | 各 1 | **没有做**，安装由替身完成 |
+| 传程序包到 Linux 并解开 | 1 | 在同一台电脑上解到另一个目录 |
+| 两台之间各传一行字，核对指纹 | 2 | 程序代为粘贴 |
+| 抄撤销码并输入最后四位 | 每次配对或换码 1 | 程序读屏幕后输入 |
+| 每次写留言、撤销时输入 `yes` | 每次 1 | 程序输入 |
 
 ### 不算在本版成绩里
 
-@OTHER@
+派活类套件不在 M2 范围。合并后跑了一次，没有复跑，也没有修。
+
+| 套件 | 首跑 | 说明 |
+|---|---|---|
+| `local_door.py`、`local_order.py`、`local_consent.py`、`local_delivery.py`、`local_claude.py`、`local_conversations.py` | 25/25、19/19、18/18、13/13、7/7、1/1 | |
+| `local_action_gate.py` | 19/23 | 4 条是早已知道的：停在最后一次核对之后仍动作一次 |
+| `local_lease.py` | 26/32 | 5 条是早已知道的。另有 1 条 `test_reconnect_pulse_and_gateway_restart…` 是新的，原因没查 |
+| `local_recheck.py` | 27/28 | 早已知道 |
+| `local_stop.py` | 8/9 | 新的：用例仍想重用编号，被新规则拒绝（`not_new`） |
+| `local_delegate.py` | 15/19 | 3 条是文字与用例不同，1 条请求次数多 1，原因没查 |
+| `local_research.py` | 0/2 | 没有本机模型 |
 
 ### 没有测
 
