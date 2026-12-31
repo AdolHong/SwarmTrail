@@ -23,7 +23,7 @@
 |---|---|---|
 | 1【Mac】 | `npm ci` | 没有 `ERR!` |
 | 2【Mac】 | `npx wrangler login` | 浏览器里同意后，终端显示登录成功 |
-| 3【Mac】 | `./trail pair install` | 先问一次是否生成密钥，再列出账户、名称和要写入的内容。每次都看清再输入 `yes`，共 3 次。最后显示 `"state":"installed"` |
+| 3【Mac】 | `./trail pair install` | 共问 4 次，每次看清再输入 `yes`：生成密钥 1 次，向账户写入 3 次，**每次写入前各问一次**。最后显示 `"state":"installed"`。直接回车就停在那一步，屏幕会写明云端现在有什么、怎样继续和退出，见[中途停下](LETTERS-PLAN.md#安装中途停下) |
 | 4【Mac】 | `./trail pair bundle` | 显示 `bot-b.zip` 的位置和摘要，以及一行给 Linux 用的命令。用你平时的办法把文件传到 Linux 的主目录 |
 | 5【Linux】 | 粘贴 Mac 上显示的那一整行，它先核对摘要再解包 | `bot-b.zip: OK`。**看到 `FAILED` 或「失败」就停下**，这时没有解包。不要继续安装，重新传一次文件 |
 

@@ -78,12 +78,12 @@ class First(Trial):
         self.no("discard_closed","a","discard",stdin=yes)
         del self.env["SHUT"]
         assert not cloud.requests and not self.identity()
-        self.no("not_confirmed","a","install",stdin=yes)
+        self.no("install_stopped","a","install",stdin=yes)
         self.totals()
         cloud.fault("POST","workers/workers$","lost")
         self.no("install_unknown","a","install",stdin=yes*2)
         self.want.append(CREATE)
-        self.no("not_confirmed","a","install")
+        self.no("install_stopped","a","install")
         self.totals()
         # The platform refuses the program, so the service is provably empty. That is the only kind that may be deleted.
         cloud.fault("POST","versions$","refuse",status=400,code=10021)
@@ -95,10 +95,10 @@ class First(Trial):
         assert json.loads(self.do("a","discard",stdin=yes))["removed"]
         self.want.append(DELETE)
         self.totals()
-        # The next one is a new plan with a new name, a new key and its own two writes. This time the answer to the
+        # The next one is a new plan with a new name, a new key and its own two writes, each with its own yes. This time the answer to the
         # deletion is lost. Nothing that is read afterwards proves it, so the machine keeps its record and stops.
         cloud.fault("POST","versions$","refuse",status=400,code=10021)
-        self.no("install_refused","a","install",stdin=yes*2)
+        self.no("install_refused","a","install",stdin=yes*3)
         self.want+=[CREATE,DEPLOY]
         cloud.fault("DELETE","workers","lost")
         self.no("discard_unknown","a","discard",stdin=yes)
@@ -113,9 +113,15 @@ class First(Trial):
         # The product offers no way on from there. The rehearsal goes on as another, blank machine.
         self.home["a"].rename(self.root/"stopped")
         self.home["a"].mkdir(mode=0o700)
+        # Stopped between the two writes: the empty service stays, and only the next yes sends the program.
+        self.no("install_stopped","a","install",stdin=yes*2)
+        self.want.append(CREATE)
+        self.totals()
+        self.no("install_stopped","a","install")
+        self.totals()
         cloud.fault("POST","versions$","lost")
-        self.no("install_unknown","a","install",stdin=yes*2)
-        self.want+=[CREATE,DEPLOY]
+        self.no("install_unknown","a","install",stdin=yes)
+        self.want.append(DEPLOY)
         # It may be deployed, so it is not deleted, whether the lists are old or not. Each command is a new process.
         kept={n:(self.home["a"]/lab/n).read_bytes() for n in ("install.json","service.json")}
         before=len(cloud.requests),self.identity()
@@ -181,8 +187,8 @@ class First(Trial):
         begun=time.monotonic()
         if self.faults: self.broken()
         else:
-            self.step("Mac","pair install · 先看两次写入的内容，再确认向本机替身首装")
-            self.do("a","install",stdin="yes\nyes\n")
+            self.step("Mac","pair install · 生成密钥问一次，两次写入各问一次，向本机替身首装")
+            self.do("a","install",stdin="yes\nyes\nyes\n")
             self.want+=[CREATE,DEPLOY]
         self.totals()
         rec=json.loads((self.home["a"]/".local/share/swarmtrail/workers-lab/service.json").read_text())

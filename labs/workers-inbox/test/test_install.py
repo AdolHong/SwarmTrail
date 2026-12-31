@@ -118,7 +118,7 @@ class Install(Case):
     # The ordinary way
 
     def test_two_writes_by_number_and_nothing_when_asked_again(self):
-        self.assertEqual(self.install(),2)      # One yes for the key, one for the two writes it was shown.
+        self.assertEqual(self.install(),3)      # One yes for the key and one for each write.
         self.sent(CREATE,DEPLOY)
         self.finished()
         self.assertIn("/workers/workers/"+self.only()["id"]+"/versions",[p for m,p in self.cloud.requests if m=="POST"][1])
@@ -135,8 +135,9 @@ class Install(Case):
         self.assertEqual(seen,[("create",None,[("create","open")]),("deploy",self.only()["id"],[("create","done"),("deploy","open")])])
 
     def test_preparing_shows_everything_and_writes_nothing(self):
-        self.install(yes=1,code="not_confirmed")
-        for x in (ACCOUNT,"swarmtrail-","IssuedMailbox","RoundBook","保持关闭","还没有写入云端"): self.assertIn(x,self.seen.getvalue())
+        self.install(yes=1,code="install_stopped")
+        for x in (ACCOUNT,"swarmtrail-","保持关闭","第 1 次写入，共 2 次，只发 1 次","云端现在没有这次安装建立的任何东西"): self.assertIn(x,self.seen.getvalue())
+        self.assertNotIn("第 2 次写入",self.seen.getvalue())
         self.sent()
         self.assertFalse(install.path().exists())
         self.install()
@@ -154,7 +155,7 @@ class Install(Case):
                 with self.assertRaisesRegex(link.Error,"unbound_write"): install.recheck({})
         self.assertEqual(self.asked,[])
         # Even a journal that says everything was confirmed opens nothing.
-        self.install(yes=1,code="not_confirmed")
+        self.install(yes=1,code="install_stopped")
         rec=link.read(issued.record())
         with patch.object(sys,"stdin",io.StringIO("yes\n")): j=install.propose(rec)
         self.cloud.requests.clear()
@@ -252,7 +253,7 @@ class Install(Case):
             self.sent(*before)
             ended["stopped"]=ended.get("stopped",0)+1
             return True
-        self.assertIn(outcome,("finished","not_confirmed"))
+        self.assertIn(outcome,("finished","install_stopped"))
         ended["finished" if outcome=="finished" else "asked"]=1
         self.install()
         self.sent(CREATE,DEPLOY)
@@ -266,9 +267,9 @@ class Install(Case):
         down=types.SimpleNamespace(client=types.SimpleNamespace(HTTPConnection=Down,HTTPException=http.client.HTTPException))
         with patch.object(install,"http",down): self.install(code="install_not_sent")
         self.sent()
-        self.install(yes=0,code="not_confirmed")
+        self.install(yes=0,code="install_stopped")
         self.sent()
-        self.assertEqual(self.install(),1)
+        self.assertEqual(self.install(),2)
         self.finished()
 
     def test_lost_answers_are_settled_by_reading_and_never_sent_again(self):
@@ -281,7 +282,7 @@ class Install(Case):
                     sent=self.cloud.writes()
                     if kind=="lost":
                         # It did happen. Reading proves it, and only a write that never left needs another yes.
-                        self.install(yes=0,**(dict(code="not_confirmed") if path=="workers/workers$" else {}))
+                        self.install(yes=0,**(dict(code="install_stopped") if path=="workers/workers$" else {}))
                         self.sent(*sent)
                         self.install()
                         self.sent(CREATE,DEPLOY)
@@ -321,10 +322,10 @@ class Install(Case):
                 self.install(code="install_refused")
                 self.sent(*writes)
                 self.assertEqual(self.journal()["log"][-1]["code"],code)
-                self.install(yes=0,code="not_confirmed")
+                self.install(yes=0,code="install_stopped")
                 self.assertIn("没有生效",self.seen.getvalue())
                 self.sent(*writes)
-                self.assertEqual(self.install(),1)
+                self.assertEqual(self.install(),1 if DEPLOY in writes else 2)
                 self.finished()
 
     def test_reads_that_lag_behind_are_waited_for_and_a_long_delay_stops(self):
@@ -673,7 +674,7 @@ class Install(Case):
     def do_any(self,call):
         with patch.object(sys,"stdin",io.StringIO("")),contextlib.redirect_stderr(io.StringIO()):
             try: call()
-            except link.Error as e: self.assertIn(str(e),("install_unknown","not_confirmed"))
+            except link.Error as e: self.assertIn(str(e),("install_unknown","install_stopped"))
 
     def test_cleanup_after_an_unknown_create_deletes_only_what_reading_proves(self):
         self.cloud.fault("POST","workers/workers$","refuse",status=500)

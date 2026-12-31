@@ -3,8 +3,14 @@
 In the repository the switch is on. Every test here puts the stand-in in place of the platform's address and the login, and the
 one about the closed switch closes it itself.
 """
+import contextlib
+import http.client
+import io
 import json
+import re
 import sys
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -64,10 +70,10 @@ class Real(test_install.Install):
 
     # The ordinary way
 
-    def test_three_writes_and_the_last_one_has_its_own_yes(self):
+    def test_three_writes_and_each_one_has_its_own_yes(self):
         seen=[]
         self.cloud.meanwhile=lambda kind:seen.append((kind,self.only()["subdomain"]["enabled"] if self.cloud.services else None,self.journal()["log"][-1]["state"]))
-        self.assertEqual(self.install(yes=2,code="not_confirmed"),2)
+        self.assertEqual(self.install(yes=3,code="install_stopped"),3)
         self.sent(CREATE,DEPLOY)
         self.assertIs(self.only()["subdomain"]["enabled"],False)
         self.assertIn("打开公开入口",self.seen.getvalue())
@@ -87,15 +93,114 @@ class Real(test_install.Install):
         # finished installation that is only shown.
         self.assertEqual(len(self.asked),4)
 
-    def test_nothing_is_written_beyond_what_was_confirmed(self):
-        """The first yes makes the key, the second covers the two writes it names, the third only the entry."""
-        for yes,want in ((0,()),(1,()),(2,(CREATE,DEPLOY)),(3,(CREATE,DEPLOY,ENTRY))):
+    def test_each_yes_covers_one_write(self):
+        """The first yes makes the key. Each one after it sends exactly the write that was just shown, and no other."""
+        every=(CREATE,DEPLOY,ENTRY)
+        for yes in range(5):
             with self.subTest(yes=yes):
                 self.fresh()
-                self.assertEqual(self.install(yes=yes,code=None if yes==3 else "not_confirmed"),yes)
-                self.sent(*want)
+                self.assertEqual(self.install(yes=yes,code=None if yes==4 else "install_stopped"),yes)
+                self.sent(*every[:max(0,yes-1)])
                 shown=self.seen.getvalue()
-                self.assertEqual(["只在本机生成签发密钥，不写账户" in shown,"确认后依次发出两次管理写入" in shown,"将发出  第 3 次写入" in shown],[True,yes>0,yes>1])
+                self.assertIn("只在本机生成签发密钥，不写账户",shown)
+                self.assertEqual(re.findall("第 (.) 次写入，共 3 次，只发 1 次",shown),["1","2","3"][:yes])
+                if yes: self.assertIn("  账户  "+ACCOUNT+"\n  名称  swarmtrail-",shown)
+                self.assertEqual("新建存储类  IssuedMailbox、RoundBook" in shown,yes>1)
+
+    def test_stopping_at_any_question_says_what_is_there_and_goes_on_from_there(self):
+        every=(CREATE,DEPLOY,ENTRY)
+        for given in range(4):
+            with self.subTest(given=given):
+                self.fresh()
+                self.install(yes=given,code="install_stopped")
+                done=max(0,given-1)
+                for _ in range(2):
+                    said=self.seen.getvalue().split("已停下。")[1]
+                    self.assertIn("再执行一次 ./trail pair install",said)
+                    self.assertIn(("没有这次安装建立的任何东西","已有一个空服务，里面没有程序和存储","程序已经部署，两个存储已经建立，公开入口没有打开")[done],said)
+                    self.assertEqual(["真实服务程序不提供删除" in said,"控制台" in said,"pair discard" in said],[done>0,done>0,False])
+                    if done:
+                        for x in (self.only()["name"],self.only()["id"]): self.assertIn(x,said)
+                    # Asked again without a yes: only reads.
+                    self.assertEqual(self.install(yes=0,code="install_stopped"),0)
+                    self.sent(*every[:done])
+                if not given: self.install(yes=1,code="install_stopped")
+                while done<3:
+                    done+=1
+                    self.assertEqual(self.install(yes=1,code=None if done==3 else "install_stopped"),1)
+                    self.sent(*every[:done])
+                self.assertEqual(link.read(issued.record())["state"],"installed")
+
+    def test_killed_anywhere_no_write_leaves_without_a_yes_of_its_own(self):
+        """`told` has every yes and every write in the order they happened. Each write uses up the yes right before it."""
+        ends=set()
+        for n in range(1,100):
+            with self.subTest(killed_at=n):
+                self.fresh()
+                told=[]
+                count=0
+                def step():
+                    nonlocal count
+                    count+=1
+                    if count==n: raise Killed()
+                def around(f,note=None):
+                    def call(*a,**kw):
+                        step()
+                        if note: note(*a)
+                        out=f(*a,**kw)
+                        step()
+                        return out
+                    return call
+                class Wire(http.client.HTTPConnection):
+                    connect=around(http.client.HTTPConnection.connect)
+                    request=around(http.client.HTTPConnection.request,lambda con,method,path,*a:told.append(dict(POST="2" if "/versions" in path else "1",PATCH="3")[method]))
+                    getresponse=around(http.client.HTTPConnection.getresponse)
+                wire=types.SimpleNamespace(client=types.SimpleNamespace(HTTPConnection=Wire,HTTPException=http.client.HTTPException))
+                asks=issued.yes
+                def yes(text):
+                    asks(text)
+                    told.append("yes "+(re.findall("^(?:已核实.*\n)?第 (.) 次写入，共 3 次",text) or ["key"])[0])
+                def follows():
+                    for i,x in enumerate(told):
+                        if x in "123": self.assertEqual(told[i-1],"yes "+x,told)
+                    self.assertEqual([x for x in told if x in "123"],sorted({x for x in told if x in "123"}),told)
+                with patch.object(install,"http",wire),patch.object(install,"keep",around(install.keep)),patch.object(issued,"save",around(issued.save)),patch.object(issued,"yes",around(yes)):
+                    try: self.install()
+                    except Killed: killed=True
+                    else: killed=False
+                    count=n+1       # Nothing is cut from here on.
+                    time.sleep(.02)
+                    follows()
+                    if not killed: break
+                    # Then one yes for each command. None of them sends more than the one write it was for.
+                    before=[x for x in told if x in "123"]
+                    for given in (0,1,1,1,1):
+                        with patch.object(sys,"stdin",io.StringIO("yes\n"*given)),contextlib.redirect_stderr(io.StringIO()):
+                            try: issued.install()
+                            except link.Error as e: outcome=str(e)
+                            else: outcome="finished"
+                        self.assertIn(outcome,("install_stopped","install_unknown","finished"))
+                        now=[x for x in told if x in "123"]
+                        self.assertLessEqual(len(now)-len(before),given)
+                        before=now
+                        follows()
+                    self.assertIn(outcome,("finished","install_unknown"))
+                    ends.add(outcome)
+                    # Lost before a byte was sent: it cannot be told from a lost answer, so it stays open and is not sent.
+                    self.assertEqual(outcome=="finished",[k for k,_ in self.cloud.effects]==["create","deploy","entry"])
+                    if outcome=="finished": self.assertEqual(before,["1","2","3"])
+        self.assertFalse(killed)
+        self.assertEqual(ends,{"finished","install_unknown"})
+        self.assertGreater(n,45)
+
+    def test_a_program_changed_while_the_question_stands_is_not_sent(self):
+        self.install(yes=2,code="install_stopped")
+        class Answer(io.StringIO):
+            def readline(this,*a):
+                self.enterContext(patch.object(install,"DATE","2026-08-02"))
+                return "yes\n"
+        with patch.object(sys,"stdin",Answer()),self.assertRaisesRegex(link.Error,"install_changed"): issued.install()
+        self.sent(CREATE)
 
     def test_an_account_without_a_name_is_told_and_nothing_is_registered(self):
         self.cloud.subdomain=None
@@ -125,9 +230,9 @@ class Real(test_install.Install):
         with patch.object(provision,"API","https://api.example.invalid/client/v4"): self.nothing("unbound_write",install.permit)
 
     def test_deleting_stays_closed_with_the_switch_on(self):
-        self.install(yes=1,code="not_confirmed")
+        self.install(yes=1,code="install_stopped")
         self.nothing("discard_closed",install.discard)
-        self.install(yes=1,code="not_confirmed")
+        self.install(yes=1,code="install_stopped")
         with patch.object(sys,"argv",["pair","discard"]),self.assertRaisesRegex(link.Error,"discard_closed"): pair.main()
         self.installed()
         j=install.load()
@@ -219,7 +324,7 @@ class Real(test_install.Install):
     def test_a_refused_or_unsent_third_write_needs_a_new_yes(self):
         self.cloud.fault("PATCH","workers/workers","refuse",status=403,code=10000)
         self.install(code="install_refused")
-        self.install(yes=0,code="not_confirmed")
+        self.install(yes=0,code="install_stopped")
         self.sent(CREATE,DEPLOY,ENTRY)
         deliver=install.deliver
         def cut(*a):
@@ -261,7 +366,7 @@ class Real(test_install.Install):
 
     def test_reads_and_writes_take_the_proxy_of_this_computer_or_stop(self):
         """Only the choice is checked here. The tunnel itself is tested in local_route.py."""
-        self.install(yes=2,code="not_confirmed")
+        self.install(yes=3,code="install_stopped")
         class Way:
             proxy="http://127.0.0.1:9"
             asked=[]

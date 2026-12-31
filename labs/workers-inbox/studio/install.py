@@ -1,8 +1,8 @@
 """The first installation of the one service, written by number only. The contract is LOCAL-ISSUER.md.
 
-Two writes: create an empty service, then submit and deploy one version to the number the platform returned. The name
-is random and never used to write. Every write is in the journal before it can leave, and it leaves at most once:
-nothing here retries, follows a redirect or deletes by itself. After an interruption only reads decide. What they
+Three writes, each with its own yes: create an empty service, submit and deploy one version to the number the platform
+returned, open the public entry. A rehearsal has no public entry and ends after two. The name is random and never used
+to write. Every write is in the journal before it can leave, and it leaves at most once: nothing here retries, follows a redirect or deletes by itself. After an interruption only reads decide. What they
 prove done goes on, what provably never left needs a new yes, and everything else stops. Reads may lag, so what they do
 not show proves nothing: that a write had no effect is known only from the journal or from a plain refusal.
 """
@@ -280,13 +280,43 @@ def digest(j): return hashlib.sha256(encoded(content(j)).encode()).hexdigest()
 def named(j): return "  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随机生成\n  标记  "+j["mark"]
 
 
-def told(j):
-    return (named(j)+"\n  地址  "+j["url"]+
-            "\n  新建存储类  "+"、".join(CLASSES)+("\n  公开入口和预览入口  保持关闭" if j["local"] else "\n  公开入口  核对之后另行确认才打开\n  预览入口  保持关闭"))
+def ask(text,j=None):
+    """One yes. Without it nothing leaves, and the owner is told what is in the account now and both ways on."""
+    try: issued.yes(text)
+    except Error as e:
+        if str(e)!="not_confirmed": raise
+        provision.trace(standing(j))
+        raise Error("install_stopped") from None
+
+
+def standing(j):
+    """What the platform has of this installation, by what was read back just before the question."""
+    again="继续  再执行一次 ./trail pair install，会先只读核对，再重新询问还没有发出的那一次。\n退出  "
+    if not j or not j["worker"]:
+        return "已停下。云端现在没有这次安装建立的任何东西。\n"+again+"不再执行就行，云端没有要清理的。"
+    return ("已停下。云端现在"+("已有这个服务，程序已经部署，两个存储已经建立，公开入口没有打开，外面访问不到。" if j["version"] else
+            "已有一个空服务，里面没有程序和存储，外面访问不到。")+"\n"+named(j)+"\n  编号  "+j["worker"]+"\n"+again+
+            ("演练里的空服务可以用 ./trail pair discard 另行确认清理。" if j["local"] else
+             "真实服务程序不提供删除，它会一直留在账户里。不想要，请你自己到 Cloudflare 控制台按上面的名称删除"+("，并确认两个存储也已删除" if j["version"] else "")+
+             "。删除以后本机的安装记录还在，再执行 pair install 会停下，不会另建一个。"))
+
+
+def confirm(j,kind):
+    """Shows one write and asks for it. This yes is for no other write, in this command or a later one."""
+    number="\n  编号  "+str(j["worker"])
+    closed="\n  公开入口和预览入口  保持关闭"
+    n,what,more=dict(
+        create=(1,"新建空服务",closed+"\n这次只建一个空服务，不部署程序。"),
+        deploy=(2,"按编号部署程序",number+"\n  程序  "+"、".join(m+".mjs" for m in MODULES)+"，摘要 "+j["digest"][:12]+
+                "\n  设置  "+"、".join(b["name"] for b in bindings(j) if b["type"]=="plain_text")+"，都不是秘密\n  新建存储类  "+"、".join(CLASSES)+closed),
+        entry=(3,"按编号打开公开入口",number+"\n  公开入口  打开，之后外面能访问这个地址\n  预览入口  保持关闭"))[kind]
+    ask(("已核实上次没有生效，需要你重新确认。\n" if latest(j,kind) else "")+"第 "+str(n)+" 次写入，共 "+("2" if j["local"] else "3")+" 次，只发 1 次，不自动重发："+what+"\n"+
+        named(j)+"\n  地址  "+j["url"]+more+"\n输入 yes 只发这一次，直接回车停在这里。",j)
+    need(digest(j)==j["digest"],"install_changed")      # What was shown is what leaves.
 
 
 def propose(rec):
-    """Shows what would be written. Nothing is written or saved before the yes."""
+    """A new plan and the yes for its first write. Nothing is written or saved before that."""
     from studio.setup import account
     chosen=account()
     gateway.use(chosen)
@@ -295,20 +325,9 @@ def propose(rec):
            mark="swarmtrail-install-"+gen(),url=place(chosen,name),local=link.ISOLATED,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
     j["digest"]=digest(j)
     need(not find(j) and not stores(j),"install_name_taken")
-    issued.yes("准备完成，还没有写入云端。确认后依次发出两次管理写入，各一次，不自动重发：\n"+told(j)+
-        "\n  第 1 次  新建空服务，并先保存返回的编号\n  第 2 次  按这个编号提交程序并部署\n随后只读核对，全部相符才登记。"+
-        ("" if j["local"] else "\n  第 3 次  核对相符之后打开公开入口，到时单独再问一次。\n")+
-        "中断不会自动删除，清理用 pair discard 另行确认。\n输入 yes 继续，直接回车返回。")
+    confirm(j,"create")
     keep(j)
     return j
-
-
-def again(j,kind):
-    what=dict(create="第 1 次写入，新建空服务",deploy="第 2 次写入，按编号 "+str(j["worker"])+" 提交程序并部署",
-              entry="第 3 次写入，按编号 "+str(j["worker"])+" 打开公开入口，之后外面能访问这个地址")[kind]
-    step=latest(j,kind)
-    why="已核实上次没有生效。" if step else "上次停在这一步之前。"
-    issued.yes(why+"继续原安装需要你重新确认：\n"+told(j)+"\n  将发出  "+what+"\n输入 yes 继续，直接回车返回。")
 
 
 def created(j):
@@ -391,7 +410,7 @@ def run(rec):
     """From wherever the journal stands to a verified service. Returns what the registration adds."""
     permit()
     j=load()
-    sure=j is None      # One yes covers both writes, but only within the command that asked for it.
+    asked=j is None     # A new plan was confirmed together with its first write, and with no other.
     if j is None: j=propose(rec)
     else:
         need(all(j[k]==rec[k] for k in ("service","pub","kid")),"install_mismatch")
@@ -401,13 +420,12 @@ def run(rec):
         need(j["url"]==place(j["account"],j["name"]) and j["digest"]==digest(j),"install_changed")
     for kind,done,write in (("create",created,create),("deploy",deployed,deploy)):
         if kind=="create" and j["worker"] or kind=="deploy" and j["version"] or done(j): continue
-        if not sure: again(j,kind)
-        sure=True
+        if not (asked and kind=="create"): confirm(j,kind)
         write(j)
     facts=patiently(lambda:verify(j))
     if not j["local"] and not public(j):
-        # Never covered by an earlier yes: from here on the service can be reached from outside.
-        again(j,"entry")
+        # From here on the service can be reached from outside.
+        confirm(j,"entry")
         reveal(j)
         facts=patiently(lambda:verify(j))
     provision.trace("已只读核对编号、名称、标记、版本、部署、绑定和两个新存储类。编号 "+j["worker"]+"，累计管理写入 "+
