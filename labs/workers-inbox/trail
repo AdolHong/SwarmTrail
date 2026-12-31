@@ -11,6 +11,7 @@ if sys.version_info<(3,11):
 os.umask(0o077)
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from studio import route
 from studio.link import Error,settings
 
 def dispatch():
@@ -69,5 +70,7 @@ if __name__=="__main__":
             raise SystemExit(1)
         raise
     except Error as exc:
-        print("SwarmTrail · "+str(exc),file=sys.stderr)
+        print("SwarmTrail · "+(route.WORDS[str(exc)]+"（"+str(exc)+"）" if str(exc) in route.WORDS else str(exc)),file=sys.stderr)
+        # Only set while the last attempt to reach the gateway failed.
+        if route.trouble: print("连接 · "+route.WORDS[route.trouble]+"（"+route.trouble+"）",file=sys.stderr)
         raise SystemExit(1)

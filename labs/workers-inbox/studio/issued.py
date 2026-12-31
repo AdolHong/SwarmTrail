@@ -321,6 +321,7 @@ def opened(cfg):
     from studio import pair
     home=folder(cfg["space"])
     grants=read(home/"approved")["grants"]
+    host.route_for(cfg)
     me=Link(cfg,"me")
     try: result=me.api(dict(op="open",grants=grants))
     except Error as e:
@@ -460,6 +461,7 @@ def accept(grant):
         save(home/"config",cfg)
         save(home/(cfg["self"]+".token"),mine)
         save(home/(cfg["self"]+".grant"),grant)
+        host.route_for(cfg)
         # Let in under the new identity. The service opens no round before the last one is over.
         state=provision.snapshot(Link(cfg,cfg["self"]))
         need(state.get("who")==cfg["self"] and state["until"]==cfg["end"],"wrong_window")

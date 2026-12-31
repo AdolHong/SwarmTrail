@@ -184,6 +184,15 @@ def service_remove(cfg,quiet=False):
             if not quiet: raise
 
 
+def route_for(cfg):
+    """Before anything is asked of the gateway at a start. The programs started here only know what is written down now."""
+    from studio import route
+    try: running=bool(request(cfg,"status"))
+    except (Error,OSError,ValueError): running=False
+    try: route.decide(cfg,folder(cfg["space"]),running,lambda text: print(text,file=sys.stderr,flush=True))
+    except route.Refused as e: raise Error(e.code) from None
+
+
 def stop(cfg):
     try:
         result=request(cfg,"stop")
@@ -255,6 +264,8 @@ def start(cfg):
         return request(cfg,"status")
     except (ConnectionRefusedError,FileNotFoundError):
         pass
+    # Any other start gets here without a choice on file, and the programs below could not make one.
+    if not cfg.get("local") and not os.path.lexists(home/"route"): route_for(cfg)
     if cfg.get("service"):
         need(not cfg.get("local"),"service_local")
         service_start(cfg)

@@ -22,7 +22,7 @@ from studio.link import (BASE, HOME, PACKAGE, Error, Link, closed, gen, ids, nee
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
      "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","unknownpc"]
 WRANGLER=PACKAGE/"node_modules/.bin/wrangler"
-ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/host.py",
+ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/route.py","studio/host.py",
            "studio/brain.py","studio/runner.py","studio/notice.py","studio/target.py","studio/again.py",
            "studio/delegate.py","studio/reviewer.py"]
 STAGE=PACKAGE/".local/studio/cloud"

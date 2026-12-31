@@ -12,7 +12,7 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act,permitted
-from studio import target
+from studio import route,target
 from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
 
 
@@ -630,7 +630,7 @@ class Runner:
             try:
                 with self.link.stream() as ws:
                     connected=True
-                    self.note("connected",tls=ws.socket.version() if not self.link.local else "loopback",proxy=False)
+                    self.note("connected",tls=ws.socket.version() if not self.link.local else "loopback",proxy=bool(self.link.route.proxy))
                     self.recover()
                     backoff,delay=delay,1.0
                     for frame in ws:
@@ -643,7 +643,7 @@ class Runner:
                                 delay=backoff
                                 raise
             except Error as e:
-                self.note("link",reason=str(e)[:48],status=e.status,**(
+                self.note("link",reason=str(e)[:48],status=e.status,**({"cause":route.trouble} if route.trouble and e.status==503 else {}),**(
                     {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是网关版本较旧，也可能是别的页面或窗口作答。若一直如此，请核对网关版本。"}
                     if e.status in (101,200) else {}))
                 # A second paired installation must not wait in line to take over.

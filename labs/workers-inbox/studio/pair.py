@@ -145,11 +145,13 @@ def device(op,text=None,key=None,room=None,yes=False,to=None,reply=None,ttl=None
     if op=="start":
         # Do not launch local models until the cloud has accepted a device identity.
         if cfg.get("self"): resumable(cfg)
+        host.route_for(cfg)
         state=provision.snapshot(Link(cfg,actor(cfg)))
         if cfg.get("self"): need(state.get("who")==actor(cfg),"wrong_window")
         need(state["until"]==cfg["end"],"wrong_window")
         if not ready_model(cfg) and cfg["letters"]=="ubuntu":
             provision.trace("还没有装模型，这次只收发留言。")
+    if op=="status" and not cfg.get("local"): provision.trace("连接方式  "+Link(cfg,actor(cfg)).route.shown()+"。")
     return host.command([op,cfg["space"]])
 
 
@@ -475,6 +477,7 @@ def resume_owner(expected=None,entry="resume"):
     try:
         cfg=settings()
         need(expected is None or expected==cfg,"wrong_window")
+        host.route_for(cfg)
         if cfg.get("issued"): return issued.resume(cfg,entry)
         result=finish(None,resume=True,original=cfg)
         if entry=="reconnect": return provision.snapshot(Link(cfg,"me"))

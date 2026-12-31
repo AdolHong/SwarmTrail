@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 from agents.agent import WHEEL, encoded
+from studio import route
 
 BASE = Path.home()/".local/share/swarmtrail/workers-lab"
 HOME = BASE/"studio"
@@ -272,6 +273,7 @@ def prepare(cfg,members,keys=None):
 def remove_tokens(cfg):
     d=folder(cfg["space"])
     save(d/"retired",now())
+    (d/route.FILE).unlink(missing_ok=True)      # It may name an account of the proxy.
     for who in ids(cfg):
         (d/(who+".token")).unlink(missing_ok=True)
         (d/(who+".grant")).unlink(missing_ok=True)
@@ -300,7 +302,7 @@ def wheel():
 
 
 class Link:
-    """Direct TLS. Never follow an HTTP redirect or use an application proxy."""
+    """TLS to the gateway itself, straight or inside a tunnel, see route.py. Never follow an HTTP redirect."""
     def __init__(self,cfg,who):
         need(who in ids(cfg),"who")
         self.cfg=cfg
@@ -315,6 +317,8 @@ class Link:
         need(not self.cfg.get("issued") or self.who!="me" or ISOLATED,"unbound_write")
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
+        try: self.route=route.of(self.cfg,getattr(self,"home",None))
+        except route.Refused as e: raise Error(e.code) from None
         self.tls=None if self.local else ssl.create_default_context()
         self.door=None          # Does this gateway keep a device's word that it has stopped? None until a stream has said so.
         self.rooms=False        # Set by the running member alone: also hear about changes of its own rooms.
@@ -372,7 +376,14 @@ class Link:
         con=(http.client.HTTPConnection(self.parts.hostname,self.port,timeout=12) if self.local else
              http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
         try:
-            con.connect()
+            if self.route.proxy:
+                raw_=self.route.open(self.parts.hostname,self.port)
+                try: con.sock=self.tls.wrap_socket(raw_,server_hostname=self.parts.hostname)
+                except BaseException:
+                    raw_.close()
+                    raise
+            else: con.connect()
+            if not self.local: route.reached()
             if LEAVING.get(): LEAVING.get()()
             left.append(True)
             sent=clock()
@@ -385,6 +396,7 @@ class Link:
             if result is None: raise Error("http_200",200)
             return result
         except (OSError,http.client.HTTPException) as exc:
+            if not self.local: route.failed(self.route,exc)
             raise Error("network",503) from exc
         finally:
             con.close()
@@ -402,14 +414,16 @@ class Link:
             # An older gateway ignores both. Then the rooms are only known from this device's own reads.
             if self.rooms: headers["X-SwarmTrail-Rooms"]="1"
         try:
-            with socket.create_connection((self.parts.hostname,self.port),timeout=12) as sock:
-                with from_web(wsurl,sock=sock,ssl=self.tls,proxy=None,compression=None,
+            with self.route.open(self.parts.hostname,self.port) as sock:
+                with from_web(wsurl,sock=sock,ssl=self.tls,
+                         proxy=None,compression=None,       # The socket already ends at the gateway.
                          additional_headers=headers,open_timeout=12,close_timeout=3,max_size=700000,
                          ping_interval=10,ping_timeout=8,user_agent_header="SwarmTrail-Studio/0.3") as ws:
                     ready=json.loads(ws.recv(timeout=12))
                     # Naming the window is the proof of origin here. Without it nobody we know has answered.
                     if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
                             ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
+                    if not self.local: route.reached()
                     self.door=ready.get("door")==2 and type(ready["door"]) is int
                     if self.who=="me" or ready.get("heartbeat")!=8000:
                         yield ws
@@ -435,6 +449,7 @@ class Link:
             page=getattr(exc,"response",None)
             if getattr(page,"status_code",None):
                 raise self.refusal(page.status_code,page.headers,page.body) from exc
+            if not self.local: route.failed(self.route,exc)
             raise Error("disconnected",503) from exc
 
 
