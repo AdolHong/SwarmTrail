@@ -409,9 +409,16 @@ def launch(local=False,minutes=120,service=False):
             raise
 
 
+def invited(cfg):
+    """The owner's machine kept the receipts of the ends that were let in. Without them every possible end is named."""
+    path=folder(cfg["space"])/"enrolled"
+    ends={"bot-a",*(x["self"] for x in read(path))} if cfg.get("issued") and path.exists() else set()
+    return ends or {p["id"] for p in people(cfg)}
+
+
 def members(cfg):
     """Everybody the gateway of this window knows, whether or not the key is held here."""
-    return ["me","iris"] if cfg.get("web") else ["me","atlas"] if cfg.get("ubuntu") else ["me",*(p["id"] for p in people(cfg))]
+    return ["me","iris"] if cfg.get("web") else ["me","atlas"] if cfg.get("ubuntu") else ["me",*(p["id"] for p in people(cfg) if p["id"] in invited(cfg))]
 
 
 def asked(cfg,who):

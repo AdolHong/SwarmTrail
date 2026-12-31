@@ -221,7 +221,7 @@ def run():
         seen=provision.stopped(cfg)
         # An empty finding is a local simulation whose gateway process has ended. Nobody was left to ask.
         if not seen: return show({"closed":True,"checked":{}},"本机模拟已结束，它的网关进程已停止。")
-        far="" if not cfg.get("paired") else " 再到 "+("B、C 两端" if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，核对并清除那台设备的凭据。"
+        far="" if not cfg.get("paired") else " 再到 "+("、".join(x[-1].upper() for x in sorted(provision.invited(cfg)-{"bot-a"}))+(" 两端" if len(provision.invited(cfg))>2 else " 端") if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，核对并清除那台设备的凭据。"
         return show({"closed":True,"checked":seen},"窗口已关闭。"+far,*provision.told(cfg,seen))
     if cmd in ("start","desk"):
         from studio.desk import serve
@@ -294,7 +294,7 @@ def run():
             return show(state["people"],*[f"@{x['id']}  {x['name']} · {x['device']}  "+"/".join(LABEL[r] for r in x["caps"]) for x in state["people"]])
         live=[x["id"] for x in state["people"] if x["online"]]
         closing=(owner.link.home/"closing").exists()
-        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 三端" if cfg.get("self") else "Cloudflare 双机"
+        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else ("Cloudflare 三端" if len(state["people"])>2 else "Cloudflare 两端") if cfg.get("self") else "Cloudflare 双机"
         hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
         return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"]),
                          window_check=owner.window_check()),

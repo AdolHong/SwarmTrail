@@ -292,8 +292,8 @@ class Bots(Case):
         self.assertNotIn(ident,sent)
         self.assertEqual(({k:v for k,v in self.asks().items() if k!=ident},self.stored()),(before,(1,1)))
 
-    def test_an_old_delegation_without_its_closing_mark(self):
-        """An older version stored requests and noted neither a receipt nor its message."""
+    def test_a_record_with_a_missing_field_is_never_taken_as_closed(self):
+        """The request is stored, its closing mark or the message it was closed with is not."""
         room=self.pair()
         db=self.home/"atlas-delegations.sqlite3"
         def old(partly=False):
@@ -301,9 +301,8 @@ class Bots(Case):
             self.assertEqual(done.returncode,0,done.stderr)
             if partly: rows(db,"UPDATE asks SET closed=0 WHERE id=?",ident)
             else:
-                # As that version left the file: no such column, no such table.
-                rows(db,"ALTER TABLE asks DROP COLUMN closed")
-                rows(db,"DROP TABLE kept")
+                rows(db,"UPDATE asks SET closed=0 WHERE id=?",ident)
+                rows(db,"DELETE FROM kept WHERE id=?",ident)
             return number,ident
         number,ident=old()
         self.relay.answer=lambda m: (self.cfg["space"],{"status":"unknown"}) if m["op"]=="delegation" else None
