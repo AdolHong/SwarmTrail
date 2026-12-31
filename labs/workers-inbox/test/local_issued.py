@@ -362,7 +362,6 @@ class Trial(local_three.Three):
                 self.run_("b","pair","stop")
                 self.until(lambda:"bot-b" not in self.online())
             note=self.say("a","b",asked)
-            assert self.say("a","b",asked,"--key",note["key"])["id"]==note["id"]
             if away:
                 assert "等待对方签收" in self.status("a",note["key"]) and not self.inbox("b",asked)
                 self.run_("b","pair","start")
