@@ -380,7 +380,7 @@ HINTS={
     "not_found":"没有找到这条记录。请核对编号和会话。",
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
     "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
-    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。",
+    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。请把想说的写成留言发给对方。",
     "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",

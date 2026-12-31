@@ -439,6 +439,7 @@ def run():
         if not path.exists(): return print("未启用。对方现在发不出委托。")
         now_=allowed(path)
         return print(f"已启用  {now_['claude']}  ·  单次最坏 {now_.get('tokens')} token  ·  {now_['seconds']} 秒")
+    need(a.op=="off" or not cfg.get("issued"),"letters_only")
     need((folder(cfg["space"])/(a.bot+".token")).exists(),"not_local")
     link=Link(cfg,a.bot)
     if a.op=="off":

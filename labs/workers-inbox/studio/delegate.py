@@ -176,6 +176,7 @@ def show(data,mine=None):
 
 
 HINTS={
+    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。请把想说的写成留言发给对方。",
     **WORDS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "delegate_denied":"没有委托权，或已被撤回。请所有者在两人会话中授予。没有发出请求。",
@@ -209,7 +210,9 @@ def main():
     try:
         # Without a conversation nothing is read, kept or sent.
         conversation()
-        asker=Asker(Link(window(a.window),a.bot))
+        cfg=window(a.window)
+        need(not cfg.get("issued"),"letters_only")
+        asker=Asker(Link(cfg,a.bot))
         if not looking:
             number=asker.save(a.to,sys.stdin.read(1202),a.ttl,a.room)
             # Before anything is sent, so the number is known even if this command is cut off.
