@@ -43,6 +43,15 @@ if Path.home()==root/'a':
     gateway.accounts=accounts
     cloud.credential=lambda:{'Authorization':'Bearer fake-token-for-loopback-only'}
     setup.fetch_wheel=lambda:link.install_wheel(link.PACKAGE/'node_modules/websockets.whl')
+    if (root/'newer').exists():
+        import base64
+        first=install.content
+        def content(*a):
+            out=first(*a)
+            m=out['modules'][0]
+            m['content_base64']=base64.b64encode(base64.b64decode(m['content_base64'])+b'// newer').decode()
+            return out
+        install.content=content
 """
 CREATE="POST /workers/workers"
 DEPLOY="POST /workers/workers/NUMBER/versions?deploy=true"
@@ -126,6 +135,30 @@ class First(Trial):
         assert not cloud.missed()
         print("建服务、部署和清理的答复各丢失 1 次，部署被明确拒绝 2 次，都已核实确实注入。没有重发。")
         print("空服务清理 1 次成功，1 次丢失答复后停下并保留记录，余下换用一台空白的模拟电脑。可能已部署的，重复确认清理 4 次，删除 0 次，平台请求和身份读取均为 0 次，记录不变。")
+
+    def test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse(self):
+        """In the first window the service also gets another program while one letter is still waiting for B."""
+        if not (self.root/"newer").exists():
+            self.run_("b","pair","stop")
+            self.until(lambda:"bot-b" not in self.online())
+            waiting=self.say("a","b","更新前写的")
+            stores=copy.deepcopy(self.cloud.stores)
+            (self.root/"newer").touch()
+            self.step("所有者","pair update · 给同一个服务换程序，有一封信还没送达")
+            assert json.loads(self.run_("a","pair","update",stdin="yes\n"))["updated"] is True
+            self.want.append(DEPLOY)
+            self.totals()
+            assert json.loads(self.run_("a","pair","update"))["updated"] is False
+            assert self.cloud.stores==stores
+            self.run_("b","pair","start")
+            self.delivered("a",waiting["key"])
+            assert len(self.inbox("b","更新前写的"))==1
+            self.until(lambda:self.online()=={"bot-"+x for x in "a"+self.far},40)
+            back=self.reply("b",waiting["id"][:8],"更新后回的")
+            self.delivered("b",back["key"])
+            assert self.parents("a")["更新后回的"]==waiting["id"]
+            print("按编号更新程序 1 次，管理写入 1 次。没有重新配对，更新前没送达的那封只收到 1 份，更新后回复归到原信。")
+        super().test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse()
 
     def changed(self):
         """Between the windows. A service that is not the one on the receipt gets no second window."""

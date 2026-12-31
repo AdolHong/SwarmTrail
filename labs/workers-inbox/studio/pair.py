@@ -591,6 +591,7 @@ def run():
     sub.add_parser("resume",help="仅恢复原批准的有效三端窗口，不发布、不延时")
     sub.add_parser("install",help=DRILL,description=DRILL)
     sub.add_parser("discard",description=KEPT+"仅隔离演练可删除本机替身里的空服务。",help="真实服务不提供删除，请所有者在平台上人工核对。仅供隔离演练")
+    sub.add_parser("update",help="给已安装的服务换上这份程序，配对和留言保留",description=DRILL)
     give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
     give.add_argument("recipient",choices=("bot-b","bot-c"))
     give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
@@ -615,7 +616,7 @@ def run():
     note.add_argument("--ttl",type=int,help="入库后有效秒数，5 到 3600，最迟到窗口结束")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
-    if args.op in ("install","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED and (args.op=="discard" or not real.OPEN):
+    if args.op in ("install","update","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED and (args.op=="discard" or not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     with processing(args.op):
         if args.op=="setup":
@@ -629,6 +630,10 @@ def run():
         elif args.op=="export": result=export(args.minutes,"ubuntu" if args.ubuntu_model else args.letters,args.three)
         elif args.op=="resume": result=resume_owner()
         elif args.op=="install": result=issued.install()
+        elif args.op=="update":
+            need(sys.platform=="darwin","mac_required")
+            from studio import install
+            result=install.update()
         elif args.op=="discard":
             need(sys.platform=="darwin","mac_required")
             from studio import install
@@ -689,6 +694,12 @@ ISSUED={
     "install_store":"没有核实到两个新建的存储类，已停止，没有登记。",
     "install_gone":"平台的读数里没有原编号的服务，而本机没有删除它的记录。可能是读数滞后，不能当作已删除，已停止。请稍后重试并核对账户。",
     "install_changed":"程序或地址与上次确认的内容不同，已停止。请换回当时的版本再继续，不要换名重装。",
+    "update_changed":"平台现状与本机安装记录不符，没有更新。请保留记录并核对是谁改动的，不要重装。",
+    "update_store":"存储类和首次安装时的不同，已停止，没有登记这次更新。留言可能受影响，请保留记录并在平台上核对。",
+    "update_open":"这份程序的版本号变了，原来的配对不能沿用。请先用原来的程序关闭并确认已关闭，两台电脑再一起换成这份程序，然后更新。没有写入。",
+    "update_unknown":"这次更新的结果还不清楚，没有重发。原来的配对没有动。请稍后再执行 pair update，它只会先只读核对。",
+    "update_refused":"平台明确拒绝了这次更新，原来的程序照旧运行。请核对本机记录里的错误码，再决定是否重新确认。",
+    "update_not_sent":"没有连上平台，更新没有发出，原来的程序照旧运行。请核对网络后重新执行 pair update。",
     "install_damaged":"首装记录损坏或不完整。请保留原件，不要改写或重建。",
     "install_left":"本机还有一份首装记录，但找不到对应的服务登记，已停止。请保留现有记录，由所有者人工核对，不要重装。",
     "install_receipt":"平台现状与安装回执不符，没有批准新一轮。请保留记录并核对服务，不要重装。",
@@ -854,7 +865,7 @@ def main():
         if code=="choose_room" and exc.status==403: code="publish_denied"
         hint=ISSUED.get(code) or HINTS.get(code)
         op=sys.argv[1] if len(sys.argv)>1 else ""
-        if op in ("install","discard","bundle","approve","accept","inspect","seal","handoff"):
+        if op in ("install","update","discard","bundle","approve","accept","inspect","seal","handoff"):
             if code=="unbound_write": hint=DRILL
             elif code=="mac_required": hint="此操作只限所有者端。"+DRILL
             elif code=="not_started": hint="没有已确认的原窗，不能领取。"+DRILL

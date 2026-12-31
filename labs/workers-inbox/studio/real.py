@@ -14,7 +14,7 @@ OPEN=False
 API="https://api.cloudflare.com/client/v4"
 NAME="swarmtrail-[0-9a-f]{20}"
 FACTS=("service","name","account","url")
-WRITES=("create","deploy","entry")
+WRITES=("create","deploy","entry","update")
 
 
 def place(name,domain): return "https://"+name+"."+domain+".workers.dev"

@@ -7,6 +7,7 @@ prove done goes on, what provably never left needs a new yes, and everything els
 not show proves nothing: that a write had no effect is known only from the journal or from a plain refusal.
 """
 import base64
+from contextlib import contextmanager
 import hashlib
 import http.client
 import json
@@ -90,10 +91,11 @@ def load():
         j=read(path())
         good=(j["v"]==1 and re.fullmatch(ID,j["service"]) and re.fullmatch("swarmtrail-[0-9a-f]{20}",j["name"]) and
               re.fullmatch("swarmtrail-install-"+ID,j["mark"]) and re.fullmatch(ID,j["account"]) and
+              all(re.fullmatch(cloud.UUID,k) and isinstance(x,str) for k,x in j.get("past",{}).items()) and
               (j["worker"] is None or re.fullmatch(ID,j["worker"])) and (j["version"] is None or re.fullmatch(cloud.UUID,j["version"])) and
-              j["stage"] in ("approved","removed") and all(s["kind"] in ("create","deploy","entry","delete") and re.fullmatch(ID,s["run"]) and
+              j["stage"] in ("approved","removed") and all(s["kind"] in ("create","deploy","entry","update","delete") and re.fullmatch(ID,s["run"]) and
               s["state"] in ("about","open","done","refused","unsent") for s in j["log"]))
-    except (ValueError,KeyError,TypeError,RecursionError): good=False
+    except (ValueError,KeyError,TypeError,AttributeError,RecursionError): good=False
     need(good,"install_damaged")
     # Saved before the connection was made, and never after it. So this one did not leave.
     for step in j["log"]:
@@ -243,14 +245,14 @@ def verify(j):
     need(not used(w),"install_mismatch")
     seen=versions(j)
     need(seen,"install_unsettled")
-    need(seen=={j["version"]:j["tag"]},"install_mismatch")
+    need(seen=={**j.get("past",{}),j["version"]:j["tag"]},"install_mismatch")
     try:
         v=cloud.fetch(base(j)+at(j)+"/versions/"+j["version"])["result"]
         live=deployments(j)
     except cloud.Missing: raise Error("install_unsettled") from None
     try:
         need(live and w.get("deployed_on"),"install_unsettled")
-        need(v["id"]==j["version"] and v["annotations"]["workers/tag"]==j["tag"] and len(live)==1 and
+        need(v["id"]==j["version"] and v["annotations"]["workers/tag"]==j["tag"] and (len(live)==1 or j.get("past")) and
              [(x["version_id"],x["percentage"]) for x in live[0]["versions"]]==[(j["version"],100)],"install_mismatch")
         bound={b["name"]:b for b in v["bindings"]}
         need(len(bound)==len(v["bindings"])==len(bindings(j)) and
@@ -264,12 +266,12 @@ def verify(j):
 
 # Installing
 
-def content(j,tag=""):
+def content(j,tag="",why="first install"):
     return dict(main_module="issued-worker.mjs",compatibility_date=DATE,
         modules=[dict(name=n+".mjs",content_type="application/javascript+module",
                       content_base64=base64.b64encode((PACKAGE/"src"/(n+".mjs")).read_bytes()).decode()) for n in MODULES],
         bindings=bindings(j),exports={c:dict(type="durable-object",storage="sqlite") for c in CLASSES},
-        annotations={"workers/tag":tag,"workers/message":"SwarmTrail first install"})
+        annotations={"workers/tag":tag,"workers/message":"SwarmTrail "+why})
 
 
 def digest(j): return hashlib.sha256(encoded(content(j)).encode()).hexdigest()
@@ -417,7 +419,7 @@ def recheck(rec):
     """Before every new window: the installation is still the one on the receipt. Reads only."""
     permit()
     receipt=rec["receipt"]
-    try: j=dict({k:receipt[k] for k in FACTS},**{k:rec[k] for k in ("service","pub","kid","url","local")},public=receipt.get("public") is True,log=[])
+    try: j=dict({k:receipt[k] for k in FACTS},**{k:rec[k] for k in ("service","pub","kid","url","local")},public=receipt.get("public") is True,past=receipt.get("past",{}),log=[])
     except (KeyError,TypeError): raise Error("install_damaged") from None
     need(j["public"] is not j["local"],"install_damaged")
     if not j["local"]: real.check(**{k:j[k] for k in real.FACTS})
@@ -425,6 +427,117 @@ def recheck(rec):
     try: facts=verify(j)
     except Error as e: raise Error("install_receipt") if str(e).startswith("install_") else e
     need(all(facts[k]==receipt.get(k) for k in facts),"install_receipt")
+
+
+# Another program for the same service, a command of its own
+
+def registration():
+    """The finished registration, also one that was written under another version number. Never both numbers at once."""
+    rec=read(issued.record()) if issued.record().exists() else None
+    need(rec,"service_missing")
+    try: old=rec["version"]
+    except (KeyError,TypeError): raise Error("install_damaged") from None
+    if old==link.VERSION: return issued.service()
+    need(rec.get("state")=="installed" and real.usable(rec),"service_unfinished")
+    return rec
+
+
+def quiet():
+    """Whether the last window of this machine is proven closed. Closing it cleared what was not delivered yet and ended
+    every right. The number of this program is not asked: it is about to change."""
+    home=link.HOME
+    if not (home/"active").exists(): return True
+    proof=link.folder(read(home/"active"))/"closed"
+    try: return proof.exists() and read(proof)["space"]==proof.parent.name
+    except (ValueError,KeyError,TypeError): return False
+
+
+def same_stores(facts,rec):
+    """Both are the ones of the first installation. None is new and none is missing."""
+    need(facts["stores"]==rec["receipt"]["stores"],"update_store")
+
+
+@contextmanager
+def as_update():
+    """The same findings in the words of this command. What to do next differs from an installation."""
+    try: yield
+    except Error as e:
+        code=str(e)
+        raise Error({"install_unknown":"update_unknown","install_refused":"update_refused","install_not_sent":"update_not_sent","install_store":"update_store",
+                     **dict.fromkeys(("install_mismatch","install_gone","install_binding","install_entry","install_unsettled"),"update_changed")}.get(code,code),e.status) from None
+
+
+def updated(j,rec):
+    """True once the submitted program is seen running. A write that may have left is only waited for."""
+    step=latest(j,"update")
+    if not step or step["state"]!="open": return False
+    tag=step["run"][:24]
+    before={**j.get("past",{}),j["version"]:j["tag"]}
+    def there():
+        seen=versions(j)
+        need(seen!=before,"install_unsettled")
+        made=[k for k in seen if k not in before]
+        need(len(made)==1 and seen=={**before,made[0]:tag} and step.get("answer") in (None,made[0]),"install_mismatch")
+        need(not step.get("made"),"update_store")
+        new=dict(j,past=before,version=made[0],tag=tag)
+        return new,verify(new)
+    new,facts=patiently(there)
+    same_stores(facts,rec)
+    step["state"]="done"
+    j.update(past=before,version=new["version"],tag=tag,digest=step["digest"])
+    keep(j)
+    return True
+
+
+def register(j,rec):
+    """The registration follows the journal, also when an earlier command was cut off between the two."""
+    facts=patiently(lambda:verify(j))
+    same_stores(facts,rec)
+    link.save(issued.record(),dict(rec,version=link.VERSION,receipt=dict(rec["receipt"],**{k:j[k] for k in ("version","tag","past")},**facts)))
+
+
+def update():
+    with as_update(): return replace()
+
+
+def replace():
+    """Give the installed service the program of this checkout. One write, by number, with its own yes. The number, name,
+    address, entry and stores stay, and with them the pairing and every letter that is still waiting."""
+    need(sys.platform=="darwin","mac_required")
+    permit()
+    rec=registration()
+    j=load()
+    need(j and rec.get("receipt") and j["stage"]=="approved" and all(j[k]==rec[k] for k in ("service","pub","kid","url","local")) and
+         all(j[k]==rec["receipt"].get(k) for k in ("account","name","mark","worker","created")),"update_changed")
+    if not j["local"]: real.check(**{k:j[k] for k in real.FACTS})
+    gateway.use(j["account"])
+    ahead=(j["version"],j["tag"])!=(rec["receipt"]["version"],rec["receipt"]["tag"])
+    if not updated(j,rec) and not ahead:
+        # Everything as it was registered, read back before anything else is said or asked.
+        facts=verify(dict(j,public=not j["local"]))
+        need(all(facts[k]==rec["receipt"].get(k) for k in facts),"update_changed")
+        new=digest(j)
+        if new==j["digest"] and rec["version"]==link.VERSION: return dict(updated=False,version=j["version"])
+        if rec["version"]!=link.VERSION: need(quiet(),"update_open")
+        last=latest(j,"update")
+        issued.yes(("上次没有生效，需要你重新确认。\n" if last and last["state"] in ("unsent","refused") else "")+"将给已安装的服务换上这份程序，只发 1 次写入，不自动重发：\n"+named(j)+
+            "\n  编号  "+j["worker"]+"\n  地址  "+j["url"]+"，不变\n  程序  "+j["digest"][:12]+" 换成 "+new[:12]+"\n  版本号  "+
+            (rec["version"]+" 换成 "+link.VERSION+"。原来的配对已经撤销，换好后要重新配对" if rec["version"]!=link.VERSION else link.VERSION+"，不变。配对和还没送达的留言保留")+
+            "\n  存储类  不新建，不删除\n换的时候连接会断开片刻，然后自动重连。输入 yes 继续，直接回车返回。")
+        need(digest(j)==new,"install_changed")
+        def program(step):
+            step["digest"]=new
+            return content(j,step["run"][:24],"update")
+        made=deliver(j,"update","POST",at(j)+"/versions?deploy=true",program)
+        step=latest(j,"update")
+        if isinstance(made.get("id"),str) and re.fullmatch(cloud.UUID,made["id"]): step["answer"]=made["id"]
+        try: step["made"]=sorted(made["exports_reconciliation"]["created"])
+        except (KeyError,TypeError): step["made"]=[]
+        keep(j)
+        need(updated(j,rec),"update_unknown")
+    register(j,rec)
+    provision.trace("已只读核对：同一个服务、同一个地址，新程序在运行，两个存储类都是原来的。")
+    return dict(updated=True,version=j["version"])
 
 
 # Cleaning up, a command of its own
