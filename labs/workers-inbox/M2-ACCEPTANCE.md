@@ -25,14 +25,16 @@
 |---|---|---|
 | **旧号只查**　编号由程序生成，最多提交一次，查询不提交 | `test_pairing.py`：`a_stop_before_and_after_a_note_left…`、`after_a_connection_an_unanswered_signature…`。`pair-page.test.mjs` 第 3 条。`mailbox.test.mjs` 首条 | 真机 |
 | **本人另发**　结果不明先提示可能收到两条，取消零提交，连点一条，原记录不变 | `test_pairing.py`：`what_never_left_or_was_refused…`、`the_desk_lets_go_of_a_text…`。`pair-page.test.mjs` 前 2 条。`local_page.py` 在真实无头浏览器里连点、取消和确认 | 真机 |
-| 回执错配不结案、不覆盖，终态不互换，两条不同号 | `test_answers.py` 全部 13 条，每条只错一处 | 真机 |
+| 回执错配不结案、不覆盖，终态不互换，两条不同号 | `test_exhaustive.py`：10 个入口、每种现状、每处单项改动共 370369 种，不符 0。`test_answers.py` 全部 | 真机，两处同时出错 |
 | 签收去重：同一编号重投、重签，只入账一次、只显示一次 | `local_twice.py` 列出网关和本机的计数。`test_answers.py`：`a_letter_counts_only…` | 真机 |
 | **权限和时限**　有效、撤权、取消、过期 | `mailbox.test.mjs`：`thirty days count…`、`cancelling stops only…`、`revoking stops both directions…` | 真机同一轮对照 |
 | 零派活、零助手启动、零模型调用 | `test_update.py`：`what_is_sent_is_the_letters_program_alone`。`issued.test.mjs`：`no public way in…`。收信程序只有存和签收两个动作 | 真机进程清单 |
 | **长期配对**　跨过两小时、隔几天、重启都不重配 | `mailbox.test.mjs`：首条把时钟拨快 5 天并重启。`local_issued.py` 两台和网关各重启一次 | **真实时长一次都没有**，拨快时钟不能代替 |
 | **撤销后的显示**　「已上线」只凭这次连接的确认，已撤销优先，不与在线并列，输入的原文保留 | `local_revoked.py` 5 场。`test_pairing.py`：`online_is_said_only…`、`the_words_come_back…`。`local_page.py` 第 8 项 | 真机 |
+| 动作返回的那一次就带最新结论，不等下一轮刷新，草稿保留 | `local_action.py` 在真实无头浏览器里，两台各走查询、取消、撤销后查询。`test_pairing.py`：`every_action_on_the_page…` | 真机 |
+| `start` 只按已采纳的记录回答，分清已上线、正在连接、待确认、没有上线、已撤销 | `test_pairing.py`：`start_tells_what_is_on_record…` | 真机 |
 | 取自本机记录的状态带看到的时间，过时写待确认，命令行和网页一致 | `test_pairing.py`：`whatever_is_shown_from_memory…`。`local_page.py` 第 1、6 项 | 真机 |
-| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
+| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
 | **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 真实平台的定时清理 |
 | 只在有确证时写「过期未送达」，交出过的写「到期仍未收到签收」 | `test_pairing.py`：`the_words_never_call_a_note_undelivered…` | 真机 |
