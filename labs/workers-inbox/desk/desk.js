@@ -718,7 +718,7 @@ async function send(body){
         connection()
         toast('回执尚未确认。请只查回执。'+(doubled(operation)?twice:''))
       }else if($('dialog').open){
-        $('error').textContent=describe(exc)
+        $('error').textContent=(body.key?'':'没有发出，也没有保存。填写的内容还在。')+describe(exc)
         $('error').hidden=false
       } else {
         unconfirmed.delete(body.key)

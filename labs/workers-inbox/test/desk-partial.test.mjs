@@ -363,3 +363,20 @@ test('a window for letters speaks of letters, replies and delivery only',async()
     assert.equal(visible.match(banned)?.[0],undefined,visible.match(new RegExp('.{0,40}('+banned.source+').{0,20}'))?.[0])
   }
 })
+
+test('a letter whose number could not even be fetched was neither sent nor saved, and its words stay',async()=>{
+  const sent=[]
+  const x=await desk(m=>{
+    if(m.op==='number') return {error:'network',status:503}
+    if(m.op==='post') sent.push(m)
+    return page([],[])
+  })
+  x.$('body').value='写到一半的话'
+  x.$('body').oninput()
+  x.$('compose').onsubmit({preventDefault(){}})
+  await x.inspect('dialogSubmit&&send(dialogSubmit())')
+  await new Promise(r=>setTimeout(r,20))
+  assert.match(x.$('error').textContent,/没有发出，也没有保存/)
+  assert.equal(x.$('body').value,'写到一半的话')
+  assert.equal(sent.length,0)
+})
