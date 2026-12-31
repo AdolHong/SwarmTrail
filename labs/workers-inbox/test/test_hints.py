@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import cli,delegate,link,mac,notice,pair,reviewer,runner,target
+from studio import cli,delegate,link,mac,notice,pair,reviewer,runner
 
 CODE="[a-z][a-z_]*[a-z]"
 NEXT="请|先|再|用 |执行|查看|核对|不用|稍后|可以|可按"
@@ -96,9 +96,9 @@ class Hints(unittest.TestCase):
     def test_every_way_to_send_explains_every_refusal(self):
         common=("person","room")
         entries=dict(
-            owner=(cli.HINTS,("owner","target","again","original"),("write","post",*common)),
-            device=(pair.HINTS,("notice","target","again"),("notice","cancelNotice",*common)),
-            delegation=(delegate.HINTS,("delegate","target","again"),("delegate",*common)))
+            owner=(cli.HINTS,("owner",),("write","post",*common)),
+            device=(pair.HINTS,("notice",),("notice","cancelNotice",*common)),
+            delegation=(delegate.HINTS,("delegate",),("delegate",*common)))
         for name,(hints,modules,methods) in entries.items():
             codes=set().union(*map(refusals,modules),answers(*methods))
             self.assertGreater(len(codes),12,name)
@@ -107,10 +107,9 @@ class Hints(unittest.TestCase):
 
     def test_the_new_refusals_are_among_them(self):
         """The scan itself must see them, or it would pass by finding nothing."""
-        self.assertLessEqual({"target_changed","target_unverified"},refusals("target"))
-        self.assertLessEqual({"key_conflict","draft_only","was_refused","no_local_record","no_record"},refusals("owner"))
-        self.assertLessEqual({"key_conflict","target_changed","target_unverified"},refusals("notice"))
-        self.assertLessEqual({"maybe_sent","still_sending","unproven","no_record","was_refused","page_stale","not_shown","not_typed","not_sent"},refusals("again"))
+        self.assertLessEqual({"not_new","no_local_record","need_key"},refusals("owner"))
+        self.assertLessEqual({"room_changed","publish_denied"},refusals("notice"))
+        self.assertLessEqual({"not_new","target_unavailable","delegate_denied"},refusals("delegate"))
         self.assertLessEqual({"key_conflict","notice_limit","reply_unavailable"},answers("notice"))
 
     def test_a_refused_stop_is_explained_in_the_log_of_the_device(self):
@@ -130,17 +129,17 @@ class Hints(unittest.TestCase):
     def test_the_desk_explains_what_its_own_buttons_can_meet(self):
         page=(LAB/"desk/desk.js").read_text()
         words=dict(re.findall(r"(\w+):'([^']*)'",page.split("const errors={")[1].split("\n}\n")[0].split("\nconst ")[0]))
-        for code in sorted((refusals("again")-{"not_typed","not_sent"})|refusals("original")|{"not_shown","key_conflict","draft_only","was_refused","no_local_record","incomplete_receipt","need_key","closed_unverified","page_stale"}|answers("write","post","room")|{"wake_not_allowed","fixed_dm","bad_pin"}):
+        for code in sorted({"not_new","key_conflict","no_local_record","incomplete_receipt","need_key","closed_unverified"}|answers("write","post","room")|{"wake_not_allowed","fixed_dm","bad_pin"}):
             with self.subTest(code=code): self.told(code,words.get(code))
 
     def test_each_command_prints_them(self):
         """Through the real entry of each command, down to the line a person reads."""
-        codes=sorted({*target.HINTS,"key_conflict","publish_denied","room_changed"})
+        codes=sorted({"not_new","key_conflict","publish_denied","room_changed"})
         def shown(main,where,name,argv,code):
             with patch.object(where,name,side_effect=link.Error(code)),patch.object(sys,"argv",argv),contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(link.Error) as e: main()
             return str(e.exception)
-        note=["notice","atlas","a"*32,"1","b"*32,"--stdin"]
+        note=["notice","atlas","a"*32,"1","--stdin"]
         for code in codes:
             said=dict(owner=shown(cli.main,cli,"run",["trail"],code),device=shown(pair.main,pair,"run",["pair","say"],code),
                       delegation=shown(delegate.main,delegate,"conversation",["trail","delegation","atlas","b"*32],code))
@@ -152,8 +151,6 @@ class Hints(unittest.TestCase):
                 with self.subTest(entry=entry,code=code):
                     self.assertIn("（"+code+"）",text)
                     self.told(code,text.replace(code,""))
-            # `trail notice` takes the number as a plain argument. There is no --key to leave out.
-            self.assertNotIn("--key",said["notice"])
 
 
 if __name__=="__main__": unittest.main()

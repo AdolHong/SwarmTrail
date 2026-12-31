@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
-from person import asks,first,number
-from studio import cli,link,timeline
+from person import first,number
+from studio import cli,link,notice,timeline
 from studio.link import gen
 from studio.notice import publish
 from studio.owner import Owner
@@ -104,57 +104,38 @@ class Timeline(unittest.TestCase):
             self.assertTrue(before<=mine["timeline"][0]["at"]<=link.now())
             self.assertIsNone(other["timeline"][0]["at"])
 
-    def test_device_saves_its_time_once_and_repeats_it_on_retry(self):
+    def test_device_saves_its_time_once(self):
         with tempfile.TemporaryDirectory() as d:
             sent=[]
             room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
             def api(m):
                 if m["op"]=="view": return dict(rooms=[room])
-                if m["op"]=="receipt": return dict(status="unknown")
-                sent.append(json.dumps(m,sort_keys=True))
-                if len(sent)==1: raise link.Error("http_502",502)
-                return dict(id=gen(),room=m["room"])
+                sent.append(m)
+                raise link.Error("http_502",502)
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
-            key=gen()
-            with number(key),self.assertRaises(link.Unsure): publish(device,room["id"],1,text="虚构留言")
-            # It may have arrived, and an unknown answer does not rule that out.
-            with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
-            self.assertEqual(len(sent),1)
-            # Unknown conflicts with a confirmed local mapping.
-            other=gen()
-            with number(other): publish(device,room["id"],1,text="虚构留言")
-            with self.assertRaises(link.Unsure): publish(device,room["id"],1,other,text="虚构留言")
-            self.assertEqual(len(sent),2)
-            self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
+            before=link.now()
+            with self.assertRaises(link.Unsure): publish(device,room["id"],1,text="虚构留言")
+            row,=notice.pending(device)
+            self.assertEqual((row["first"],len(sent)),(sent[0]["sent"],1))
+            self.assertTrue(before<=row["first"]<=link.now())
 
     def test_a_400_is_tried_once_and_the_number_is_never_sent_again(self):
-        for reply in (link.Error("http_400",400),link.Error("invalid_request",400)):
+        for reply,state in ((link.Error("http_400",400),"unsure"),(link.Error("invalid_request",400),"refused")):
             with self.subTest(reply=str(reply)),tempfile.TemporaryDirectory() as d:
-                sent,wrong=[],[True]
+                sent=[]
                 room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
                 def api(m):
                     if m["op"]=="view": return dict(rooms=[room])
-                    if m["op"]=="receipt": return dict(status="unknown")
-                    sent.append(json.dumps(m,sort_keys=True))
-                    if wrong: raise reply
-                    return dict(id="a"*32,room=m["room"])
+                    sent.append(m)
+                    raise reply
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 key=gen()
                 with self.assertRaisesRegex(link.Error,"先不要重发.*"+key if reply.outside else "invalid_request"),number(key):
                     publish(device,room["id"],1,text="虚构留言")
-                # One attempt, no silent retry and no stripped copy.
-                self.assertEqual(len(sent),1)
-                wrong.clear()
-                if reply.outside:
-                    # Nobody knows who answered, so the note may have arrived.
-                    with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
-                    self.assertEqual(len(sent),1)
-                    continue
-                # Refused, and not for a reason that is known to end by itself. Not even a person can send this number again.
-                with self.assertRaisesRegex(link.Error,"was_refused"): publish(device,room["id"],1,key,text="虚构留言",agree=asks())
-                self.assertEqual(len(sent),1)
+                # One attempt, no silent retry and no stripped copy. Without a verdict nobody knows who answered.
+                self.assertEqual((len(sent),notice.local(device,key)["state"]),(1,state))
 
     def test_any_other_refusal_is_passed_on_unchanged(self):
         for reply in (link.Error("http_403",403),link.Error("publish_denied",403),link.Error("bad_report",400)):
@@ -180,16 +161,11 @@ class Timeline(unittest.TestCase):
                     raise reply
                 device=type("T",(),dict(home=Path(d),who="atlas"))()
                 device.api=api
-                key=gen()
-                for again in (False,True):
-                    with number(key),self.assertRaises(link.Unsure) as got: publish(device,room["id"],1,key if again else None,text="虚构留言")
-                    self.assertIn("请勿重发",str(got.exception))
-                    self.assertNotIn("亲手确认",str(got.exception))
-                    if reply.status==500: break
-                self.assertEqual(sent,[key])
+                with self.assertRaises(link.Unsure) as got: publish(device,room["id"],1,text="虚构留言")
+                self.assertIn("对方可能已经收到，另发可能收到两条",str(got.exception))
+                self.assertEqual(sent,[p["key"] for p in notice.pending(device)])
 
     def test_a_connection_never_made_has_sent_nothing(self):
-        from studio import notice
         with tempfile.TemporaryDirectory() as d:
             room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
             def api(m):
@@ -200,33 +176,38 @@ class Timeline(unittest.TestCase):
             device=type("T",(),dict(home=Path(d),who="iris"))()
             device.api=api
             key=gen()
-            with self.assertRaisesRegex(link.Unsure,"没有发出.*亲手确认"),number(key): publish(device,room["id"],1,text="虚构留言")
-            self.assertFalse(notice.tried(device,key))
+            with self.assertRaises(link.Unsure) as got,number(key): publish(device,room["id"],1,text="虚构留言")
+            self.assertIn("没有发出",str(got.exception))
+            self.assertNotIn("可能已经收到",str(got.exception))
+            self.assertEqual(notice.local(device,key)["state"],"saved")
 
-    def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
+    def test_a_packet_without_its_journal_may_have_been_sent(self):
+        from contextlib import closing
         with tempfile.TemporaryDirectory() as d:
-            calls,fail=[],[link.Error("network",503)]
-            def send(link_,room,rev,key,text,fresh):
-                calls.append((room,rev,key,text))
-                if fail:
-                    notice.sending(link_,key)
-                    raise fail.pop()
-                return dict(id="a"*32)
-            transport=type("T",(),dict(home=Path(d),who="iris"))()
-            with patch("studio.mac.Link",return_value=transport),patch("studio.mac.publish",send),\
-                 patch("studio.mac.control",side_effect=[link.Error("http_200",200),*[dict(room="b"*32,rev=2)]*3]):
-                from studio import mac,notice
-                # The first read proves nothing. The number, the words and the time are already kept. Nobody wrote them and
-                # they never left, so the next command starts anew. One that may have left stays the only one.
-                with self.assertRaisesRegex(link.Error,"http_200"): mac.note({})
-                kept,=notice.pending(transport)
+            device=type("T",(),dict(home=Path(d),who="iris"))()
+            key=gen()
+            with closing(notice.book(device)) as db, db:
+                db.execute("INSERT INTO notes VALUES(?,?)",(key,link.encoded(dict(key=key))))
+            self.assertEqual((notice.local(device,key)["state"],notice.local(device,key)["first"]),("unsure",None))
+
+    def test_each_web_greeting_is_a_note_of_its_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            from studio import mac
+            sent=[]
+            room=dict(id=gen(),rev=2,archived=False,members=dict(iris=dict(role="review",publish=True)))
+            def api(m):
+                if m["op"]=="view": return dict(rooms=[room])
+                sent.append(m["key"])
+                if len(sent)==1: raise link.Error("network",503)
+                return dict(id=gen(),room=room["id"])
+            device=type("T",(),dict(home=Path(d),who="iris"))()
+            device.api=api
+            with patch("studio.mac.Link",return_value=device),patch("studio.mac.control",return_value=dict(room=room["id"],rev=2)):
                 with self.assertRaisesRegex(link.Error,"network"): mac.note({})
                 mac.note({})
-                mac.note({})
-            self.assertNotEqual(calls[0][2],kept["key"])
-            self.assertEqual([p["key"] for p in notice.pending(transport)],[calls[0][2],calls[2][2]])
-            self.assertEqual(calls[0],calls[1])
-            self.assertNotEqual(calls[1][2],calls[2][2])
+            self.assertEqual(len(set(sent)),2)
+            # The first may have arrived. It stays listed, and nothing sends it again.
+            self.assertEqual([p["key"] for p in notice.pending(device)],sent[:1])
 
     def test_a_review_withdrawn_after_it_may_have_been_read_says_so(self):
         for mode,start,said in (("delegate","cleared",True),("delegate","began",True),("delegate","unused",False),("sequence","cleared",False)):

@@ -151,8 +151,6 @@ class Rehearsal(unittest.TestCase):
         packets=[json.loads(x[0]) for x in db.execute("SELECT packet FROM inbox")]
         db.close()
         self.assertEqual([p["body"] for p in packets if p["who"]=="atlas"],[text])
-        self.assertEqual(json.loads(self.device("say",text=text,key=first["key"],yes=True))["id"],first["id"])
-        self.assertIn("key_conflict",self.device("say",text="换了内容",key=first["key"],yes=True,ok=False))
         history=json.loads(cli("--json","history","首次留言"))
         self.assertEqual([m["who"] for m in history["messages"]],["me","atlas"])
         self.assertEqual(history["jobs"],[])

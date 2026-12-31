@@ -1,7 +1,6 @@
 """Owner-facing API. A durable outbox preserves the exact operation across uncertain responses."""
 from contextlib import closing
 from datetime import datetime
-import hashlib
 import hmac
 import json
 import re
@@ -9,14 +8,11 @@ import sqlite3
 import time
 
 from agents.agent import encoded
-from studio import again,original,target
-from studio.original import LABEL
-from studio.link import (CLOSED,DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,view,wants,whole)
+from studio.original import LABEL,describe
+from studio.link import DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,submit,verdict,view,wants,whole
 
 STATES={"waiting":"等上一步","queued":"已入队","done":"已回复","failed":"失败",
         "skipped":"已跳过","expired":"已过期","cancelled":"已取消","unknown":"结果未知"}
-# What the shared decision found, in the words of this journal. `busy`: refused once, and it may go out once more.
-STATE={again.DRAFT:"saved",again.REFUSED:"busy",again.MAYBE:"unsure",again.REJECTED:"refused",again.CLOSED:"stored"}
 WRITES={"new","edit","member","actor","post","cancel","pin"}
 
 
@@ -55,21 +51,6 @@ def select(rooms,needle=None):
     active=[r for r in rooms if not r["archived"]]
     need(len(active)==1,"choose_room")
     return active[0]
-
-
-def changed(rooms,m,result):
-    """The known rooms after this owner's own write, without another read."""
-    if m["op"]=="new":
-        return [*rooms,dict(id=result["room"],rev=result["rev"],title=m["title"],archived=False,members={x["id"]:dict(role=x["role"],wake=x["wake"],publish=False) for x in m["members"]})]
-    for r in rooms:
-        if r["id"]!=result.get("room") or "rev" not in result: continue
-        r["rev"]=result["rev"]
-        if m["op"]=="edit": r.update(title=m["title"],archived=m["archived"])
-        if m["op"]=="member":
-            r["members"].pop(m["bot"],None)
-            # The whole right as it was accepted, in the shape in which the gateway shows it.
-            if m["role"] is not None: r["members"][m["bot"]]={k:m.get(k,False) for k in ("role","wake","publish","delegate") if k!="delegate" or m.get(k)}
-    return rooms
 
 
 def roles(spec):
@@ -198,17 +179,12 @@ def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H
     return "已领取 · 获准启动 "+fmt(job["cleared"])+"，"+("设备也不能确定是否执行" if refused else "实际启动未上报")+refused
 
 
-def meant(m):
-    """Everything in a post that decides its outcome, apart from the room, which is kept in `target`."""
-    return {k:m.get(k) for k in ("body","plan","mode","parent","ttl")} if m.get("op")=="post" else None
-
-
-def same(said,m):
-    """Whether an exact post is what a command asked for. The command may name a message by its first digits."""
-    full=meant(m)
-    if not isinstance(said,dict) or not full: return False
-    a,b=said.get("parent"),full["parent"]
-    return {**said,"parent":None}=={**full,"parent":None} and (a==b or isinstance(a,str) and isinstance(b,str) and bool(a) and b.startswith(a))
+def standing(body,answer,sent):
+    """`saved`: only on this machine. `unsure`: it left, and no complete answer says what became of it. `refused`: this
+    window's gateway said no. `stored`: a complete receipt was kept."""
+    if kept(body,answer): return "stored"
+    if (parsed(answer) or {}).get("refused"): return "refused"
+    return "unsure" if sent else "saved"
 
 
 class Owner:
@@ -220,125 +196,19 @@ class Owner:
             s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER,"
                       "sent INTEGER NOT NULL DEFAULT 0)")
             # Open and sent=0: only saved here. Open and sent=1: it may have reached the gateway, the outcome is not known.
-            # Words and a number kept before the first read. No operation exists until the room is known.
-            s.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, body TEXT, at INTEGER)")
-            # What a number stands for: the whole request of a command, saved together with its draft, and the exact
-            # operation once the gateway refused it.
-            s.execute("CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, intent TEXT, body TEXT, at INTEGER)")
-        self.fresh=set()        # Numbers made here that have not been used yet. Nothing else counts as a new number.
-        self.texts={}           # Words of messages by number. A message never changes.
+        self.fresh=set()        # Numbers made here that have not been used yet. Nothing else can be submitted.
 
     def number(self):
-        """The only source of new numbers. One that comes from anywhere else without a record here can only be looked up."""
+        """The only source of numbers. Each goes out once at most, see `write`."""
         key=gen()
         self.fresh.add(key)
         return key
 
-    def take(self,key):
-        """Whether this number was made here and is used for the first time now, also if two requests bring it at once."""
-        try: self.fresh.remove(key)
-        except KeyError: return False
-        return True
-
-    def absent(self,key):
-        """A number that somebody typed and that has no record here. Looks it up, changes nothing and always raises."""
-        need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
-        need(not target.taken(self.link.home,key,self.db.name),"key_conflict")
-        try: self.link.api(dict(op="receipt",key=key,digest=proof("")))
-        except Error as e:
-            if str(e)!="key_conflict": raise
-        raise Error("no_record")
-
-    def keep(self,key,m):
-        """Save the number, the whole request and the first time before anything touches the network. `m` is the post
-        without its room. A number that is already saved must come back with the same request. Returns whether it is new."""
-        need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
-        said=meant(m)
-        if self.local(key):
-            with closing(sqlite3.connect(self.db)) as s, s:
-                sent=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
-                intent,refused=s.execute("SELECT intent,body FROM intents WHERE id=?",(key,)).fetchone() or (None,None)
-            exact=sent or refused and (refused,)
-            if exact and again.sound(parsed(exact[0]),key): need(same(said,parsed(exact[0])),"key_conflict")
-            if intent: need(parsed(intent)==said,"key_conflict")
-            return False
-        if key not in self.fresh: self.absent(key)
-        first=now()
-        with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("INSERT INTO intents VALUES(?,?,NULL,?)",(key,encoded(said),first))
-            s.execute("INSERT INTO drafts VALUES(?,?,?)",(key,said["body"],first))
-        again.made(self.link,key,first)
-        return True
-
     def local(self,key):
-        """What this machine alone knows about a number: how far it got, and when it was first saved."""
+        """What this machine alone knows about a number: how far it got, when it was first saved, and the exact operation."""
         need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
-        with closing(sqlite3.connect(self.db)) as s, s:
-            if row:=s.execute("SELECT body,answer,sent,at FROM outbox WHERE id=?",(key,)).fetchone():
-                return dict(state=STATE[again.standing(self.link,key,row[2],bool(kept(*row[:2])))],first=row[3])
-            if row:=s.execute("SELECT at FROM drafts WHERE id=?",(key,)).fetchone():
-                # The journals disagree if it ever left.
-                return dict(state="draft" if again.standing(self.link,key,False,False)==again.DRAFT else "unsure",first=row[0])
-            if row:=s.execute("SELECT at FROM intents WHERE id=? AND body IS NOT NULL",(key,)).fetchone(): return dict(state="refused",first=row[0])
-
-    def record(self,key):
-        """The saved original for the shared check, from every journal that knows the number."""
-        with closing(sqlite3.connect(self.db)) as s, s:
-            row=s.execute("SELECT body,at FROM outbox WHERE id=?",(key,)).fetchone()
-            draft=s.execute("SELECT body,at FROM drafts WHERE id=?",(key,)).fetchone()
-            bound=s.execute("SELECT intent,at FROM intents WHERE id=?",(key,)).fetchone()
-        basis=target.basis(self.link,key)
-        said=parsed(bound[0]) if bound and bound[0] else None
-        if row:
-            packet=parsed(row[0])
-            # A command keeps its request apart from the exact operation. Both have to say the same.
-            return dict(packet=packet,first=row[1],basis=basis,agrees=not bound or bound[1]==row[1] and (bound[0] is None or same(said,packet)))
-        if not (draft and said): return None
-        # The room comes from what was saved with it. A reference may still be the first digits that were typed.
-        packet=dict(said,op="post",key=key,room=basis and basis["room"],rev=basis and basis["rev"])
-        about=packet.get("parent")
-        quoted=dict(packet,parent=None) if isinstance(about,str) and re.fullmatch("[a-f0-9]{4,32}",about) else packet
-        return dict(packet=quoted,first=draft[1],basis=basis,agrees=bound[1]==draft[1] and said.get("body")==draft[0],about=about)
-
-    def unsent(self,key):
-        """For the person whose command got no answer: what this machine knows, and the one safe next step."""
-        look="请用 ./trail receipt "+key+" 只读查询。"
-        state=self.local(key)["state"]
-        if state=="stored": return "原操作编号 "+key+" "+CLOSED+"。请勿重发，稍后用 ./trail receipt "+key+" 只读查询。"
-        if state=="unsure":
-            return "这次提交的结果未知，可能已经入库。编号 "+key+" 已存在本机。"+look+"请勿重发，稍后按原号再次查询。"
-        if state=="refused": return "网关拒绝过编号 "+key+"，不能再提交。"+look
-        kept="这次没有提交，没有发出。编号 "+key+"、原内容和首次时间已存在本机。"+look
-        if state=="draft" and not target.basis(self.link,key): return kept+"本机无法核实原目标，不能用原号提交。仍要发送时，请重新选择并核对，用新编号发送。"
-        return (kept+"只有网关明确查无记录，且内容、点名对象、期限、会话、成员和权限都没有变化时，请重新核对，由你在终端里亲手确认后，才加 --key 和这个编号提交。"
-                "没有可核实的答复时只查询，请勿提交。有任何改动，请用新编号发送。")
-
-    def kept_room(self,key,needle):
-        """A number that is already saved goes to the room it was written for, or nowhere."""
-        rooms=self.snapshot()["rooms"]
-        named=lambda room: needle is None or needle==room["title"] or room["id"].startswith(needle)
-        with closing(sqlite3.connect(self.db)) as s, s: sent=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
-        if sent:
-            # The exact operation decides. Its room may have changed since, and is only looked at here.
-            room=next((r for r in rooms if r["id"]==(parsed(sent[0]) or {}).get("room")),None)
-            need(room,"target_changed")
-            need(named(room),"key_conflict")
-            return room
-        room=target.original(self.link,key,rooms)
-        need(named(room),"key_conflict")
-        return room
-
-    def forget(self,key):
-        target.unpin(self.link,key)
-        with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("DELETE FROM drafts WHERE id=?",(key,))
-            s.execute("DELETE FROM intents WHERE id=? AND body IS NULL",(key,))
-        again.forget(self.link,key)
-
-    def drafts(self):
-        with closing(sqlite3.connect(self.db)) as s, s:
-            return [dict(key=k,text=b,at=at,intent=parsed(i)) for k,b,at,i in s.execute(
-                "SELECT drafts.id,drafts.body,drafts.at,intent FROM drafts LEFT JOIN intents USING(id) ORDER BY drafts.at")]
+        with closing(sqlite3.connect(self.db)) as s, s: row=s.execute("SELECT body,answer,sent,at FROM outbox WHERE id=?",(key,)).fetchone()
+        return row and dict(state=standing(*row[:3]),first=row[3],packet=parsed(row[0]))
 
     def window_check(self):
         """A short code to compare two owner screens without copying the window number, address or members.
@@ -348,74 +218,25 @@ class Owner:
                          ("SwarmTrail window check\n"+self.cfg["space"]).encode(),"sha256").hex()[:12].upper()
         return "-".join(text[i:i+4] for i in (0,4,8))
 
-    def bind(self,key,m,raw):
-        """How far a number got, once it is clear that it was saved for this very operation. None if it was never saved."""
-        with closing(sqlite3.connect(self.db)) as s, s:
-            row=s.execute("SELECT body,answer,sent FROM outbox WHERE id=?",(key,)).fetchone()
-            first=s.execute("SELECT 1 FROM drafts WHERE id=?",(key,)).fetchone()
-            bound=s.execute("SELECT intent,body FROM intents WHERE id=?",(key,)).fetchone()
-        if row: need(row[0]==raw,"key_conflict")
-        elif bound and bound[1]: need(bound[1]==raw,"key_conflict")
-        elif bound: need(same(parsed(bound[0]),m) and (target.pinned(self.link,key) or ())[:2]==(m.get("room"),m.get("rev")),"key_conflict")
-        else:
-            need(not first and not target.taken(self.link.home,key,self.db.name),"key_conflict")
-            return None
-        if row: return again.standing(self.link,key,row[2],bool(kept(*row[:2])))
-        return again.REJECTED if bound[1] else again.standing(self.link,key,False,False)
-
-    def write(self,m,agree=None):
-        """Every operation of the owner, new or saved. A saved one takes the digest of what a person was shown, or a function
-        that asks them, see again.once."""
+    def write(self,m):
+        """Every operation of the owner. It is saved here before it leaves, and its number is used up by this one call."""
         key=m.get("key")
         need(m.get("op") in WRITES and isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"bad_operation")
         raw=encoded(m)
         need(len(raw.encode())<=16384,"too_large")
-        fresh=self.take(key)
-        def look(had):
-            if had is None: self.absent(key)
-            if had==again.CLOSED: return dict(self.saved(key)[1],duplicate=True)
-            result=self.link.api(dict(op="receipt",key=key,digest=proof(raw)))
-            if result=={"status":"unknown"}: return None
-            return dict(self.settle(key,raw,self.answered(m,result)),duplicate=True)
-        def ready():
-            if fresh: return m,None
-            data=self.snapshot()
-            said=original.tell(self.record(key),data["rooms"],data["people"],self.quoted(data))
-            # A draft has the first digits of its reference. The lines show the message that they were found to name.
-            if m["op"]=="post" and m["parent"] and not any(name=="引用" for name,_ in said):
-                said.insert(2,["引用",m["parent"]+"  "+self.quoted(data)(m["room"],m["parent"])])
-            return m,said
-        def failed(e):
-            # Refused on this machine, for example because the window is over. Nothing left, so nothing is worth a lookup later.
-            if fresh and again.verdict(e) and self.bind(key,m,raw)==again.DRAFT:
-                with closing(sqlite3.connect(self.db)) as s, s: s.execute("DELETE FROM outbox WHERE id=?",(key,))
-                return self.forget(key)
-            if again.standing(self.link,key,True,False)!=again.REJECTED: return
-            with closing(sqlite3.connect(self.db)) as s, s:
-                # Nothing is open any more, but the number keeps standing for this operation and its first time.
-                s.execute("INSERT INTO intents SELECT id,NULL,body,at FROM outbox WHERE id=? AND answer IS NULL "
-                          "ON CONFLICT(id) DO UPDATE SET body=excluded.body",(key,))
-                s.execute("DELETE FROM outbox WHERE id=? AND answer IS NULL",(key,))
-        def done(answer):
-            self.settle(key,raw,settled(m,answer))
-            if m["op"] in ("new","edit","member","pin"): target.remember(self.link,changed(target.seen(self.link),m,answer))
-            return answer
-        return again.once(self.link,key,fresh=fresh,state=lambda: self.bind(key,m,raw),record=lambda: self.record(key),look=look,
-                          ready=ready,agree=agree,save=lambda _: self.enter(m,raw),mark=lambda: self.sending(key),done=done,failed=failed)
-
-    def enter(self,m,raw):
-        """The exact operation is saved before it leaves, under the time when its number was first saved."""
-        key,at=m["key"],now()
-        with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("BEGIN IMMEDIATE")
-            old=s.execute("SELECT at FROM drafts WHERE id=? UNION ALL SELECT at FROM intents WHERE id=?",(key,key)).fetchone()
-            s.execute("INSERT OR IGNORE INTO outbox(id,body,at) VALUES(?,?,?)",(key,raw,old[0] if old else at))
-            s.execute("DELETE FROM drafts WHERE id=?",(key,))
-        if old: return
-        again.made(self.link,key,at)
-        # What the page or the command was built on. Without it the operation goes out now, and never a second time.
-        room=next((r for r in target.seen(self.link) if m.get("room") and (r["id"],r["rev"])==(m["room"],m["rev"])),None)
-        if room: target.pin(self.link,key,room)
+        # Also if two requests bring the same number at once: only one of them can remove it.
+        try: self.fresh.remove(key)
+        except KeyError: raise Error("not_new") from None
+        def note(sql,*args):
+            with closing(sqlite3.connect(self.db)) as s, s: s.execute(sql,(*args,key))
+        note("INSERT INTO outbox(body,at,id) VALUES(?,?,?)",raw,now())
+        try: return self.settle(key,raw,settled(m,submit(self.link,m,lambda: note("UPDATE outbox SET sent=1 WHERE id=?"))))
+        except Error as e:
+            if verdict(e):
+                # Refused on this machine, for example because the window is over: nothing left, so there is nothing to look up.
+                note("DELETE FROM outbox WHERE sent=0 AND id=?")
+                note("UPDATE outbox SET answer=? WHERE answer IS NULL AND id=?",encoded(dict(refused=str(e))))
+            raise
 
     def settle(self,key,raw,answer):
         """Close a number with an answer that belongs to its exact saved operation. Never replaces a different answer."""
@@ -423,14 +244,14 @@ class Owner:
             s.execute("BEGIN IMMEDIATE")
             row=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
             m=parsed(raw)
-            fits=row and row[0]==raw and again.sound(m,key)
+            fits=row and row[0]==raw and m and m.get("key")==key and m.get("op") in WRITES
             same_=lambda a: {k:v for k,v in a.items() if k!="duplicate"}
             if fits and (old:=kept(*row)): fits=same_(old)==same_(answer)
             # A message belongs to one operation. The same number twice means that one of the answers is not ours.
             elif fits and m["op"]=="post": fits=not any((parsed(a) or {}).get("id")==answer["id"] and (parsed(b) or {}).get("op")=="post"
                 for b,a in s.execute("SELECT body,answer FROM outbox WHERE id<>? AND answer IS NOT NULL",(key,)))
             if not fits: raise Error("incomplete_receipt",200)
-            # Also over an answer that was saved with fields missing.
+            # Also over a refusal, or an answer that was saved with fields missing.
             s.execute("UPDATE outbox SET answer=?,sent=1 WHERE id=?",(encoded(answer),key))
         return answer
 
@@ -440,72 +261,19 @@ class Owner:
         try: return settled(m,answer)
         except (KeyError,TypeError): raise Error("incomplete_receipt",200) from None
 
-    def sending(self,key):
-        with closing(sqlite3.connect(self.db)) as s, s: s.execute("UPDATE outbox SET sent=1 WHERE id=?",(key,))
-
-    def pending(self):
-        """`saved`: only on this machine, nothing has left. `busy`: refused once because of too much work, nothing was taken in.
-        `unsure`: sent, and no complete answer says what became of it."""
-        with closing(sqlite3.connect(self.db)) as s, s: rows=s.execute("SELECT id,body,at FROM outbox ORDER BY at").fetchall()
+    def pending(self,data=None):
+        """The operations that nobody has confirmed, described with the names that `data` shows."""
+        with closing(sqlite3.connect(self.db)) as s, s: rows=s.execute("SELECT id,body,answer,sent,at FROM outbox ORDER BY at").fetchall()
         out=[]
-        for key,body,at in rows:
-            state,m=self.local(key)["state"],parsed(body) or {}
-            if state!="stored": out.append(dict(key=key,op=m.get("op"),room=m.get("room"),at=at if type(at) is int and at>0 else None,state=state))
+        for key,body,answer,sent,at in rows:
+            state,m=standing(body,answer,sent),parsed(body) or {}
+            if state in ("saved","unsure"):
+                out.append(dict(key=key,op=m.get("op"),room=m.get("room"),at=at,state=state,body=m.get("body"),plan=m.get("plan"),mode=m.get("mode"),
+                                shown=describe(m,at,*((data["rooms"],data["people"]) if data else ()))))
         return out
 
-    def shown(self,data):
-        """The open operations with everything that a person needs to see before one of them goes out again."""
-        text=self.quoted(data)
-        def one(p):
-            state={v:k for k,v in STATE.items()}[p["state"]]
-            return dict(p,shown=original.describe(self.link,p["key"],state,self.record(p["key"]),data["rooms"],data["people"],text))
-        return [one(p) for p in self.pending()]
-
-    def quoted(self,data,pages=6):
-        """Reads the words of a message by its number, with only a few extra pages for a whole list."""
-        def learn(d): self.texts.update({x["id"]:(x["room"],x["body"]) for x in d["messages"]})
-        learn(data)
-        left=[pages]
-        def text(room,key):
-            before=None
-            while key not in self.texts:
-                need(left[0],"target_unverified")
-                left[0]-=1
-                try: page=self.snapshot(room,before)
-                except Error:
-                    left[0]=0
-                    raise
-                learn(page)
-                before=page["next"]
-                need(before or key in self.texts,"target_unverified")
-            where,body=self.texts[key]
-            need(where==room,"target_unverified")
-            return body
-        return text
-
-    def retry(self,key,agree=None):
-        """Send a saved operation once more, if a person has just seen exactly this one. `agree` is the digest of what the desk
-        showed, or asks at the terminal."""
-        if not self.local(key): self.absent(key)
-        raw,known=self.saved(key)
-        if known: return dict(known,duplicate=True)
-        m=parsed(raw)
-        need(m and m.get("op") in WRITES and m.get("key")==key and encoded(m)==raw,"unproven")
-        return self.write(m,agree)
-
-    def saved(self,key):
-        """The exact operation behind a number, and its answer if it has one."""
-        with closing(sqlite3.connect(self.db)) as s, s:
-            body=s.execute("SELECT body,answer FROM outbox WHERE id=?",(key,)).fetchone()
-        if body is None:
-            state=(self.local(key) or {}).get("state")
-            need(state!="draft","draft_only")
-            need(state!="refused","was_refused")
-            raise Error("no_local_record",404)
-        return body[0],kept(*body)
-
     def receipt(self,key):
-        """Reconcile the durable outbox without resubmitting an uncertain operation."""
+        """Ask for one saved operation. A complete receipt closes it here."""
         need(isinstance(key,str) and re.fullmatch("[a-f0-9]{32}",key),"need_key")
         with closing(sqlite3.connect(self.db)) as s, s:
             row=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
@@ -513,7 +281,7 @@ class Owner:
         result=self.link.api(dict(op="receipt",key=key,digest=proof(row[0])))
         if result!={"status":"unknown"}:
             m=parsed(row[0])
-            if not again.sound(m,key): raise Error("incomplete_receipt",200)
+            if not m: raise Error("incomplete_receipt",200)
             self.settle(key,row[0],self.answered(m,result))
         return result
 
@@ -521,14 +289,7 @@ class Owner:
         """Two separate facts: what this machine has saved, and what the gateway says now. Sends nothing again."""
         mine=self.local(key)
         need(mine,"no_local_record")
-        # A draft has no exact operation yet. Any digest will do to ask whether the gateway knows the number at all.
-        result=self.receipt(key) if self.holds(key) else self.link.api(dict(op="receipt",key=key,digest=proof("")))
-        if not self.holds(key) and result!={"status":"unknown"}: raise Error("incomplete_receipt",200)
-        return dict(result,local=mine["state"],first=mine["first"])
-
-    def holds(self,key):
-        """Whether the exact operation of this number is still open or closed here, rather than a draft or a refused one."""
-        with closing(sqlite3.connect(self.db)) as s, s: return bool(s.execute("SELECT 1 FROM outbox WHERE id=?",(key,)).fetchone())
+        return dict(self.receipt(key),local=mine["state"],first=mine["first"],shown=describe(mine["packet"],mine["first"]))
 
     def device_receipt(self,bot,key):
         """Find a stored device note by its original number, even after its right to publish ended."""
@@ -539,7 +300,6 @@ class Owner:
 
     def snapshot(self,room=None,before=None):
         data=whole(self.link.api(view(room,before)))
-        target.remember(self.link,data["rooms"])
         self.local_times(data["messages"])
         return data
 
@@ -654,8 +414,8 @@ class Owner:
                 except TimeoutError:
                     raise Error("wait_timeout") from None
 
-    def ask(self,room,body,plan,parallel=False,parent=None,ttl=600,key=None):
-        m=message(room,body,plan,parallel,parent,ttl,key or self.number())
+    def ask(self,room,body,plan,parallel=False,parent=None,ttl=600):
+        m=message(room,body,plan,parallel,parent,ttl,self.number())
         if parallel in ("panel","audit"):
             m["mode"]=parallel
         return self.write(m)

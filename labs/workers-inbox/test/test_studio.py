@@ -223,7 +223,6 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(len(other.pending()),1)
                 self.assertEqual(other.receipt(cmd["key"])["answer"],answer)
                 self.assertEqual(other.pending(),[])
-                self.assertEqual(other.retry(cmd["key"]),dict(answer,duplicate=True))
                 self.assertEqual(api.call_count,2)
                 for c in api.call_args_list:
                     self.assertEqual(c.args[0],dict(op="receipt",key=cmd["key"],digest=link.proof(link.encoded(cmd))))
@@ -235,12 +234,12 @@ class Recovery(unittest.TestCase):
             self.transport.disconnected_at="post"
             with self.assertRaisesRegex(Error,'network'): first(o,cmd)
             self.assertEqual(o.pending()[0]["key"],cmd["key"])
-            self.assertNotIn("body",o.pending()[0])
+            self.assertEqual((o.pending()[0]["body"],o.pending()[0]["plan"]),("仅留言",[]))
             other=Owner({})
-            with self.assertRaisesRegex(Error,'key_conflict'): other.write(dict(cmd,body="edited"))
-            for again in (lambda:other.retry(cmd["key"]),lambda:other.write(cmd)):
-                with self.assertRaisesRegex(Error,"maybe_sent"): again()
-            self.assertEqual([m["op"] for m in self.transport.sent],["post","receipt","receipt"])
+            for m in (cmd,dict(cmd,body="edited")):
+                for one in (o,other):
+                    with self.assertRaisesRegex(Error,"not_new"): one.write(m)
+            self.assertEqual([m["op"] for m in self.transport.sent],["post"])
             self.assertEqual([p["key"] for p in other.pending()],[cmd["key"]])
 
 

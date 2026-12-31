@@ -99,64 +99,46 @@ class Timeout(unittest.TestCase):
     def messages(self): return json.loads(self.lab.run_("a","--json","history","A–B"))["messages"]
 
     def slow(self,op):
-        """The first command, cut off by its own limit. Returns the number, the words before and the words after."""
+        """One command, cut off by its own limit."""
         self.relay.hold=op
         start=time.monotonic()
         done=self.lab.call("b","pair","say","虚构慢信","--to","bot-a","--yes")
         self.assertGreaterEqual(time.monotonic()-start,LIMIT)
         self.assertEqual((done.returncode,done.stdout),(1,""))
         self.assertNotIn("Traceback",done.stderr)
-        first,last=done.stderr.strip().split("\n",1)
-        self.assertIn("没看到回执时请勿重发",first)
-        key=first.split("本次编号 ")[1][:32]
-        # Either way the end names the same number and the same lookup as the beginning, and never a plain retry.
-        self.assertIn("trail pair receipt "+key,last)
-        self.assertNotIn("重试",last)
-        return key,last
+        return done.stderr
 
-    def replay(self,key,**options): return self.lab.call("b","pair","say","虚构慢信","--to","bot-a","--key",key,**options)
+    def test_slow_first_read_submits_and_saves_nothing_and_says_so(self):
+        text=self.slow("view")
+        self.assertEqual((self.relay.sent,self.messages()),([],[]))
+        for words in ("没有发出","没有保存"): self.assertIn(words,text)
+        for words in ("结果未知","本次编号"): self.assertNotIn(words,text)
+        self.assertIn("没有待核",self.lab.run_("b","pair","pending"))
 
-    def settled(self,key,ident):
-        """Looked up or repeated in any way, it stays the one note."""
+    def test_slow_answer_to_a_note_is_an_unknown_outcome(self):
+        """The same words whether the note was stored or never arrived: this device cannot tell."""
         t=self.lab
-        self.assertIn(ident,t.status("b",key))
-        for _ in range(2): self.assertEqual(json.loads(self.replay(key).stdout)["id"],ident)
-        self.assertEqual((self.relay.notes,[m["id"] for m in self.messages()]),([key],[ident]))
-        self.assertIn("没有待核",t.run_("b","pair","pending"))
+        for reached in (False,True):
+            with self.subTest(reached=reached):
+                self.relay.short=not reached
+                text=self.slow("notice")
+                self.relay.short=False
+                key=self.relay.sent[-1]
+                self.assertEqual(text.split("本次编号 ")[1][:32],key)
+                for words in ("结果未知","trail pair receipt "+key,"对方可能已经收到，另发可能收到两条","会得到新编号"): self.assertIn(words,text)
+                self.assertNotIn("没有发出",text)
+                listed=t.run_("b","pair","pending")
+                for words in (key,"结果待核","虚构慢信"): self.assertIn(words,listed)
+                shown=t.status("b",key)
+                if not reached:
+                    for words in ("虚构慢信","会话  ","首次保存","网关目前没有它的记录","对方可能已经收到"): self.assertIn(words,shown)
+                self.assertEqual((self.relay.sent.count(key),len(self.messages())),(1,int(reached)))
+        saved,=self.messages()
+        self.assertIn(saved["id"],shown)
+        self.assertNotIn(key,t.run_("b","pair","pending"))
         t.run_("a","pair","start")
         t.delivered("b",key)
-        self.assertEqual(json.loads(self.replay(key).stdout)["id"],ident)
-        self.assertEqual((self.relay.notes,len(t.inbox("a","虚构慢信"))),([key],1))
-
-    def test_slow_first_read_submits_nothing_and_says_so(self):
-        t=self.lab
-        key,last=self.slow("view")
-        self.assertEqual((self.relay.notes,self.messages()),([],[]))
-        for words in ("没有提交","没有发出","按原号核对","查无记录","没有变化","亲手确认"): self.assertIn(words,last)
-        self.assertNotIn("结果未知",last)
-        listed=t.run_("b","pair","pending")
-        for words in (key,"没有发出","查无记录","亲手确认"): self.assertIn(words,listed)
-        # The lookup is read-only, and nothing goes out without the person's own yes.
-        self.assertIn("未查到记录",t.status("b",key))
-        back=self.replay(key,stdin="\n")
-        self.assertEqual(back.returncode,1)
-        self.assertIn("not_sent",back.stderr)
-        self.assertEqual((self.relay.notes,self.messages()),([],[]))
-        sent=self.replay(key,stdin="yes\n")
-        self.assertEqual(sent.returncode,0,sent.stderr)
-        self.settled(key,json.loads(sent.stdout)["id"])
-
-    def test_slow_answer_to_a_stored_note_is_an_unknown_outcome(self):
-        t=self.lab
-        key,last=self.slow("notice")
-        saved,=self.messages()
-        self.assertEqual(self.relay.notes,[key])
-        for words in ("结果未知","可能已经入库","只按原号查询","请勿重发"): self.assertIn(words,last)
-        for words in ("没有提交","没有发出","亲手确认"): self.assertNotIn(words,last)
-        listed=t.run_("b","pair","pending")
-        for words in (key,"结果待核","请勿重发"): self.assertIn(words,listed)
-        self.assertNotIn("亲手确认",listed)
-        self.settled(key,saved["id"])
+        self.assertEqual((len(self.relay.sent),len(t.inbox("a","虚构慢信"))),(2,1))
 
 
 class Controls(unittest.TestCase):
@@ -194,7 +176,6 @@ class Controls(unittest.TestCase):
         self.assertEqual(note["recipients"],2)
         t.until(lambda:t.inbox("a","群信"))
         self.assertIn("等待",t.status("b",note["key"]))
-        self.assertEqual(json.loads(t.run_("b","pair","say","群信","-r","三人","--yes","--key",note["key"]))["id"],note["id"])
         t.run_("c","pair","start")
         t.delivered("b",note["key"])
         self.assertEqual([len(t.inbox(x,"群信")) for x in "abc"],[1,0,1])

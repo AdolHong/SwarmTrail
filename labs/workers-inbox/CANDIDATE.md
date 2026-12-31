@@ -30,13 +30,11 @@ M2 工作台按现有代码只在 `labs/workers-inbox` 的源码副本里使用�
 
 **要由产品方决定**：0.2.1.dev1 的轮包该含哪些模块、是否批准，以及工作台是继续按源码使用、单独打包，还是装进轮包。
 
-## 原号能否再提交
+## 编号只提交一次
 
-以下是现有实现，三组返修可能会改动它。
+下表的测试结果来自更早的提交。此后按负责人 2026-12-30 的决定去掉了按原号重发：每个编号只由程序生成，只提交一次，之后只能查询，要再发就用原内容另发一条，见 [PAIRING.md](PAIRING.md#编号只提交一次)。只为重提服务的 `test_again.py`、`local_table.py`、`local_retry.py`、`local_target.py`、`local_closed.py` 和 `local_intent.py` 已删，仍成立的判据在 `test_once.py` 和 `local_once.py`。
 
-所有入口共用 `studio/again.py` 的一处判断，规则见 [PAIRING.md](PAIRING.md#原号只属于原会话)。每次都先向网关查询。**可能已经交出过的编号，网关明确查无也只许查询，不重发。** 只有从未交出、记录完整、条件都没变，并且网关明确查无时，才由本人确认后提交一次。`test/test_again.py` 从源码核对没有别的重提路径。
-
-查回执时对方恰好签收，会重新读取并确认。重新确认失败按答复不完整处理，提交 0，不论编号有没有交出过。
+查回执时对方恰好签收，会重新读取并确认。重新确认失败按答复不完整处理，不结案。
 
 ## 各项状态
 
@@ -170,7 +168,7 @@ python3 -I -B test/local_install.py --isolated --faults
 DESK_PLAYWRIGHT=/path/to/playwright/index.mjs node --test test/local_desk.mjs
 ```
 
-`local_stop.py`、`local_candidate.py`、`local_intent.py`、`local_closed.py`、`local_table.py` 和 `local_retry.py` 也要用 `DESK_PLAYWRIGHT` 指定浏览器。仓库根目录另跑 `python3 ci/check.py full`。
+`local_stop.py`、`local_candidate.py` 和 `local_once.py` 也要用 `DESK_PLAYWRIGHT` 指定浏览器。仓库根目录另跑 `python3 ci/check.py full`。
 
 ## 退回
 

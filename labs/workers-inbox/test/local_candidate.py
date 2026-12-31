@@ -15,7 +15,6 @@ import unittest
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import local_stop
-import person
 import versions
 from local_order import Order,Owner,gen,link
 
@@ -31,10 +30,9 @@ class Lab(Order):
         return owner.room(room["id"])
     def notice(self,room,text,*more,who="atlas"):
         """The device's own command, in its own home, from the program that is installed there."""
-        key=gen()
-        done=self.trail(who,"notice",who,room["id"],str(room["rev"]),key,"--window",self.cfg["space"],"--stdin",*more,text=text)
+        done=self.trail(who,"notice",who,room["id"],str(room["rev"]),"--window",self.cfg["space"],"--stdin",*more,text=text)
         self.assertEqual(done.returncode,0,done.stderr)
-        return key,json.loads(done.stdout)["id"]
+        return json.loads(done.stdout)["key"],json.loads(done.stdout)["id"]
     def trail(self,name,*args,text=""):
         d=self.base(name)/"studio"/self.cfg["space"]
         if not d.exists():
@@ -44,7 +42,7 @@ class Lab(Order):
         wheel=self.base(name)/"websockets.whl"
         if not wheel.exists(): wheel.symlink_to(link.PACKAGE/"node_modules/websockets.whl")
         env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)}
-        return person.trail(str(link.PACKAGE/"trail"),list(args),d,stdin=text,env=env)
+        return subprocess.run([sys.executable,"-I","-B",str(link.PACKAGE/"trail"),*args],input=text,text=True,capture_output=True,timeout=30,env=env)
     def message(self,room,mid): return next(m for m in self.facts(room)["messages"] if m["id"]==mid)
     def received(self,name,mid): return [e for e in self.log(name,"received") if e["id"]==mid]
 

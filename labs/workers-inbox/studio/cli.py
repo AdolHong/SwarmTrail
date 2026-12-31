@@ -6,9 +6,9 @@ import sqlite3
 import sys
 
 from studio.link import CLOSED,DEFAULT,READ,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
-from studio.notice import stamp
 from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,halt,may_have_run,roles,select,unconfirmed
-from studio import again,provision,target as targets,timeline
+from studio import provision,timeline
+from studio.original import anew,describe,lines
 from studio.timeline import outcome,refused
 
 
@@ -41,7 +41,6 @@ def parser():
         a.add_argument("body")
         a.add_argument("-r","--room",help="会话名或 ID 前缀。仅有一个会话时可省略")
         a.add_argument("--reply",help="引用同会话内的消息编号")
-        a.add_argument("--key",help="按原号再交本机已存的同一条。先查询，再由你在终端亲手确认。新内容不要带它，新编号由程序生成")
         if action=="ask":
             a.add_argument("--to",required=True,help="一个或多个 Bot，例 atlas,iris,quill")
             mode=a.add_mutually_exclusive_group()
@@ -73,7 +72,6 @@ def parser():
     a=s.add_parser("receipt",help="只核对原操作的网关回执，不重发")
     a.add_argument("key")
     a.add_argument("--from",dest="device",choices=DEFAULT,help="按设备主动留言的完整原操作编号查询")
-    s.add_parser("retry",help="按原编号再交本机已存的一条。先查询并列出原内容，再由你在终端亲手确认").add_argument("key")
     return p
 
 
@@ -238,14 +236,10 @@ def run():
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
     if cmd=="pending":
-        words=dict(saved="只存在本机，没有发出",unsure="已发出，结果不明",busy="网关因任务太多拒绝过一次，没有入库",refused="网关已拒绝，只能查询")
-        # `draft` was kept before its first read and never submitted. Notes a device sent are kept on that device.
-        pending=owner.pending()+[dict(key=d["key"],op="draft",state="saved",room=None,at=d["at"],text=d["text"],intent=d["intent"]) for d in owner.drafts()]
-        def about(p):
-            if p["op"]!="draft": return ""
-            plan=p["intent"]["plan"]
-            return "  "+("委托 "+"、".join(plan) if plan else "留言")+"  "+p["text"]
-        return show(pending,*([f"{p['op'] or '无法辨认'}  {p['key']}  {words[p['state']]}  首次保存 {again.when(p['at'])}{about(p)}" for p in pending] or ["没有待核对的提交。"]),
+        words=dict(saved="只存在本机，没有发出",unsure="已发出，结果不明")
+        # Notes a device sent are kept on that device.
+        pending=owner.pending()
+        return show(pending,*([f"{p['op'] or '无法辨认'}  {p['key']}  {words[p['state']]}\n"+lines(p["shown"])+"\n"+anew(p["state"]=="unsure") for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
         with receipt_errors(a.key,"是否结案以发出它的设备为准，这次无法核实最新状态"): result=owner.device_receipt(a.device,a.key)
@@ -264,38 +258,23 @@ def run():
     if cmd=="receipt":
         mine=owner.local(a.key)
         need(mine,"no_local_record")
-        here={"draft":"本机有这个编号的草稿，没有发出","saved":"本机有这个编号的操作，只存在本机，没有发出","unsure":"本机记为已发出，结果不明",
-              "stored":"本机已有网关的回执，已结案","refused":"本机记得这个编号被网关拒绝过","busy":"网关因任务太多拒绝过这个编号一次，没有入库"}[mine["state"]]+"。首次保存 "+again.when(mine["first"])+"。"
+        here={"saved":"本机有这个编号的操作，只存在本机，没有发出","unsure":"本机记为已发出，结果不明",
+              "stored":"本机已有网关的回执，已结案","refused":"本机记得这个编号被网关拒绝过"}[mine["state"]]+"。\n"+lines(describe(mine["packet"],mine["first"]))
+        on=anew(mine["state"]=="unsure")
         try:
             with receipt_errors(a.key,CLOSED if mine["state"]=="stored" else "仍待核对"): result=owner.lookup(a.key)
         except Error as e:
             if str(e)=="key_conflict":
-                raise Unsure(here+"网关已收到同一编号的另一份内容，与本机保存的不同，这次无法核实最新状态。请勿重发，请保留原记录并核对原操作。（key_conflict）",e.status) from None
-            provision.trace(here+("这次无法核实最新状态。" if mine["state"]=="stored" else "网关有没有收到，这次无法得知。"))
+                raise Unsure(here+"\n网关已收到同一编号的另一份内容，与本机保存的不同，这次无法核实最新状态。请勿重发，请保留原记录并核对原操作。（key_conflict）",e.status) from None
+            provision.trace(here+"\n"+("这次无法核实最新状态。" if mine["state"]=="stored" else "网关有没有收到，这次无法得知。"+on))
             raise
         if result["status"]=="unknown" and mine["state"]=="stored":
             return show(result,here,"本次却未查到记录，这次无法核实最新状态。请勿重发，稍后按原号再次查询。")
         if result["status"]=="unknown":
-            return show(result,here,"网关目前没有这个编号的记录，先前的提交可能还在途中，结果未知。未重发，请稍后按原号再次查询。" if mine["state"]=="unsure" else
-                        "网关没有收到这个编号的操作。未重发。")
+            return show(result,here,("网关目前没有这个编号的记录，先前的提交可能还在途中，结果未知。未重发。" if mine["state"]=="unsure" else
+                        "网关没有收到这个编号的操作。未重发。")+on)
         answer=result["answer"]
         return show(result,here,"网关已收到并记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
-    def open_(e,step=""):
-        """The words for an answer that proves nothing, or None for a plain refusal."""
-        if str(e)!="network" and not e.outside and e.status<500: return None
-        mine=owner.local(a.key)
-        if not mine: return Unsure(("没有等到网关的答复。" if str(e)=="network" or not e.outside else "答复不能确认来自本窗口的网关，或缺少必需的内容。")+
-            "本机没有编号 "+a.key+" 的原记录，没有发出。只能稍后按原号查询。（"+str(e)+"）",e.status)
-        if mine["state"]=="stored":
-            answer=owner.saved(a.key)[1]
-            return Unsure("原操作编号 "+a.key+" "+CLOSED+"。网关早先的回执是 "+(answer.get("id") or answer.get("room") or answer.get("bot"))+"，没有重发。"
-                +(step+"这一步没有得到可核实的答复。" if step else "")+"请勿重发，稍后用 ./trail receipt "+a.key+" 只读查询。（"+str(e)+"）",e.status)
-        why="没有等到网关的答复。" if str(e)=="network" or not e.outside else "答复不能确认来自本窗口的网关，或缺少必需的内容。可能是别的页面或窗口作答，先不要重发。"
-        return Unsure(why+owner.unsent(a.key)+"（"+str(e)+"）",e.status)
-    if cmd=="retry":
-        # Everything that is about to go out again is listed first. Then only the person at this terminal can say yes.
-        try: return show(owner.retry(a.key,again.typed()))
-        except Error as e: raise open_(e) or e from None
     if cmd=="trace":
         data=owner.trace(a.id)
         return show(data,*(x for x in trace_lines(data) if not (plain and x==NO_WORK)))
@@ -325,24 +304,14 @@ def run():
                     "曾要求关闭但没有得到确认，窗口可能仍开着。请执行 ./trail stop。" if closing else hint)
     if cmd=="new": return show(owner.create(a.title,roles(a.bots),a.dm))
     if cmd in ("ask","say"):
-        typed=bool(a.key)
-        a.key=a.key or owner.number()
         plan=[x.strip().lstrip("@") for x in a.to.split(",")] if cmd=="ask" else []
         mode=next((m for m in ("audit","panel") if getattr(a,m,False)),"parallel" if getattr(a,"parallel",False) else "sequence")
-        # All that decides the outcome is saved with the number, before the first read.
-        saying=dict(message(dict(id=None,rev=None),a.body,plan,False,a.reply,getattr(a,"ttl",600),a.key),mode=mode)
-        try: new=owner.keep(a.key,saying)
-        except Error as e: raise open_(e) or e from None
-        if new: targets.guess(owner.link,a.key,lambda rooms: select(rooms,a.room))
         try:
-            r=owner.room(a.room) if new else owner.kept_room(a.key,a.room)
-            if new: targets.pin(owner.link,a.key,r)
-            sent=owner.holds(a.key) or owner.local(a.key)["state"]=="refused"
-            if a.reply and not sent: saying["parent"]=owner.find_message(r["id"],a.reply)["id"]
+            r=owner.room(a.room)
+            parent=owner.find_message(r["id"],a.reply)["id"] if a.reply else None
         except Error as e:
-            if lost:=open_(e,"这次读取会话和成员"): raise lost from None
-            if new and e.status!=503: owner.forget(a.key)
-            raise
+            if str(e)!="network" and not e.outside and e.status<500: raise
+            raise Unsure("没有得到可核实的网关答复。没有发出，也没有保存。请稍后重新执行这条命令。（"+str(e)+"）",e.status) from None
     else: r=owner.room(a.room)
     rid=r["id"]
     if cmd=="minutes":
@@ -357,9 +326,14 @@ def run():
               owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
         return show(done,"已保存 "+done["room"],*([] if plain else [HALTED]))
     if cmd in ("ask","say"):
-        try: answer=owner.retry(a.key,again.typed()) if sent else owner.write(dict(saying,room=rid,rev=r["rev"]),again.typed() if typed else None)
+        key=owner.number()
+        try: answer=owner.write(dict(message(r,a.body,plan,False,parent,getattr(a,"ttl",600),key),mode=mode))
         except Error as e:
-            raise open_(e) or e from None
+            mine=owner.local(key)
+            if not mine or mine["state"]=="refused": raise
+            sent=mine["state"]=="unsure"
+            raise Unsure(("没有等到网关的答复。" if str(e)=="network" or not e.outside else "答复不能确认来自本窗口的网关，或缺少必需的内容。可能是别的页面或窗口作答。")+
+                ("这次提交的结果未知，可能已经入库。" if sent else "没有发出。")+"编号 "+key+"、原内容和首次时间已存在本机。请用 ./trail receipt "+key+" 只读查询。"+anew(sent)+"（"+str(e)+"）",e.status) from None
         if cmd=="ask" and a.wait:
             if not a.json: print(f"已入库  {answer['id']}  ·  {r['title']}",flush=True)
             try: return conversation(owner.wait(rid,answer["id"],a.wait))
@@ -377,8 +351,6 @@ def run():
 HINTS={
     "not_closed":"没有关闭，窗口仍开着。",
     **WORDS,
-    **targets.HINTS,
-    **again.HINTS,
     "unknown_state":"存在无法识别的业务状态。保留原件与全部伴随日志，使用原写入版本核对，勿重建或重发。",
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
     "draining":"已停收，请等待在途工作结束后再执行保全，勿重发。",
@@ -408,7 +380,6 @@ HINTS={
     "not_found":"没有找到这条记录。请核对编号和会话。",
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
     "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
-    "draft_only":"本机有这个编号的草稿，没有发出，没有可以原样重试的提交。原条件都不变时，请用原命令加 --key 和这个编号提交。有任何改动，请不带 --key 再发一次，由程序生成新编号。",
     "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。",
     "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
@@ -419,7 +390,7 @@ HINTS={
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "delegate_denied":"旁听成员不能发起委托。",
-    "key_conflict":"没有发出，原记录没有变动。原编号只代表首次保存的那一份：类型、收件人、正文、期限、引用和会话，有一项不同就不能再用它。要按新内容发，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
+    "key_conflict":"网关已有同一编号的另一份内容，没有采用。请保留原记录并核对原操作。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
     "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",

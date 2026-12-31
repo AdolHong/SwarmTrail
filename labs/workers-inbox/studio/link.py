@@ -126,6 +126,7 @@ def ended(e):
 
 # What every command says about a refusal that is not special to it. Each names what happened and what to do next.
 WORDS={
+    "not_new":"没有发出。每个编号只由程序生成，只提交一次，这个编号只能查询。要发送，请重新填写并核对。",
     "invalid_request":"请求内容不合适，这次没有发出。正文为 1 到 1200 字，编号、版本和期限要完整，请核对后再发。",
     "too_large":"内容太长，这次没有发出。请缩短后再发。",
     "bad_operation":"操作或编号不合适，这次没有发出。请核对命令，编号为 32 位小写十六进制。",
@@ -215,6 +216,15 @@ def submit(link,packet,mark,**kw):
     finally: LEAVING.reset(token)
     mark()
     return result
+
+
+# Any other 429 may come from something in between.
+LIMITS={"busy","window_full","room_limit","notice_limit","delegation_limit"}
+
+
+def verdict(e):
+    """This window's gateway, or this machine, said no. Everything else leaves the outcome open."""
+    return not e.outside and 400<=e.status<500 and e.status!=408 and (e.status!=429 or str(e) in LIMITS)
 
 
 # A complete receipt was kept here before. A lost answer now takes nothing back, and proves nothing new either.
@@ -332,7 +342,6 @@ class Link:
         try: self.route=route.of(self.cfg,getattr(self,"home",None))
         except route.Refused as e: raise Error(e.code) from None
         self.tls=None if self.local else ssl.create_default_context()
-        self.rooms=False        # Set by the running member alone: also hear about changes of its own rooms.
         self.asking=False       # Only while checking a stop: ask the gateway whatever this clock or an old record says.
 
     def headers(self):
@@ -419,7 +428,7 @@ class Link:
     def stream(self):
         from_web=wheel()
         wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+("/ubuntu/stream" if self.cfg.get("ubuntu") else "/stream")
-        headers={**self.headers(),SPEAKS:VERSION,**({"X-SwarmTrail-Rooms":"1"} if self.rooms else {})}
+        headers={**self.headers(),SPEAKS:VERSION}
         try:
             with self.route.open(self.parts.hostname,self.port) as sock:
                 with from_web(wsurl,sock=sock,ssl=self.tls,
