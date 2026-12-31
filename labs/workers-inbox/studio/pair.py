@@ -12,11 +12,11 @@ from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
 from studio import host,issued,link,provision,real
-from studio.endpoint import ENDED,Endpoint,LONGEST,LOST,Letters,MOST,TWICE,called,config,find,waiting
+from studio.endpoint import ENDED,Endpoint,LONGEST,LOST,Letters,MOST,TWICE,called,config,find,observed,peer,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 from studio.original import when
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","endpoint","issued","pair","page","pairdesk")),
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","endpoint","issued","pair","page","pairdesk")),
        "desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
@@ -74,14 +74,17 @@ def say(end,text,reply=None,ttl=None,yes=False):
     return dict(key=key,id=end.rows("SELECT id FROM sent WHERE key=?",key)[0]["id"])
 
 
+def missed(e): return "网关的答复和本机记录对不上，无法核实，没有采用。" if str(e)=="incomplete_receipt" else "这次没有问到网关。"
+
+
 def receipt(key):
     """What became of a note, by its number. From the records here, and from the gateway while it still has one. Never sends."""
     need(re.fullmatch(ID,key),"need_key")
     end,row=find(key)
     if not row:
         end=Endpoint(config())
-        note,=end.api(dict(op="status",keys=[key]))["notes"]
-        return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。"+("网关也没有它的记录。" if note.get("state")=="unknown" else "网关有它的记录，正文只在写它的那台电脑上。")
+        known=end.known(key)
+        return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。"+("网关有它的记录，正文只在写它的那台电脑上。" if known else "网关也没有它的记录。")
     try: current=config()["space"]
     except Error: current=None
     asked=""
@@ -90,7 +93,7 @@ def receipt(key):
     elif not row["record"] or waiting(row):
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+TWICE if row["tried"] else "。")
-        except Error as e: asked="这次没有问到网关，以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
+        except Error as e: asked=missed(e)+"以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
     shown=Letters(end)
     return shown.one(next(r for r in shown.sent if r["key"]==key))+("\n"+asked if asked else "")
 
@@ -100,7 +103,7 @@ def cancel(key):
     end,row=find(key)
     need(row and end.cfg["space"]==config()["space"],"note_unavailable")
     end=Endpoint(end.cfg)
-    try: need(end.adopt(end.api(dict(op="cancel",key=key))),"incomplete_receipt")
+    try: end.cancel(key)
     except Error as e:
         if verdict(e): raise
         raise Unsure("取消的结果不明。用 pair receipt "+key+" 只读查询。（"+str(e)+"）",e.status) from None
@@ -130,14 +133,15 @@ def status():
     try:
         if not end.get("ended"): Endpoint(cfg).look()
         old=""
-    except Error as e: old="这次没有问到网关，以下是本机最后知道的。（"+str(e)+"）"
+    except Error as e: old=missed(e)+"以下是本机最后知道的。（"+str(e)+"）"
     shown=Letters(end)
     view=shown.view or dict(endpoints=[],room={})
     room=view["room"]
-    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+("在线" if end.get("online") and end.running() else "程序在运行，正在重连" if end.running() else "没有上线，用 pair start"),
-        *("对方  "+called(e["identity"])+"，"+("在线" if e["online"] else "离线") for e in view["endpoints"] if e["endpoint"]!=cfg["endpoint"] and not e["revoked"]),
+    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+end.standing(),
+        "收信程序  "+("在运行" if end.running() else "没有运行"+("" if end.get("ended") else "，用 pair start")),
+        *("对方  "+called(e["identity"])+"，"+peer(e,view) for e in view["endpoints"] if e["endpoint"]!=cfg["endpoint"]),
         "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),
-        "今天还能写  "+str(room["left"])+" / "+str(room["max"])+" 条" if room and not end.get("ended") else ""]))
+        observed("今天还能写  "+str(room["left"])+" / "+str(room["max"])+" 条",view["seen"]) if room and not end.get("ended") else ""]))
 
 
 def autostart(on):
@@ -235,7 +239,7 @@ def run():
     print(result if isinstance(result,str) else encoded(result))
 
 
-def online(yes): return "已上线。" if yes else "已在后台运行，还没有连上网关，会一直重试。用 pair status 查看。"
+def online(yes): return "已上线。" if yes else "正在连接，还没有确认。收信程序在后台运行，会一直重试。用 pair status 查看。"
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"
@@ -245,6 +249,7 @@ BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保�
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
 ISSUED={
+    "incomplete_receipt":"网关的答复和这次请求或本机记录对不上，无法核实，没有采用，本机记录没有改动。没有重发，请稍后按原编号只读查询。",
     "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",

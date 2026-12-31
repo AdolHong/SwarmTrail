@@ -131,7 +131,7 @@ class Trial:
             time.sleep(.1)
         return found
 
-    def online(self,x): return self.rows(x,"SELECT value FROM facts WHERE name='online'")==[("true",)]
+    def online(self,x): return self.rows(x,"SELECT 1 FROM facts WHERE name='joined' AND value!='null'")==[(1,)]
     def got(self,x): return [r[0] for r in self.rows(x,"SELECT body FROM received ORDER BY rowid")]
 
     def crash(self,x):
@@ -257,16 +257,19 @@ class Trial:
         self.step("Mac","pair install · 仅模拟首装，全程只用虚构样例")
         self.do("a","install",simulate=True)
 
-    def story(self):
-        begun=time.monotonic()
-        self.install()
-        assert json.loads(self.do("a","inspect"))==dict(state="none",pairing=None)
+    def unpack(self):
         self.step("Mac","pair bundle · 无密钥程序包，交给 Linux")
         made=json.loads(self.do("a","bundle"))
         assert hashlib.sha256(Path(made["file"]).read_bytes()).hexdigest()==made["sha256"]
         with ZipFile(made["file"]) as z:
             assert not any("install" in p or p.endswith((".pem","token","grant")) for p in z.namelist())
             z.extractall(self.code["b"])
+
+    def story(self):
+        begun=time.monotonic()
+        self.install()
+        assert json.loads(self.do("a","inspect"))==dict(state="none",pairing=None)
+        self.unpack()
         self.pair(lose="open" if self.faults else "")
         self.letters()
         self.reboot()

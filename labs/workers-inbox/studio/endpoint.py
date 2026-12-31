@@ -1,6 +1,6 @@
 """One computer of a long-lived pairing: its own records, its receiver and what a person is told. LOCAL-ISSUER.md has the
 contract. The gateway keeps no text once a note is settled, so what is shown comes from the records here."""
-from contextlib import closing
+from contextlib import closing,contextmanager
 import fcntl
 import json
 import os
@@ -10,12 +10,13 @@ import signal
 import sqlite3
 import time
 
-from studio import host,link
-from studio.link import HOME,ID,Error,Link,Mismatch,folder,gen,log,matching,need,now,proof,read,save,submit,verdict
+from studio import answers,host,link
+from studio.answers import digest
+from studio.link import HOME,ID,Error,Link,Mismatch,folder,gen,log,matching,need,now,read,save,submit,verdict
 from studio.original import when
 
 ACTIVE=HOME/"pairing"
-QUIET=90                    # Seconds without an answer to the heartbeat. Then the connection is taken for dead.
+QUIET=90                    # Seconds without an answer to the heartbeat. Then the connection is taken for dead, and what was seen before for old.
 LONGEST,MOST=4000,30*86400
 FINAL={"revoked","pairing_gone","wrong_grant","not_paired","stored_version"}
 NAME={"bot-a":"Mac","bot-b":"Linux"}
@@ -41,9 +42,6 @@ def config(space=None,old=False):
     return cfg
 
 
-def digest(key,conversation,reply,body): return proof("\n".join((key,conversation,reply or "",body)))
-
-
 class Endpoint(Link):
     BEAT,PING=30,dict(ping_interval=None)
 
@@ -65,7 +63,16 @@ class Endpoint(Link):
               ttl INTEGER NOT NULL, made INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0, reason TEXT, id TEXT, record TEXT);
             CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, key TEXT NOT NULL, conversation TEXT NOT NULL, endpoint TEXT NOT NULL,
               in_reply_to TEXT, body TEXT, digest TEXT NOT NULL, stored INTEGER NOT NULL, got INTEGER NOT NULL, state TEXT);
-            CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);""")
+            CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS doubts (note TEXT PRIMARY KEY, at INTEGER NOT NULL);""")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='sent_id'").fetchone():
+            with db:
+                # Two notes under one number: an earlier program took one of them wrongly, and nobody can tell which. Both are open again.
+                db.execute("BEGIN IMMEDIATE")
+                twice="SELECT id FROM sent WHERE id IS NOT NULL GROUP BY id HAVING count(*)>1"
+                db.execute("INSERT OR IGNORE INTO doubts SELECT key,? FROM sent WHERE id IN ("+twice+")",(now(),))
+                db.execute("UPDATE sent SET id=NULL,record=NULL,tried=1 WHERE id IN ("+twice+")")
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS sent_id ON sent(id)")
         return db
 
     def rows(self,q,*args):
@@ -80,49 +87,91 @@ class Endpoint(Link):
 
     def put(self,name,value): self.run("INSERT OR REPLACE INTO facts VALUES(?,?)",name,json.dumps(value))
 
+    def doubt(self,note):
+        """The gateway contradicts what is on record. The record stays, and a person hears of it."""
+        self.run("INSERT OR IGNORE INTO doubts VALUES(?,?)",note,now())
+
+    # Whether the program runs is one thing, see running(). Whether the gateway lets this computer in is another, and only it can say so.
+    def confirm(self):
+        """The gateway has just been heard on this connection. Never again after its last word."""
+        with closing(self.db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            last=db.execute("SELECT value FROM facts WHERE name='ended' AND value!='null'").fetchone()
+            if not last: db.execute("INSERT OR REPLACE INTO facts VALUES('joined',?)",(json.dumps(now()),))
+        if last: raise Error(json.loads(last[0]))
+
+    def away(self): self.put("joined",None)
+
+    def over(self,why):
+        """The last word of the gateway. In the same step this computer stops being online, whichever program heard it."""
+        with closing(self.db()) as db, db: db.executemany("INSERT OR REPLACE INTO facts VALUES(?,?)",[("ended",json.dumps(why)),("joined","null")])
+
+    def online(self):
+        seen=self.get("joined")
+        return bool(seen) and fresh(seen) and not self.get("ended") and self.running()
+
+    def standing(self):
+        """How this computer stands, in the words of every place that shows it."""
+        ended,seen=self.get("ended"),self.get("joined")
+        if ended: return OUT.get(ended,"已停止，网关不再接受")
+        if not self.running(): return "没有上线"
+        return observed("在线",seen) if seen else "正在连接，还没有确认"
+
     def api(self,data,**kw):
         try: return super().api(data,**kw)
         except Error as e:
-            if self.final(e): self.put("ended",str(e))
+            if self.final(e): self.over(str(e))
             raise
 
     @staticmethod
     def final(e): return not e.outside and str(e) in FINAL
 
-    # What the gateway says about notes
-    def adopt(self,record):
-        """Keep what it says about a note of ours. Its record is short-lived and ours is not, so less than before changes nothing."""
-        if not isinstance(record,dict) or record.get("state")=="unknown": return False
-        row=self.rows("SELECT * FROM sent WHERE key=?",str(record.get("key")))
-        if not row: return False
-        to=record.get("to")
-        if not (isinstance(record.get("id"),str) and re.fullmatch(ID,record["id"]) and type(record.get("stored")) is int and
-                (row[0]["body"] is None or record.get("digest")==digest(row[0]["key"],row[0]["conversation"],row[0]["in_reply_to"],row[0]["body"])) and
-                isinstance(to,list) and to and all(isinstance(d,dict) and d.get("state") in WORDS and type(d.get("pushed")) is bool for d in to)):
-            raise Error("incomplete_receipt",200)
-        # The answer to a command and the news on the connection come to two programs. The later fact wins, not the later writer.
-        far=lambda r: sum(2*(d["state"]!="waiting")+d["pushed"] for d in r["to"])
+    # What the gateway says. All of it passes studio/answers.py before anything is written.
+    def peers(self): return self.get("peers") or self.look() and self.get("peers")
+
+    def adopt(self,found):
+        """`found`: for every number that was asked, the record in the answer. All of them are taken or none."""
+        if not found: return
+        peers,clash=self.peers(),[]
         with closing(self.db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            before=db.execute("SELECT record FROM sent WHERE key=?",(record["key"],)).fetchone()[0]
-            if not before or far(record)>=far(json.loads(before)):
-                db.execute("UPDATE sent SET id=?,record=?,tried=1 WHERE key=?",(record["id"],json.dumps(record),record["key"]))
-        return True
+            for key,r in found.items():
+                row=db.execute("SELECT * FROM sent WHERE key=?",(key,)).fetchone()
+                answers.sure(row)
+                before=answers.mine(r,row,self.cfg["endpoint"],peers)
+                answers.sure(not db.execute("SELECT 1 FROM sent WHERE id=? AND key!=? UNION ALL SELECT 1 FROM received WHERE id=?",(r["id"],key,r["id"])).fetchone())
+                new=answers.onward(before,r)
+                if new: db.execute("UPDATE sent SET id=?,record=?,tried=1 WHERE key=?",(r["id"],json.dumps(dict(new,seen=now())),key))
+                else: clash.append(key)
+            if clash: db.rollback()
+        for key in clash: self.doubt(key)
+        answers.sure(not clash)
 
     def ask(self,keys):
         """Reads only. Returns the numbers that the gateway has no record of."""
         missing=[]
         for i in range(0,len(keys),50):
-            part=keys[i:i+50]
-            answer=self.api(dict(op="status",keys=part)).get("notes")
-            need(isinstance(answer,list) and [n.get("key") for n in answer if isinstance(n,dict)]==part,"incomplete_receipt")
-            missing+=[n["key"] for n in answer if not self.adopt(n)]
+            found=answers.listed(self.api(dict(op="status",keys=keys[i:i+50])),keys[i:i+50],"key")
+            self.adopt({r["key"]:r for r in found if not answers.unknown(r)})
+            missing+=[r["key"] for r in found if answers.unknown(r)]
         return missing
+
+    def known(self,key):
+        """Whether the gateway has a note that is not in the records here, whoever wrote it."""
+        r,=answers.listed(self.api(dict(op="status",keys=[key])),[key],"key")
+        if answers.unknown(r): return False
+        answers.record(r,key,self.cfg["conversation"],[self.cfg["endpoint"],*self.peers()])
+        return True
 
     def look(self):
         view=self.api(dict(op="view"))
-        need(isinstance(view.get("endpoints"),list) and view.get("me")==self.cfg["endpoint"] and view.get("conversations"),"incomplete_receipt")
-        self.put("view",dict(view,seen=now()))
+        with closing(self.db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            facts={r["name"]:json.loads(r["value"]) for r in db.execute("SELECT * FROM facts WHERE name IN ('view','peers')")}
+            before=facts.get("view")
+            answers.view(view,self.cfg,facts.get("peers"),before)
+            if not before or view["now"]>=before["now"]: db.execute("INSERT OR REPLACE INTO facts VALUES('view',?)",(json.dumps(dict(view,seen=now())),))
+            if not facts.get("peers"): db.execute("INSERT OR REPLACE INTO facts VALUES('peers',?)",(json.dumps([e["endpoint"] for e in view["endpoints"] if e["endpoint"]!=view["me"]]),))
         return view
 
     # Sending
@@ -137,9 +186,8 @@ class Endpoint(Link):
         key,conversation=gen(),self.cfg["conversation"]
         self.run("INSERT INTO sent(key,conversation,in_reply_to,body,ttl,made) VALUES(?,?,?,?,?,?)",key,conversation,reply,body,ttl,now())
         try:
-            self.adopt(submit(self,dict(op="say",key=key,conversation=conversation,in_reply_to=reply,body=body,ttl=ttl),
-                              lambda: self.run("UPDATE sent SET tried=1 WHERE key=?",key)))
-            need(self.rows("SELECT 1 FROM sent WHERE key=? AND record IS NOT NULL",key),"incomplete_receipt")
+            self.adopt({key:submit(self,dict(op="say",key=key,conversation=conversation,in_reply_to=reply,body=body,ttl=ttl),
+                                   lambda: self.run("UPDATE sent SET tried=1 WHERE key=?",key))})
         except Error as e:
             e.key=None
             if e.unsent or verdict(e): self.run("DELETE FROM sent WHERE key=?",key)
@@ -149,44 +197,75 @@ class Endpoint(Link):
             raise
         return key
 
+    def cancel(self,key):
+        r=self.api(dict(op="cancel",key=key))
+        answers.record(r,key,self.cfg["conversation"],[self.cfg["endpoint"]])
+        answers.cancelled(r)
+        self.adopt({key:r})
+
     # Receiving
     def take(self,notes):
         """First on this disk, then the signature. The gateway drops its copy only for the very text that it handed over."""
-        good=[]
+        good,peers=[],self.peers()
         for n in notes if isinstance(notes,list) else ():
             try:
-                need(all(isinstance(n[k],str) and re.fullmatch(ID,n[k]) for k in ("id","key","conversation","endpoint")) and type(n["stored"]) is int and
-                     isinstance(n["body"],str) and n["digest"]==digest(n["key"],n["conversation"],n["in_reply_to"],n["body"]),"bad_note")
+                answers.letter(n,self.cfg["conversation"],peers)
                 with closing(self.db()) as db, db:
-                    kept=db.execute("SELECT digest FROM received WHERE id=?",(n["id"],)).fetchone()
-                    need(not kept or kept[0]==n["digest"],"bad_note")
+                    kept=db.execute("SELECT * FROM received WHERE id=? OR key=?",(n["id"],n["key"])).fetchone()
+                    answers.sure(all(kept[k]==n[k] for k in ("id","key","digest","endpoint","stored")) if kept else not db.execute("SELECT 1 FROM sent WHERE id=?",(n["id"],)).fetchone())
                     if not kept: db.execute("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                                             (*(n[k] for k in ("id","key","conversation","endpoint","in_reply_to","body","digest","stored")),now()))
                 good.append(n["id"])
-            except (Error,KeyError,TypeError,UnicodeError): log("not_taken",id=str(n.get("id") if isinstance(n,dict) else None)[:32])
-        self.sign(good)
+            except (Error,UnicodeError): log("not_taken",id=str(n.get("id") if isinstance(n,dict) else None)[:32])
+        with self.unproven("ack"): self.sign([*dict.fromkeys(good)])
 
     def sign(self,ids):
+        """The same signature may be given again after a lost answer. The gateway counts the first, and so does this machine."""
         for i in range(0,len(ids),50):
             part=[self.rows("SELECT id,digest FROM received WHERE id=?",x)[0] for x in ids[i:i+50]]
-            for n in self.api(dict(op="ack",notes=part)).get("notes") or ():
-                self.run("UPDATE received SET state=? WHERE id=?",str(n["state"]),n["id"])
+            for n in answers.signed(self.api(dict(op="ack",notes=part)),ids[i:i+50]):
+                self.run("UPDATE received SET state=? WHERE id=? AND state IS NULL",n["state"],n["id"])
+                if self.rows("SELECT state FROM received WHERE id=?",n["id"])[0]["state"]!=n["state"]: self.doubt(n["id"])
+
+    @contextmanager
+    def unproven(self,what):
+        """An answer that proves nothing about a note leaves that note open. It is no reason to stop receiving the others."""
+        try: yield
+        except Error as e:
+            if str(e)!="incomplete_receipt": raise
+            log("not_adopted",what=what)
 
     def catch_up(self):
         """After every connection: settle what was left open here, whatever was lost in between."""
         self.look()
-        self.sign([r["id"] for r in self.rows("SELECT id FROM received WHERE state IS NULL")])
-        self.ask([r["key"] for r in self.unsettled() if r["tried"]])
+        with self.unproven("ack"): self.sign([r["id"] for r in self.rows("SELECT id FROM received WHERE state IS NULL")])
+        with self.unproven("status"): self.ask([r["key"] for r in self.unsettled() if r["tried"]])
 
     def unsettled(self): return [r for r in self.rows("SELECT * FROM sent ORDER BY made") if not r["record"] or waiting(r)]
 
     def hear(self,event):
         if event.get("event")=="notes": self.take(event.get("notes"))
         elif event.get("event")=="settled":
-            for n in event.get("notes") or (): self.adopt(n)
-        elif event.get("event")=="change": self.look()
+            # Nobody asked for this. Each has to fit a note of this machine by itself.
+            for n in event["notes"] if answers.many(event.get("notes")) else ():
+                with self.unproven("settled"): self.adopt({n.get("key"):n})
+        elif event.get("event")=="change":
+            with self.unproven("view"): self.look()
 
     # The program that stays online
+    def next(self,ws):
+        """What the gateway sends next. The closing of a line can take many seconds, its last word is there at once."""
+        heard=time.monotonic()
+        while True:
+            try: return ws.recv(timeout=2)
+            except TimeoutError: pass
+            last=ws.protocol.close_rcvd
+            if last:
+                self.away()
+                if last.code==4003: self.look()     # Closed as revoked. The refusal of this question is the proof.
+            if last or time.monotonic()-heard>QUIET: raise Error("disconnected",503)
+            if self.get("ended"): raise Error(self.get("ended"))
+
     def running(self):
         with (self.home/"lock").open("a") as f:
             try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -203,22 +282,27 @@ class Endpoint(Link):
         signal.signal(signal.SIGTERM,leave)
         signal.signal(signal.SIGINT,leave)
         delay,held=1,0
+        self.away()
         try:
             while not self.get("ended"):
-                began=time.monotonic()
+                began,joined=time.monotonic(),False
                 try:
                     with self.stream() as ws:
-                        self.catch_up()
-                        self.put("online",True)
-                        log("online")
-                        while True:
-                            text=ws.recv(timeout=QUIET)
-                            if text!="pulse": self.hear(json.loads(text))
+                        # What was confirmed ends with the connection, before anything else is wound up.
+                        try:
+                            self.catch_up()
+                            self.confirm()
+                            joined=True
+                            log("online")
+                            while True:
+                                text=self.next(ws)
+                                if text!="pulse": self.hear(json.loads(text))
+                                self.confirm()
+                        finally: self.away()
                 except Error as e:
-                    if self.get("online") or delay==1: log("offline",reason=str(e),cause=type(e.__cause__).__name__)
-                    self.put("online",False)
+                    if joined or delay==1: log("offline",reason=str(e),cause=type(e.__cause__).__name__)
                     if self.final(e) or isinstance(e,Mismatch):
-                        self.put("ended","version_mismatch" if isinstance(e,Mismatch) else str(e))
+                        self.over("version_mismatch" if isinstance(e,Mismatch) else str(e))
                         break
                     # After a power cut the old line stands for up to 90 seconds. Only that long is it worth asking often: a copied
                     # folder looks the same and would never let go.
@@ -228,23 +312,29 @@ class Endpoint(Link):
                 time.sleep(delay*random.uniform(.8,1))
                 delay=min(60,delay*2)
             log("ended",reason=self.get("ended"))
-        finally: self.put("online",False)
+        finally: self.away()
 
     def start(self):
+        """True only if the gateway has confirmed this connection now. Everything on record about it may be from before a revocation."""
         if self.get("ended")=="version_mismatch": self.put("ended",None)      # This is the other program, or it finds the same again.
         need(not self.get("ended"),self.get("ended"))
         link.wheel()
         if not self.running():
             path=self.home/"host.log"
             if path.exists() and path.stat().st_size>1_000_000: path.unlink()
-            self.put("online",False)
+            self.away()
             if host.service_path(self.cfg).exists(): host.service_start(self.cfg)
             else: host.spawn(self.home,"host",host.python_cmd("_online",self.cfg["space"]),host.env(),detach=True)
         for _ in range(150):
-            if self.get("online") or self.get("ended"): break
+            if self.online() or self.get("ended"): break
             time.sleep(.1)
         need(not self.get("ended"),self.get("ended"))
-        return bool(self.get("online"))
+        if not self.online(): return False
+        try: view=self.look()
+        except Error:
+            need(not self.get("ended"),self.get("ended"))
+            return False
+        return next(e["online"] for e in view["endpoints"] if e["endpoint"]==view["me"]) and self.online()
 
     def stop(self):
         if not self.running(): return False
@@ -260,7 +350,20 @@ WORDS={"waiting":("网关已保管，还没有交给对方","已交给对方电�
        "expired":("过期未送达","到期仍未收到签收，对方可能已存下"),"cancelled":("已取消，未送达","已取消，但先前已交出，对方可能已存下"),
        "stopped":("因撤销停止，未送达","因撤销停止，先前已交出，对方可能已存下")}
 LOST="本机没有原文"
+DOUBT="（待核：网关给过对不上的答复，没有采用）"
+OUT={"revoked":"已撤销","pairing_gone":"已撤销，云端记录已清理","version_mismatch":"已停止，两边程序版本不同"}
 TWICE="仍要发送，可以用原内容再写一条，会是新的编号，对方可能收到两条。"
+
+
+def fresh(at): return 0<=now()-at<QUIET*1000
+
+
+def observed(text,at):
+    """A thing that may have changed since it was seen carries the time, and after a while it is not said as a fact any more."""
+    return text+"，"+when(at)+" 看到" if fresh(at) else "待确认，"+when(at)+" 看到时"+text
+
+
+def peer(e,view): return "已撤销" if e["revoked"] else observed("在线" if e["online"] else "离线",view["seen"])
 
 
 def waiting(row): return any(d["state"]=="waiting" for d in json.loads(row["record"])["to"])
@@ -269,7 +372,9 @@ def waiting(row): return any(d["state"]=="waiting" for d in json.loads(row["reco
 def state(row,answered=False):
     if not row["record"]: return "结果不明，可能已经入库" if row["tried"] else "只存在本机，没有发出"
     if answered: return "已回复"
-    return "；".join(dict.fromkeys(WORDS[d["state"]][d["pushed"]] for d in json.loads(row["record"])["to"]))
+    record=json.loads(row["record"])
+    text="；".join(dict.fromkeys(WORDS[d["state"]][d["pushed"]] for d in record["to"]))
+    return observed(text,record.get("seen",record["stored"])) if waiting(row) else text
 
 
 def gone(view):
@@ -295,6 +400,7 @@ class Letters:
         self.sent=end.rows("SELECT * FROM sent ORDER BY made")
         self.received=end.rows("SELECT * FROM received ORDER BY rowid")
         self.text={**{r["id"]:r["body"] for r in self.sent if r["id"]},**{r["id"]:r["body"] for r in self.received}}
+        self.doubts={r["note"] for r in end.rows("SELECT note FROM doubts")}
         self.answered={r["in_reply_to"] for r in self.received if r["in_reply_to"]}
         self.names={e["endpoint"]:e["identity"] for e in (self.view or {}).get("endpoints",[])}
 
@@ -308,14 +414,16 @@ class Letters:
         """Whether these very words went out before and nobody knows what became of them."""
         return any(r["tried"] and not r["record"] and r["body"]==text for r in self.sent)
 
+    def state(self,r): return state(r,r["id"] in self.answered)+(DOUBT if r["key"] in self.doubts else "")
+
     def one(self,r):
-        return (r["key"]+"  "+when(r["made"])+"  "+state(r,r["id"] in self.answered)+"\n  "+self.about(r)+(r["body"] or LOST))
+        return (r["key"]+"  "+when(r["made"])+"  "+self.state(r)+"\n  "+self.about(r)+(r["body"] or LOST))
 
     def all(self):
         """Both directions in the order in which they came to this machine."""
-        mine=[dict(at=r["made"],mine=True,id=r["id"],key=r["key"],who=self.end.who,body=r["body"] or LOST,reply=r["in_reply_to"],state=state(r,r["id"] in self.answered),
+        mine=[dict(at=r["made"],mine=True,id=r["id"],key=r["key"],who=self.end.who,body=r["body"] or LOST,reply=r["in_reply_to"],state=self.state(r),
                    open=bool(r["record"]) and waiting(r),unsure=not r["record"]) for r in self.sent]
-        theirs=[dict(at=r["got"],mine=False,id=r["id"],key=r["key"],who=self.names.get(r["endpoint"],"?"),body=r["body"] or LOST,reply=r["in_reply_to"],state="",open=False,unsure=False) for r in self.received]
+        theirs=[dict(at=r["got"],mine=False,id=r["id"],key=r["key"],who=self.names.get(r["endpoint"],"?"),body=r["body"] or LOST,reply=r["in_reply_to"],state=DOUBT if r["id"] in self.doubts else "",open=False,unsure=False) for r in self.received]
         return [dict(m,quote=self.body(m["reply"]) if m["reply"] else None) for m in sorted(mine+theirs,key=lambda m:m["at"])]
 
 

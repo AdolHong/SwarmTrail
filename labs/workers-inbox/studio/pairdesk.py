@@ -7,7 +7,7 @@ from threading import Lock
 import webbrowser
 
 from studio import page
-from studio.endpoint import Endpoint,LONGEST,Letters,TWICE,called
+from studio.endpoint import Endpoint,LONGEST,Letters,TWICE,called,observed,peer
 from studio.link import Error,need
 from studio.pair import ISSUED,HINTS,cancel,receipt
 from studio.original import when
@@ -17,8 +17,8 @@ def state(end):
     shown=Letters(end)
     view=shown.view or {}
     room=view.get("room") or {}
-    return dict(me=called(end.who),online=bool(end.get("online")) and end.running(),ended=bool(end.get("ended")),lines=shown.lines(),longest=LONGEST,left=room.get("left"),
-                peers=[dict(name=called(e["identity"]),online=e["online"],out=bool(e["revoked"])) for e in view.get("endpoints",[]) if e["endpoint"]!=view["me"]],
+    return dict(me=called(end.who),standing=end.standing(),ended=bool(end.get("ended")),lines=shown.lines(),longest=LONGEST,left=observed("24 小时内还能写 "+str(room["left"])+" 条",view["seen"]) if room else None,
+                peers=[dict(name=called(e["identity"]),standing=peer(e,view)) for e in view.get("endpoints",[]) if e["endpoint"]!=view["me"]],
                 notes=[dict(m,at=when(m["at"])[:16],who=called(m["who"])) for m in shown.all()[-500:]])
 
 

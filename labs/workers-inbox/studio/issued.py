@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from studio import host,link,provision,real
+from studio import answers,host,link,provision,real
 from studio.endpoint import ACTIVE,Endpoint,called,config
 from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure
 
@@ -141,7 +141,8 @@ def look(rec):
         if str(e)=="service_retired": retired(rec)
         if (e.outside or str(e)=="network") and not isinstance(e,link.Mismatch): raise Error("status_unknown") from None
         raise
-    need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"] and state.get("state") in ("none","opening","open","over"),"wrong_service")
+    need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"] and state.get("state") in ("none","opening","open","over") and
+         (state.get("pairing") is None if state["state"]=="none" else answers.number(state.get("pairing"))),"wrong_service")
     return state
 
 
@@ -284,6 +285,7 @@ def approve(answer,ask):
     except BaseException:
         shutil.rmtree(folder(pairing))      # Nothing has left this machine, and all of it was made a moment ago.
         raise
+    Endpoint(config(pairing),offline=True).put("peers",[x["endpoint"]])
     save(folder(pairing)/"handover",grants[1])
     save(pending,dict(op="open",pairing=pairing,grants=grants,issuer=mine,code=digest(pairing,new),conversation=dict(id=conversation,title="Mac 和 Linux")))
     return finish(rec,read(pending))
@@ -304,7 +306,7 @@ def finish(rec,opening):
         raise
     online=enter(config(pairing))
     (HOME/"opening").unlink()
-    provision.trace("已配对。"+("Mac 已上线。" if online else "Mac 正在后台连接。")+"把下面一行交给 Linux，在那里执行 pair accept。")
+    provision.trace("已配对。"+("Mac 已上线。" if online else "Mac 正在连接，还没有确认。")+"把下面一行交给 Linux，在那里执行 pair accept。")
     return read(folder(pairing)/"handover")
 
 
@@ -361,12 +363,14 @@ def revoke(target,ask,secret):
     except Error as x:
         if x.outside or str(x)=="network": raise Error("revoke_unknown") from None
         raise
-    need(done.get("endpoint")==e["endpoint"] and type(done.get("at")) is int,"revoke_unknown")
+    try: out=answers.revoked(done,e,[x["endpoint"] for x in view["endpoints"]])
+    except Error: raise Error("revoke_unknown") from None
     if done["issuer"] and not bundled(): retired(service(ready=False))
     for x in view["endpoints"]:
-        if x is e: x["revoked"]={k:done[k] for k in ("at","by","to","from")}
-    end.put("view",dict(view,seen=now()))
-    if e["endpoint"]==mine: end.put("ended","revoked")
+        if x is e: x.update(revoked=out,online=False)
+    # As of the revocation. A view that was asked for before it and comes later is older than this one.
+    end.put("view",dict(view,now=max(view["now"],out["at"]),seen=now()))
+    if e["endpoint"]==mine: end.over("revoked")
     return end
 
 

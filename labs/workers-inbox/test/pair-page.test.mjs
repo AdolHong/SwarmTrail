@@ -6,7 +6,7 @@ import vm from 'node:vm'
 
 const script=await readFile(new URL('../desk/pair.js',import.meta.url),'utf8')
 const note=(x={})=>({mine:true,id:'a'.repeat(32),key:'b'.repeat(32),who:'Mac',at:'',state:'',body:'旧的',reply:null,quote:null,open:false,unsure:false,...x})
-const view=(notes=[])=>({me:'Mac（bot-a）',online:true,ended:false,lines:[],longest:4000,left:200,peers:[],notes})
+const view=(notes=[])=>({me:'Mac（bot-a）',standing:'在线，某时 看到',ended:false,lines:[],longest:4000,left:'24 小时内还能写 200 条，某时 看到',peers:[],notes})
 const idle=()=>new Promise(r=>setTimeout(r,20))
 async function page(answer,yes=true) {
   const nodes={}, on={}, sent=[], asked=[]

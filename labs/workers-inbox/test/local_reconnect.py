@@ -30,7 +30,7 @@ class Back(local_issued.Trial):
 
     def story(self):
         self.install()
-        with ZipFile(json.loads(self.do("a","bundle"))["file"]) as z: z.extractall(self.code["b"])
+        self.unpack()
         self.pair()
         for x in "ab": self.do(x,"stop")
         lines=[self.ghost(x) for x in "ab"]
@@ -38,7 +38,7 @@ class Back(local_issued.Trial):
         begun=time.monotonic()
         for x in "ab": assert self.do(x,"start")!="已上线。"
         told=self.do("b","status")
-        assert "正在重连" in told,told
+        assert "正在连接，还没有确认" in told,told
         for x in "ab":
             log=(self.at(x)/"host.log").read_text()
             assert '"reason":"already_connected"' in log,log

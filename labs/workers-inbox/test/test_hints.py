@@ -52,7 +52,7 @@ INSIDE={
         "brain":"action_kind bad_evidence model_output",
         "runner":"action_not_allowed answer_late corrupt_result lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
         "reviewer":"lease_ending review_cut review_failed review_large review_off review_older review_output review_place review_session review_supervisor review_timeout",
-        "host":"owner_stop model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control enrollment_failed","link":"who","endpoint":"bad_note"},
+        "host":"owner_stop model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control enrollment_failed","link":"who"},
     "between device and gateway: a claim, a start, a result or a receipt":{
         "mailbox":"quiet","issued-worker":"owner_errands_only","studio-store":"ack_required bad_result claimed lease_ending missing_parent never_cleared not_assigned not_delegated not_deliverable policy review_closed session_required start_required unavailable"},
     "answered to the connected web assistant, not to a command":{

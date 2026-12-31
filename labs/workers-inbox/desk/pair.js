@@ -14,7 +14,7 @@ const note=m=>`<article class="note ${m.mine?'mine':''}"><div class="meta">${esc
   ${m.mine?`<button class="link" data-do="receipt" data-key="${m.key}">查询</button>${m.open?`<button class="link" data-do="cancel" data-key="${m.key}">取消</button>`:''}`:
     data.ended?'':`<button class="link" data-do="reply" data-id="${m.id}">回复</button>`}</article>`
 function draw() {
-  $('who').textContent=data.me+(data.ended?' · 已停止':data.online?' · 在线':' · 没有连上，记录可能不是最新')+data.peers.map(p=>' ｜ '+p.name+(p.out?' 已撤销':p.online?' 在线':' 离线')).join('')
+  $('who').textContent=data.me+' · '+data.standing+data.peers.map(p=>' ｜ '+p.name+' · '+p.standing).join('')
   $('notice').innerHTML=[...data.lines,...(said?[said]:[])].map(x=>`<p>${esc(x)}</p>`).join('')
   const next=data.notes.map(note).join('')||'<p class="hint inset">还没有留言。</p>'
   if(next!==shown) {
@@ -26,7 +26,7 @@ function draw() {
   $('quote').hidden=!quoted
   $('quote').innerHTML=quoted?`回复「${esc(quoted.body.slice(0,60))}」 <button type="button" class="link" data-do="unquote">不回复</button>`:''
   $('send').disabled=busy||data.ended
-  $('hint').textContent=[...$('body').value].length+' / '+data.longest+' 字'+(data.left===null?'':'　24 小时内还能写 '+data.left+' 条')
+  $('hint').textContent=[...$('body').value].length+' / '+data.longest+' 字'+(data.left&&!data.ended?'　'+data.left:'')
 }
 async function act(m) {
   if(busy) return
