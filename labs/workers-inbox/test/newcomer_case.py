@@ -10,7 +10,7 @@ import urllib.request  # Load platform-specific proxy support before emulating a
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import host,link,pair,provision
+from studio import host,link,provision
 
 WHEEL=b"synthetic wheel"
 NAME="swarmtrail-lab-1234567890"
@@ -26,7 +26,6 @@ class Case(unittest.TestCase):
         for obj,key,value in [(link,"BASE",self.base),(link,"HOME",self.base/"studio"),
                               (provision,"BASE",self.base),(provision,"HOME",self.base/"studio"),
                               (host,"BASE",self.base),
-                              (pair,"HOME",self.base/"studio"),(pair,"PENDING",self.base/"studio/pair-pending"),
                               (link,"WHEEL",self.digest),(sys,"platform",self.platform)]:
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))

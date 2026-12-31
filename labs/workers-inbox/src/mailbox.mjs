@@ -1,7 +1,7 @@
 // The mailbox of one long-lived pairing. LOCAL-ISSUER.md has the contract and the names.
 // Who may do what follows from the endpoints that the pairing was opened with, never from their number.
 import {DurableObject} from 'cloudflare:workers'
-import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,stamped} from './shared.mjs'
+import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,sameVersion,stamped} from './shared.mjs'
 
 const HOUR=3600_000, DAY=24*HOUR
 export const KEEP=30*DAY          // How long an unsigned note stays here at most, and all records of a revoked pairing.
@@ -302,7 +302,7 @@ export class Mailbox extends DurableObject {
         check(me && equal(me.key,claims.key) && me.identity===claims.identity && equal(await bearer(r),me.key),403,'wrong_grant')
         // Before anything is read or written for it.
         check(!me.revoked,410,'revoked')
-        check(p.version===VERSION,409,'stored_version')
+        check(sameVersion(p.version),409,'stored_version')
         await this.clear()
         if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
         const m=await input(r)

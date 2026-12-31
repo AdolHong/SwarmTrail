@@ -121,7 +121,7 @@ class Refusals(unittest.TestCase):
         """Refused by it, or answered as if nothing were wrong: the device stops at once and its journal stays as it was."""
         row=lambda r:r.db.execute("SELECT * FROM attempts WHERE id=?",(self.job["id"],)).fetchall()
         for op,starts in (("claim",0),("start",0),("finish",1)):
-            for version in ("0.2","1.1",None):
+            for version in ("0.3","1.1",None):
                 for refused in (True,False):
                     with self.subTest(op=op,version=version,refused=refused):
                         self.job["id"],self.starts=gen(),0
@@ -152,9 +152,9 @@ class Refusals(unittest.TestCase):
         for refused in (True,False):
             with self.subTest(refused=refused):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
-                self.edge.version="0.2"
+                self.edge.version="0.3"
                 if refused: self.fault={"post":(426,dict(error="version_mismatch"))}
-                with self.assertRaisesRegex(link.Mismatch,"0.2.*同一版本"): first(Owner(self.cfg),cmd)
+                with self.assertRaisesRegex(link.Mismatch,"0.3.*同一版本"): first(Owner(self.cfg),cmd)
                 # A refusal comes before anything is read or written, so nothing is open. After any other answer it is, and a
                 # lookup that such a gateway refuses takes nothing back.
                 kept=[] if refused else [cmd["key"]]

@@ -172,14 +172,12 @@ def sent(cfg):
     return cfg["local"] or (folder(cfg["space"])/"sent").exists()
 
 
-def publish(cfg,cmd,stage,pages=True,again=False,approve=None):
+def publish(cfg,cmd,stage,pages=True,again=False):
     """Deploy a prepared stage to the recorded project, at most once per window and content unless asked again."""
     from studio import gateway
     rec=gateway.own()
     need(rec["name"]==cfg["name"] and rec["pages"]==cfg["url"],"wrong_project")
     build=gateway.digest(stage)
-    # The first approval and a later recovery both end here, with the target as it is now.
-    if approve: approve(rec,build,not all(gateway.matches(rec.get(k),cfg["space"],build) for k in gateway.KINDS))
     gateway.push(rec,"worker",cmd,cfg["space"],build,again=again,begin=lambda:begin(cfg))
     if pages: gateway.push(rec,"ingress",["pages","deploy","--project-name="+cfg["name"],"--branch="+rec.get("branch","trial"),
         "--commit-dirty=true","--commit-message=SwarmTrail temporary studio"],cfg["space"],build,at=stage/"ingress",again=again)
@@ -219,14 +217,14 @@ def preserve_research(cfg,shared,core):
     return True
 
 
-def deploy(cfg,proofs,dry=False,again=False,approve=None):
+def deploy(cfg,proofs,dry=False,again=False):
     shared,core=bindings(cfg,proofs)
     entry="mac-worker" if cfg.get("web") else "studio"
     if preserve_research(cfg,shared,core): entry="research-worker"
     cmd=build_project(cfg,shared,core,STAGE,entry)
     worker([*cmd,"--dry-run"])
     if dry: return
-    publish(cfg,cmd,STAGE,again=again,approve=approve)
+    publish(cfg,cmd,STAGE,again=again)
 
 
 def bindings(cfg,proofs):
@@ -282,57 +280,20 @@ def end_emulator(cfg):
             time.sleep(.1)
 
 
-def resume_three(cfg,proofs,approve):
-    """Verify the original build and both live versions without ever entering a deployment or its recovery."""
-    from studio import gateway
-    import tempfile
-    from pathlib import Path
-    need(cfg.get("local") is False and not any(cfg.get(k) for k in ("web","service","ubuntu")),"wrong_window")
-    rec=gateway.load()
-    need(rec["step"]=="ready","release_not_ready")
-    gateway.proven(rec)
-    gateway.use(rec["account"])
-    gateway.same(rec,gateway.project(rec))
-    shared,core=bindings(cfg,proofs)
-    with tempfile.TemporaryDirectory() as temp:
-        build_project(cfg,shared,core,Path(temp)/"check","studio")
-        build=gateway.digest(Path(temp)/"check")
-    approve(rec,build)
-    need(not gateway.unresolved(rec),"deploy_unknown")
-    need((cfg["name"],cfg["origin"],cfg["url"])==(rec["name"],rec["origin"],rec["pages"]),"wrong_project")
-    for kind in gateway.KINDS:
-        known=rec.get(kind)
-        need(gateway.matches(known,cfg["space"],build),"release_not_ready")
-        seen=gateway.live(rec,kind)
-        need(seen and seen["id"]==known["version"],"gateway_changed")
-        need(any(r["kind"]==kind and r["state"]=="done" and r["version"]==known["version"]
-                 and gateway.matches(known,r["space"],r["digest"]) and gateway.label(kind,r["run"])==seen["run"]
-                 for r in rec["runs"]),"gateway_changed")
-        if kind=="worker":
-            need(seen["identity"]==known["identity"] and seen["store"]==known["store"],"gateway_changed")
-            need(seen["windows"]==[(cfg["space"],cfg["end"])],"wrong_window")
-    clock=gateway.cloud.clock()
-    need(clock and clock<cfg["end"]<=clock+120*60000+1000,"expired_or_changed")
-    gateway.unchanged(rec)
-
-
 def reconnect(cfg):
-    if cfg.get("self")=="bot-a" or (folder(cfg["space"])/"bot-a.token").exists():
-        from studio import pair
-        return pair.resume_owner(cfg,"reconnect")
     # Explicit operator recovery only. No background watcher and no user-wide credentials.
     need(now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists(),"closed")
     me=Link(cfg,"me")
     state=snapshot(me)
     need(state["until"]==cfg["end"],"wrong_window")
     with me.stream() as ws:
-        for device in (["Mac"] if cfg["local"] or cfg.get("web") or cfg.get("paired") else ["Mac","unknownpc"]):
+        for device in (["Mac"] if cfg["local"] or cfg.get("web") else ["Mac","unknownpc"]):
             profiles=[p for p in state["people"] if p["status"]=="active" and
-                      (p["id"]==cfg["self"] if cfg.get("self") else cfg["local"] or p["device"]==device)]
+                      (cfg["local"] or p["device"]==device)]
             if not profiles:
                 continue
             host_state=control(cfg,device,"start")
-            if not cfg.get("letters") and "model" not in host_state["live"]:
+            if "model" not in host_state["live"]:
                 control(cfg,device,"stop")
                 host_state=control(cfg,device,"start")
             for p in profiles:
@@ -416,16 +377,9 @@ def launch(local=False,minutes=120,service=False):
             raise
 
 
-def invited(cfg):
-    """The owner's machine kept the receipts of the ends that were let in. Without them every possible end is named."""
-    path=folder(cfg["space"])/"enrolled"
-    ends={"bot-a",*(x["self"] for x in read(path))} if cfg.get("issued") and path.exists() else set()
-    return ends or {p["id"] for p in people(cfg)}
-
-
 def members(cfg):
     """Everybody the gateway of this window knows, whether or not the key is held here."""
-    return ["me","iris"] if cfg.get("web") else ["me","atlas"] if cfg.get("ubuntu") else ["me",*(p["id"] for p in people(cfg) if p["id"] in invited(cfg))]
+    return ["me","iris"] if cfg.get("web") else ["me","atlas"] if cfg.get("ubuntu") else ["me",*(p["id"] for p in people(cfg))]
 
 
 def asked(cfg,who):
@@ -464,8 +418,7 @@ def told(cfg,seen):
           "expired":"没有证实  {}  网关只说已到期，这不等于已关闭",
           "unknown":"没有证实  {}  没有得到本窗口网关的明确答复",
           "missing":"未核验  {}  这一端的密钥本应在本机，但已经不在",
-          "far":"未核验  {}  密钥不在本机"+("。请在那台设备的解压目录执行 python3 -I -B trail pair retire，它用自己的密钥核对"
-                                      if cfg.get("paired") else "")}
+          "far":"未核验  {}  密钥不在本机"}
     here=["me",*host.actors(cfg)]
     seen={who:"far" if seen[who]=="missing" and who not in here else seen[who] for who in members(cfg) if who in seen}
     return [text[k].format("、".join(who)) for k in text if (who:=[w for w,v in seen.items() if v==k])]
@@ -474,7 +427,6 @@ def told(cfg,seen):
 def finished(cfg,seen):
     """Only a proven stop comes here. The proof stays, the credentials go."""
     save(folder(cfg["space"])/"closed",dict(at=now(),space=cfg["space"],end=cfg["end"],seen=seen))
-    if cfg.get("self"): (folder(cfg["space"])/"closing").unlink(missing_ok=True)
     remove_tokens(cfg)
 
 
@@ -487,7 +439,7 @@ def stopped(cfg):
         seen=proof["seen"]
         if (proof["space"]==cfg["space"] and proof["end"]==cfg["end"] and type(proof["at"]) is int
                 and proof["at"]>0 and isinstance(seen,dict) and set(seen)<=set(members(cfg))
-                and (proven(seen) or cfg["local"] and not cfg.get("issued") and not seen)): return seen
+                and (proven(seen) or cfg["local"] and not seen)): return seen
     except (Error,KeyError,TypeError,ValueError,OSError): pass
     return None
 
@@ -509,7 +461,6 @@ def retire(cfg,deployed=True):
         remove_tokens(cfg)
         return []
     if deployed:
-        if cfg.get("self"): save(home/"closing",now())
         try:
             ask=Link(cfg,"me")
             ask.asking=True
@@ -518,17 +469,12 @@ def retire(cfg,deployed=True):
         # Accepted is not yet over for everyone, and a lost answer may have been a yes. Only the old grants can tell.
         seen=verify(cfg)
         if not proven(seen): failures.append("gateway")
-        elif cfg.get("issued"):
-            from studio import issued
-            if not issued.over(cfg):
-                trace("窗口已拒绝旧授权，但服务的轮次登记还没有确认关闭。")
-                failures.append("gateway")
-    if not cfg["local"] and not cfg.get("web") and not cfg.get("paired"):
+    if not cfg["local"] and not cfg.get("web"):
         try: control(cfg,"unknownpc","stop" if failures else "retire")
         except (Error,OSError,ValueError): failures.append("unknownpc")
     try: host.stop(cfg)
     except (Error,OSError): failures.append("Mac")
-    if cfg["local"] and not cfg.get("issued") and not (cfg.get("paired") and failures) and end_emulator(cfg) is True and "gateway" in failures:
+    if cfg["local"] and end_emulator(cfg) is True and "gateway" in failures:
         # The whole gateway was one process on this machine, and it is gone.
         failures.remove("gateway")
         seen={}

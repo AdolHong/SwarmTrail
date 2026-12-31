@@ -15,13 +15,12 @@ import time
 
 from agents.agent import Local, encoded
 from studio.link import (ACTORS,BASE,PACKAGE,Error,folder,log,need,now,prepare,
-                         read,remove_tokens,settings,wheel)
+                         remove_tokens,settings,wheel)
 
 MODEL_SHA="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 
 
 def actors(cfg):
-    if cfg.get("self"): return [cfg["self"]]
     if cfg.get('ubuntu'):
         need(sys.platform=='linux' and not cfg.get('web') and not cfg['local'],'unknownpc_required')
         return ['atlas']
@@ -40,15 +39,6 @@ def env():
 
 def python_cmd(*args):
     return [sys.executable,"-I","-B",str(PACKAGE/"trail"),*args]
-
-
-def letters(cfg):
-    """True when this machine only carries letters. In "ubuntu" mode Ubuntu turns into the
-    researcher once its model has been installed. A half-installed one is reported, not ignored."""
-    mode=cfg.get("letters")
-    if mode!="ubuntu": return bool(mode)
-    lab=BASE.parent/"m21-lab"
-    return sys.platform=="darwin" or not ((lab/"model.gguf").exists() or (lab/"llama").exists())
 
 
 def model_command(home):
@@ -106,29 +96,50 @@ def service_path(cfg):
     return Path.home()/".config"/"systemd"/"user"/service_name(cfg)
 
 
+def program(cfg): return python_cmd("_online" if cfg.get("endpoint") else "_serve",cfg["space"])
+
+
 def service_install(cfg):
+    # The receiver of a pairing comes back after a crash. A clean end, such as a stop or a revocation, is final.
+    stays=bool(cfg.get("endpoint"))
     path=service_path(cfg)
     path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     tmp=path.parent/(".tmp-"+cfg["space"])
     if sys.platform=="darwin":
         home=folder(cfg["space"])
-        data={"Label":service_name(cfg),"ProgramArguments":python_cmd("_serve",cfg["space"]),
+        data={"Label":service_name(cfg),"ProgramArguments":program(cfg),
               "WorkingDirectory":str(home),"EnvironmentVariables":{"PYTHONUTF8":"1"},
-              "RunAtLoad":True,
+              "RunAtLoad":True,**({"KeepAlive":{"SuccessfulExit":False},"ThrottleInterval":60} if stays else {}),
               "StandardOutPath":str(home/"host.log"),"StandardErrorPath":str(home/"host.log")}
         with tmp.open("wb") as f:
             os.fchmod(f.fileno(),0o600)
             plistlib.dump(data,f)
     else:
         text=("[Unit]\nDescription=SwarmTrail lab window\n\n[Service]\nType=simple\n"
-              "ExecStart="+" ".join(shlex.quote(x) for x in python_cmd("_serve",cfg["space"]))+"\n"
+              "ExecStart="+" ".join(shlex.quote(x) for x in program(cfg))+"\n"
               "WorkingDirectory="+str(folder(cfg["space"]))+"\n"
-              "Environment=PYTHONUTF8=1\nRestart=no\n\n[Install]\nWantedBy=default.target\n")
+              "Environment=PYTHONUTF8=1\n"+("Restart=on-failure\nRestartSec=60\n" if stays else "Restart=no\n")+"\n[Install]\nWantedBy=default.target\n")
         with tmp.open("w") as f:
             os.fchmod(f.fileno(),0o600)
             f.write(text)
     tmp.replace(path)
     return path
+
+
+def autostart(cfg,on):
+    """Only for the coming logins. What is running now goes on as it is."""
+    need(shutil.which("launchctl" if sys.platform=="darwin" else "systemctl"),"service_start_failed")
+    path=service_path(cfg)
+    if on:
+        service_install(cfg)
+        # A Mac reads the folder at login by itself.
+        if sys.platform!="darwin" and any(_run_service(["systemctl","--user",*x]).returncode for x in (["daemon-reload"],["enable",service_name(cfg)])):
+            path.unlink(missing_ok=True)
+            raise Error("service_start_failed")
+    elif path.exists():
+        if sys.platform!="darwin": _run_service(["systemctl","--user","disable",service_name(cfg)])
+        path.unlink(missing_ok=True)
+        if sys.platform!="darwin": _run_service(["systemctl","--user","daemon-reload"])
 
 
 def _run_service(args):
@@ -205,7 +216,7 @@ def stop(cfg):
 
 def owner(cfg):
     """This machine holds the owner's side of the window. Only ./trail stop may drop these keys, after proof."""
-    return cfg.get("self")=="bot-a" or (folder(cfg["space"])/"me.token").exists()
+    return (folder(cfg["space"])/"me.token").exists()
 
 
 def retire_window(cfg):
@@ -225,22 +236,25 @@ def require_live_window(cfg):
     return home
 
 
+def loads(home,*what):
+    """Whether the programs start at all in the bare environment that they get in the background."""
+    try: done=subprocess.run(python_cmd("_ready",*what),env=env(),cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+    except (OSError,subprocess.TimeoutExpired): raise Error("host_unready") from None
+    need(done.returncode==0,"host_unready")
+
+
 def check(cfg):
     """Everything `start` will need on this machine, tried out before anything is written elsewhere.
     Starts no member and no model, and leaves a host that is already running alone."""
     home=folder(cfg["space"])
     wheel()
     for name in ("m.sock","ctl"): need(len(os.fsencode(home/name))<104,"socket_path")
-    clean=env()
-    if not letters(cfg):
-        cmd,extra=model_command(home)
-        try: done=subprocess.run([cmd[0],"--version"],env=extra,cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
-        except (OSError,subprocess.TimeoutExpired): raise Error("model_unusable") from None
-        need(done.returncode==0,"model_unusable")
+    cmd,extra=model_command(home)
+    try: done=subprocess.run([cmd[0],"--version"],env=extra,cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+    except (OSError,subprocess.TimeoutExpired): raise Error("model_unusable") from None
+    need(done.returncode==0,"model_unusable")
     if cfg.get("service"): need(shutil.which("launchctl" if sys.platform=="darwin" else "systemctl"),"service_start_failed")
-    try: done=subprocess.run(python_cmd("_ready"),env=clean,cwd=home,stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
-    except (OSError,subprocess.TimeoutExpired): raise Error("host_unready") from None
-    need(done.returncode==0,"host_unready")
+    loads(home)
     try: return dict(ready=True,live=request(cfg,"status")["live"])
     except (ConnectionRefusedError,FileNotFoundError): pass
     try:
@@ -312,14 +326,11 @@ def serve(cfg):
         for name in ("m.sock","ctl"):
             socket_path=home/name
             if socket_path.is_socket(): socket_path.unlink()
-        # A letters-only window loads no model and creates no records to read.
-        quiet=letters(cfg)
-        if not quiet:
-            if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
-            cmd,clean=model_command(home)
-            children["model"]=spawn(home,"model",cmd,clean)
+        if "atlas" in ids or cfg.get("web"): fiction(home/"fixture.json")
+        cmd,clean=model_command(home)
+        children["model"]=spawn(home,"model",cmd,clean)
         # llama-server binds the socket before it finishes loading the model.
-        for _ in range(0 if quiet else 160):
+        for _ in range(160):
             need(children["model"].poll() is None,"model_failed")
             health=Local("localhost", timeout=1)
             health.path=home/"m.sock"
@@ -333,7 +344,7 @@ def serve(cfg):
                 health.close()
             time.sleep(.1)
         else:
-            if not quiet: raise Error("model_timeout")
+            raise Error("model_timeout")
         for who in ids: start_bot(who)
         listener.bind(str(home/"ctl"))
         listener.listen(4)
@@ -378,11 +389,6 @@ def command(args):
         cfg=json.load(sys.stdin)
         return prepare(cfg,actors(cfg))
     cfg=settings(args[1])
-    if args[0] in ("start","online") and (cfg.get("self")=="bot-a" or (folder(cfg["space"])/"bot-a.token").exists()):
-        from studio import pair,provision
-        if args[0]=="online": need(args[2]=="bot-a","not_local")
-        with provision.exclusive():
-            return pair.resume_owner(cfg,"start")
     if args[0]=="check": return check(cfg)
     if args[0]=="start": return start(cfg)
     if args[0]=="stop": return stop(cfg)

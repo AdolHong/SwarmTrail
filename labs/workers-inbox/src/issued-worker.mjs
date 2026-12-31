@@ -19,7 +19,7 @@ const bytes=text=>{
 const parse=raw=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw))
 
 /** RFC 7515 compact form with exactly one algorithm. The signature is checked before a single field is read. */
-export async function verify(text,env,now) {
+export async function verify(text,env) {
   let claims
   try {
     check(typeof text==='string' && text.length<=1200)
@@ -38,7 +38,6 @@ export async function verify(text,env,now) {
     (errand?claims.endpoint===null && Number.isSafeInteger(claims.until):
       isID(claims.endpoint) && claims.until===null && typeof claims.identity==='string' && /^bot-[a-z]$/.test(claims.identity)),401,'bad_grant')
   check(claims.aud===env.SERVICE,401,'wrong_service')
-  check(!errand || now<claims.until*1000 && claims.until*1000<=now+SKEW,401,'clock_off')
   return claims
 }
 
@@ -89,7 +88,7 @@ async function owner(m,claims,env,now) {
   const c=m.conversation
   check(exact(m,['op','grants','issuer','code','conversation']) && Array.isArray(m.grants) && m.grants.length>1 && m.grants.length<=16 &&
     isID(m.issuer) && isSecret(m.code) && exact(c,['id','title']) && isID(c.id) && typeof c.title==='string' && c.title.length>0 && c.title.length<=80,400,'bad_opening')
-  const all=await Promise.all(m.grants.map(g=>verify(g,env,now))), distinct=f=>new Set(all.map(f)).size===all.length
+  const all=await Promise.all(m.grants.map(g=>verify(g,env))), distinct=f=>new Set(all.map(f)).size===all.length
   check(all.every(x=>x.pairing===claims.pairing && x.endpoint) && distinct(x=>x.key) && distinct(x=>x.endpoint) && distinct(x=>x.identity) &&
     all.some(x=>x.endpoint===m.issuer),400,'bad_opening')
   check(!last || last.over || seen.pairing===claims.pairing,409,'pairing_open')
@@ -112,13 +111,14 @@ export default {
     if(url.origin!==env.ORIGIN || url.search || !(api||ws) || req.headers.has('Origin') || req.headers.has('Cookie'))
       return new Response(null,{status:404})
     let claims
-    try { claims=await verify(req.headers.get('X-SwarmTrail-Grant'),env,now) }
+    try { claims=await verify(req.headers.get('X-SwarmTrail-Grant'),env) }
     catch(e) { return failure(e) }
     return stamped(req,claims.pairing,async r=>{
       try {
         const token=await bearer(r)
         check(token && equal(token,claims.key),401,'wrong_key')
         if(claims.identity==='owner') {
+          check(now<claims.until*1000 && claims.until*1000<=now+SKEW,401,'clock_off')
           const m=api?await input(r):null
           check(isObject(m) && OWNER.includes(m.op),403,'owner_errands_only')
           return await owner(m,claims,env,now)

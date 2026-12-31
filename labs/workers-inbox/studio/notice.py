@@ -65,17 +65,6 @@ def found(link,key,ident):
         db.execute("UPDATE firsts SET last=NULL,done=1,tried=1 WHERE id=? AND done<>1",(key,))
 
 
-def previously_published(link,room):
-    """A verified local receipt in this same room proves a prior grant."""
-    with closing(book(link)) as db:
-        for body, in db.execute("""SELECT body FROM notes JOIN sent ON sent.key=notes.id
-                JOIN firsts ON firsts.id=notes.id WHERE firsts.done=1"""):
-            try: saved=json.loads(body)
-            except (ValueError,RecursionError,TypeError): continue
-            if isinstance(saved,dict) and saved.get("room")==room: return True
-    return False
-
-
 def pending(link):
     """Notes without a confirmed receipt, read from this device alone."""
     with closing(book(link)) as db:
@@ -107,9 +96,7 @@ def unsure(e,link,key=None):
             "。可能是别的页面或窗口作答，先不要重发")
     else: why="没有等到网关的答复" if str(e)=="network" else "网关没有完成这次请求"
     if not key: return Unsure(why+"。留言没有发出，也没有保存。请稍后重新执行。（"+str(e)+"）",e.status)
-    here="在本机用 trail pair receipt "+key
-    owner="由所有者用 ./trail receipt "+key+" --from "+link.who
-    lookup=here if link.who.startswith("bot-") else here+"，或"+owner if link.who=="atlas" else owner
+    lookup="由所有者用 ./trail receipt "+key+" --from "+link.who
     sent=local(link,key)["state"]!="saved"
     return Unsure(why+"。"+("这次提交的结果未知，可能已经入库" if sent else "留言还没有提交，没有发出")+"。编号 "+key+"、原文和首次时间已存在本机。"+
         lookup+" 只读查询。"+anew(sent)+"（"+str(e)+"）",e.status)
@@ -242,7 +229,7 @@ def cancel(link,key):
 
 
 def main():
-    """The same words as `trail pair`."""
+    """The words are in pair.py."""
     try: run()
     except Unsure: raise
     except Error as e:

@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
 import ssl
 import stat
 import sys
@@ -29,10 +28,7 @@ ACTORS = [
     dict(id="quill", name="Quill", device="unknownpc", caps=["editor","review","advice","listen"]),
     dict(id="pico", name="Pico", device="Mac", caps=["advice","review","listen"]),
 ]
-# Three separate ends, one member each. Which one a machine is comes from its bundle, never from its system.
-# Only C can be given the review role. The rights to execute and to delegate stay off until the owner grants them.
-ENDS = [dict(id="bot-"+x, name=x.upper(), device=x.upper()+" 端", caps=["advice",*(["review"] if x=="c" else []),"listen"]) for x in "abc"]
-DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS+ENDS}
+DEFAULT = {x["id"]:x["caps"][0] for x in ACTORS}
 IDS = {"me",*(x["id"] for x in ACTORS)}
 ID = r"[0-9a-f]{32}"
 STAMP = "X-SwarmTrail-Window"
@@ -58,8 +54,7 @@ def site(cfg):
 
 
 def people(cfg):
-    if not cfg.get("self"): return ACTORS
-    return [dict(p,device=" · ".join([p["device"],*filter(None,[cfg.get("systems",{}).get(p["id"])])])) for p in ENDS]
+    return ACTORS
 
 
 def ids(cfg):
@@ -89,6 +84,7 @@ class Error(Exception):
         self.status = status
         # Set by Link alone, when the failure came before a single byte of the request had left.
         self.unsent = False
+        self.more = {}      # What else this window's gateway said with its refusal, for example until when.
 
     @property
     def outside(self):
@@ -221,7 +217,7 @@ def submit(link,packet,mark,**kw):
 
 
 # Any other 429 may come from something in between.
-LIMITS={"busy","window_full","room_limit","notice_limit","delegation_limit"}
+LIMITS={"busy","window_full","room_limit","notice_limit","delegation_limit","daily_limit","code_locked"}
 
 
 def verdict(e):
@@ -269,18 +265,12 @@ def log(name,**info):
     print(encoded(dict(at=now(),event=name,**info)),flush=True)
 
 
-def draft(cfg,members):
-    """The credentials this machine has, or would get. Nothing is saved until `prepare` receives them."""
-    d=folder(cfg["space"])
-    return {who:read(d/(who+".token")) if (d/(who+".token")).exists() else secrets.token_urlsafe(32) for who in members}
-
-
-def prepare(cfg,members,keys=None):
+def prepare(cfg,members):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
     matching(cfg.get("version"))
     d=folder(cfg["space"])
     need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
-    need(site(cfg) or not cfg.get("issued") and re.fullmatch(PAGES,cfg["url"]),"wrong_site")
+    need(site(cfg) or re.fullmatch(PAGES,cfg["url"]),"wrong_site")
     if (d/"config").exists():
         need(read(d/"config")==cfg and not (d/"retired").exists(),"window_exists")
     save(d/"config",cfg)
@@ -289,7 +279,7 @@ def prepare(cfg,members,keys=None):
         need(who in ids(cfg),"who")
         path=d/(who+".token")
         if not path.exists():
-            save(path,keys[who] if keys else secrets.token_urlsafe(32))
+            save(path,secrets.token_urlsafe(32))
         result[who]=proof(read(path))
     return result
 
@@ -300,7 +290,6 @@ def remove_tokens(cfg):
     (d/route.FILE).unlink(missing_ok=True)      # It may name an account of the proxy.
     for who in ids(cfg):
         (d/(who+".token")).unlink(missing_ok=True)
-        (d/(who+".grant")).unlink(missing_ok=True)
 
 
 def check_wheel(path):
@@ -327,6 +316,8 @@ def wheel():
 
 class Link:
     """TLS to the gateway itself, straight or inside a tunnel, see route.py. Never follow an HTTP redirect."""
+    # Seconds between heartbeats of a device, and the pings of the protocol below them.
+    BEAT,PING=8,dict(ping_interval=10,ping_timeout=8)
     def __init__(self,cfg,who):
         need(who in ids(cfg),"who")
         self.cfg=cfg
@@ -352,10 +343,7 @@ class Link:
         need((self.asking or not (self.home/"retired").exists()) and f.exists(),"closed")
         key=read(f)
         need(re.fullmatch("[A-Za-z0-9_-]{43}",key),"wrong_key")
-        if not self.cfg.get("issued"): return {"Authorization":"Bearer "+key}
-        grant=self.home/(self.who+".grant")
-        need(grant.exists(),"closed")
-        return {"Authorization":"Bearer "+key,"X-SwarmTrail-Grant":read(grant)}
+        return {"Authorization":"Bearer "+key}
 
     def ours(self,headers,body,sent=None):
         """The one proof of origin, for good news and bad: this window, this request, nothing missing.
@@ -376,9 +364,12 @@ class Link:
         return data
 
     def refusal(self,status,headers,body,sent=None):
-        error=(self.ours(headers,body,sent) or {}).get("error")
-        return Error(error if isinstance(error,str) and re.fullmatch("[a-z_]{1,64}",error) else
-                     "http_"+str(status),status)
+        said=self.ours(headers,body,sent) or {}
+        error=said.pop("error",None)
+        if not (isinstance(error,str) and re.fullmatch("[a-z_]{1,64}",error)): return Error("http_"+str(status),status)
+        e=Error(error,status)
+        e.more=said
+        return e
 
     def api(self,data,*,path='/v1',timing=None):
         if self.cfg.get('ubuntu'):
@@ -426,6 +417,8 @@ class Link:
         finally:
             con.close()
 
+    def greeted(self,ready): return ready.get("who")==self.who
+
     @contextmanager
     def stream(self):
         from_web=wheel()
@@ -436,10 +429,10 @@ class Link:
                 with from_web(wsurl,sock=sock,ssl=self.tls,
                          proxy=None,compression=None,       # The socket already ends at the gateway.
                          additional_headers=headers,open_timeout=12,close_timeout=3,max_size=700000,
-                         ping_interval=10,ping_timeout=8,user_agent_header="SwarmTrail-Studio/0.3") as ws:
+                         **self.PING,user_agent_header="SwarmTrail-Studio/0.3") as ws:
                     ready=json.loads(ws.recv(timeout=12))
                     # Naming the window is the proof of origin here. Without it nobody we know has answered.
-                    if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
+                    if not (isinstance(ready,dict) and ready.get("event")=="ready" and self.greeted(ready) and
                             ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
                     if not self.local: route.reached()
                     matching(ready.get("version"),False)
@@ -449,7 +442,7 @@ class Link:
                     # Keep presence separate from model work and the job lease.
                     stop=threading.Event()
                     def pulse():
-                        while not stop.wait(8):
+                        while not stop.wait(self.BEAT):
                             try: ws.send("pulse")
                             except (OSError,RuntimeError): return
                             except Exception:
