@@ -10,7 +10,7 @@ try {
     if(service) throw Error()
     const {service:id,pub,kid}=JSON.parse(line)
     if(!/^[a-f0-9]{32}$/.test(id)||![pub,kid].every(x=>/^[\w-]{43}$/.test(x))) throw Error()
-    const modules=['issued-worker','studio','studio-store','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
+    const modules=['issued-worker','mailbox','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
     service=new Miniflare(convertV4MiniflareOptions({host,port,cf:false,logRequests:false,workers:[{name:'service',
       compatibilityDate:'2026-08-01',modules,bindings:{LOCAL:'1',ORIGIN:'http://'+host+':'+port,SERVICE:id,ISSUER:pub,KID:kid},
       durableObjects:{MAIL:{className:'IssuedMailbox',useSQLite:true},BOOK:{className:'RoundBook',useSQLite:true}}}]}))

@@ -22,7 +22,7 @@ from agents.agent import encoded
 from studio import cloud,gateway,issued,link,provision,real,route
 from studio.link import ID,PACKAGE,Error,gen,need,now,read
 
-MODULES=("issued-worker","studio","studio-store","shared")
+MODULES=("issued-worker","mailbox","shared")
 STORES=dict(MAIL="IssuedMailbox",BOOK="RoundBook")
 CLASSES=sorted(STORES.values())
 DATE="2026-08-01"
