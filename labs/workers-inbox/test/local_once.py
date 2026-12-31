@@ -119,7 +119,7 @@ class Own(Case):
                     self.note("first read lost, "+first[0],False,0,0)
 
     def test_the_answer_to_the_submission_is_lost(self):
-        for first,intent in ((ASK,"提问，按顺序接力，入库后 300 秒内有效"),(SAY,"留言，不发起任务")):
+        for first,intent in ((ASK,"提问，按顺序接力，入库后 300 秒内有效"),(SAY,"意图  留言")):
             for natural in (True,False):
                 for reached in (True,False):
                     with self.subTest(natural=natural,first=first[0],reached=reached):
@@ -498,7 +498,7 @@ class Browser(Page):
                 m=self.lost(plan=plan,body="<img src=x onerror=alert(1)>\n虚构"+mode)
                 sent,had,before=list(self.relay.sent),self.stored()[0],self.journal("outbox.sqlite3")
                 shown,copied=self.page(["look"],["click",COPY],["look"])
-                self.says(shown["banner"],("事项","留言，不发起任务" if not plan else "提问，按顺序接力","虚构"+mode,"首次保存",MAYBE,"用原内容另写一条"))
+                self.says(shown["banner"],("事项","意图  留言" if not plan else "提问，按顺序接力","虚构"+mode,"首次保存",MAYBE,"用原内容另写一条"))
                 self.assertEqual((copied["body"],copied["mode"],copied["named"],copied["send"]),(m["body"],mode,0,not plan))
                 self.says(copied["toast"],(MAYBE,"没有发送","重新确认对象"))
                 self.assertEqual((self.relay.sent,self.stored()[0],self.journal("outbox.sqlite3")),(sent,had,before))

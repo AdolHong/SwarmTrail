@@ -141,7 +141,7 @@ class Through(unittest.TestCase):
         for p in (patch.object(link,"BASE",base),patch.object(link,"HOME",base/"studio")): cls.enterClassContext(p)
         cls.good,cls.bad=certificate(root,"good"),certificate(root,"bad")
         with socket.create_server(("127.0.0.1",0)) as s: port=s.getsockname()[1]
-        near=dict(local=True,url="http://127.0.0.1:"+str(port),space=link.gen(),end=link.now()+240000)
+        near=dict(version=link.VERSION,local=True,url="http://127.0.0.1:"+str(port),space=link.gen(),end=link.now()+240000)
         proofs=link.prepare(near,link.IDS)
         cls.home=link.folder(near["space"])
         shared,core=provision.bindings(near,proofs)
