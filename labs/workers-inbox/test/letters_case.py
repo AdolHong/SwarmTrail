@@ -58,6 +58,10 @@ class Case(unittest.TestCase):
         n.update(more)
         return dict(n,digest=more.get("digest",digest(n["key"],n["conversation"],n["in_reply_to"],n["body"])))
 
+    def his(self,n,state="waiting",pushed=True):
+        """The record of a letter, as the gateway tells it to the one who got it."""
+        return dict({k:v for k,v in n.items() if k!="body"},to=[dict(endpoint=ME,state=state,pushed=pushed,at=None if state=="waiting" else n["until"] if state=="expired" else n["stored"]+9)])
+
     def gateway(self,answer):
         """Called like the real one: what is asked has left, unless `answer` raises before."""
         asked=[]

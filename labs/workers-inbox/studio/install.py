@@ -459,7 +459,7 @@ def revoked():
     view=end.get("view")
     if not (isinstance(view,dict) and any(e.get("revoked") for e in view.get("endpoints",[]))): return False,""
     shown=Letters(end)
-    open_=[shown.one(r) for r in end.unsettled()]
+    open_=[shown.one(r) for r in shown.unsettled()]
     return True,"\n".join([*shown.lines(),*(["本机还有 "+str(len(open_))+" 条没有结果的留言，换程序不会改变它们，也不会自动重发：",*open_] if open_ else [])])
 
 

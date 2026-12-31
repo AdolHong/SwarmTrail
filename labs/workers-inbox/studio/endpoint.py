@@ -15,7 +15,8 @@ from studio.link import HOME,ID,Error,Link,Mismatch,folder,gen,log,matching,need
 from studio.shown import QUIET,waiting
 
 ACTIVE=HOME/"pairing"
-LONGEST,MOST=4000,30*86400
+LONGEST,MOST=answers.LONGEST,30*86400
+AGAIN=(0,10,60,300,1800,7200,43200,86400)       # Seconds before each further question about a note in doubt. Then only a person asks.
 FINAL={"revoked","pairing_gone","wrong_grant","not_paired","stored_version"}
 
 def pairings():
@@ -58,15 +59,20 @@ class Endpoint(Link):
         db.executescript("""CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, conversation TEXT NOT NULL, in_reply_to TEXT, body TEXT,
               ttl INTEGER NOT NULL, made INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0, reason TEXT, id TEXT, record TEXT);
             CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, key TEXT NOT NULL, conversation TEXT NOT NULL, endpoint TEXT NOT NULL,
-              in_reply_to TEXT, body TEXT, digest TEXT NOT NULL, stored INTEGER NOT NULL, got INTEGER NOT NULL, state TEXT);
+              in_reply_to TEXT, body TEXT, digest TEXT NOT NULL, stored INTEGER NOT NULL, got INTEGER NOT NULL, state TEXT, until INTEGER);
             CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS doubts (note TEXT PRIMARY KEY, at INTEGER NOT NULL);""")
+            CREATE TABLE IF NOT EXISTS doubts (note TEXT PRIMARY KEY, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0);""")
+        if not db.execute("SELECT 1 FROM pragma_table_info('doubts') WHERE name='due'").fetchone():
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("SELECT 1 FROM pragma_table_info('doubts') WHERE name='due'").fetchone():
+                    for more in ("received ADD until INTEGER","doubts ADD tries INTEGER NOT NULL DEFAULT 0","doubts ADD due INTEGER NOT NULL DEFAULT 0"): db.execute("ALTER TABLE "+more)
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='sent_id'").fetchone():
             with db:
                 # Two notes under one number: an earlier program took one of them wrongly, and nobody can tell which. Both are open again.
                 db.execute("BEGIN IMMEDIATE")
                 twice="SELECT id FROM sent WHERE id IS NOT NULL GROUP BY id HAVING count(*)>1"
-                db.execute("INSERT OR IGNORE INTO doubts SELECT key,? FROM sent WHERE id IN ("+twice+")",(now(),))
+                db.execute("INSERT OR IGNORE INTO doubts(note,at) SELECT key,? FROM sent WHERE id IN ("+twice+")",(now(),))
                 db.execute("UPDATE sent SET id=NULL,record=NULL,tried=1 WHERE id IN ("+twice+")")
                 db.execute("CREATE UNIQUE INDEX IF NOT EXISTS sent_id ON sent(id)")
         return db
@@ -96,6 +102,8 @@ class Endpoint(Link):
         """ended, off, connecting, doubtful or online, from the facts on record at this moment."""
         with closing(self.db()) as db: return shown.standing(shown.facts(db),self.running())[0]
 
+    def line(self): return shown.joined(dict(joined=self.get("joined")))
+
     # What the gateway says
     def adopt(self,asked,said):
         """The only way for it into the records: one judgement, one step on the disk. See studio/answers.py."""
@@ -106,6 +114,7 @@ class Endpoint(Link):
         try: return super().api(data,**kw)
         except Error as e:
             if self.final(e): self.adopt(dict(op="refused"),str(e))
+            elif not verdict(e): self.adopt(dict(op="missed"),None)
             raise
 
     @staticmethod
@@ -122,7 +131,11 @@ class Endpoint(Link):
 
     def look(self):
         """The picture that counts after asking. An answer that comes late does not replace a later one."""
-        return self.adopt(dict(op="view"),self.api(dict(op="view")))
+        said=self.api(dict(op="view"))
+        try: return self.adopt(dict(op="view"),said)
+        except Error:
+            self.adopt(dict(op="missed"),None)
+            raise
 
     # Sending
     def say(self,body,reply=None,ttl=MOST):
@@ -130,10 +143,11 @@ class Endpoint(Link):
         need(isinstance(body,str) and body.strip() and len(body)<=LONGEST,"bad_body")
         need(type(ttl) is int and 5<=ttl<=MOST,"bad_ttl")
         if reply:
-            found=self.rows("SELECT id,state FROM received WHERE id=?",reply)
+            found=self.rows("SELECT id,state FROM received WHERE id=? AND id NOT IN (SELECT note FROM doubts)",reply)
             need(found,"reply_unavailable")
             if found[0]["state"]!="acked": self.sign([reply])
         key,conversation=gen(),self.cfg["conversation"]
+        need(not self.rows("SELECT 1 FROM sent WHERE key=? UNION ALL SELECT 1 FROM received WHERE key=?",key,key),"not_sent")
         self.run("INSERT INTO sent(key,conversation,in_reply_to,body,ttl,made) VALUES(?,?,?,?,?,?)",key,conversation,reply,body,ttl,now())
         try:
             asked=dict(op="say",key=key,conversation=conversation,in_reply_to=reply,body=body,ttl=ttl)
@@ -182,10 +196,23 @@ class Endpoint(Link):
     def catch_up(self):
         """After every connection: settle what was left open here, whatever was lost in between."""
         self.look()
-        with self.unproven("ack"): self.sign([r["id"] for r in self.rows("SELECT id FROM received WHERE state IS NULL")])
-        with self.unproven("status"): self.ask([r["key"] for r in self.unsettled() if r["tried"]])
+        self.mend()
+        self.sign_open()
+        with self.unproven("status"): self.ask([r["key"] for r in self.rows("SELECT * FROM sent WHERE tried AND key NOT IN (SELECT note FROM doubts) ORDER BY made") if not r["record"] or waiting(r)])
 
-    def unsettled(self): return [r for r in self.rows("SELECT * FROM sent ORDER BY made") if not r["record"] or waiting(r)]
+    def sign_open(self):
+        with self.unproven("ack"): self.sign([r["id"] for r in self.rows("SELECT id FROM received WHERE state IS NULL AND id NOT IN (SELECT note FROM doubts)")])
+
+    def mend(self):
+        """Asks again about what is in doubt, by the number it has always had. Each by itself, so that one that stays wrong holds up
+        no other, and less and less often. A letter in doubt is not signed before its own record was seen."""
+        due=self.rows("""SELECT note,tries,coalesce(s.key,r.key) AS key FROM doubts LEFT JOIN sent s ON s.key=note LEFT JOIN received r ON r.id=note
+            WHERE tries<? AND due<=? AND coalesce(s.key,r.key) IS NOT NULL ORDER BY due LIMIT 10""",len(AGAIN),now())
+        for r in due:
+            tries=r["tries"]+1
+            self.run("UPDATE doubts SET tries=?,due=? WHERE note=?",tries,now()+(AGAIN[tries]*1000 if tries<len(AGAIN) else 0),r["note"])
+            with self.unproven("doubt"): self.ask([r["key"]])
+        if due: self.sign_open()
 
     def hear(self,event):
         if not isinstance(event,dict): return
@@ -207,6 +234,7 @@ class Endpoint(Link):
                 if last.code==4003: self.look()     # Closed as revoked. The refusal of this question is the proof.
             if last or time.monotonic()-heard>QUIET: raise Error("disconnected",503)
             if self.get("ended"): raise Error(self.get("ended"))
+            self.mend()
 
     def serve(self):
         """Until it is told to stop or the gateway says that this computer is out. Never another way than the recorded one."""
@@ -254,8 +282,9 @@ class Endpoint(Link):
         finally: self.away()
 
     def start(self):
-        """Returns how this computer stands afterwards, see link(). Everything on record about it may be from before a revocation, so
-        the gateway is asked once more, and then the records decide, not that answer."""
+        """Returns how this computer stands afterwards, see link(). Everything on record about it may be from before a revocation. So
+        `online` takes three things: a connection, the word of the gateway, asked after that, that it counts this computer in, and
+        that it is still the same connection. Whatever is missing or cannot be told makes it `doubtful`."""
         if self.get("ended")=="version_mismatch": self.put("ended",None)      # This is the other program, or it finds the same again.
         need(not self.get("ended"),self.get("ended"))
         link.wheel()
@@ -266,13 +295,15 @@ class Endpoint(Link):
             if host.service_path(self.cfg).exists(): host.service_start(self.cfg)
             else: host.spawn(self.home,"host",host.python_cmd("_online",self.cfg["space"]),host.env(),detach=True)
         for _ in range(150):
-            if self.link() in ("online","ended"): break
+            line=self.line()
+            if self.get("ended") or line and shown.fresh(line["at"]): break
             time.sleep(.1)
-        if self.link()=="online":
-            with suppress(Error): self.look()
-        found=self.link()
+        counted=False
+        if line:
+            with suppress(Error): counted=any(e["online"] and e["endpoint"]==self.cfg["endpoint"] for e in (self.look() or dict(endpoints=()))["endpoints"])
+        found,then=self.link(),self.line()
         need(found!="ended",self.get("ended"))
-        return found
+        return "doubtful" if found=="online" and not (counted and then and then["line"]==line["line"]) else found
 
     def stop(self):
         if not self.running(): return False

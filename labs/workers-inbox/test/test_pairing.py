@@ -107,7 +107,7 @@ class Pairing(Case):
                 text=pair.receipt(key)
                 self.assertEqual("未送达" in text,not pushed,text)
                 self.assertEqual("可能已存下" in text,pushed,text)
-        self.end.run("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,'acked')",gen(),gen(),TALK,PEER,key[::-1],"答","d",1,2)
+        self.end.run("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,'acked',NULL)",gen(),gen(),TALK,PEER,key[::-1],"答","d",1,2)
         self.assertIn("已回复",pair.receipt(key))
 
     def test_what_never_left_or_was_refused_comes_back_word_for_word_and_is_not_kept(self):
@@ -176,7 +176,7 @@ class Pairing(Case):
         self.assertTrue(link.verdict(limit))
 
     def test_a_missing_original_is_said_and_never_left_blank(self):
-        self.end.run("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,'acked')",gen(),gen(),TALK,PEER,"b"*32,"答","d",1,2)
+        self.end.run("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,'acked',NULL)",gen(),gen(),TALK,PEER,"b"*32,"答","d",1,2)
         self.assertIn("本机没有原文",pair.inbox())
         self.gateway(lambda m:self.record(m["key"]))
         key=self.end.say("一")
@@ -276,8 +276,8 @@ class Pairing(Case):
             self.gateway(lambda m:view)
             self.assertEqual(self.end.start(),"doubtful")
             for text in shown(): self.assertRegex(text,"^待确认，.* 看到时网关没有把本机算作在线$")
-            self.end.put("joined",now()-QUIET*1000)
-            for text in shown(): self.assertRegex(text,"^待确认，.* 看到时在线$")
+            self.end.put("joined",dict(self.end.line(),at=now()-QUIET*1000,turn=self.end.get("turn")+1))
+            self.assertRegex(pairdesk.state(self.end)["standing"],"^待确认，.* 看到时在线$")
             self.end.adopt(dict(op="heard"),None)
             # Any program of this machine may be the first to hear it. In the same step nobody is online any more.
             self.gateway(lambda m:Error("revoked",410))
@@ -308,8 +308,56 @@ class Pairing(Case):
                 self.gateway(held)
                 why,out=self.run_("start")
                 if want=="revoked": self.assertIn("已被撤销",why)
-                else: self.assertEqual((why,out.strip()),(None,pair.STARTED[want]))
+                else: self.assertEqual((why,out.strip()),(None,out.strip() if want=="doubtful" else pair.STARTED[want]))
+                if want=="doubtful": self.assertRegex(out,"^待确认，20.* 看到时在线。.*没有得到网关对这个连接的确认")
                 self.assertEqual("已上线" in out,want=="online")
+
+    def test_online_after_a_start_needs_an_answer_about_this_very_connection(self):
+        """The other computer has revoked this one, or anything else is wrong, and this machine cannot know yet."""
+        def heard(): self.end.adopt(dict(op="heard"),None)
+        def again(): self.end.away(); heard()
+        def told(m): return Error("network",503)
+        def wrong(m): return dict(self.view(),me=PEER)
+        def meanwhile(f): return lambda m:(f(),Error("network",503))[1]
+        def reconnected(m): again(); return self.view()
+        with patch.object(Endpoint,"running",return_value=True):
+            for name,answer in dict(no_answer=told,not_adopted=wrong,a_beat_in_between=meanwhile(heard),another_line=reconnected).items():
+                with self.subTest(name):
+                    self.end.run("DELETE FROM facts WHERE name!='peers'")
+                    heard()
+                    self.gateway(answer)
+                    why,out=self.run_("start")
+                    self.assertRegex(out,"^待确认，20.* 看到时在线。")
+                    self.assertNotIn("已上线",out)
+            # What a command could not learn is not shown as a fact elsewhere either, until something is heard again.
+            self.end.run("DELETE FROM facts WHERE name!='peers'")
+            self.gateway(lambda m:self.view())
+            self.end.look(); heard()
+            self.gateway(told)
+            self.assertRegex(pair.status(),"本机  Mac（bot-a），待确认，20.* 看到时在线")
+            self.assertRegex(pairdesk.state(self.end)["standing"],"^待确认，.* 看到时在线$")
+            heard()
+            self.assertRegex(pairdesk.state(self.end)["standing"],"^在线，")
+
+    def test_what_came_last_does_not_hang_on_the_clock(self):
+        """Everything within one millisecond, and also with a clock that was set back in between."""
+        away=self.view()
+        away["endpoints"][0]["online"]=False
+        heard=lambda:self.end.adopt(dict(op="heard"),None)
+        def offline():
+            self.end.adopt(dict(op="view"),away)
+        for step in (0,-60_000):
+            for order,want in (((heard,offline),"^待确认，.*没有把本机算作在线$"),((offline,heard),"^在线，")):
+                with self.subTest(want,step=step),patch.object(Endpoint,"running",return_value=True):
+                    self.end.run("DELETE FROM facts WHERE name!='peers'")
+                    at=[now()]
+                    with patch("studio.answers.now",lambda:at[0]),patch("studio.shown.now",lambda:at[0]):
+                        for f in order: f(); at[0]+=step
+                        at[0]-=step
+                        self.assertRegex(pairdesk.state(self.end)["standing"],want if step==0 or order[1] is offline else "在线，")
+                        self.gateway(lambda m:away)
+                        self.assertRegex(pair.status(),"本机  Mac（bot-a），待确认")
+                        self.assertNotIn("已上线",self.run_("start")[1])
 
     def test_a_late_view_from_before_does_not_come_back(self):
         old=self.view()

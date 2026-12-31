@@ -104,14 +104,15 @@ class Answers(Case):
             self.gateway(lambda m:self.record(m["key"]))
             key=self.end.say("留言 "+str(n))
             self.end.hear(dict(event="settled",notes=[self.record(key,first,True)]))
-            shown=self.text(key)
+            before=self.end.rows("SELECT record FROM sent WHERE key=?",key)
             with self.subTest(first+" "+then):
                 for way in ("settled","status"):
                     with self.same():
                         bad=self.record(key,then,True)
                         self.gateway(lambda m:dict(notes=[bad]))
                         self.end.hear(dict(event="settled",notes=[bad])) if way=="settled" else self.end.ask([key])
-                self.assertIn(shown.splitlines()[0],self.text(key))
+                self.assertEqual(self.end.rows("SELECT record FROM sent WHERE key=?",key),before)
+                for word in ("签收","过期","取消","撤销"): self.assertNotIn(word,self.text(key))
                 self.assertIn("待核",self.text(key))
                 self.assertIn("待核",next(m["state"] for m in pairdesk.state(self.end)["notes"] if m["key"]==key))
 
@@ -145,6 +146,11 @@ class Answers(Case):
         with contextlib.redirect_stdout(None):
             self.end.hear(dict(event="notes",notes=[kept,kept,self.note(conversation=gen()),self.note(endpoint=gen()),self.note(endpoint=ME),self.note(until=STORED),self.note(id=self.record(self.one)["id"]),
                            dict(kept,id=gen()),dict(kept,stored=STORED+1),self.note(in_reply_to="x")]))
+            # Two of them spoke against the letter that is here. Its own record clears that, and only then it is signed again.
+            self.end.hear(dict(event="notes",notes=[kept]))
+            self.assertEqual(len(ack),1)
+            self.gateway(lambda m:(ack.append(m) if m["op"]=="ack" else None,dict(notes=[dict(id=n["id"],state="acked") for n in m["notes"]] if m["op"]=="ack" else [self.his(kept,"acked")]))[1])
+            self.end.ask([kept["key"]])
             self.end.hear(dict(event="notes",notes=[kept]))
         self.assertEqual([r["id"] for r in self.end.rows("SELECT id FROM received")],[kept["id"]])
         self.assertEqual([[n["id"] for n in m["notes"]] for m in ack],[[kept["id"]]]*2)
@@ -185,7 +191,7 @@ class Answers(Case):
 
     def test_a_number_from_elsewhere_is_reported_only_from_its_own_record(self):
         ask=gen()
-        other=dict(self.record(self.one),endpoint=PEER,to=[dict(self.record(self.one)["to"][0],endpoint=ME)])
+        other=dict(self.record(self.one),id=gen(),endpoint=PEER,to=[dict(self.record(self.one)["to"][0],endpoint=ME)])
         for notes in ([other],[],[dict(other,key=ask,conversation=gen())],[dict(other,key=ask),other]):
             self.gateway(lambda m:dict(notes=notes))
             why,shown=self.run_("receipt",ask)
@@ -201,7 +207,7 @@ class Answers(Case):
             db.execute("DROP INDEX IF EXISTS sent_id")
             db.execute("UPDATE sent SET id=?",("1"*32,))
         for key in (self.one,self.two):
-            self.assertIn("结果不明",self.text(key))
+            self.assertIn("可能已经入库",self.text(key))
             self.assertIn("待核",self.text(key))
         self.gateway(lambda m:dict(notes=[self.record(k,"acked",True) for k in m["keys"]]))
         self.end.ask([self.one,self.two])

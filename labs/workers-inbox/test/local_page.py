@@ -71,7 +71,7 @@ class Page(Trial):
         """As if nothing had been heard for two minutes."""
         with sqlite3.connect(self.at("b")/"letters.sqlite3",timeout=20) as db:
             db.execute("UPDATE facts SET value=json_set(value,'$.seen',json_extract(value,'$.seen')-120000) WHERE name='view'")
-            db.execute("UPDATE facts SET value=value-120000 WHERE name='joined'")
+            db.execute("UPDATE facts SET value=json_set(value,'$.at',json_extract(value,'$.at')-120000) WHERE name='joined'")
 
     def on_revoke(self): return self.out("a","bot-b",self.paper)
 

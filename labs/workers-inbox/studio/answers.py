@@ -4,10 +4,11 @@ disk, and nowhere else. LOCAL-ISSUER.md has the rules as a table; they follow fr
 Link has proved before that it comes from this pairing and, if something was asked, belongs to this request. Then in this order:
   who asked     it is about exactly the things that were asked
   itself        the fields are those that the gateway writes, no more and no fewer, and they can be true together
-  this machine  what never changes is as on record here
+  this machine  what never changes is as on record here, and no other note here speaks against it, see apart()
   time          the same or later is written with the time it was seen; earlier changes nothing, not even that time
-Anything that fails is refused as a whole: `incomplete_receipt`. A true-looking record that cannot belong to the same history
-as the one on this disk is refused too, and marked for a person."""
+Anything that fails is refused as a whole: `incomplete_receipt`. If it is fine by itself and only what is on this disk speaks
+against it, one of the two is wrong and nobody here can tell which. Then all notes concerned are marked as well and nothing else
+changes. The mark goes with the first answer about that note that agrees with everything, see Endpoint.mend()."""
 import json
 import re
 
@@ -16,10 +17,12 @@ from studio.link import ID,Error,now,proof
 SHORTEST,LONGEST_KEPT=5000,30*86400_000     # How long a note may be kept over there, in milliseconds. Always whole seconds.
 FIXED=("key","id","conversation","endpoint","in_reply_to","digest","stored","until")
 ENDS=("acked","expired","cancelled","stopped")
+LONGEST=4000                                # Characters. Another limit over there is another version.
+BLANK="\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"     # What the gateway takes for nothing.
 
 
 class Clash(Exception):
-    """Fine by itself, but not in one history with the record of this note here."""
+    """Fine by itself, but it cannot be true together with these notes here."""
 
 
 def sure(ok):
@@ -102,19 +105,36 @@ def picture(v):
     sure(v["over"] is None if len(ids)-len(out)>1 else moment(v["over"]) and v["over"] in out)
 
 
+# Between two notes
+
+def note(n,by,ends): return dict(key=n["key"],id=n["id"],reply=n["in_reply_to"],by=by,ends=ends)
+
+
+def apart(a,b):
+    """Whether two notes of one pairing cannot both be as they say. This is all that the gateway promises about two of them:
+    no number is used twice, whichever computer wrote it; and a reply is taken only from somebody who has signed what it answers."""
+    def wrong(of,reply): return of["id"] and of["id"]==reply["reply"] and reply["id"] and (of["by"]==reply["by"] or of["ends"].get(reply["by"]) in ("expired","cancelled","stopped"))
+    return a["key"]==b["key"] or a["id"] and a["id"]==b["id"] or wrong(a,b) or wrong(b,a)
+
+
 # Against this machine, and written
 
 class Desk:
     """One open transaction on the records of this machine."""
     def __init__(self,db,cfg):
         self.db,self.cfg,self.me=db,cfg,cfg["endpoint"]
+        self.doubted={r["note"] for r in db.execute("SELECT note FROM doubts")}
 
     def one(self,q,*args): return self.db.execute(q,args).fetchone()
     def fact(self,name):
         found=self.one("SELECT value FROM facts WHERE name=?",name)
         return json.loads(found["value"]) if found else None
     def put(self,name,value): self.db.execute("INSERT OR REPLACE INTO facts VALUES(?,?)",(name,json.dumps(value)))
-    def doubt(self,note): self.db.execute("INSERT OR IGNORE INTO doubts VALUES(?,?)",(note,now()))
+    def doubt(self,note): self.db.execute("INSERT OR IGNORE INTO doubts(note,at) VALUES(?,?)",(note,now()))
+    def turn(self):
+        """What was written later has the higher number. Two things can happen within one millisecond."""
+        self.put("turn",(self.fact("turn") or 0)+1)
+        return self.fact("turn")
     def over(self):
         """For good. Another version of the program is the one end that is not, see Endpoint.start()."""
         return self.fact("ended") not in (None,"version_mismatch")
@@ -137,31 +157,62 @@ class Desk:
                 except (Error,UnicodeError): self.db.execute("ROLLBACK TO one")
                 except Clash as e:
                     self.db.execute("ROLLBACK TO one")
-                    self.doubt(str(e))
+                    for x in e.args: self.doubt(x)
                 self.db.execute("RELEASE one")
         return taken
+
+    def agrees(self,name,n):
+        """`n` as it would be on record from now on. `name`: the key of a note of ours, the number of a letter, None if it is not kept."""
+        mine,wrong=n["by"]==self.me,[]
+        asked=(n["key"],n["id"],n["reply"],n["id"])
+        for r in self.db.execute("SELECT * FROM sent WHERE key=? OR id IN (?,?) OR in_reply_to=?",asked).fetchall():
+            to=json.loads(r["record"])["to"] if r["record"] else ()
+            if not (mine and r["key"]==name) and apart(n,note(r,self.me,{d["endpoint"]:d["state"] for d in to})): wrong.append(r["key"])
+        for r in self.db.execute("SELECT * FROM received WHERE key=? OR id IN (?,?) OR in_reply_to=?",asked).fetchall():
+            # A letter that was in doubt before keeps no note of ours from its number, and then no reply to that note either.
+            yields=r["id"] in self.doubted and (r["id"]==n["id"] if mine else r["id"]==n["reply"] and self.one("SELECT 1 FROM sent WHERE id=?",r["id"]))
+            if (mine or r["id"]!=name) and not yields and apart(n,note(r,r["endpoint"],{self.me:r["state"]})): wrong.append(r["id"])
+        if wrong: raise Clash(*filter(None,[name]),*wrong)
+
+    def clear(self,name): self.db.execute("DELETE FROM doubts WHERE note=?",(name,))
 
     def own(self,key,r,holds=None):
         """The record of a note that this machine wrote."""
         row=self.one("SELECT * FROM sent WHERE key=?",key)
         sure(row)
         record(r,key,row["conversation"],self.everybody(),[self.me])
-        sure(r["in_reply_to"]==row["in_reply_to"] and r["until"]-r["stored"]==row["ttl"]*1000 and (row["body"] is None or r["digest"]==digest(key,row["conversation"],row["in_reply_to"],row["body"])))
-        # A number belongs to one note of the pairing, whichever computer wrote it.
-        sure(not self.one("SELECT 1 FROM sent WHERE id=? AND key!=? UNION ALL SELECT 1 FROM received WHERE id=? OR key=?",r["id"],key,r["id"],key))
         sure(not holds or holds([d["state"] for d in r["to"]]))
         before=json.loads(row["record"]) if row["record"] else None
-        sure(not before or all(before[k]==r[k] for k in FIXED))
-        if not before or leads(before,r): self.db.execute("UPDATE sent SET id=?,record=?,tried=1 WHERE key=?",(r["id"],json.dumps(dict(r,seen=now())),key))
-        elif not leads(r,before): raise Clash(key)
+        if not (r["in_reply_to"]==row["in_reply_to"] and r["until"]-r["stored"]==row["ttl"]*1000 and (row["body"] is None or r["digest"]==digest(key,row["conversation"],row["in_reply_to"],row["body"]))
+                and (not before or all(before[k]==r[k] for k in FIXED) and (leads(before,r) or leads(r,before)))): raise Clash(key)
+        self.agrees(key,note(r,self.me,{d["endpoint"]:d["state"] for d in r["to"]}))
+        if not before or leads(before,r):
+            self.db.execute("UPDATE sent SET id=?,record=?,tried=1 WHERE key=?",(r["id"],json.dumps(dict(r,seen=now())),key))
+            self.clear(key)
         return key
+
+    def letter(self,r):
+        """The record of a letter that is on this disk. Only this takes a doubt from it: that it is handed over again proves nothing new."""
+        row=self.one("SELECT * FROM received WHERE key=?",r["key"])
+        record(r,r["key"],self.cfg["conversation"],self.everybody(),self.fact("peers"))
+        end=next(d["state"] for d in r["to"] if d["endpoint"]==self.me)
+        if not self.alike(row,r) or row["state"] in ENDS and end in ENDS and row["state"]!=end: raise Clash(row["id"])
+        self.agrees(row["id"],note(r,r["endpoint"],{self.me:end}))
+        if end in ENDS or row["state"] not in ENDS:
+            self.db.execute("UPDATE received SET state=?,until=? WHERE id=?",(end if end in ENDS else None,r["until"],row["id"]))
+            self.clear(row["id"])
+
+    @staticmethod
+    def alike(row,n):
+        """`until` is missing in rows from before it was kept."""
+        return all(row[k]==n[k] for k in FIXED if k!="until" or row[k])
 
     def none(self,key,r):
         """The gateway has nothing under this number. It keeps every record at least until the note has ended."""
         exact(r,"key","state")
         row=self.one("SELECT record FROM sent WHERE key=?",key)
         before=json.loads(row["record"]) if row and row["record"] else None
-        sure(not before or now()>=before["until"] or all(d["state"]!="waiting" for d in before["to"]))
+        if before and now()<before["until"] and any(d["state"]=="waiting" for d in before["to"]): raise Clash(key)
 
     # One for each thing that can be asked
 
@@ -175,19 +226,22 @@ class Desk:
             if r.get("state")=="unknown":
                 self.none(r["key"],r)
                 missing.append(r["key"])
-            else: self.own(r["key"],r)
+            elif self.one("SELECT 1 FROM sent WHERE key=?",r["key"]): self.own(r["key"],r)
+            else:
+                sure(self.one("SELECT 1 FROM received WHERE key=?",r["key"]))
+                self.letter(r)
         return missing
 
     def known(self,asked,said):
-        """A number that is not among the notes written here. Returns whether the gateway has it, and writes nothing."""
+        """A number that is not among the notes written here. Returns whether the gateway has it. A letter that was in doubt is settled by it."""
         r,=self.listed(said,asked["keys"],"key")
         if r.get("state")=="unknown":
             self.none(r["key"],r)
             return False
         everybody=self.everybody()
         record(r,r["key"],self.cfg["conversation"],everybody,everybody)
-        row=self.one("SELECT * FROM received WHERE key=? OR id=?",r["key"],r["id"])
-        sure(not row or all(row[k]==r[k] for k in ("id","key","endpoint","digest","stored")))
+        if self.one("SELECT 1 FROM received WHERE key=?",r["key"]): self.letter(r)
+        else: self.agrees(None,note(r,r["endpoint"],{d["endpoint"]:d["state"] for d in r["to"]}))
         return True
 
     def settled(self,asked,event):
@@ -199,32 +253,33 @@ class Desk:
         def take(n):
             exact(n,*FIXED,"body")
             head(n,self.cfg["conversation"],peers)
-            sure(isinstance(n["body"],str) and n["body"] and n["digest"]==digest(n["key"],n["conversation"],n["in_reply_to"],n["body"]))
+            sure(isinstance(n["body"],str) and n["body"].strip(BLANK) and len(n["body"])<=LONGEST and n["digest"]==digest(n["key"],n["conversation"],n["in_reply_to"],n["body"]))
             kept=self.db.execute("SELECT * FROM received WHERE id=? OR key=?",(n["id"],n["key"])).fetchall()
-            if kept: sure(len(kept)==1 and all(kept[0][k]==n[k] for k in ("id","key","digest","endpoint","stored")))
+            if kept:
+                if len(kept)>1 or not self.alike(kept[0],n): raise Clash(*(r["id"] for r in kept))
+                sure(n["id"] not in self.doubted)
+                self.db.execute("UPDATE received SET until=? WHERE id=?",(n["until"],n["id"]))
             else:
-                sure(not self.one("SELECT 1 FROM sent WHERE id=? OR key=?",n["id"],n["key"]))
-                if n["in_reply_to"]:
-                    # Nobody is handed his own note, and only a signed one can be answered.
-                    sure(not self.one("SELECT 1 FROM received WHERE id=? AND endpoint=?",n["in_reply_to"],n["endpoint"]))
-                    of=self.one("SELECT record FROM sent WHERE id=?",n["in_reply_to"])
-                    sure(not of or all(d["state"] in ("waiting","acked") for d in json.loads(of["record"])["to"] if d["endpoint"]==n["endpoint"]))
-                self.db.execute("INSERT INTO received VALUES(?,?,?,?,?,?,?,?,?,NULL)",(*(n[k] for k in ("id","key","conversation","endpoint","in_reply_to","body","digest","stored")),now()))
+                self.agrees(None,note(n,n["endpoint"],{}))
+                self.db.execute("INSERT INTO received(id,key,conversation,endpoint,in_reply_to,body,digest,stored,until,got) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                (*(n[k] for k in ("id","key","conversation","endpoint","in_reply_to","body","digest","stored","until")),now()))
             return n["id"]
         return [*dict.fromkeys(self.each(event,take))]
 
     def ack(self,asked,said):
-        """A note that is no longer known over there stays open here: that is not one of its ends."""
+        """A letter that is not known over there cannot have come from there. It keeps its record for a year after its end."""
         clash=[]
         for e in self.listed(said,[n["id"] for n in asked["notes"]],"id"):
             exact(e,"id","state")
             sure(e["state"] in (*ENDS,"unknown","other_content"))
-            row=self.one("SELECT state FROM received WHERE id=?",e["id"])
+            row=self.one("SELECT * FROM received WHERE id=?",e["id"])
             sure(row)
             before=row["state"] if row["state"] in ENDS else None
             # Its digest was compared with the text before it was signed, and no digest ever changes.
-            if e["state"]=="other_content" or before and e["state"] in ENDS and e["state"]!=before: clash.append(e["id"])
-            elif e["state"]!="unknown" and not before: self.db.execute("UPDATE received SET state=? WHERE id=?",(e["state"],e["id"]))
+            if e["state"] not in ENDS or before and e["state"]!=before: clash.append(e["id"])
+            elif not before:
+                self.agrees(e["id"],note(row,row["endpoint"],{self.me:e["state"]}))
+                self.db.execute("UPDATE received SET state=? WHERE id=?",(e["state"],e["id"]))
         if clash: raise Clash(*clash)
 
     def view(self,asked,said):
@@ -245,7 +300,7 @@ class Desk:
             # Out is for good. Only a picture from before may not show it yet.
             if e["revoked"]: sure(f["revoked"]==e["revoked"] if f["revoked"] else not later)
         if later and not self.over():
-            self.put("view",dict(said,seen=now()))
+            self.put("view",dict(said,seen=now(),turn=self.turn()))
             if not peers: self.put("peers",[e for e in found if e!=self.me])
         return self.fact("view")
 
@@ -271,10 +326,14 @@ class Desk:
         sure(said["event"]=="ready" and said["endpoint"]==self.me and said["space"]==self.cfg["space"])
 
     def heard(self,asked,said):
-        """A sign of life on the connection. Never again after the last word."""
-        last=self.fact("ended")
+        """A sign of life on the connection. Never again after the last word. `line` tells one connection from the next."""
+        last,joined,turn=self.fact("ended"),self.fact("joined"),self.turn()
         if last: raise Error(last)
-        self.put("joined",now())
+        self.put("joined",dict(line=joined["line"] if isinstance(joined,dict) else turn,at=now(),turn=turn))
+
+    def missed(self,asked,said):
+        """The gateway was asked and did not say anything that counts. What was seen before is only that from now on."""
+        self.put("missed",self.turn())
 
     def refused(self,asked,why):
         """The last word of the gateway. In the same step this computer stops being online, whichever program heard it."""

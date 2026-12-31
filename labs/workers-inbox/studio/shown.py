@@ -14,7 +14,7 @@ WORDS={"waiting":("网关已保管，还没有交给对方","已交给对方电�
        "expired":("过期未送达","到期仍未收到签收，对方可能已存下"),"cancelled":("已取消，未送达","已取消，但先前已交出，对方可能已存下"),
        "stopped":("因撤销停止，未送达","因撤销停止，先前已交出，对方可能已存下")}
 LOST="本机没有原文"
-DOUBT="（待核：网关给过对不上的答复，没有采用）"
+DOUBT="待核：网关给过对不上的答复，没有采用"
 OUT={"revoked":"已撤销","pairing_gone":"已撤销，云端记录已清理","version_mismatch":"已停止，两边程序版本不同"}
 ENDED={"revoked":"这台电脑已被撤销，不能再收发，也不能再查云端。以下是本机最后知道的状态。","pairing_gone":"这次配对撤销已满 30 天，云端记录已清理，只能查本机记录。",
        "version_mismatch":"两边程序版本不同，已停止收发。请按 LOCAL-ISSUER.md 的「换版本」处理。"}
@@ -26,9 +26,12 @@ def called(identity): return NAME.get(identity,identity)+"（"+identity+"）"
 def fresh(at): return 0<=now()-at<QUIET*1000
 
 
+def then(text,at): return "待确认，"+when(at)+" 看到时"+text
+
+
 def observed(text,at):
     """A thing that may have changed since it was seen carries the time, and after a while it is not said as a fact any more."""
-    return text+"，"+when(at)+" 看到" if fresh(at) else "待确认，"+when(at)+" 看到时"+text
+    return text+"，"+when(at)+" 看到" if fresh(at) else then(text,at)
 
 
 def waiting(row): return any(d["state"]=="waiting" for d in json.loads(row["record"])["to"])
@@ -37,17 +40,24 @@ def waiting(row): return any(d["state"]=="waiting" for d in json.loads(row["reco
 def facts(db): return {r["name"]:json.loads(r["value"]) for r in db.execute("SELECT * FROM facts")}
 
 
+def joined(known):
+    """Which connection was heard last, when, and under which number that was written. Until this version it was only the time."""
+    found=known.get("joined")
+    return dict(line=0,at=found,turn=0) if type(found) is int else found
+
+
 def standing(known,running):
     """How this computer stands: a code for the program and the words for a person. `known` are the facts on record.
     ended, off, connecting, doubtful or online: whether the program runs is one thing, whether the gateway lets it in another."""
-    ended,joined,view=known.get("ended"),known.get("joined"),known.get("view")
+    ended,line,view=known.get("ended"),joined(known),known.get("view")
     if ended: return "ended",OUT.get(ended,"已停止，网关不再接受")
     if not running: return "off","没有上线"
-    if not joined: return "connecting","正在连接，还没有确认"
-    if not fresh(joined): return "doubtful",observed("在线",joined)
-    me=next((e for e in view["endpoints"] if e["endpoint"]==view["me"]),None) if view else None
-    if me and not me["online"] and view["seen"]>joined: return "doubtful","待确认，"+when(view["seen"])+" 看到时网关没有把本机算作在线"
-    return "online",observed("在线",joined)
+    if not line: return "connecting","正在连接，还没有确认"
+    # Which came last is told by the numbers they were written under, never by the clock.
+    at,turn,asked=line["at"],line["turn"],view.get("turn",0) if view else 0
+    if view and asked>=turn and not next(e["online"] for e in view["endpoints"] if e["endpoint"]==view["me"]): return "doubtful",then("网关没有把本机算作在线",view["seen"])
+    if not fresh(at) or known.get("missed",0)>max(turn,asked): return "doubtful",then("在线",at)
+    return "online",observed("在线",at)
 
 
 class Letters:
@@ -63,8 +73,8 @@ class Letters:
             self.doubts={r["note"] for r in rows("SELECT note FROM doubts")}
         self.running,self.view,self.ended=running,self.known.get("view"),self.known.get("ended")
         self.link,self.standing=standing(self.known,running)
-        self.text={**{r["id"]:r["body"] for r in self.sent if r["id"]},**{r["id"]:r["body"] for r in self.received}}
-        self.answered={r["in_reply_to"] for r in self.received if r["in_reply_to"]}
+        self.text={**{r["id"]:r["body"] for r in self.received},**{r["id"]:r["body"] for r in self.sent if r["id"]}}
+        self.answered={r["in_reply_to"] for r in self.received if r["in_reply_to"] and r["id"] not in self.doubts}
         self.every=self.view["endpoints"] if self.view else []
         self.names={e["endpoint"]:e["identity"] for e in self.every}
         self.peers=[(called(e["identity"]),"已撤销" if e["revoked"] else observed("在线" if e["online"] else "离线",self.view["seen"])) for e in self.every if e["endpoint"]!=self.view["me"]]
@@ -89,15 +99,16 @@ class Letters:
         """Whether these very words went out before and nobody knows what became of them."""
         return any(r["tried"] and not r["record"] and r["body"]==text for r in self.sent)
 
-    def unsettled(self): return [r for r in self.sent if not r["record"] or waiting(r)]
+    def unsettled(self): return [r for r in self.sent if not r["record"] or waiting(r) or r["key"] in self.doubts]
 
     def state(self,r):
-        doubt=DOUBT if r["key"] in self.doubts else ""
-        if not r["record"]: return ("结果不明，可能已经入库" if r["tried"] else "只存在本机，没有发出")+doubt
-        if r["id"] in self.answered: return "已回复"+doubt
+        # Nothing is said to have happened to a note as long as that is in doubt.
+        if r["key"] in self.doubts: return DOUBT+("" if r["record"] else "，可能已经入库")
+        if not r["record"]: return "结果不明，可能已经入库" if r["tried"] else "只存在本机，没有发出"
+        if r["id"] in self.answered: return "已回复"
         record=json.loads(r["record"])
         text="；".join(dict.fromkeys(WORDS[d["state"]][d["pushed"]] for d in record["to"]))
-        return (observed(text,record.get("seen",record["stored"])) if waiting(r) else text)+doubt
+        return (observed(text,record.get("seen",record["stored"])) if waiting(r) else text)
 
     def one(self,r): return r["key"]+"  "+when(r["made"])+"  "+self.state(r)+"\n  "+self.about(r)+(r["body"] or LOST)
 

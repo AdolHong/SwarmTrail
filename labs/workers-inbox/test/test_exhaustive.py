@@ -132,15 +132,15 @@ class Exhaustive(Case):
         for key,ident,s in ((A,IA,snap),(B,IB,W)):
             r=dict(record(key,ident,s),seen=past) if s else None
             d.execute("INSERT INTO sent VALUES(?,?,NULL,?,?,?,1,NULL,?,?)",(key,TALK,BODY,TTL,past,ident if s else None,json.dumps(r) if r else None))
-        d.execute("INSERT INTO received VALUES(?,?,?,?,NULL,?,?,?,?,?)",(IOLD,OLD,TALK,PEER,"旧",digest(OLD,TALK,None,"旧"),STORED,past,signed))
+        d.execute("INSERT INTO received(id,key,conversation,endpoint,body,digest,stored,until,got,state) VALUES(?,?,?,?,?,?,?,?,?,?)",(IOLD,OLD,TALK,PEER,"旧",digest(OLD,TALK,None,"旧"),STORED,UNTIL,past,signed))
         for k,v in dict(peers=[PEER],view=dict(self.view(now=past),seen=past)).items(): d.execute("INSERT INTO facts VALUES(?,?)",(k,json.dumps(v)))
         d.execute("COMMIT")
         return past
 
     def disk_now(self):
         d=self.disk
-        return dict(sent={r[0]:(r[8],json.loads(r[9]) if r[9] else None) for r in d.execute("SELECT * FROM sent")},received={r[0]:r[1:] for r in d.execute("SELECT * FROM received")},
-                    doubts={r[0] for r in d.execute("SELECT note FROM doubts")},facts={k:json.loads(v) for k,v in d.execute("SELECT * FROM facts")})
+        return dict(sent={r[0]:(r[8],json.loads(r[9]) if r[9] else None) for r in d.execute("SELECT * FROM sent")},received={r[0]:r[1:] for r in d.execute("SELECT id,key,conversation,endpoint,in_reply_to,body,digest,stored,until,got,state FROM received")},
+                    doubts={r[0] for r in d.execute("SELECT note FROM doubts")},facts={k:json.loads(v) for k,v in d.execute("SELECT * FROM facts") if k not in ("turn","missed")})
 
     def act(self,f):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -151,7 +151,29 @@ class Exhaustive(Case):
     # Records of our own notes: say, status, cancel, settled
 
     def judge(self,way,r,snap):
-        """What the model says of this one record: refuse, clash, newer, older."""
+        """What the model says of this one record: refuse, newer, older, or the notes that are then in doubt, because it could be
+        true by itself and cannot be true together with them."""
+        # News names its note itself. With the key of the other one it speaks about that one, and its number is not on record for it.
+        if way=="settled" and isinstance(r,dict) and r.get("key")==B: return {B} if self.plain(dict(r,key=A)) and r["to"][0]["state"]!="waiting" else "refuse"
+        if not self.plain(r): return "refuse"
+        if way=="cancel" and r["to"][0]["state"]!="cancelled" or way=="settled" and r["to"][0]["state"]=="waiting": return "refuse"
+        found=self.together(r,snap)
+        return found if found!="refuse" else {A,*({IB:[B],IOLD:[IOLD]}.get(r["id"],()) if not snap and self.together(dict(r,id=IA),None)!="refuse" else ())}
+
+    def plain(self,r):
+        """Could the gateway write this for some note of ours with this key?"""
+        try:
+            to,=r["to"]
+            when=(r["stored"],r["until"])
+            return set(r)==set(record(A,IA,W)) and set(to)=={"endpoint","state","pushed","at"} and (r["key"],r["conversation"],r["endpoint"],to["endpoint"])==(A,TALK,ME,PEER) and isid(r["id"]) and \
+                (r["in_reply_to"] is None or isid(r["in_reply_to"]) and r["in_reply_to"]!=r["id"]) and isinstance(r["digest"],str) and len(r["digest"])==43 and all(type(t) is int and t>0 for t in when) and \
+                r["until"]-r["stored"] in range(5000,30*86400_000+1,1000) and type(to["pushed"]) is bool and \
+                (to["at"] is None if to["state"]=="waiting" else type(to["at"]) is int and to["at"]>0 and (
+                    to["at"]==r["until"] if to["state"]=="expired" else to["at"]<r["until"] and (to["state"] in ("cancelled","stopped") or to["state"]=="acked" and to["pushed"] and to["at"]>=r["stored"])))
+        except (KeyError,TypeError,ValueError): return False
+
+    def together(self,r,snap):
+        """Against what is on record of this note alone."""
         try:
             to,=r["to"]
             new=(to["state"],to["pushed"],to["at"])
@@ -168,10 +190,9 @@ class Exhaustive(Case):
         life=lambda t: t is not None and t<want["until"] and (new[0]!="acked" or t>=want["stored"])
         kind=(new[0],new[1],None if new[0]=="waiting" else UNTIL if new[0]=="expired" else AT)
         if kind not in SNAPSHOTS or not (new[2] is None if new[0]=="waiting" else new[2]==want["until"] if new[0]=="expired" else life(new[2])): return "refuse"
-        if way=="cancel" and new[0]!="cancelled" or way=="settled" and new[0]=="waiting": return "refuse"
         if not snap: return "newer"
-        if snap[0]!="waiting" and kind[:2]==snap[:2] and new[2]!=snap[2]: return "clash"
-        return relation(snap,kind) or "clash"
+        if snap[0]!="waiting" and kind[:2]==snap[:2] and new[2]!=snap[2]: return {A}
+        return relation(snap,kind) or {A}
 
     def records(self,way,call,wrap=lambda r:r,unwrap=lambda m:m):
         for snap in (None,*SNAPSHOTS):
@@ -185,12 +206,12 @@ class Exhaustive(Case):
                     after=self.disk_now()
                     r=unwrap(said)
                     want="refuse" if r is None else self.judge(way,r,snap)
-                    if isinstance(r,dict) and same(r,dict(key=A,state="unknown")): want="refuse" if snap and snap[0]=="waiting" or way!="status" else "older"
+                    if isinstance(r,dict) and same(r,dict(key=A,state="unknown")): want="refuse" if way!="status" else {A} if snap and snap[0]=="waiting" and now()<UNTIL else "older"
                     ident,kept=after["sent"][A]
                     moved=same({k:v for k,v in (kept or {}).items() if k!="seen"},r) and ident==r.get("id") and kept["seen"]>past if want=="newer" else after["sent"][A]==before["sent"][A]
-                    ok=moved and after["doubts"]==({A} if want=="clash" else set()) and {k:v for k,v in after["sent"].items() if k!=A}=={B:before["sent"][B]} and \
+                    ok=moved and after["doubts"]==(want if isinstance(want,set) else set()) and {k:v for k,v in after["sent"].items() if k!=A}=={B:before["sent"][B]} and \
                        after["received"]==before["received"] and after["facts"]==before["facts"] and not (failed or "").endswith("!")
-                    if way in ("status","cancel"): ok=ok and (failed=="incomplete_receipt")==(want in ("refuse","clash"))
+                    if way in ("status","cancel"): ok=ok and (failed=="incomplete_receipt")==(want=="refuse" or isinstance(want,set))
                     self.result(way,f"本机 {snap} 答复 {base[:2]} {name}",ok,f"  应为 {want}，得到 {failed or '采纳'}")
         self.done(way)
 
@@ -237,7 +258,7 @@ class Exhaustive(Case):
                     new=r["state"] if isinstance(r,dict) and set(r)=={"id","state"} and r["id"]==IOLD and isinstance(r["state"],str) else None
                     ends=("acked","expired","cancelled","stopped")
                     # The text on this disk is the one with that digest, and a digest never changes over there.
-                    want="refuse" if new not in (*ends,"unknown","other_content") else "clash" if new=="other_content" or new in ends and signed not in (None,new) else "newer" if new in ends else "older"
+                    want="refuse" if new not in (*ends,"unknown","other_content") else "clash" if new not in ends or signed not in (None,new) else "newer"
                     row=after["received"].pop(IOLD); old=before["received"].pop(IOLD)
                     ok=row==(*old[:-1],new if want=="newer" else signed) and after["doubts"]==({IOLD} if want=="clash" else set()) and after["received"]==before["received"] and after["sent"]==before["sent"] and \
                        (failed=="incomplete_receipt")==(want in ("refuse","clash")) and not (failed or "").endswith("!")
@@ -247,15 +268,17 @@ class Exhaustive(Case):
     def test_notes(self):
         fresh=lambda **x:(lambda n:dict(n,digest=digest(n["key"],TALK,n["in_reply_to"],n["body"])))(dict(dict(key="e5"*16,id="5e"*16,conversation=TALK,endpoint=PEER,in_reply_to=None,stored=STORED,until=UNTIL,body="来信"),**x))
         old=fresh(key=OLD,id=IOLD,body="旧")
-        free=lambda n: n["key"] not in (A,B,OLD) and n["id"] not in (IB,IOLD,*([IA] if snap else []))
-        def fits(n):
-            """Our own number is unknown here as long as the answer to our note is missing."""
+        def doubted(n):
+            """The notes here that cannot be true together with this letter. Our own number is unknown here as long as the answer to our note is missing."""
+            if same(n,old): return set()
+            if n["key"]==OLD or n["id"]==IOLD: return {IOLD}
+            return {x for x,held in ((A,n["key"]==A or snap and n["id"]==IA or n["in_reply_to"] in over),(B,n["key"]==B or n["id"]==IB),(IOLD,n["in_reply_to"]==IOLD)) if held}
+        def plain(n):
             if not isinstance(n,dict) or set(n)!=set(old): return False
-            if same(n,dict(old,until=n["until"])) and type(n["until"]) is int: return (n["until"]-STORED) in range(5000,30*86400_000+1,1000)
             if type(n["until"]) is not int or type(n["stored"]) is not int: return False
             span=n["until"]-n["stored"]
-            return isid(n["key"]) and isid(n["id"]) and free(n) and n["conversation"]==TALK and n["endpoint"]==PEER and isinstance(n["body"],str) and n["body"]!="" and n["stored"]>0 and \
-                (n["in_reply_to"] is None or isid(n["in_reply_to"]) and n["in_reply_to"] not in (IOLD,n["id"],*over)) and n["digest"]==digest(n["key"],TALK,n["in_reply_to"],n["body"]) and span in range(5000,30*86400_000+1,1000)
+            return isid(n["key"]) and isid(n["id"]) and n["conversation"]==TALK and n["endpoint"]==PEER and isinstance(n["body"],str) and n["body"].strip()!="" and n["stored"]>0 and \
+                (n["in_reply_to"] is None or isid(n["in_reply_to"]) and n["in_reply_to"]!=n["id"]) and n["digest"]==digest(n["key"],TALK,n["in_reply_to"],n["body"]) and span in range(5000,30*86400_000+1,1000)
         bases=dict(new=fresh(),again=old,reply=fresh(in_reply_to=IA),our_key=fresh(key=A),our_number=fresh(id=IA),his_key=fresh(key=OLD),his_number=fresh(id=IOLD),to_himself=fresh(in_reply_to=IOLD),to_itself=fresh(in_reply_to="5e"*16),empty=fresh(body=""),other_text=fresh(key=OLD,id=IOLD,body="换"))
         for snap in (None,*SNAPSHOTS):
             # He can only answer what he has signed. A note of ours that ended otherwise never gets a reply.
@@ -271,9 +294,10 @@ class Exhaustive(Case):
                         failed=self.act(lambda:self.end.hear(said))
                         after=self.disk_now()
                         found=said["notes"] if isinstance(said,dict) and set(said)=={"event","notes"} and said["event"]=="notes" and isinstance(said["notes"],list) else []
-                        good_=[n for n in found if fits(n)][:1]
+                        taken=[n for n in found if plain(n)][:1]
+                        good_=[n for n in taken if not doubted(n)]
                         want=set(before["received"])|{n["id"] for n in good_}
-                        ok=set(after["received"])==want and acks==[n["id"] for n in good_] and after["sent"]==before["sent"] and after["facts"]==before["facts"] and not after["doubts"] and not failed and \
+                        ok=set(after["received"])==want and acks==[n["id"] for n in good_] and after["sent"]==before["sent"] and after["facts"]==before["facts"] and after["doubts"]==set().union(*map(doubted,taken)) and not failed and \
                            after["received"][IOLD][:-1]==before["received"][IOLD][:-1]
                         self.result("notes",f"本机 {snap} {signed} 来信 {kind} {name}",ok,f"  应收 {len(good_)} 条，签了 {len(acks)} 条 {failed or ''}")
         self.done("notes")
@@ -330,7 +354,7 @@ class Exhaustive(Case):
                     # A picture is replaced only by a later one, and after the last word of the gateway by none.
                     write=good and state!="ended" and (not own or said["now"]>=own["now"])
                     new=after["facts"].pop("view",None); old=before["facts"].pop("view",None)
-                    ok=(new and same({k:v for k,v in new.items() if k!="seen"},said) and new["seen"]>past if write else new==old) and after==before and (failed=="incomplete_receipt")==(not good) and not (failed or "").endswith("!")
+                    ok=(new and same({k:v for k,v in new.items() if k not in ("seen","turn")},said) and new["seen"]>past if write else new==old) and after==before and (failed=="incomplete_receipt")==(not good) and not (failed or "").endswith("!")
                     self.result("view",f"本机 {state} 答复 {kind} {name}",ok,f"  应为 {'写入' if write else '不写' if good else '拒绝'}，得到 {failed or '采纳'}")
         self.done("view")
 

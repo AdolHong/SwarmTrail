@@ -14,7 +14,7 @@ from agents.agent import encoded
 from studio import host,issued,link,provision,real
 from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
-from studio.shown import ENDED,LOST,Letters,called,waiting
+from studio.shown import DOUBT,ENDED,LOST,Letters,called,then,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
 FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk")),
@@ -94,7 +94,7 @@ def receipt(key):
     except Error: current=None
     asked=""
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
-    elif not end.get("ended") and (not row["record"] or waiting(row)):
+    elif not end.get("ended") and row in Letters(end).unsettled():
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+TWICE if row["tried"] else "。")
         except Error as e: asked=missed(e)+"以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
@@ -125,14 +125,16 @@ def pending():
     rows=shown.unsettled()
     def part(title,these): return [title+"  "+str(len(these))+" 条",*map(shown.one,these)] if these else []
     handed=lambda r: any(d["pushed"] and d["state"]=="waiting" for d in json.loads(r["record"])["to"])
+    doubted=[r for r in rows if r["key"] in shown.doubts]
+    rows=[r for r in rows if r not in doubted]
     kept=[r for r in rows if r["record"]]
-    return "\n".join([*shown.lines(),*part("网关已保管，从未交给对方",[r for r in kept if not handed(r)]),*part("已交出，还没有签收",[r for r in kept if handed(r)]),
+    return "\n".join([*shown.lines(),*part("待核",doubted),*part("网关已保管，从未交给对方",[r for r in kept if not handed(r)]),*part("已交出，还没有签收",[r for r in kept if handed(r)]),
                       *part("结果不明",[r for r in rows if not r["record"] and r["tried"]]),*part("只在本机，没有发出",[r for r in rows if not r["record"] and not r["tried"]])]) or "没有未决的留言。"
 
 
 def inbox():
     shown=Letters(Endpoint(config(old=True),offline=True))
-    return "\n".join([*shown.lines(),*([r["id"][:8]+"  "+shown.names.get(r["endpoint"],"?")+"  "+shown.about(r)+(r["body"] or LOST) for r in shown.received] or ["本机还没有收到留言。"])])
+    return "\n".join([*shown.lines(),*([r["id"][:8]+"  "+shown.names.get(r["endpoint"],"?")+"  "+(DOUBT+"  " if r["id"] in shown.doubts else "")+shown.about(r)+(r["body"] or LOST) for r in shown.received] or ["本机还没有收到留言。"])])
 
 
 def status():
@@ -232,12 +234,12 @@ def run():
         elif args.op=="bundle": result=issued.bundle()
         elif args.op=="join": result=issued.join()
         elif args.op=="approve": result=issued.approve(pasted,line)
-        elif args.op=="accept": result=STARTED[issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip())]
+        elif args.op=="accept": result=started(issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip()))
         elif args.op=="inspect": result=issued.inspect()
         elif args.op=="start":
             cfg=config()
             host.route_for(cfg,Endpoint(cfg,offline=True).running())
-            result=STARTED[Endpoint(cfg).start()]
+            result=started(Endpoint(cfg).start())
         elif args.op=="stop": result="已下线。配对不变，用 pair start 再上线。" if Endpoint(config(old=True),offline=True).stop() else "本来就没有上线。"
         elif args.op=="autostart": result=autostart(args.on=="on")
         elif args.op=="status": result=status()
@@ -255,8 +257,15 @@ def run():
 
 # After `pair start`, by what is on record then. A revoked computer gets the words of its refusal instead.
 STARTED={"online":"已上线。","connecting":"正在连接，还没有确认。收信程序在后台运行，会一直重试。用 pair status 查看。",
-         "doubtful":"待确认。收信程序在运行，但网关现在没有把这台电脑算作在线，会自动重连。用 pair status 查看。",
+         "doubtful":"收信程序在运行，这次没有得到网关对这个连接的确认，会继续重试。用 pair status 查看。",
          "off":"没有上线。收信程序没有在运行。请再执行一次 pair start。"}
+
+
+def started(how):
+    """What this start has shown. Without a confirmation: what was seen last, and when."""
+    if how!="doubtful": return STARTED[how]
+    line=Endpoint(config(),offline=True).line()
+    return (then("在线",line["at"]) if line else "待确认")+"。"+STARTED[how]
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"
