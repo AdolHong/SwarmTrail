@@ -47,7 +47,7 @@ def pasted():
 
 
 def say(end,text,reply=None,ttl=None,yes=False):
-    """Whatever does not get stored comes back word for word, so nothing that was written is lost with a connection."""
+    """Whatever does not get stored comes back word for word, see returning()."""
     try:
         need(text.strip() and len(text)<=LONGEST,"bad_body")
         shown=Letters(end)
@@ -68,8 +68,9 @@ def say(end,text,reply=None,ttl=None,yes=False):
         key=end.say(text,original,ttl or MOST)
     except Error as e:
         if getattr(e,"key",None):
-            raise Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+TWICE+"（"+str(e)+"）",e.status) from None
-        provision.trace("没有发出，也没有保存。原文如下，可以复制后再发：\n"+text)
+            held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+TWICE+"（"+str(e)+"）",e.status)
+            held.kept=True
+            raise held from None
         raise
     return dict(key=key,id=end.rows("SELECT id FROM sent WHERE key=?",key)[0]["id"])
 
@@ -152,6 +153,15 @@ def autostart(on):
 
 
 @contextmanager
+def returning(args):
+    """A text that is not on record here goes back to the person, however early the command had to stop."""
+    try: yield
+    except Error as e:
+        if args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下，可以复制后再发：\n"+args.text)
+        raise
+
+
+@contextmanager
 def processing(op):
     entered=False
     try:
@@ -200,7 +210,7 @@ def run():
     if args.op=="desk":
         from studio.pairdesk import serve
         return serve(config())
-    with processing(args.op):
+    with returning(args),processing(args.op):
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
             from studio.setup import setup

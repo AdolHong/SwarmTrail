@@ -306,6 +306,15 @@ class Pairing(Case):
         self.end.adopt({key:self.record(key,"acked",True)})
         self.assertEqual(page()["notes"][0]["state"],"对方已签收")
 
+    def test_the_words_come_back_however_early_the_command_stops(self):
+        text="很长的一段 原文"
+        self.end.over("revoked")
+        self.assertIn(text,self.run_("say",text,"--yes")[1])
+        endpoint.ACTIVE.unlink()
+        why,shown=self.run_("say",text,"--yes")
+        self.assertIn("not_paired_here",why)
+        self.assertIn(text,shown)
+
     def test_the_code_is_typed_as_it_was_written_down_and_a_slip_is_not_sent(self):
         code=issued.code()
         self.assertEqual(issued.typed(lambda:issued.grouped(code).upper()+"\n"),code)
