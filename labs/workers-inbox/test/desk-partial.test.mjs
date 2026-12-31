@@ -339,3 +339,32 @@ test('an uncertain branch names the query for its request once, a settled one do
   await x.click('trace',hex(1))
   assert.equal(count(),0)
 })
+
+test('a window for letters speaks of letters, replies and delivery only',async()=>{
+  const banned=/委托|任务|领取|完成|验收|模型|唤醒|点名|复核|接力|执行/
+  const people=['bot-a','bot-b'].map(id=>({id,name:id.slice(-1).toUpperCase(),device:'x',status:'active',caps:['advice','review','listen'],online:true}))
+  const members={'bot-a':{role:'advice',wake:false,publish:true},'bot-b':{role:'advice',wake:false,publish:true}}
+  const receipt={state:'all',acked:1,total:1,reasons:[]}
+  const full={...page([message(1,'note',{who:'bot-a',role:'advice',receipt}),message(2,'note',{who:'bot-b',role:'advice',parent:hex(1),receipt}),
+    message(3,'note',{who:'bot-a',role:'advice',receipt:{state:'waiting',acked:0,total:1,reasons:[]}})],[]),letters:true,people,
+    delivery:[{msg:hex(1),bot:'bot-b',acked:70_000},{msg:hex(3),bot:'bot-b',acked:null}]}
+  full.rooms=[{...full.rooms[0],kind:'group',members}]
+  for(const messages of [full.messages,[]]) {
+    const x=await desk(m=>m.op==='doubts'?{jobs:[]}:{...full,messages})
+    const seen=[]
+    const look=()=>{ for(const id of ['messages','detail','explain','sub','choice','fields','send','quote','ttl','rooms']) seen.push(x.$(id).innerHTML,x.$(id).textContent); seen.push(x.$('body').placeholder) }
+    look()
+    assert.equal(x.$('strategy').hidden,true)
+    if(messages.length) {
+      assert.match(article(x.$('messages').innerHTML,1),/已送达 · 已回复/)
+      assert.match(article(x.$('messages').innerHTML,2),/回复 A · 虚构 1/)
+      assert.match(article(x.$('messages').innerHTML,3),/等待送达/)
+      assert.doesNotMatch(article(x.$('messages').innerHTML,3),/已回复/)
+      await x.click('trace',hex(1));look()
+    }
+    // Controls of the other features stay in the form, hidden and unticked. They are not something a person sees.
+    for(const [act,id] of [['new'],['member','bot-b'],['bots'],['bot','bot-b'],['remove','bot-b'],['archive'],['stop'],['disable','bot-b']]) { await x.click(act,id);look() }
+    const visible=seen.join('\n').replace(/<(label|p|div)[^>]* hidden>[\s\S]*?<\/\1>/g,'')
+    assert.equal(visible.match(banned)?.[0],undefined,visible.match(new RegExp('.{0,40}('+banned.source+').{0,20}'))?.[0])
+  }
+})

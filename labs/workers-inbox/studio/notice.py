@@ -369,7 +369,7 @@ def describe(packet,room,people):
     """What a person sees before a saved note goes out again."""
     names=[p.get("name",p["id"])+"（"+p["id"]+"）" for p in people if p["id"] in room["members"] and p["id"]!=packet["who"]]
     return [["会话",str(room.get("title"))+"（"+room["id"]+"）"],["收件","、".join(names) or "没有其他成员"],
-            *([["回复",packet["parent"]]] if packet.get("parent") else []),["意图","留言，不唤醒模型"],["内容",packet["body"]],
+            *([["回复",packet["parent"]]] if packet.get("parent") else []),["类型","留言"],["内容",packet["body"]],
             ["期限",f"网关入库后 {packet['ttl']} 秒，最迟到窗口结束" if packet.get("ttl") else "保留到窗口结束"],["首次保存",again.when(packet["sent"])]]
 
 
@@ -442,7 +442,7 @@ def run():
         p.add_argument("--window",help="设备上已启动的窗口编号")
         a=p.parse_args(sys.argv[2:])
         return print(shown(Link(settings(a.window),a.bot)))
-    p=argparse.ArgumentParser(prog="./trail notice",description="在获准的 Bot 所在设备上向指定会话投递一条虚构消息。没有确认回执的留言用 ./trail notice list BOT 找回。")
+    p=argparse.ArgumentParser(prog="./trail notice",description="在获准成员所在的设备上向指定会话发一条留言。没有确认回执的留言用 ./trail notice list BOT 找回。")
     p.add_argument("bot",choices=list(DEFAULT))
     p.add_argument("room",help="完整会话编号")
     p.add_argument("rev",type=int,help="事先核对的成员版本")
@@ -450,7 +450,7 @@ def run():
     p.add_argument("--window",help="设备上已启动的窗口编号")
     p.add_argument("--ttl",type=int,help="入库后有效秒数，5 到 3600，最迟到窗口结束")
     content=p.add_mutually_exclusive_group(required=True)
-    content.add_argument("--sample",choices=list(SAMPLES),help="仅 Atlas 可从本机的虚构数据生成实验记录")
+    content.add_argument("--sample",choices=list(SAMPLES),help=argparse.SUPPRESS)
     content.add_argument("--stdin",action="store_true",help="从标准输入读取虚构留言")
     a=p.parse_args()
     cfg=settings(a.window)

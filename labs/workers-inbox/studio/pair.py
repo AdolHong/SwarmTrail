@@ -275,7 +275,7 @@ def post(cfg,me,text,key,room,yes,to=None,original=None,retry_first=None,ttl=Non
         provision.trace("会话  "+chosen["title"]+"\n收件  "+str(len(names))+" 位："+"、".join(names)+
                         ("\n回复  "+original["id"][:8]+"  "+short(original["body"]) if original else "")+"\n内容  "+text+
                         (f"\n期限  网关入库后 {ttl} 秒，最迟到窗口结束。" if ttl is not None else "")+
-                        "\n只投递留言，不唤醒模型。输入 yes 发送，直接回车返回。")
+                        "\n输入 yes 发送，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_sent")
     if original: sign(me,parent)
     return sent(publish(me,chosen["id"],chosen["rev"],key,text=text,parent=parent,ttl=ttl,fresh=True),key,parent,len(names))
@@ -606,7 +606,7 @@ def connect(yes=False):
         if missing: want.append((pair,room,missing))
     if not want: return dict(connected=[])
     if not yes:
-        provision.trace("将建立或补全这些两人会话，双方可以互相留言，不能让对方执行任务：\n"+
+        provision.trace("将建立或补全这些两人会话，双方可以互相留言：\n"+
             "\n".join("  "+title(pair) for pair,_,_ in want)+"\n输入 yes 继续，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
     for (a,b),room,missing in want:
@@ -645,8 +645,8 @@ def run():
     out=sub.add_parser("export",help="生成无密钥设备包")
     out.add_argument("--minutes",type=int,default=60)
     kind=out.add_mutually_exclusive_group()
-    kind.add_argument("--letters",action="store_true",help="只收发留言，两端都不需要模型")
-    kind.add_argument("--ubuntu-model",action="store_true",help="Mac 不装模型。Ubuntu 先收发留言，装好模型后可以查证")
+    kind.add_argument("--letters",action="store_true",help="只收发留言")
+    kind.add_argument("--ubuntu-model",action="store_true",help=argparse.SUPPRESS)
     kind.add_argument("--three",action="store_true",help="三端各一个成员，默认只收发留言。这台 Mac 是 A，另生成 B 和 C 两个包")
     sent=sub.add_parser("deploy",help="从标准输入读取配对回执")
     sent.add_argument("--again",action="store_true",help="沿用原批准材料核对，本版禁止重发，恢复原窗请用 pair resume")

@@ -139,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"stop_incomplete"},409)
             if op=="view":
                 data=owner.snapshot(body.get("room"),body.get("before"))
-                data.update(local=owner.cfg["local"],uncertain=owner.shown(data),window_check=owner.window_check())
+                data.update(local=owner.cfg["local"],letters=owner.cfg.get("letters") is True,uncertain=owner.shown(data),window_check=owner.window_check())
                 for m in data["messages"]:
                     if m.get("timeline"): m["history"]=timeline.lines(m)
             elif op=="number":

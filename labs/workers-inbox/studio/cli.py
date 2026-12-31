@@ -18,25 +18,26 @@ def clock(t):
 
 def parser():
     from studio.preserve import HELP
-    p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 按事情组队，明确点名才执行。当前仅限虚构资料。")
-    p.epilog="异地配对见 ./trail pair --help。ChatGPT 与 Mac 连接见 ./trail web --help。设备主动留言见 ./trail notice --help。Bot 委托复核见 ./trail delegate --help。"+HELP
+    p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 在几台电脑之间收发留言和回复。当前仅限虚构资料。")
+    # This version is for letters. A command left out of the list still works in a window that has the rights for it.
+    p.epilog="开窗、登记和收发见 ./trail pair --help。"+HELP
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
-        a=s.add_parser(action,help=summary)
+        a=s.add_parser(action,description=summary)
         a.add_argument("--local",action="store_true",help="仅用本机模型和本地 workerd，不部署云端")
         a.add_argument("--minutes",type=int,default=120,help="窗口时长 5 到 1500 分钟")
         a.add_argument("--service",action="store_true",help="安装用户级自启服务，整机重启后恢复本窗口")
     for action,summary in [("desk","打开已启动的本机工作台"),("status","连接与有效时间"),
-                           ("rooms","查看全部会话"),("people","查看 Bot、设备与可用角色"),
+                           ("rooms","查看全部会话"),("people","查看成员和设备"),
                            ("reconnect","在原窗口恢复设备进程，保留消息和旧编号"),("pending","核对提交回执未明的操作"),("stop","关闭试用并撤销云端窗口")]:
         s.add_parser(action,help=summary)
     a=s.add_parser("new",help="按主题建群或私聊")
     a.add_argument("title")
-    a.add_argument("--with",dest="bots",default="atlas,iris,quill",help="如 atlas,iris=review,quill=editor")
+    a.add_argument("--with",dest="bots",default="atlas,iris,quill",help="成员编号，如 bot-a,bot-b")
     a.add_argument("--dm",action="store_true",help="固定对象的私聊，--with 只选一个 Bot")
-    for action,summary in [("ask","点名委托，默认按点名顺序接力"),("say","发留言，不启动模型")]:
-        a=s.add_parser(action,help=summary)
+    for action,summary in [("ask","点名委托，默认按点名顺序接力"),("say","发留言")]:
+        a=s.add_parser(action,**(dict(help=summary) if action=="say" else dict(description=summary)))
         a.add_argument("body")
         a.add_argument("-r","--room",help="会话名或 ID 前缀。仅有一个会话时可省略")
         a.add_argument("--reply",help="引用同会话内的消息编号")
@@ -49,21 +50,21 @@ def parser():
             mode.add_argument("--audit",action="store_true",help="查证后双人复核，最后一位汇总")
             a.add_argument("--ttl",type=int,default=600)
             a.add_argument("--wait",type=int,default=90,help="按秒等待结果，填 0 立即返回")
-    for action,summary in [("minutes","输出当前会话的 Markdown 纪要"),("history","会话记录"),("rename","改题目"),("archive","归档并关闭未完成委托"),
+    for action,summary in [("minutes","输出当前会话的 Markdown 纪要"),("history","会话记录"),("rename","改题目"),("archive","归档会话"),
            ("restore","重新开启会话"),("member","添加成员或调整角色"),("remove","移出群聊"),
-           ("pin","采纳某条答复"),("cancel","取消一条委托"),("wait","等待原委托的结果")]:
-        a=s.add_parser(action,help=summary)
+           ("pin","采纳某条答复"),("cancel","取消一条留言尚未送达的部分"),("wait","等待原委托的结果")]:
+        a=s.add_parser(action,**(dict(description=summary) if action in ("pin","wait") else dict(help=summary)))
         a.add_argument("room")
         if action=="rename": a.add_argument("title")
         if action in ("member","remove"): a.add_argument("bot",choices=DEFAULT)
         if action=="member":
-            a.add_argument("role",choices=LABEL)
-            a.add_argument("--wake",action="store_true",help="允许被点名执行")
-            a.add_argument("--publish",action="store_true",help="另行允许在该会话主动发来留言")
-            a.add_argument("--delegate",action="store_true",help="另行允许在该两人会话点名对方做一次只读复核")
+            a.add_argument("role",choices=LABEL,metavar="role",help="advice 可以收发，listen 只收")
+            a.add_argument("--wake",action="store_true",help=argparse.SUPPRESS)
+            a.add_argument("--publish",action="store_true",help="允许在该会话发来留言")
+            a.add_argument("--delegate",action="store_true",help=argparse.SUPPRESS)
         if action in ("pin","cancel","wait"): a.add_argument("id")
         if action=="history": a.add_argument("--before",type=int)
-    s.add_parser("trace",help="按原号查询留言或委托的存储、签收和执行状态").add_argument("id")
+    s.add_parser("trace",help="按编号查询一条留言存到哪里、是否送达").add_argument("id")
     a=s.add_parser("bot",help="设置名字、暂停、恢复或永久撤销一位 Bot")
     a.add_argument("bot",choices=DEFAULT)
     a.add_argument("--name")
@@ -88,6 +89,9 @@ NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":
       "read_refusal":"请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。",
       "not_run":"没有设备获准开始。如仍需要，由本人新开委托。",
       "not_used":"该支已获准但未执行。如仍需要，由本人新开委托。"}
+
+
+NO_WORK="仅留言 · 0 个任务"
 
 
 def tally(jobs,review=False):
@@ -144,7 +148,7 @@ def trace_lines(data):
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
     if msg["kind"]=="note" and msg.get("parent"): lines.append("回复原消息 "+msg["parent"])
-    if msg["kind"]=="note" and not data["jobs"]: lines.append("仅留言 · 0 个任务")
+    if msg["kind"]=="note" and not data["jobs"]: lines.append(NO_WORK)
     history=timeline.lines(msg)
     if history: lines.extend(["时间线",*["  "+x for x in history]])
     return lines
@@ -153,6 +157,12 @@ def trace_lines(data):
 REVOKE="""将永久撤销 {}。
 生效  以网关确认撤销为准。确认后它不能再读取和发送，还没签收的留言不再投递，未完成的任务不再放行
 在途  已获准的动作仍可能发生一次，撤销不能证明设备已经停止
+保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
+它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
+
+
+REVOKE_LETTERS="""将永久撤销 {}。
+生效  以网关确认撤销为准。确认后它不能再读取和发送，还没送达的留言不再投递
 保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
 
@@ -166,7 +176,7 @@ def unfinished(cfg):
     """Before the window forgets everything: name the work whose device has not confirmed a stop, and keep the list here."""
     try: left=Owner(cfg).doubts()
     except (Error,OSError,ValueError,KeyError,TypeError,sqlite3.Error):
-        return provision.trace("没有核对到是否还有设备未确认停止的委托，不能当作没有。")
+        return provision.trace("没有核对到是否还有设备未确认停止，不能当作没有。")
     if not left: return
     save(folder(cfg["space"])/"unconfirmed.json",dict(at=now(),jobs=left))
     provision.trace(f"有 {len(left)} 项设备没有确认停止。关闭窗口后网关不再保留记录，也不会再收到确认。")
@@ -203,6 +213,8 @@ def run():
         else: cfg=settings()
     if cfg.get("web"):
         need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait","trace"),"mac_window")
+    plain=cfg.get("letters") is True
+    if cfg.get("issued"): need(cmd not in ("ask","wait","pin") and not (cmd=="member" and (a.wake or a.delegate)),"letters_only")
     if cmd=="reconnect":
         with provision.exclusive():
             state=provision.reconnect(cfg)
@@ -256,7 +268,7 @@ def run():
             # The first step stands. Only the details are missing, and this machine has no record of its own to add.
             raise Unsure("网关已记录 "+a.device+" 的原操作 "+a.key+"，消息编号 "+ident+"，未重发。随后读取这条消息的投递和执行详情时没有得到可核实的答复，这一步无法核实。"
                 "是否结案以发出它的设备为准。请勿重发，稍后用同一条命令再次查询。（"+str(e)+"）",e.status) from None
-        return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
+        return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*(x for x in trace_lines(data) if not (plain and x==NO_WORK)))
     if cmd=="receipt":
         mine=owner.local(a.key)
         need(mine,"no_local_record")
@@ -294,17 +306,17 @@ def run():
         except Error as e: raise open_(e) or e from None
     if cmd=="trace":
         data=owner.trace(a.id)
-        return show(data,*trace_lines(data))
+        return show(data,*(x for x in trace_lines(data) if not (plain and x==NO_WORK)))
     if cmd in ("status","up","rooms","people","bot"):
         state=owner.snapshot()
         if cmd=="bot":
             bot=next((x for x in state["people"] if x["id"]==a.bot),None)
             need(bot,"not_found")
             if a.state=="revoked" and not a.yes:
-                provision.trace(REVOKE.format(bot["name"]+"（"+bot["device"]+"）"))
+                provision.trace((REVOKE_LETTERS if plain else REVOKE).format(bot["name"]+"（"+bot["device"]+"）"))
                 need(sys.stdin.readline(16).strip()=="yes","not_revoked")
             res=owner.actor(bot,a.state or bot["status"],a.name)
-            return show(res,"已更新 "+a.bot,*([HALTED] if a.state in ("paused","revoked") else []))
+            return show(res,"已更新 "+a.bot,*([HALTED] if a.state in ("paused","revoked") and not plain else []))
         if cmd=="rooms":
             return show(state["rooms"],*([f"{r['id'][:8]}  {r['title']}  "+("已归档" if r["archived"] else "、".join(r["members"])) for r in state["rooms"]] or ["暂无会话。"]))
         if cmd=="people":
@@ -351,7 +363,7 @@ def run():
     if cmd in ("archive","remove","member"):
         done=(owner.edit(r,archived=True) if cmd=="archive" else owner.member(r,a.bot,None,False) if cmd=="remove" else
               owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
-        return show(done,"已保存 "+done["room"],HALTED)
+        return show(done,"已保存 "+done["room"],*([] if plain else [HALTED]))
     if cmd in ("ask","say"):
         try: answer=owner.retry(a.key,again.typed()) if sent else owner.write(dict(saying,room=rid,rev=r["rev"]),again.typed() if typed else None)
         except Error as e:
@@ -405,8 +417,8 @@ HINTS={
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
     "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
     "draft_only":"本机有这个编号的草稿，没有发出，没有可以原样重试的提交。原条件都不变时，请用原命令加 --key 和这个编号提交。有任何改动，请不带 --key 再发一次，由程序生成新编号。",
-    "intent_unverified":"无法核实原内容：旧版本只保存了原文，没有保存它是留言还是委托、点名了谁、期限多久。没有发出。原编号和首次保存时间都保留，仍可按原号查询。仍要发送时，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
-    "letters_only":"这个窗口只收发留言，不能执行任务或委托。没有保存，也没有发出。",
+    "intent_unverified":"无法核实原内容：旧版本只保存了原文，没有保存类型、收件人和期限。没有发出。原编号和首次保存时间都保留，仍可按原号查询。仍要发送时，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
+    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。",
     "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
@@ -416,7 +428,7 @@ HINTS={
     "need_editor":"请至少选择两位讨论者，最后再点名一位汇总员。",
     "wake_denied":"该成员没有开启委托权限，请先检查角色和权限。",
     "delegate_denied":"旁听成员不能发起委托。",
-    "key_conflict":"没有发出，原记录没有变动。原编号只代表首次保存的那一份：是留言还是委托、点名对象、正文、期限、引用和会话，有一项不同就不能再用它。要按新内容发，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
+    "key_conflict":"没有发出，原记录没有变动。原编号只代表首次保存的那一份：类型、收件人、正文、期限、引用和会话，有一项不同就不能再用它。要按新内容发，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
     "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
