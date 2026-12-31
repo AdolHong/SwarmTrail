@@ -102,11 +102,6 @@ class Endpoint(Link):
         if asked["op"] in ("say","status","known","cancel","settled","notes") and not self.get("peers"): self.look()
         with closing(self.db()) as db: return answers.adopt(db,self.cfg,asked,said)
 
-    def put_to(self,op,**about):
-        """Ask, and take the answer in."""
-        asked=dict(op=op,**about)
-        return self.adopt(asked,self.api(asked))
-
     def api(self,data,**kw):
         try: return super().api(data,**kw)
         except Error as e:
@@ -118,7 +113,8 @@ class Endpoint(Link):
 
     def ask(self,keys):
         """Reads only. Returns the numbers that the gateway has no record of."""
-        return [k for i in range(0,len(keys),50) for k in self.put_to("status",keys=keys[i:i+50])]
+        parts=[keys[i:i+50] for i in range(0,len(keys),50)]
+        return [k for part in parts for k in self.adopt(dict(op="status",keys=part),self.api(dict(op="status",keys=part)))]
 
     def known(self,key):
         """Whether the gateway has a note that is not in the records here, whoever wrote it."""
@@ -126,7 +122,7 @@ class Endpoint(Link):
 
     def look(self):
         """The picture that counts after asking. An answer that comes late does not replace a later one."""
-        return self.put_to("view")
+        return self.adopt(dict(op="view"),self.api(dict(op="view")))
 
     # Sending
     def say(self,body,reply=None,ttl=MOST):
@@ -154,7 +150,7 @@ class Endpoint(Link):
         return key
 
     def cancel(self,key):
-        try: self.put_to("cancel",key=key)
+        try: self.adopt(dict(op="cancel",key=key),self.api(dict(op="cancel",key=key)))
         except Error as e:
             if str(e)=="already_final":
                 # Then it has an end, and the person wants to see which.
@@ -171,7 +167,9 @@ class Endpoint(Link):
 
     def sign(self,ids):
         """The same signature may be given again after a lost answer. The gateway counts the first, and so does this machine."""
-        for i in range(0,len(ids),50): self.put_to("ack",notes=[self.rows("SELECT id,digest FROM received WHERE id=?",x)[0] for x in ids[i:i+50]])
+        for i in range(0,len(ids),50):
+            part=[self.rows("SELECT id,digest FROM received WHERE id=?",x)[0] for x in ids[i:i+50]]
+            self.adopt(dict(op="ack",notes=part),self.api(dict(op="ack",notes=part)))
 
     @contextmanager
     def unproven(self,what):

@@ -385,7 +385,7 @@ def recode(ask,secret):
     old=typed(secret)
     new=code()
     show(new,ask)
-    try: end.put_to("recode",code=old,next=digest(end.cfg["space"],new))
+    try: end.adopt(dict(op="recode"),end.api(dict(op="recode",code=old,next=digest(end.cfg["space"],new))))
     except Error as e:
         if e.outside or str(e)=="network": raise Error("recode_unknown") from None
         provision.trace("没有更换。刚才显示的新码作废，请划掉。")
