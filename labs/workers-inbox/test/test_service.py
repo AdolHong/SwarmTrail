@@ -20,7 +20,7 @@ class ServiceFiles(unittest.TestCase):
         self.home=Path(work.name)
         self.space_dir=self.home/"space"
         self.space_dir.mkdir(mode=0o700)
-        self.cfg=dict(version=link.VERSION,space=gen(),local=False,service=True,end=link.now()+86400000)
+        self.cfg=dict(version=link.VERSION,space=gen(),local=False,service=True,url="https://swarmtrail-lab-0123456789.pages.dev",end=link.now()+86400000)
 
     def test_duration_and_local_service_limits(self):
         self.assertEqual(link.MAX_MINUTES,1500)
