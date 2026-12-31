@@ -12,7 +12,6 @@ import time
 
 from agents.agent import encoded
 from studio.brain import act,permitted
-from studio import target
 from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
 
 
@@ -624,7 +623,6 @@ class Runner:
     def serve(self):
         delay=1.0
         connected=False
-        self.link.rooms=True
         while now()<self.link.cfg["end"]:
             self.lapse()
             try:
@@ -635,9 +633,7 @@ class Runner:
                     backoff,delay=delay,1.0
                     for frame in ws:
                         try:
-                            data=json.loads(frame)
-                            if data["event"]=="rooms": target.remember(self.link,data["rooms"])
-                            else: self.batch(data)
+                            self.batch(json.loads(frame))
                         except Error as exc:
                             if str(exc)!="inactive":
                                 delay=backoff

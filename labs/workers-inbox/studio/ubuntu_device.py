@@ -45,50 +45,38 @@ def signal_state(home):
 
 
 def send_signal(cfg):
-    # Only a POST from this enrolled device can create a signal. Manual retransmission reuses exact bytes.
+    # Only a POST from this enrolled device can create a signal. One that may have left is never sent again.
     home=folder(cfg["space"])
     file=home/"signal.json"
-    if not file.exists():
-        import string
-        label=''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
-        body="虚构信号 %s-%05d"%(label,secrets.randbelow(100000))
-        save(file.with_suffix(".state"),"saved")
-        save(file,dict(id=gen(),body=body))
-    packet=read(file)
-    def sending():
-        if signal_state(home)=="saved": save(home/"signal.state","unsure")
-    reply=wants(submit(Link(cfg,"atlas"),packet,sending,path="/signal"),id=packet["id"],status="stored")
+    need(not file.exists() or signal_state(home)=="saved","这个窗口的信号已经提交过，没有重发。请用 device evidence 查看。")
+    import string
+    label=''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
+    packet=dict(id=gen(),body="虚构信号 %s-%05d"%(label,secrets.randbelow(100000)))
+    save(file.with_suffix(".state"),"saved")
+    save(file,packet)
+    reply=wants(submit(Link(cfg,"atlas"),packet,lambda: save(home/"signal.state","unsure"),path="/signal"),id=packet["id"],status="stored")
     save(home/"signal.state","kept")
     return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply.get("duplicate"))
 
 
 def send_letter(cfg):
-    """Queue one new synthetic letter locally before sending; retries reuse exact bytes."""
-    home=folder(cfg["space"])
-    db=sqlite3.connect(home/"letters.sqlite3")
+    """One new synthetic letter, saved before it leaves and sent once."""
+    db=sqlite3.connect(folder(cfg["space"])/"letters.sqlite3")
     try:
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS letters (
                 id TEXT PRIMARY KEY, body TEXT NOT NULL, created INTEGER NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0)""")
             grow(db,"letters","tried","1")
-            row=db.execute("SELECT id,body FROM letters WHERE sent=0 ORDER BY rowid LIMIT 1").fetchone()
-            if row:
-                mid,body=row
-            else:
-                import string
-                label=''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
-                mid=gen()
-                body="虚构来信 %s-%05d"%(label,secrets.randbelow(100000))
-                db.execute("INSERT INTO letters(id,body,created,sent) VALUES(?,?,?,0)",
-                           (mid,body,now()))
-        packet=dict(id=mid,body=body)
+            import string
+            label=''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
+            packet=dict(id=gen(),body="虚构来信 %s-%05d"%(label,secrets.randbelow(100000)))
+            db.execute("INSERT INTO letters(id,body,created) VALUES(?,?,?)",(packet["id"],packet["body"],now()))
         def sending():
-            with db: db.execute("UPDATE letters SET tried=1 WHERE id=?",(mid,))
-        # `sent` means kept by the gateway. Without its number and state the letter stays open and is repeated unchanged.
-        reply=wants(submit(Link(cfg,"atlas"),packet,sending,path="/letter"),id=mid,status="stored")
-        with db:
-            db.execute("UPDATE letters SET sent=1 WHERE id=?",(mid,))
+            with db: db.execute("UPDATE letters SET tried=1 WHERE id=?",(packet["id"],))
+        # `sent` means kept by the gateway. Without its number and state nobody knows.
+        reply=wants(submit(Link(cfg,"atlas"),packet,sending,path="/letter"),id=packet["id"],status="stored")
+        with db: db.execute("UPDATE letters SET sent=1 WHERE id=?",(packet["id"],))
         return dict(id=reply["id"][:12],stored=reply["status"],duplicate=reply.get("duplicate"))
     finally:
         db.close()

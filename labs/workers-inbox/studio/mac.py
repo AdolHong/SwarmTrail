@@ -8,10 +8,10 @@ import sys
 import time
 from contextlib import closing
 
-from studio import again,provision,target
+from studio import provision
 from studio.brain import READS,act,declare,gated,result
 from studio.link import HOME,Error,Link,folder,gen,need,now,read,save,settings,view,wants
-from studio.notice import forget,keep,publish,state
+from studio.notice import publish
 from studio.runner import counts
 
 QUERY=r'(WEB-[0-9]{6}) (查虚构实验的最高得分。|查虚构实验中耗时最短的记录。|查虚构实验的最低损失。|Hello Mac)'
@@ -44,31 +44,8 @@ def control(cfg,op,**kw):
 
 
 def note(cfg):
-    link=Link(cfg,"iris")
-    # Keep one greeting, its number and first time before the first request, and until the gateway has judged it.
-    # A repeat then looks up the same one.
-    path=link.home/"greeting"
-    saved=read(path) if path.exists() else None
-    # One that never left, or that the gateway refused, is replaced. Nobody wrote it, so there is nothing of a person's to confirm or to keep.
-    if saved and state(link,saved["key"]) in (None,again.DRAFT,again.REJECTED):
-        forget(link,saved["key"])
-        saved=None
-    fresh=not saved
-    saved=saved or dict(key=gen(),text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
-    save(path,saved)
-    if fresh: keep(link,saved["key"],saved["text"],fresh=True)
     r=wants(control(cfg,"open"),"room",rev=True)
-    saved={"room":r["room"],"rev":r["rev"],**saved}
-    save(path,saved)
-    # This window has one room for the greeting, made by the gateway. The first number it named stays.
-    if fresh: target.pin(link,saved["key"],dict(id=saved["room"],rev=saved["rev"]))
-    try: result=publish(link,saved["room"],saved["rev"],saved["key"],text=saved["text"],fresh=fresh)
-    except Error as e:
-        # A number that may have left stays the only one.
-        if not e.outside and e.status in (403,404,409) and str(e) not in again.HINTS: path.unlink()
-        raise
-    path.unlink()
-    return result
+    return publish(Link(cfg,"iris"),r["room"],r["rev"],text="Mac 主动来信 · 虚构代号 "+receipt()+"。")
 
 
 def launch(minutes):

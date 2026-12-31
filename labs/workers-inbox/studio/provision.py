@@ -23,7 +23,7 @@ SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","Conn
      "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","unknownpc"]
 WRANGLER=PACKAGE/"node_modules/.bin/wrangler"
 ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/host.py",
-           "studio/brain.py","studio/runner.py","studio/notice.py","studio/target.py","studio/again.py",
+           "studio/brain.py","studio/runner.py","studio/notice.py","studio/original.py",
            "studio/delegate.py","studio/reviewer.py"]
 STAGE=PACKAGE/".local/studio/cloud"
 API="https://api.cloudflare.com/client/v4"
