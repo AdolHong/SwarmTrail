@@ -178,7 +178,9 @@ def receipt(cfg,key):
         if not mine: return "未查到这台设备的发送记录。"+here+"网关也没有收到。请核对原发送设备和操作编号，请勿重发。"
         return here+"原操作编号 "+key+(" 在网关未查到记录，先前的提交可能还在途中。请勿重发，稍后按原号再次查询。" if mine[0] else
             " 在网关未查到记录，即网关没有收到。没有重发。"+notice.further(me,key))
-    return notice.DELIVERY[result["delivery"]]+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
+    # Known only from this device's own mail, like the inbox.
+    answered=any(m.get("parent")==result["id"] for m in received(cfg))
+    return notice.DELIVERY[result["delivery"]]+("对方已回复，用 trail pair inbox 查看。" if answered else "")+" 留言编号 "+result["id"]+(" · 回复原消息 "+result["parent"] if isinstance(result.get("parent"),str) else "")
 
 
 def say(cfg,text,key=None,room=None,yes=False,to=None,reply=None,ttl=None):
@@ -612,10 +614,10 @@ def connect(yes=False):
     return dict(connected=[title(pair) for pair,_,_ in want])
 
 
-def two():
-    """Two receipts, one per line, in any order."""
-    if sys.stdin.isatty(): provision.trace("请粘贴 B 和 C 两端 join 输出的回执，每份一行，先后不限。之后会列出两端，由你批准。")
-    try: return [json.loads(sys.stdin.readline(1024)) for _ in range(2)]
+def answers(ends):
+    """One receipt per invited end, one per line, in any order."""
+    if sys.stdin.isatty(): provision.trace("请粘贴 "+" 和 ".join(x[-1].upper() for x in ends)+" 端 join 输出的回执，每份一行。之后会逐一列出，由你批准。")
+    try: return [json.loads(sys.stdin.readline(1024)) for _ in ends]
     except (ValueError,RecursionError): raise Error("invalid_pair") from None
 
 
@@ -651,8 +653,9 @@ def run():
     give=sub.add_parser("handoff",help="所有者每次取一份本轮凭证，整行私下交给指定端")
     give.add_argument("recipient",choices=("bot-b","bot-c"))
     give.add_argument("--json",action="store_true",help="仅供自动化读取单个收件人及凭证，默认只输出可直接交付的一行")
-    sub.add_parser("bundle",description=DRILL,help="为 B 和 C 各生成一个程序包，安装一次，以后各轮继续用")
-    sub.add_parser("approve",description=DRILL,help="核对 B、C 的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
+    pack=sub.add_parser("bundle",description=DRILL,help="为受邀的其他电脑各生成一个程序包，安装一次，以后各轮继续用")
+    pack.add_argument("--for",dest="ends",action="append",choices=issued.OTHERS,help="只邀请这一端，可重复。省略时邀请 B 和 C。受邀的各端都交来回执才能开窗")
+    sub.add_parser("approve",description=DRILL,help="核对受邀各端的回执并开启新一轮，不发布").add_argument("--minutes",type=int,default=60)
     sub.add_parser("accept",help="在 B 或 C 上从标准输入读取本端的一行凭证并上线")
     sub.add_parser("inspect",help="只查看本机隔离服务的轮次和停用状态")
     sub.add_parser("seal",help="永久停用专用服务的开窗能力，用于签发密钥疑似外泄")
@@ -690,8 +693,8 @@ def run():
             need(sys.platform=="darwin","mac_required")
             from studio import install
             result=install.discard()
-        elif args.op=="bundle": result=issued.bundles()
-        elif args.op=="approve": result=issued.approve(args.minutes,two)
+        elif args.op=="bundle": result=issued.bundles(args.ends)
+        elif args.op=="approve": result=issued.approve(args.minutes,answers)
         elif args.op=="handoff":
             result=issued.handoff(args.recipient)
             if args.json: result=dict(recipient=args.recipient,grant=result)
@@ -730,6 +733,7 @@ KEPT="真实服务不提供删除。本机登记和记录都已保留，请所�
 DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
 ISSUED={
     "owner_only":"仅所有者可取出本轮 B 或 C 的凭证。",
+    "not_invited":"这一端不在本轮，没有它的凭证。要加入请先用 pair bundle 重新选定受邀各端，再开新一轮。",
     "opening_unknown":"开窗结果未确认。保留原批准，用 pair inspect 查看，再用 pair resume 核验原窗。不要重新批准。",
     "retire_unknown":"永久停用尚未确认。请保留材料，用 pair inspect 查看。确认停用后再执行 stop 关闭原窗。",
     "status_unknown":"尚未取得可信的服务登记或时间。请保留原材料，核对时钟、服务、签发材料和连接后重新查看。无需部署。",
@@ -760,13 +764,13 @@ ISSUED={
     "issuer_missing":"读不到签发密钥，或它与登记不符，没有签发。不要补造。当前窗口仍可用到关闭或到期，之后需要另装新服务。",
     "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
     "round_open":"上一轮还没有确认结束，没有开新一轮。先执行 ./trail stop，看到「窗口已关闭」再试。",
-    "round_over":"服务上的这一轮已经结束，不能恢复。请重新收集两份回执并开启新一轮。",
+    "round_over":"服务上的这一轮已经结束，不能恢复。请重新收集各端回执并开启新一轮。",
     "unfinished_round":"上次批准的一轮还没有开完。请保留证据，用 ./trail pair resume 核验原批准，缺失时不能补造。",
     "clock_off":"本机时钟与服务相差超过一分钟，没有签发。请校准时间后重试。",
-    "key_used":"有一端交来了用过的密钥，没有开窗。请 B 和 C 重新执行 join，换新的回执。",
-    "wrong_round":"轮次与服务的登记不符，没有开窗。请重新收集两份回执再批准。",
+    "key_used":"有一端交来了用过的密钥，没有开窗。请各端重新执行 join，换新的回执。",
+    "wrong_round":"轮次与服务的登记不符，没有开窗。请重新收集各端回执再批准。",
     "round_used":"这一轮已被另一份批准占用，没有开窗。请重新批准。",
-    "bad_opening":"服务没有接受这次开窗，没有开窗。请核对三端是否为同一版本。",
+    "bad_opening":"服务没有接受这次开窗，没有开窗。请核对各端是否为同一版本。",
     "invalid_grant":"没有读到完整的凭证。请粘贴 A 给本端的一整行。",
     "grant_not_mine":"这份凭证不是给本端本轮密钥的，没有使用。请核对是否与另一端互换，或 join 之后又换过回执。",
     "not_open":"服务上没有这一轮，凭证没有使用。请 A 先确认已开启。",
@@ -819,7 +823,7 @@ HINTS={
     "mac_required":"这一步在 Mac 上执行。",
     "reply_unavailable":"不能回复这个编号。请先用 pair inbox 核对，只能回复本机收件箱里、你仍在的会话中的消息。没有保存，也没有发出。",
     "three_only":"这条命令只用于已有的三端原窗。请在原管理端核对登记，勿新建。",
-    "three_receipts":"需要 B 和 C 各一份回执，缺少或重复都不会部署。请粘贴两行，分别来自两端。",
+    "three_receipts":"受邀的每一端各需要一份回执，缺少、重复或来自别处都不会开窗。请每端粘贴一行。",
     "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",
     "host_unready":"本机程序在这台设备上启动不了，没有写入云端。请核对 python3 能否运行、磁盘空间和主目录的权限，再重试。",
     "host_busy":"这个窗口的本机程序正在运行，但没有回应，没有写入云端。先执行 trail pair stop，稍后重试。",

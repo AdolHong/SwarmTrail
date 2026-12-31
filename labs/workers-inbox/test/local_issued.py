@@ -83,6 +83,12 @@ if sys.argv[1:]==['pair','install'] and os.environ['SIMULATE']=='1':
 """
 
 class Trial(local_three.Three):
+    # The invited ends next to A. The steps are the same for one and for two.
+    far="bc"
+
+    def tearDown(self):
+        assert not any(self.rows(x,"SELECT count(*) FROM attempts")[0][0] for x in "a"+self.far)
+
     @classmethod
     def setUpClass(cls):
         # Never inherit the legacy fixture or run it through test discovery.
@@ -119,14 +125,14 @@ class Trial(local_three.Three):
                 assert args==("pair","approve")
                 proc.stdin.write(stdin)
                 proc.stdin.flush()
-                for _ in range(5):
+                for _ in range(3+len(confirm)):
                     line=proc.stderr.readline()
                     assert line
                     shown+=line
                 for who,mark in confirm.items():
                     assert who+"  指纹 "+mark in shown
                     cls.step("所有者",who+" 的批准页指纹 "+mark+"，请与该端登记时显示的指纹核对")
-                cls.step("所有者","两端均核对正确，明确批准本轮 60 分钟普通留言")
+                cls.step("所有者","各端均核对正确，明确批准本轮 60 分钟普通留言")
                 assert "输入 yes 批准" in shown
                 stdin="yes\n"
             if simulate:
@@ -216,14 +222,15 @@ class Trial(local_three.Three):
 
     def materials(self,n):
         taken={}
-        for x in "abc":
+        for x in "a"+self.far:
             home=self.at(x)
             who={"bot-"+x}|({"me"} if x=="a" else set())
             for ext in ("grant","token"): assert {p.stem for p in home.glob("*."+ext)}==who
             for member in who:
                 taken[member]=(link.read(home/(member+".grant")),link.read(home/(member+".token")))
-        assert all(len(set(values))==4 for values in zip(*taken.values()))
-        assert [taken[w][0] for w in ("me","bot-a","bot-b","bot-c")]==link.read(self.at("a")/"approved")["grants"]
+        ends=("me","bot-a",*("bot-"+x for x in self.far))
+        assert all(len(set(values))==len(ends) for values in zip(*taken.values()))
+        assert [taken[w][0] for w in ends]==link.read(self.at("a")/"approved")["grants"]
         if n==2:
             for who,(old,secret) in self.previous.items():
                 grant,key=taken[who]
@@ -244,7 +251,7 @@ class Trial(local_three.Three):
         start=time.monotonic()
         receipts=[]
         marks={}
-        for x in "bc":
+        for x in self.far:
             self.step(x.upper(),"pair join · 登记并私交本端回执给所有者")
             done=self.call(x,"pair","join")
             assert done.returncode==0
@@ -279,7 +286,10 @@ class Trial(local_three.Three):
                 invalid=self.call("a","pair","handoff",wrong)
                 assert invalid.returncode and not invalid.stdout
             self.refuses("owner_only","c","pair","handoff","bot-b")
-        for x in "bc":
+        if len(self.far)==1:
+            absent=self.call("a","pair","handoff","bot-c")
+            assert absent.returncode==1 and not absent.stdout and "（not_invited）" in absent.stderr
+        for x in self.far:
             who="bot-"+x
             self.step("所有者","pair handoff "+who+" · 仅交给 "+x.upper()+"，工具原样传递一行，不在屏幕显示")
             delivery=self.call("a","pair","handoff",who)
@@ -296,19 +306,21 @@ class Trial(local_three.Three):
             self.step(x.upper(),"pair accept · 使用仅交给本端的一行上线")
             accepted=json.loads(self.run_(x,"pair","accept",stdin=line))
             assert accepted["round"]==n
-        self.until(lambda:self.online()=={"bot-a","bot-b","bot-c"})
+        self.until(lambda:self.online()=={"bot-"+x for x in "a"+self.far})
         self.materials(n)
         self.step("所有者","pair connect · 建立两两普通留言会话")
         self.run_("a","pair","connect",stdin="yes\n")
-        self.step("A、B、C","工具逐端检查六向留言、逆序回复、离线补收和去重")
-        self.test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt()
-        self.test_4b_replies_in_reverse_order_name_their_own_original_at_both_ends()
-        self.test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse()
+        if len(self.far)==1: self.letters()
+        else:
+            self.step("A、B、C","工具逐端检查六向留言、逆序回复、离线补收和去重")
+            self.test_2_six_directions_reach_only_the_named_end_and_the_sender_finds_each_receipt()
+            self.test_4b_replies_in_reverse_order_name_their_own_original_at_both_ends()
+            self.test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse()
         for room in json.loads(self.run_("a","--json","rooms")):
             history=json.loads(self.run_("a","--json","history",room["id"]))
             assert not history["jobs"] and all(d["acked"] for d in history["delivery"])
         self.tearDown()
-        print("三端在线，六向单签，逆序归号，离线补收与去重通过，任务和启动均零。")
+        print("各端在线，双向单签，逆序归号，离线补收与去重通过，任务和启动均零。")
         if n==2:
             self.step("所有者","pair seal · 永久停收新窗，原窗仍须另行关闭")
             if self.faults:
@@ -327,7 +339,7 @@ class Trial(local_three.Three):
         self.step("所有者","stop · 关闭本轮并核验旧身份与登记")
         closed=json.loads(self.run_("a","--json","stop"))
         assert closed["closed"] and all(closed["checked"][who]=="closed" for who in ("me","bot-a"))
-        for x in "bc":
+        for x in self.far:
             self.step(x.upper(),"pair retire · 核对关窗后撤下本端本轮材料")
             assert json.loads(self.run_(x,"pair","retire"))["verified"]
         self.inspect(n,"closed",n==2)
@@ -338,14 +350,38 @@ class Trial(local_three.Three):
             denied=self.call("a","pair","handoff","bot-c")
             assert denied.returncode==1 and not denied.stdout and "（closed）" in denied.stderr
             assert "pair inspect" in denied.stderr and "导出" not in denied.stderr
-        print("轮次",n,"三端在线 六向单签 逆序归号 补收去重 任务与启动零 已关窗",self.totals(),round(time.monotonic()-start,2),flush=True)
+        print("轮次",n,"各端在线 双向单签 逆序归号 补收去重 任务与启动零 已关窗",self.totals(),round(time.monotonic()-start,2),flush=True)
+
+    def letters(self):
+        """A writes, B answers in the same conversation, and A sees which one it answers. Also with B offline in between."""
+        self.step("A、B","工具检查双向留言、回复归到原消息、离线补收和去重")
+        assert len(json.loads(self.run_("a","--json","rooms")))==1
+        for asked,answer in (("第一封","答第一封"),("离线时写的","答离线那封")):
+            away=asked!="第一封"
+            if away:
+                self.run_("b","pair","stop")
+                self.until(lambda:"bot-b" not in self.online())
+            note=self.say("a","b",asked)
+            assert self.say("a","b",asked,"--key",note["key"])["id"]==note["id"]
+            if away:
+                assert "等待对方签收" in self.status("a",note["key"]) and not self.inbox("b",asked)
+                self.run_("b","pair","start")
+            self.delivered("a",note["key"])
+            assert len(self.inbox("b",asked))==1
+            assert "已回复" not in self.status("a",note["key"])
+            back=self.reply("b",note["id"][:8],answer)
+            self.delivered("b",back["key"])
+            assert len(self.inbox("a",answer))==1 and self.parents("a")[answer]==note["id"]
+            line=next(l for l in self.run_("a","pair","inbox").splitlines() if l.endswith(answer))
+            assert "回复 "+note["id"][:8] in line and asked in line
+            assert "对方已回复" in self.status("a",note["key"])
 
     def rehearse(self,root):
         cls=type(self)
         cls.root=root
-        cls.home={x:root/x for x in "abc"}
-        cls.code=dict(a=LAB,b=root/"xb",c=root/"xc")
-        for d in (*cls.home.values(),cls.code["b"],cls.code["c"]): d.mkdir(mode=0o700)
+        cls.home={x:root/x for x in "a"+cls.far}
+        cls.code=dict(a=LAB,**{x:root/("x"+x) for x in cls.far})
+        for d in (*cls.home.values(),*(cls.code[x] for x in cls.far)): d.mkdir(mode=0o700)
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             cls.port=str(s.getsockname()[1])
@@ -362,9 +398,10 @@ class Trial(local_three.Three):
                 self.run_("a","pair","install",simulate=True)
                 print("模拟首装秒数",round(time.monotonic()-start,2))
                 self.inspect(0,"none")
-                self.step("所有者","pair bundle · 两份无密钥程序包，由工具分别交给 B 和 C")
-                made=json.loads(self.run_("a","pair","bundle"))
-                for x,bundle in zip("bc",made["bundles"]):
+                self.step("所有者","pair bundle · 无密钥程序包，由工具分别交给 "+" 和 ".join(self.far.upper()))
+                made=json.loads(self.run_("a","pair","bundle",*(["--for","bot-b"] if len(self.far)==1 else [])))
+                assert len(made["bundles"])==len(self.far)
+                for x,bundle in zip(self.far,made["bundles"]):
                     assert hashlib.sha256(Path(bundle["file"]).read_bytes()).hexdigest()==bundle["sha256"]
                     with ZipFile(bundle["file"]) as z:
                         assert not any(p.endswith((".pem",".token",".grant")) for p in z.namelist())
@@ -376,20 +413,20 @@ class Trial(local_three.Three):
                 times=[line.split() for line in (root/"times").read_text().splitlines()]
                 print("查看、开窗、关窗、停用耗时合计（毫秒）",
                       [round(sum(float(t) for k,t in times if k==op)*1000) for op in ("status","open","close","retire")])
-                print("模拟管理接口发布、设置、删除均零。模拟交接程序包两份，每轮回执、指纹核对、凭证各两份。真实操作和人工交接均零。")
+                print("模拟管理接口发布、设置、删除均零。模拟交接程序包、每轮回执、指纹核对、凭证各 "+str(len(self.far))+" 份。真实操作和人工交接均零。")
             finally: outside.tidy(*self.ending())
 
     def ending(self):
         """Each end, then the gateway. It is our own child, so its handle says when it has ended."""
         def stop(x):
             if (self.home[x]/STATE/"active").exists(): self.call(x,"pair","stop")
-        return [*((lambda x=x:stop(x)) for x in "abc"),self.gateway.stdin.close,lambda:outside.until_gone(self.gateway,10)]
+        return [*((lambda x=x:stop(x)) for x in "a"+self.far),self.gateway.stdin.close,lambda:outside.until_gone(self.gateway,10)]
 
 def pair_mark(digest): return digest[:4]+" "+digest[4:8]
 
 if __name__=="__main__":
-    if not __debug__ or sys.argv[1:] not in (["--isolated"],["--isolated","--faults"],["--isolated","--steps"]):
-        raise SystemExit("仅限 --isolated 虚构演练，可追加 --faults 或 --steps")
+    if not __debug__ or sys.argv[1:] not in (["--isolated"],["--isolated","--faults"],["--isolated","--steps"],["--isolated","--two"],["--isolated","--two","--steps"]):
+        raise SystemExit("仅限 --isolated 虚构演练，可追加 --faults、--steps、--two 或 --two --steps")
     wheel=LAB/"node_modules/websockets.whl"
     if not wheel.is_file() or wheel.is_symlink() or hashlib.sha256(wheel.read_bytes()).hexdigest()!=link.WHEEL:
         raise SystemExit("缺少已固定的离线通信轮包或摘要不符，未开始演练。")
@@ -397,6 +434,7 @@ if __name__=="__main__":
         raise SystemExit("缺少离线模拟组件，请核对演练准备，不能转用真实安装。")
     Trial.steps="--steps" in sys.argv
     Trial.faults="--faults" in sys.argv
+    if "--two" in sys.argv: Trial.far="b"
     Trial.cloud=Cloud()
     try:
         with tempfile.TemporaryDirectory(prefix="st-",dir="/tmp") as tmp:

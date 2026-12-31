@@ -154,9 +154,21 @@ def over(cfg):
     return state["round"]>cfg["issued"]["round"] or state["round"]==cfg["issued"]["round"] and state["state"]=="closed"
 
 
-# Programs for B and C, once
+# Programs for the invited ends, once
 
-def bundles():
+OTHERS=("bot-b","bot-c")
+
+
+def invited():
+    """The other ends that got a program. A window opens when exactly these have answered."""
+    path=link.BASE/"invited.json"
+    if not path.exists(): return OTHERS
+    ends=read(path)
+    need(isinstance(ends,list) and ends and tuple(ends)==tuple(x for x in OTHERS if x in ends),"record_damaged")
+    return tuple(ends)
+
+
+def bundles(ends=None):
     from studio import pair
     need(sys.platform=="darwin","mac_required")
     rec=service()
@@ -166,11 +178,13 @@ def bundles():
     link.check_wheel(wheel)
     made=[]
     place=secure(link.BASE/"bundles")
-    for who in ("bot-b","bot-c"):
+    ends=[x for x in OTHERS if x in (ends or OTHERS)]
+    for who in OTHERS: (place/(who+".zip")).unlink(missing_ok=True)
+    for who in ends:
         path=place/(who+".zip")
-        path.unlink(missing_ok=True)
         info={"service.json":dict(v=1,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=who,revision=revision)}
         made.append(pair.packed(path,info,files,wheel))
+    save(link.BASE/"invited.json",ends)
     return dict(bundles=made)
 
 
@@ -181,7 +195,7 @@ def package():
     need(path.is_file() and not path.is_symlink(),"missing_manifest")
     info=json.loads(path.read_text())
     need(isinstance(info,dict) and set(info)=={"v","service","kid","url","local","self","revision"} and info["v"]==1 and
-         info["self"] in ("bot-b","bot-c") and info["revision"]==provision.release(pair.FILES)[0],"wrong_window")
+         info["self"] in OTHERS and info["revision"]==provision.release(pair.FILES)[0],"wrong_window")
     need(link.ISOLATED and info.get("local") is True and link.site(info),"wrong_service")
     return info
 
@@ -223,12 +237,13 @@ def window(rec,round,space,until,who,revision):
                 issued=dict(service=rec["service"],kid=rec["kid"],round=round))
 
 
-def receipts(rec,lines):
-    need(isinstance(lines,list) and len(lines)==2,"three_receipts")
-    good=[x for x in lines if isinstance(x,dict) and set(x)=={"v","service","self","system","proof"} and type(x["v"]) is int and x["v"]==1 and x["self"] in ("bot-b","bot-c") and
+def receipts(rec,lines,ends):
+    """One receipt from each of these ends, no fewer and no others."""
+    need(isinstance(lines,list) and 0<len(lines)==len(ends),"three_receipts")
+    good=[x for x in lines if isinstance(x,dict) and set(x)=={"v","service","self","system","proof"} and type(x["v"]) is int and x["v"]==1 and x["self"] in ends and
           x["service"]==rec["service"] and x["system"] in ("Linux","macOS") and isinstance(x["proof"],str) and
           re.fullmatch("[A-Za-z0-9_-]{43}",x["proof"])]
-    need(len(good)==2 and {x["self"] for x in good}=={"bot-b","bot-c"} and good[0]["proof"]!=good[1]["proof"],"three_receipts")
+    need(len(good)==len({x["self"] for x in good})==len({x["proof"] for x in good})==len(ends),"three_receipts")
     return sorted(good,key=lambda x:x["self"])
 
 
@@ -262,13 +277,14 @@ def approve(minutes,answer):
         from studio import install
         install.recheck(rec)
         checked="安装回执已只读重核，没有变化。"
-    remote=receipts(rec,answer())
+    ends=invited()
+    remote=receipts(rec,answer(ends),ends)
     round=state["round"]+1
     start=state["now"]//1000
     until=(start+minutes*60)*1000
     lines=display(remote)
-    yes("将批准这两端，并开启第 "+str(round)+" 轮：\n"+lines+"\n到期  "+time.strftime("%m-%d %H:%M",time.localtime(until/1000))+
-        "，服务  "+rec["url"]+"\n系统名称由对方自报。请和两端 join 时显示的指纹核对。"+checked+"不会发布或修改服务。输入 yes 批准，其他输入都会放弃。")
+    yes("将批准"+("这两端" if len(remote)>1 else "这一端")+"，并开启第 "+str(round)+" 轮：\n"+lines+"\n到期  "+time.strftime("%m-%d %H:%M",time.localtime(until/1000))+
+        "，服务  "+rec["url"]+"\n系统名称由对方自报。请和"+("两端" if len(remote)>1 else "对方")+" join 时显示的指纹核对。"+checked+"不会发布或修改服务。输入 yes 批准，其他输入都会放弃。")
     cfg=window(rec,round,gen(),until,"bot-a",provision.release(pair.FILES)[0])
     home=folder(cfg["space"])
     active=(HOME/"active").read_text() if old else None
@@ -314,7 +330,7 @@ def opened(cfg):
     save(home/"opened",now())
     (home/"opening").unlink()
     ready=pair.start_mac(cfg,me)
-    provision.trace("第 "+str(cfg["issued"]["round"])+" 轮已开启。所有者和 A 端材料留在本机。分别执行 pair handoff bot-b 和 pair handoff bot-c，每次只交给指定端。")
+    provision.trace("第 "+str(cfg["issued"]["round"])+" 轮已开启。所有者和 A 端材料留在本机。"+("分别执行 " if len(grants)>3 else "执行 ")+" 和 ".join("pair handoff "+x["self"] for x in read(home/"enrolled"))+"，"+("每次" if len(grants)>3 else "")+"只交给指定端。")
     return dict(ready,round=cfg["issued"]["round"])
 
 
@@ -325,14 +341,15 @@ def evidence(cfg,rec):
         approval=read(home/"approved")
         grants=approval["grants"]
         remote=read(home/"enrolled")
-        need(isinstance(grants,list) and len(grants)==4 and remote==receipts(rec,remote)
+        need(isinstance(grants,list) and isinstance(remote,list) and len(grants)==2+len(remote) and
+             remote==receipts(rec,remote,[x for x in OTHERS if x in [r["self"] for r in remote]])
              and approval==dict(grants=grants,shown=display(remote)),"approval_changed")
         claims=list(map(content,grants))
         check=dict(pub=rec["pub"],kid=rec["kid"],grants=grants)
         need(node("verify","-",json.dumps(check))["valid"],"approval_changed")
         start=claims[0]["nbf"]
         need(300<=cfg["end"]//1000-start<=7200,"approval_changed")
-        for i,who in enumerate(("me","bot-a","bot-b","bot-c")):
+        for i,who in enumerate(("me","bot-a",*(x["self"] for x in remote))):
             c=claims[i]
             need(c["aud"]==rec["service"] and c["space"]==cfg["space"] and c["sub"]==who and
                  c["round"]==cfg["issued"]["round"] and c["nbf"]==start and c["exp"]*1000==cfg["end"],"approval_changed")
@@ -355,13 +372,15 @@ def evidence(cfg,rec):
 def handoff(who):
     """Read one verified grant. No opening, signing, launch or evidence repair."""
     from studio import pair
-    need(sys.platform=="darwin" and not bundled() and who in ("bot-b","bot-c"),"owner_only")
+    need(sys.platform=="darwin" and not bundled() and who in OTHERS,"owner_only")
     rec=service()
     cfg=settings()
     need(cfg.get("issued") and cfg.get("self")=="bot-a" and rec.get("local") is True,"wrong_window")
     pair.resumable(cfg)
     need(cfg==window(rec,cfg["issued"]["round"],cfg["space"],cfg["end"],"bot-a",cfg["revision"]),"wrong_window")
     approval,pending,start=evidence(cfg,rec)
+    grant=next((g for g in approval["grants"] if content(g)["sub"]==who),None)
+    need(grant,"not_invited")
     need(not pending,"unfinished_round")
     me=Link(cfg,"me")
     state=status(me,rec)
@@ -370,7 +389,7 @@ def handoff(who):
     need(start<=state["now"]<cfg["end"],"expired")
     need((state["round"],state["space"],state["state"])==(cfg["issued"]["round"],cfg["space"],"open"),"round_over")
     need(provision.snapshot(me)["until"]==cfg["end"],"wrong_window")
-    return approval["grants"][2 if who=="bot-b" else 3]
+    return grant
 
 
 def resume(cfg,entry="resume"):

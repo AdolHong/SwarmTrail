@@ -5,6 +5,8 @@ import {AgentMailbox} from './studio.mjs'
 import {Denied,bearer,check,digest,encoder,equal,exact,input,isID,isObject,isSecret,json,stamped} from './shared.mjs'
 
 const MEMBERS=['me','bot-a','bot-b','bot-c']
+// The owner and end A, and with them every end that was invited: one or two others, in this order.
+const complete=ids=>ids.length>2 && ids[0]==='me' && ids[1]==='bot-a' && String(ids)===String(MEMBERS.filter(id=>ids.includes(id)))
 const FIELDS=['v','aud','round','space','sub','key','sys','jti','nbf','exp']
 const LONGEST=120*60
 const OWNER=['status','open','close','retire']
@@ -145,10 +147,10 @@ async function owner(m,claims,env,now,forward) {
     return json({...await book.look(now),now,service:env.SERVICE,kid:env.KID})
   }
   if(m.op==='open') {
-    check(exact(m,['op','grants']) && Array.isArray(m.grants) && m.grants.length===MEMBERS.length,400,'bad_opening')
+    check(exact(m,['op','grants']) && Array.isArray(m.grants) && m.grants.length<=MEMBERS.length,400,'bad_opening')
     const all=await Promise.all(m.grants.map(g=>verify(g,env,now)))
     const [first]=all
-    check(MEMBERS.every((id,i)=>all[i].sub===id) && all.every(c=>c.round===first.round && c.space===first.space &&
+    check(complete(all.map(c=>c.sub)) && all.every(c=>c.round===first.round && c.space===first.space &&
       c.nbf===first.nbf && c.exp===first.exp) && new Set(all.map(c=>c.key)).size===all.length &&
       all[0].jti===claims.jti,400,'bad_opening')
     const window={round:first.round,space:first.space,until:first.exp*1000,digest:await digest(m.grants.join('\n')),

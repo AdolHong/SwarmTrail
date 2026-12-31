@@ -136,6 +136,22 @@ test('an opening is all or nothing, in order, and only once',async t=>{
   assert.equal((await s.as(w,'me',{op:'status'})).state,'open')
 })
 
+test('a window opens with the ends that were invited, one or two, and an uninvited one stays out',async t=>{
+  const s=await service(t), w=s.window(1), pick=(...ids)=>ids.map(i=>w.grants[i])
+  for(const bad of [pick('me','bot-a'),pick('me','bot-b','bot-c'),pick('bot-a','bot-b','bot-c'),pick('me','bot-b','bot-a'),pick('me','bot-a','bot-b','bot-b')])
+    assert.equal((await s.open(w,400,bad)).error,'bad_opening')
+  const two=pick('me','bot-a','bot-b'), first=await s.open(w,200,two)
+  assert.deepEqual(await s.open(w,200,two),first)
+  // The third one cannot be added to an open window, although its grant is genuine.
+  assert.equal((await s.open(w,409)).error,'round_open')
+  assert.equal((await s.as(w,'bot-c',view,403)).error,'wrong_grant')
+  assert.equal((await s.as(w,'bot-b',view)).who,'bot-b')
+  assert.deepEqual((await s.as(w,'me',view)).people.map(p=>p.id),['bot-a','bot-b'])
+  assert.equal((await s.as(w,'bot-a',{op:'new',key:uid(),title:'x',members:[{id:'bot-b',role:'advice',wake:true}]},403)).error,'letters_only')
+  await s.as(w,'me',{op:'close',space:w.space})
+  await s.open(s.window(2))
+})
+
 test('closing is confirmed twice, survives a restart, and nothing of the old round enters the new one',async t=>{
   const s=await service(t), one=s.window(1)
   await s.open(one)
