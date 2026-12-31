@@ -38,14 +38,11 @@ class Source(unittest.TestCase):
 
     def check(self,block,commit=None,tree=None):
         """What the person sees, whether the commands report success, and whether the installation that is pasted right after them runs."""
-        npm=self.root/"bin/npm"
-        npm.parent.mkdir(exist_ok=True)
-        npm.write_text("#!/bin/sh\necho INSTALLED in $PWD\n")
-        npm.chmod(0o755)
-        env=dict(PATH=str(npm.parent)+":"+os.environ["PATH"],HOME=str(self.root),COMMIT=commit or self.commit,TREE=tree or self.tree,GIT_CONFIG_GLOBAL="/dev/null")
+        env=dict(PATH=os.environ["PATH"],HOME=str(self.root),COMMIT=commit or self.commit,TREE=tree or self.tree,GIT_CONFIG_GLOBAL="/dev/null")
         def run(text): return subprocess.run(["bash","-c",text],cwd=self.root,env=env,capture_output=True,text=True)
+        # `npm` is a function of that shell, so the real one is never started, whatever this folder allows.
         # Interactive shells go on after a command that failed, so the installation has to refuse by itself.
-        pasted=subprocess.run(["bash","--norc","-i"],input=block+"echo RESULT $?\n"+INSTALL,cwd=self.root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True).stdout
+        pasted=subprocess.run(["bash","--norc","-i"],input="npm() { echo INSTALLED in $PWD; }\n"+block+"echo RESULT $?\n"+INSTALL,cwd=self.root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True).stdout
         if "git clone" in block: subprocess.run(["rm","-rf",str(self.folder.parent/("SwarmTrail-"+(commit or self.commit)))],check=True)
         chained=run("{ "+block+"} && echo NEXT").stdout
         good="核对通过" in pasted

@@ -14,7 +14,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-if Path("/dev/shm").is_dir() and os.access("/dev/shm",os.W_OK): tempfile.tempdir="/dev/shm"      # Thousands of writes, none of which has to last.
 from letters_case import Case,ME,NONE,PEER,STORED,TALK,digest
 from studio import link
 from studio.link import Error,now
@@ -90,6 +89,12 @@ def isid(x): return isinstance(x,str) and len(x)==32 and set(x)<=set("0123456789
 
 class Exhaustive(Case):
     counts={}
+
+    @classmethod
+    def setUpClass(cls):
+        """Thousands of writes, none of which has to last. Only for these cases: others need a place that lets programs run."""
+        super().setUpClass()
+        if Path("/dev/shm").is_dir() and os.access("/dev/shm",os.W_OK): cls.enterClassContext(patch.object(tempfile,"tempdir","/dev/shm"))
 
     @classmethod
     def tearDownClass(cls):
