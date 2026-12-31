@@ -13,19 +13,32 @@ import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_issued,outside
-from local_issued import BOOT,LAB,RUN,Trial
+from local_issued import BOOT,LAB,RUN,SYSTEM,Trial
+
+
+# There is no /usr/bin/open here. The desk then prints its address, as it does when that fails on a Mac.
+OPEN="""
+run=subprocess.run
+subprocess.run=lambda c,*a,**kw:subprocess.CompletedProcess(c,1) if c[0]=='/usr/bin/open' else run(c,*a,**kw)
+"""
 
 
 class Page(Trial):
+    script="page_browser.mjs"
+
     def story(self):
         self.install()
         self.unpack()
         self.pair()
-        env=dict(PATH=str(self.root/"bin")+":"+os.environ["PATH"],HOME=str(self.home["b"]),LANG="C.UTF-8",BROWSER="/bin/false")
-        desk=subprocess.Popen([sys.executable,"-I","-B","-u","-c",BOOT+RUN,"linux",self.port,str(self.code["b"]/"trail"),"pair","desk"],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        self.browse("b")
+
+    def browse(self,x):
+        """The desk of one computer and a browser on it, until the page is through."""
+        env=dict(PATH=str(self.root/"bin")+":"+os.environ["PATH"],HOME=str(self.home[x]),LANG="C.UTF-8",BROWSER="/bin/false")
+        desk=subprocess.Popen([sys.executable,"-I","-B","-u","-c",BOOT+OPEN+RUN,SYSTEM[x],self.port,str(self.code[x]/"trail"),"pair","desk"],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
         outside.children.append(desk)
         while not (found:=re.search(r"http://127\.0\.0\.1:\d+/#\S+",desk.stdout.readline())): assert desk.poll() is None
-        page=subprocess.Popen(["node",str(LAB/"test/page_browser.mjs"),found[0]],env=dict(os.environ),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        page=subprocess.Popen(["node",str(LAB/"test"/self.script),found[0]],env=dict(os.environ),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         outside.children.append(page)
         try:
             # The page decides what comes next and asks for the part that happens outside the browser.
