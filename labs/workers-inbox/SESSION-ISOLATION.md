@@ -22,7 +22,7 @@
 
 每组开始前和结束后各取一次，**只比较本组增量**，不要用累计值判断。
 
-1. 网关：`./trail research status`。`requests` 是直接提问，`delegations` 是定向委托。`work` 另列 `jobs`（任务）、`claims`（领取）、`clearances`（获准启动）、`starts_reported`（设备随结果上报的启动）、`starts_unrecorded`（旧版领取，启动未记录）和 `results_refused`（结果交来时已失权或到期，没有收下）。`events` 只留最近 64 条，不能用来计数。
+1. 网关：`./trail research status`。`requests` 是直接提问，`delegations` 是定向委托。`work` 另列 `jobs`（任务）、`claims`（领取）、`clearances`（获准启动）、`starts_reported`（设备随结果上报的启动）和 `results_refused`（结果交来时已失权或到期，没有收下）。`events` 只留最近 64 条，不能用来计数。
 2. 设备：在 unknownpc 的解包目录执行 `python3 -I -B device evidence`，取 `counts`。`records` 是执行记录行数，`claims` 是领取数，`starts` 是**实际启动次数**，要有动作时间或执行结果才计入。`starts_unsure` 是只有启动标记的次数，正在执行或无法确定，不计为启动，也不能当作没有启动。任务都结束后它仍增加的，按[人工核对](LEASE-DECISIONS.md#结果未知时人工核对)处理。`claims` 为 `null` 表示旧记录没有保存领取数。`attempts` 列表会略去部分记录，不能用来计数。
 
 **是否启动只看设备的 `starts`。** 领取、获准启动和执行记录行数都不是启动，不能代替它。网关的 `starts_reported` 只作对照，启动后没能交回结果的不会计入。结果被拒不表示没有启动。

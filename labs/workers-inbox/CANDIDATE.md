@@ -42,7 +42,7 @@ M2 工作台按现有代码只在 `labs/workers-inbox` 的源码副本里使用�
 
 | 项目 | 候选里有什么 | 没有满足的 |
 |---|---|---|
-| ADO-24、ADO-50、ADO-52 | 离线留言、原号查询和重提判断、期限和逐笔取消 | **ADO-24 未通过**，三组返修中。真机 O1 至 O12 未测 |
+| ADO-24、ADO-50、ADO-52 | 离线留言、原号查询和重提判断、期限和逐笔取消 | **ADO-24 未通过**，三组返修中。真机 O1 至 O11 未测 |
 | ADO-25 | 动作入口和后续步骤核对许可，撤权后说明能证明什么 | **原标准未通过**，见下 |
 | ADO-51 | 分支进度和部分结果 | 真机 R 组未测 |
 | ADO-79、ADO-83 | 按编号首装、两轮窗口、三端加入，都只对本机替身走完 | 线上首装未开放，真机 P、T 组未测 |
@@ -56,7 +56,7 @@ M2 工作台按现有代码只在 `labs/workers-inbox` 的源码副本里使用�
 **跨 Bot 复核**，依据见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md#唯一例外跨-bot-只读复核)：
 
 - 委托到期后仍交付正文的缺陷已修好。到期没有例外，出现就记失败。
-- **正文交出之后才撤权，程序仍会读到正文，没有解决。** 独立验收读到 53 字节，没有回信。批准的例外只覆盖撤权与启动恰好重叠，不含这一种，所以单独计数，不算通过。
+- **正文交出之后才撤权，程序仍会读到正文。** 独立验收读到 53 字节，没有回信。负责人 2026-12-30 接受这一种，只限撤权，仍单独计数，见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md#唯一例外跨-bot-只读复核)。
 - 到期定时在 Mac 上**没有实测**，只查了官方资料和源码。启动前会实际试一次，不可用就拒绝启动。
 
 ## 独立验收提出的三件事
@@ -97,11 +97,10 @@ Linux，回环网关，虚构资料。没有真实账户、设备或模型。**�
 | `local_recheck.py` | 28/29 | 1 例已知失败 |
 | `local_ownership.py`、`local_three.py` | 47/47、19/19 | |
 | `local_offline.py`、`local_partial.py`、`local_preserve.py` | 8/8、8/8、5/5 | |
-| `local_upgrade.py`、`local_handoff.py`、`local_conversations.py` | 2/2、2/2、1/1 | |
+| `local_handoff.py`、`local_conversations.py` | 2/2、1/1 | |
 | `local_pairing.py` | 2 过，1 跳过 | |
 | `local_research.py` | 0/2 | 没有本机模型 |
 | `local_issued.py`、`local_install.py` 演练，各含普通、`--steps`、`--faults` | 6 次都通过 | |
-| `local_candidate.py`、`local_older.py`、`local_older_m2.py` | 2/2、通过、通过 | |
 
 **中断**　机器重启两次，当时没跑完的测试都算中断，已在 fe5e5b1 上重跑。
 
@@ -145,15 +144,6 @@ Linux，回环网关，虚构资料。没有真实账户、设备或模型。**�
 
 `local_pairing.py` 有 1 项跳过，也不算通过。
 
-## 与 095b881 的升级和退回
-
-在 fe5e5b1 上首跑都通过。
-
-| 检查 | 用例 |
-|---|---|
-| 同一窗口升级、退回，来回两次 | `test/local_candidate.py` |
-| 095b881 建立的专用服务和两轮窗口，候选版能查看、收发、停用和关闭 | `test/local_older_m2.py --isolated` |
-
 ## 没有测
 
 - 本提交的托管 CI。推送后才会运行，首次结果由验收记录另报。
@@ -171,7 +161,7 @@ npm test
 python3 -I -B -m unittest discover -s test
 for f in test/local_*.py; do
   case $f in
-    *issued.py|*install.py|*older.py|*older_m2.py) python3 -I -B "$f" --isolated ;;
+    *issued.py|*install.py) python3 -I -B "$f" --isolated ;;
     *) python3 -I -B "$f" -v ;;
   esac
 done
@@ -184,4 +174,4 @@ DESK_PLAYWRIGHT=/path/to/playwright/index.mjs node --test test/local_desk.mjs
 
 ## 退回
 
-候选版没有部署，不采用时不合并这个分支即可。隔离环境里已用候选版的，先停止新委托，等在途项结清，停设备，再换回 095b881，继续用当前的执行库，不要恢复旧备份。原缺陷会随旧程序重新出现。首装的服务和记录不要用旧程序清理。
+候选版没有部署，不采用时不合并这个分支即可。已用候选版开的窗口，用候选版关闭，见 [LEASE-DECISIONS.md](LEASE-DECISIONS.md#一个窗口只用一个版本)。
