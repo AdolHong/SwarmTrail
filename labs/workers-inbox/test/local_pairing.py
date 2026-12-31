@@ -145,7 +145,9 @@ class Rehearsal(unittest.TestCase):
         first=json.loads(self.device("say",answer="yes\n",text=text))
         self.assertEqual(first["recipients"],1)
         trace=self.until(lambda:(t:=cli("trace",first["id"])) and "iris" in t and "已签收" in t and t)
-        self.assertIn("0 个任务",trace)
+        # A letters window does not speak of work. The record itself says that there is none.
+        self.assertNotIn("任务",trace)
+        self.assertEqual(json.loads(cli("--json","trace",first["id"]))["jobs"],[])
         # Delivered means saved on the other device, not merely listed by the gateway.
         db=sqlite3.connect(link.folder(self.space)/"iris.sqlite3")
         packets=[json.loads(x[0]) for x in db.execute("SELECT packet FROM inbox")]

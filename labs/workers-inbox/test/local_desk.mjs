@@ -20,7 +20,7 @@ const ROOM='a'.repeat(32),hex=n=>n.toString(16).padStart(32,'0')
 const files={'/':['index.html','text/html; charset=utf-8'],'/desk.css':['desk.css','text/css'],
   '/desk.js':['desk.js','text/javascript'],'/mark.svg':['mark.svg','image/svg+xml']}
 const message=(seq,kind='note',extra={})=>({id:hex(seq),seq,room:ROOM,who:'me',role:'owner',kind,body:'虚构 '+seq,data:null,
-  parent:null,root:hex(seq),created:1000+seq,...extra})
+  parent:null,root:hex(seq),created:1000+seq,receipt:{state:'waiting',acked:0,total:1,reasons:[]},...extra})
 const facts={type:'facts',source:'虚构记录',winner:'x1',records:[{id:'x1',score:1,ms:2,loss:3},{id:'x2',score:0,ms:3,loss:4}]}
 const history=Array.from({length:40},(_,i)=>'2026-12-29 10:00:'+String(i).padStart(2,'0')+' +0800  网关时间  虚构事件')
 
