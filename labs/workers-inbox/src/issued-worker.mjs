@@ -134,6 +134,9 @@ export class IssuedMailbox extends AgentMailbox {
   }
 }
 
+// The one address of this service. It was bound with the program, and no request can change it.
+const served=env=>env.LOCAL===undefined?/^https:\/\/swarmtrail-[0-9a-f]{20}\.[a-z0-9-]{1,63}\.workers\.dev$/.test(env.ORIGIN):
+  env.LOCAL==='1' && /^http:\/\/127\.0\.0\.1:[0-9]{4,5}$/.test(env.ORIGIN)
 const failure=e=>e instanceof Denied?json({error:e.message},e.status):json({error:'internal_failure'},500)
 const people=claims=>claims.filter(c=>c.sub!=='me').map(c=>{
   const name=c.sub.slice(-1).toUpperCase()
@@ -178,7 +181,7 @@ async function owner(m,claims,env,now,forward) {
 
 export default {
   async fetch(req,env) {
-    if(env.LOCAL!=='1' || !/^http:\/\/127\.0\.0\.1:[0-9]{4,5}$/.test(env.ORIGIN))
+    if(!served(env))
       return new Response(null,{status:404})
     const url=new URL(req.url), now=Date.now()
     const api=req.method==='POST' && url.pathname==='/v1'

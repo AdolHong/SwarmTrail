@@ -13,12 +13,13 @@ import json
 import os
 import re
 import secrets
+import ssl
 import sys
 import time
 from urllib.parse import urlsplit
 
 from agents.agent import encoded
-from studio import cloud,gateway,issued,link,provision
+from studio import cloud,gateway,issued,link,provision,real,route
 from studio.link import ID,PACKAGE,Error,gen,need,now,read
 
 MODULES=("issued-worker","studio","studio-store","shared")
@@ -35,22 +36,34 @@ STAND_IN=None
 
 
 def permit():
-    """THE switch. Writing to the real platform is the owner's decision and stays refused here, before any read or
-    write, whatever was confirmed. LOCAL-ISSUER.md lists what else has to change with it."""
+    """Before anything is read or written: the stand-in of a rehearsal, or the real platform once real.py is open."""
     if link.ISOLATED and STAND_IN and STAND_IN==provision.API and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}/client/v4",STAND_IN): return
-    raise Error("unbound_write")
+    real.opened()
+    need(provision.API==real.API,"unbound_write")
 
 
 def removable():
-    """Deleting is for the loopback stand-in only, and has its own check on purpose: opening permit() must not open this.
+    """Deleting is for the loopback stand-in only, and has its own check on purpose: opening real.py must not open this.
     The platform has no conditional deletion, so what somebody else writes there meanwhile would be lost with it."""
     if link.ISOLATED and STAND_IN and STAND_IN==provision.API and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}/client/v4",STAND_IN): return
     raise Error("discard_closed")
 
 
 def address():
-    """Where the ends will find the service. A real address is undecided: its entry stays closed after installing."""
+    """The address of the stand-in, which only a rehearsal knows."""
     raise Error("unbound_write")
+
+
+def place(account,name):
+    """Where the ends will find the service. Only reads: an account without a workers.dev name is told so, not given one."""
+    if link.ISOLATED: return address()
+    try: found=cloud.fetch("/accounts/"+account+"/workers/subdomain")["result"]
+    except cloud.Missing: raise Error("no_subdomain") from None
+    domain=found.get("subdomain") if isinstance(found,dict) else None
+    need(domain,"no_subdomain")
+    url=real.place(name,domain) if isinstance(domain,str) else ""
+    need(real.named(url)==name,"cloudflare_answer")
+    return url
 
 
 # The journal
@@ -78,7 +91,7 @@ def load():
         good=(j["v"]==1 and re.fullmatch(ID,j["service"]) and re.fullmatch("swarmtrail-[0-9a-f]{20}",j["name"]) and
               re.fullmatch("swarmtrail-install-"+ID,j["mark"]) and re.fullmatch(ID,j["account"]) and
               (j["worker"] is None or re.fullmatch(ID,j["worker"])) and (j["version"] is None or re.fullmatch(cloud.UUID,j["version"])) and
-              j["stage"] in ("approved","removed") and all(s["kind"] in ("create","deploy","delete") and re.fullmatch(ID,s["run"]) and
+              j["stage"] in ("approved","removed") and all(s["kind"] in ("create","deploy","entry","delete") and re.fullmatch(ID,s["run"]) and
               s["state"] in ("about","open","done","refused","unsent") for s in j["log"]))
     except (ValueError,KeyError,TypeError,RecursionError): good=False
     need(good,"install_damaged")
@@ -97,6 +110,7 @@ def deliver(j,kind,method,where,body=None):
     """One request, sent once. `body` is told the number of this attempt. Returns the platform's own result."""
     permit()
     if method=="DELETE": removable()
+    if not link.ISOLATED: real.writing(provision.API,kind,j,load())
     login=cloud.credential()
     need(load()==j,"record_changed")
     step=dict(kind=kind,run=gen(),state="about",at=now())
@@ -106,16 +120,22 @@ def deliver(j,kind,method,where,body=None):
     at=urlsplit(provision.API+base(j)+where)
     con=(http.client.HTTPSConnection if at.scheme=="https" else http.client.HTTPConnection)(at.hostname,at.port,timeout=60)
     try:
-        try: con.connect()
-        except OSError:
+        try:
+            way=route.detect(at.hostname)
+            if way.proxy:
+                con.sock=ssl.create_default_context().wrap_socket(way.open(at.hostname,at.port or 443),server_hostname=at.hostname)
+                con.sock.settimeout(60)
+            else: con.connect()
+        except (OSError,route.Refused) as e:
             step["state"]="unsent"
             keep(j)
+            if isinstance(e,route.Refused): raise Error(e.code) from None
             raise Error("install_not_sent") from None
         step["state"]="open"
         keep(j)
         try:
             con.request(method,at.path+("?"+at.query if at.query else ""),raw,
-                        {**login,"Content-Type":"application/json","User-Agent":"SwarmTrail-Studio/0.5","Connection":"close"})
+                        {**login,"Content-Type":"application/merge-patch+json" if method=="PATCH" else "application/json","User-Agent":"SwarmTrail-Studio/0.5","Connection":"close"})
             answer=con.getresponse()
             data=json.loads(answer.read(cloud.MAX))
             ok,codes=data["success"],[x["code"] for x in data["errors"]]
@@ -149,10 +169,12 @@ def patiently(ask):
 
 
 def mine(j,w,number):
-    """Number, name, mark and closed entries, all of them."""
+    """Number, name, mark and entries, all of them. The public entry is closed until the third write, the other one always."""
     need(isinstance(w,dict) and w.get("id")==number and w.get("name")==j["name"] and w.get("tags")==[j["mark"]],"install_mismatch")
     entry=w.get("subdomain")
-    need(isinstance(entry,dict) and entry.get("enabled") is False and entry.get("previews_enabled") is False,"install_entry")
+    step=latest(j,"entry")
+    may={True} if j.get("public") or step and step["state"]=="done" else {True,False} if step and step["state"]=="open" else {False}
+    need(isinstance(entry,dict) and type(entry.get("enabled")) is bool and entry["enabled"] in may and entry.get("previews_enabled") is False,"install_entry")
     return w
 
 
@@ -258,7 +280,7 @@ def named(j): return "  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随�
 
 def told(j):
     return (named(j)+"\n  地址  "+j["url"]+
-            "\n  新建存储类  "+"、".join(CLASSES)+"\n  公开入口和预览入口  保持关闭")
+            "\n  新建存储类  "+"、".join(CLASSES)+("\n  公开入口和预览入口  保持关闭" if j["local"] else "\n  公开入口  核对之后另行确认才打开\n  预览入口  保持关闭"))
 
 
 def propose(rec):
@@ -266,19 +288,22 @@ def propose(rec):
     from studio.setup import account
     chosen=account()
     gateway.use(chosen)
-    j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=chosen,name="swarmtrail-"+secrets.token_hex(10),
-           mark="swarmtrail-install-"+gen(),url=address(),local=True,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
+    name="swarmtrail-"+secrets.token_hex(10)
+    j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=chosen,name=name,
+           mark="swarmtrail-install-"+gen(),url=place(chosen,name),local=link.ISOLATED,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
     j["digest"]=digest(j)
     need(not find(j) and not stores(j),"install_name_taken")
     issued.yes("准备完成，还没有写入云端。确认后依次发出两次管理写入，各一次，不自动重发：\n"+told(j)+
-        "\n  第 1 次  新建空服务，并先保存返回的编号\n  第 2 次  按这个编号提交程序并部署\n随后只读核对，全部相符才登记。"
+        "\n  第 1 次  新建空服务，并先保存返回的编号\n  第 2 次  按这个编号提交程序并部署\n随后只读核对，全部相符才登记。"+
+        ("" if j["local"] else "\n  第 3 次  核对相符之后打开公开入口，到时单独再问一次。\n")+
         "中断不会自动删除，清理用 pair discard 另行确认。\n输入 yes 继续，直接回车返回。")
     keep(j)
     return j
 
 
 def again(j,kind):
-    what=dict(create="第 1 次写入，新建空服务",deploy="第 2 次写入，按编号 "+str(j["worker"])+" 提交程序并部署")[kind]
+    what=dict(create="第 1 次写入，新建空服务",deploy="第 2 次写入，按编号 "+str(j["worker"])+" 提交程序并部署",
+              entry="第 3 次写入，按编号 "+str(j["worker"])+" 打开公开入口，之后外面能访问这个地址")[kind]
     step=latest(j,kind)
     why="已核实上次没有生效。" if step else "上次停在这一步之前。"
     issued.yes(why+"继续原安装需要你重新确认：\n"+told(j)+"\n  将发出  "+what+"\n输入 yes 继续，直接回车返回。")
@@ -341,6 +366,25 @@ def deploy(j):
     need(deployed(j),"install_unknown")
 
 
+def public(j):
+    """True once the entry is seen open. A write that may have left is only waited for, never sent again."""
+    step=latest(j,"entry")
+    if not step or step["state"] not in ("open","done"): return False
+    def there():
+        w=find(j)
+        need(w and w["subdomain"]["enabled"],"install_unsettled")
+    patiently(there)
+    step["state"]="done"
+    keep(j)
+    return True
+
+
+def reveal(j):
+    """The third write. Only by number, only this one setting, and only after everything else was read back."""
+    deliver(j,"entry","PATCH",at(j),lambda step:dict(subdomain=dict(enabled=True,previews_enabled=False)))
+    need(public(j),"install_unknown")
+
+
 def run(rec):
     """From wherever the journal stands to a verified service. Returns what the registration adds."""
     permit()
@@ -350,25 +394,33 @@ def run(rec):
     else:
         need(all(j[k]==rec[k] for k in ("service","pub","kid")),"install_mismatch")
         need(j["stage"]=="approved" and (latest(j,"delete") or {}).get("state") not in ("open","done"),"discard_unfinished")
-        need(j["url"]==address() and j["digest"]==digest(j),"install_changed")
+        need(j["local"] is link.ISOLATED,"install_changed")
         gateway.use(j["account"])
+        need(j["url"]==place(j["account"],j["name"]) and j["digest"]==digest(j),"install_changed")
     for kind,done,write in (("create",created,create),("deploy",deployed,deploy)):
         if kind=="create" and j["worker"] or kind=="deploy" and j["version"] or done(j): continue
         if not sure: again(j,kind)
         sure=True
         write(j)
     facts=patiently(lambda:verify(j))
+    if not j["local"] and not public(j):
+        # Never covered by an earlier yes: from here on the service can be reached from outside.
+        again(j,"entry")
+        reveal(j)
+        facts=patiently(lambda:verify(j))
     provision.trace("已只读核对编号、名称、标记、版本、部署、绑定和两个新存储类。编号 "+j["worker"]+"，累计管理写入 "+
                     str(sum(s["state"] in ("open","done","refused") for s in j["log"]))+" 次。")
-    return dict(local=j["local"],url=j["url"],receipt=dict({k:j[k] for k in FACTS},**facts))
+    return dict(local=j["local"],url=j["url"],receipt=dict({k:j[k] for k in FACTS},**facts,**({} if j["local"] else dict(public=True))))
 
 
 def recheck(rec):
     """Before every new window: the installation is still the one on the receipt. Reads only."""
     permit()
     receipt=rec["receipt"]
-    try: j=dict({k:receipt[k] for k in FACTS},**{k:rec[k] for k in ("service","pub","kid","url","local")},log=[])
+    try: j=dict({k:receipt[k] for k in FACTS},**{k:rec[k] for k in ("service","pub","kid","url","local")},public=receipt.get("public") is True,log=[])
     except (KeyError,TypeError): raise Error("install_damaged") from None
+    need(j["public"] is not j["local"],"install_damaged")
+    if not j["local"]: real.check(**{k:j[k] for k in real.FACTS})
     gateway.use(j["account"])
     try: facts=verify(j)
     except Error as e: raise Error("install_receipt") if str(e).startswith("install_") else e

@@ -14,7 +14,7 @@ import time
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,link,notice,provision
+from studio import host,issued,link,notice,provision,real
 from studio.link import (HOME,ID,PACKAGE,Link,Error,Unsure,folder,gen,need,now,prepare,
                          read,save,settings,view,wheel)
 from studio.notice import publish
@@ -615,7 +615,7 @@ def run():
     note.add_argument("--ttl",type=int,help="入库后有效秒数，5 到 3600，最迟到窗口结束")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
-    if args.op in ("install","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED:
+    if args.op in ("install","discard","bundle","approve","accept","handoff","inspect","seal") and not link.ISOLATED and (args.op=="discard" or not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     with processing(args.op):
         if args.op=="setup":
@@ -683,7 +683,8 @@ ISSUED={
     "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
     "install_name_taken":"同名服务已经存在，不能证明是本次创建的，已停止，没有覆盖。本机记录已保留，请所有者在平台上人工核对，不要换名重装。",
     "install_mismatch":"编号、名称、标记或版本与本机记录不符，已停止。请保留记录并核对，不要按同名服务继续或删除。",
-    "install_entry":"服务的公开或预览入口不是关闭状态，已停止。请核对是谁打开的。",
+    "install_entry":"服务的公开入口或预览入口与本机记录不符，已停止。请核对是谁改动的。",
+    "no_subdomain":"这个账户还没有 workers.dev 地址，没有写入。程序不会代为注册。请你在 Cloudflare 控制台打开一次 Workers 页面，按提示取一个子域名，再重新执行。",
     "install_binding":"线上版本的绑定与本次安装不符，已停止，没有登记。",
     "install_store":"没有核实到两个新建的存储类，已停止，没有登记。",
     "install_gone":"平台的读数里没有原编号的服务，而本机没有删除它的记录。可能是读数滞后，不能当作已删除，已停止。请稍后重试并核对账户。",

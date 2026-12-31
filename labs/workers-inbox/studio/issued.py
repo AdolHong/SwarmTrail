@@ -16,7 +16,7 @@ import sys
 import time
 
 from agents.agent import encoded
-from studio import host,link,provision
+from studio import host,link,provision,real
 from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure,settings,view
 
 SKEW=60_000
@@ -39,7 +39,7 @@ def service(ready=True):
          all(isinstance(rec.get(k),str) and re.fullmatch("[A-Za-z0-9_-]{43}",rec[k]) for k in ("pub","kid")),"record_damaged")
     link.matching(rec.get("version"))
     # An installation that is not finished has no address yet. install.py decides whether it may go on.
-    need(link.ISOLATED and (rec["state"]=="prepared" or rec.get("local") is True and link.site(rec)),"wrong_service")
+    need((link.ISOLATED or real.OPEN) if rec["state"]=="prepared" else real.usable(rec),"wrong_service")
     if ready:
         need(rec["state"]!="retired","service_retired")
         need(rec["state"]=="installed","service_unfinished")
@@ -93,7 +93,7 @@ def install():
     if not rec:
         # A journal without its registration belongs to an earlier attempt. It is looked at, not replaced.
         need(not os.path.lexists(link.BASE/"install.json"),"install_left")
-        yes("仅在本机隔离演练中模拟首装，不创建真实服务。\n"
+        yes(("仅在本机隔离演练中模拟首装，不创建真实服务。\n" if link.ISOLATED else "准备在你的 Cloudflare 账户里安装一次服务。这一步只在本机生成签发密钥，不写账户。\n")+
             "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n输入 yes 继续，直接回车返回。")
     from studio.setup import fetch_wheel
     fetch_wheel()
@@ -120,7 +120,7 @@ class Owner(Link):
         self.secret=secrets.token_urlsafe(32)
         claims=dict(v=1,aud=rec["service"],round=1,space=gen(),sub="me",key=proof(self.secret),sys=system(),jti=gen(),nbf=at-30,exp=at+90)
         self.grant=node("sign",key(rec),json.dumps([claims]))["grants"][0]
-        self.cfg=dict(space=claims["space"],end=(at+90)*1000,url=rec["url"],local=rec["local"],issued=True,self="bot-a")
+        self.cfg=dict(space=claims["space"],end=(at+90)*1000,url=rec["url"],local=rec["local"],issued=dict(service=rec["service"]),self="bot-a")
         self.who="me"
         self.connect()
 
@@ -197,7 +197,7 @@ def package():
     info=json.loads(path.read_text())
     need(isinstance(info,dict) and set(info)=={"v","service","kid","url","local","self","revision"} and info["v"]==1 and
          info["self"] in OTHERS and info["revision"]==provision.release(pair.FILES)[0],"wrong_window")
-    need(link.ISOLATED and info.get("local") is True and link.site(info),"wrong_service")
+    need(real.usable(info),"wrong_service")
     return info
 
 
@@ -377,7 +377,7 @@ def handoff(who):
     need(sys.platform=="darwin" and not bundled() and who in OTHERS,"owner_only")
     rec=service()
     cfg=settings()
-    need(cfg.get("issued") and cfg.get("self")=="bot-a" and rec.get("local") is True,"wrong_window")
+    need(cfg.get("issued") and cfg.get("self")=="bot-a" and real.usable(rec),"wrong_window")
     pair.resumable(cfg)
     need(cfg==window(rec,cfg["issued"]["round"],cfg["space"],cfg["end"],"bot-a",cfg["revision"]),"wrong_window")
     approval,pending,start=evidence(cfg,rec)
@@ -502,8 +502,9 @@ def retire():
 def inspect():
     """An explicit read of the isolated service, even after an uncertain command."""
     rec=service(ready=False)
-    need(sys.platform=="darwin" and rec.get("local") is True and link.site(rec),"wrong_service")
+    need(sys.platform=="darwin","wrong_service")
     need(rec["state"]!="prepared","service_unfinished")
+    need(real.usable(rec),"wrong_service")
     state=look(rec)
     hint={
         "none":"尚未开窗。已有原批准时用 pair resume 核验，否则先分别登记。",
