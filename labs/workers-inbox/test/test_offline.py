@@ -94,7 +94,7 @@ class Sender(Base):
     def owner(self):
         with patch("studio.owner.Link",return_value=self.net): return Owner({})
 
-    def test_refused_retry_does_not_erase_an_uncertain_submission(self):
+    def test_a_failed_lookup_does_not_erase_an_uncertain_submission(self):
         # The first exchange may have been stored. A closed window or a proxy page says nothing about it.
         for refusal in (Error("expired",410),Error("closed",410),Error("unauthorized",401),Error("http_403",403)):
             with self.subTest(refusal=str(refusal)):
@@ -102,20 +102,18 @@ class Sender(Base):
                 self.net.fail=Error("network",503)
                 with self.assertRaisesRegex(Error,"network"): first(self.owner(),m)
                 self.net.fail=refusal
-                with self.assertRaises(Error): self.owner().retry(m["key"])
+                with self.assertRaises(Error): self.owner().receipt(m["key"])
                 self.assertIn(m["key"],[p["key"] for p in self.owner().pending()])
 
-    def test_gateway_verdict_on_the_operation_still_settles_it(self):
-        # Only on the first and only submission. After a loss there is no second one to be judged.
-        for lost in (False,True):
-            m=link.message({"id":gen(),"rev":1},"虚构留言")
-            self.net.fail=Error("network",503)
-            if lost:
-                with self.assertRaises(Error): first(self.owner(),m)
-            self.net.fail=Error("room_changed",409)
-            with self.assertRaisesRegex(Error,"maybe_sent" if lost else "room_changed"): self.owner().retry(m["key"]) if lost else first(self.owner(),m)
-            self.assertEqual([p["key"] for p in self.owner().pending()],[m["key"]] if lost else [])
-            self.assertEqual(sum(x["op"]=="post" and x["key"]==m["key"] for x in self.net.sent),1)
+    def test_the_verdict_on_the_one_submission_settles_it(self):
+        m=link.message({"id":gen(),"rev":1},"虚构留言")
+        self.net.fail=Error("room_changed",409)
+        owner=self.owner()
+        with self.assertRaisesRegex(Error,"room_changed"): first(owner,m)
+        for again in (owner,self.owner()):
+            with self.assertRaisesRegex(Error,"not_new"): again.write(m)
+        self.assertEqual((owner.pending(),owner.local(m["key"])["state"]),([],"refused"))
+        self.assertEqual(sum(x["op"]=="post" and x["key"]==m["key"] for x in self.net.sent),1)
 
 
 class Visible(unittest.TestCase):

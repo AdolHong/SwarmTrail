@@ -13,12 +13,11 @@ from unittest.mock import patch
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import outside
 import stand_in
-from person import typing
 from agents.agent import encoded
 from studio import link,provision,reviewer,timeline
 from studio.link import Error,gen,now
 from studio.brain import COSTS,READS,declare
-from studio import delegate,target
+from studio import delegate
 from studio.delegate import Asker
 from studio.runner import Runner,Unopened,counts,verdict
 
@@ -406,86 +405,53 @@ class Asking(Case):
         link.prepare(self.cfg,["atlas"])
         self.asker=Asker(link.Link(self.cfg,"atlas"))
         self.within(CLAUDE_CODE_SESSION_ID=self.A)
-        self.enterContext(typing())
     def within(self,**env):
         p=patch.dict(os.environ,{x:env.get(x,"") for x in delegate.ASSISTANTS})
         p.start()
         self.addCleanup(p.stop)
 
-    def test_an_unproven_first_read_loses_nothing_and_a_refusal_leaves_nothing(self):
+    def test_a_lost_first_read_saves_nothing_and_a_refusal_leaves_nothing_to_send(self):
         asker=self.asker
-        room,message,sent=gen(),gen(),[]
+        room,sent=gen(),[]
         self.fault=Error("http_200",200)
         members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review"))
         def api(m):
-            if self.fault: raise self.fault
-            if m["op"]=="view": return dict(rooms=[dict(id=room,rev=3,title="t",archived=False,members=members)])
+            if m["op"]=="view" and not self.fault: return dict(rooms=[dict(id=room,rev=3,title="t",archived=False,members=members)])
             if m["op"]=="delegate": sent.append(m)
-            elif sent: return dict(status="stored",state="queued",id=message,room=room,to="iris",answer=None)
-            else: return dict(status="unknown")
-        asker.link.api=api
-        target.remember(asker.link,[dict(id=room,rev=3,title="t",archived=False,members=members)])
-        before=now()
-        number=asker.keep("iris","上限是 30 吗？")
-        with self.assertRaisesRegex(Error,"http_200"): asker.send(number)
-        after=now()
-        (intent,packet,first),=asker.rows("SELECT intent,packet,first FROM asks")
-        self.assertIn("上限是 30 吗？",intent)
-        self.assertEqual((packet,asker.submitted(number),before<=first<=after),(None,False,True))
-        with self.assertRaisesRegex(Error,"key_conflict"): asker.keep("iris","别的问题",number=number)
+            if self.fault or m["op"]=="delegate" and self.refuse: raise self.fault or self.refuse
+            return dict(status="stored",state="queued",id=self.message,room=room,to="iris",answer=None)
+        asker.link.api,self.refuse,self.message=api,None,gen()
+        with self.assertRaisesRegex(Error,"http_200"): asker.save("iris","上限是 30 吗？")
+        self.assertEqual(asker.rows("SELECT * FROM asks"),[])
         self.fault=None
-        time.sleep(.01)
-        for _ in range(2): self.assertEqual(asker.send(asker.keep("iris","上限是 30 吗？",number=number))["state"],"queued")
-        self.assertEqual([m["sent"] for m in sent],[first])
-        self.assertTrue(asker.submitted(number))
+        before=now()
+        number=asker.save("iris","上限是 30 吗？")
+        self.assertEqual((asker.local(number)["state"],before<=asker.local(number)["first"]<=now()),("saved",True))
+        self.assertEqual(asker.send(number)["state"],"queued")
+        self.assertEqual(asker.local(number)["state"],"stored")
+        for again in (asker,Asker(asker.link)):
+            with self.assertRaisesRegex(Error,"not_new"): again.send(number)
+        self.assertEqual([m["body"] for m in sent],["上限是 30 吗？"])
         # Neither the number nor what opens the answer is left on this device. The gateway got only the lock.
         kept=asker.path.read_bytes()
         opener=delegate.keys(number)[1]
         for secret in (number,opener,self.A): self.assertNotIn(secret.encode(),kept)
         self.assertEqual(sent[0]["lock"],link.proof(opener))
         self.assertNotIn(opener,encoded(sent[0]))
-        # Refused by this window's gateway before anything was sent: nothing is left behind.
-        self.fault=Error("inactive",403)
-        other=asker.keep("iris","x")
+        # Refused by this window's gateway: this number is over.
+        self.refuse=Error("inactive",403)
+        other=asker.save("iris","x")
         with self.assertRaisesRegex(Error,"inactive"): asker.send(other)
-        self.assertEqual(len(asker.rows("SELECT 1 FROM asks")),1)
-
-    def test_a_kept_request_never_moves_to_a_rebuilt_room(self):
-        members=dict(atlas=dict(role="advice",delegate=True),iris=dict(role="review"))
-        room=lambda **kw: dict(dict(id=gen(),rev=3,title="t",archived=False,members=members),**kw)
-        first=room()
-        for known,rooms,said in ((True,[dict(first,archived=True),room()],"target_changed"),(False,[first],"target_unverified"),(True,[first],None)):
-            with self.subTest(said=said):
-                asker,message,sent,down=Asker(link.Link(self.cfg,"atlas")),gen(),[],[True]
-                def api(m):
-                    if down[0]: raise Error("network",503)
-                    if m["op"]=="view": return dict(rooms=rooms)
-                    if m["op"]=="delegate": sent.append(m)
-                    return dict(status="stored",state="queued",id=message,room=first["id"],to="iris",answer=None) if sent else dict(status="unknown")
-                asker.link.api=api
-                target.remember(asker.link,[first] if known else [])
-                number=asker.keep("iris","x")
-                with self.assertRaisesRegex(Error,"network"): asker.send(number)
-                down[0]=False
-                for _ in range(2):
-                    if said:
-                        with self.assertRaisesRegex(Error,said): asker.send(asker.keep("iris","x",number=number))
-                    else: self.assertEqual(asker.send(asker.keep("iris","x",number=number))["state"],"queued")
-                self.assertEqual([m["room"] for m in sent],[] if said else [first["id"]])
+        with self.assertRaisesRegex(Error,"not_new"): asker.send(other)
+        self.assertEqual((asker.local(other)["state"],len(sent)),("refused",2))
 
     def test_a_number_belongs_to_the_conversation_that_got_it(self):
-        number=self.asker.keep("iris","x")
+        number=gen()
         mine=delegate.keys(number)
         self.assertEqual(delegate.keys(number),mine)
         for env in (dict(CLAUDE_CODE_SESSION_ID=self.B),dict(CODEX_THREAD_ID=self.A),dict(CLAUDE_CODE_SESSION_ID=self.A,CODEX_THREAD_ID=self.B)):
             self.within(**env)
-            with self.subTest(env=env):
-                self.assertFalse(set(delegate.keys(number))&set(mine))
-                # Retrying with a number seen elsewhere must not become a second request.
-                with patch.object(self.asker.link,"api",return_value=dict(status="unknown")) as api:
-                    with self.assertRaisesRegex(Error,"not_yours"): self.asker.keep("iris","x",number=number)
-                self.assertEqual([c.args[0]["op"] for c in api.call_args_list],["delegation"])
-        self.assertEqual(len(self.asker.rows("SELECT 1 FROM asks")),1)
+            with self.subTest(env=env): self.assertFalse(set(delegate.keys(number))&set(mine))
 
     def test_no_reliable_conversation_means_no_request(self):
         for env in ({},dict(CLAUDE_CODE_SESSION_ID="my chat"),dict(CLAUDE_CODE_SESSION_ID=self.A,CODEX_THREAD_ID="x")):

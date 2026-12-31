@@ -98,40 +98,19 @@ class ResearchTrial(unittest.TestCase):
                 obj=link.Link(dict(self.cfg,url="https://swarmtrail-lab-0123456789.pages.dev"),role)
                 with self.assertRaisesRegex(Error,"not_allowed"):obj.api({},path=route)
 
-    def test_device_saves_same_envelope_before_retry(self):
+    def test_a_signal_or_letter_goes_out_once(self):
         with patch.object(ubuntu_device,"folder",return_value=self.home),patch.object(ubuntu_device,"Link") as client:
             send=client.return_value.api
-            send.side_effect=Error("network",503)
-            with self.assertRaises(Error):ubuntu_device.send_signal(self.cfg)
+            send.side_effect=lambda packet,**kw:{"id":packet["id"],"status":"stored","duplicate":False}
+            res=ubuntu_device.send_signal(self.cfg)
             data=link.read(self.home/"signal.json")
             self.assertRegex(data["body"],r"^虚构信号 [A-Z]{2}-[0-9]{5}$")
-            send.side_effect=None
-            send.return_value={"id":data["id"],"status":"stored","duplicate":True}
-            res=ubuntu_device.send_signal(self.cfg)
-            self.assertTrue(res["duplicate"])
             self.assertNotIn(data["body"],json.dumps(res,ensure_ascii=False))
-            self.assertEqual(send.call_args_list[0],send.call_args_list[1])
             self.assertEqual(send.call_args.kwargs["path"],"/signal")
-
-    def test_device_saves_same_letter_before_retry_and_sends_a_new_one_next(self):
-        with patch.object(ubuntu_device,"folder",return_value=self.home),patch.object(ubuntu_device,"Link") as client:
-            send=client.return_value.api
-            send.side_effect=Error("network",503)
-            with self.assertRaises(Error):ubuntu_device.send_letter(self.cfg)
-            with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
-                first=db.execute("SELECT id,body FROM letters WHERE sent=0").fetchone()
-            self.assertRegex(first[1],r"^虚构来信 [A-Z]{2}-[0-9]{5}$")
-            send.side_effect=None
-            send.return_value={"id":first[0],"status":"stored","duplicate":True}
-            res=ubuntu_device.send_letter(self.cfg)
-            self.assertTrue(res["duplicate"])
-            self.assertEqual(send.call_args_list[0],send.call_args_list[1])
-            self.assertEqual(send.call_args.kwargs["path"],"/letter")
-            send.side_effect=lambda packet,**kw:{"id":packet["id"],"status":"stored","duplicate":False}
-            second=ubuntu_device.send_letter(self.cfg)
-            self.assertFalse(second["duplicate"])
-            self.assertNotEqual(send.call_args_list[2].args[0]["id"],first[0])
-            self.assertEqual(send.call_args_list[2].kwargs["path"],"/letter")
+            for _ in range(2): ubuntu_device.send_letter(self.cfg)
+            letters=[c for c in send.call_args_list if c.kwargs["path"]=="/letter"]
+            self.assertRegex(letters[0].args[0]["body"],r"^虚构来信 [A-Z]{2}-[0-9]{5}$")
+            self.assertEqual(len({c.args[0]["id"] for c in letters}),2)
             with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM letters WHERE sent=1").fetchone()[0],2)
 

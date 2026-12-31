@@ -21,7 +21,6 @@ import unittest
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import local_action_gate
 import local_stop
-import person
 import versions
 from local_order import Order,Owner,gen,link,now
 
@@ -36,13 +35,14 @@ class Lab(Order):
         room=owner.room(owner.create("虚构候选",[("iris","review"),("atlas","advice"),*more],False)["room"])
         owner.member(room,"atlas","advice",True,True)
         return owner.room(room["id"])
-    def notice(self,room,text,*more,key=None,code=None,who="atlas",check=True):
+    def notice(self,room,text,*more,code=None,who="atlas",check=True):
         """The device's own command, in its own home, from the program that is installed there."""
-        key=key or gen()
-        done=self.trail(who,"notice",who,room["id"],str(room["rev"]),key,"--window",self.cfg["space"],"--stdin",*more,
+        # An older program is given the number. This one makes its own.
+        key=gen() if code else None
+        done=self.trail(who,"notice",who,room["id"],str(room["rev"]),*([key] if key else []),"--window",self.cfg["space"],"--stdin",*more,
                         code=code,text=text)
         if check: self.assertEqual(done.returncode,0,done.stderr)
-        return key,json.loads(done.stdout)["id"] if check else done
+        return key or json.loads(done.stdout)["key"],json.loads(done.stdout)["id"] if check else done
     def trail(self,name,*args,code=None,text=""):
         d=self.base(name)/"studio"/self.cfg["space"]
         if not d.exists():
@@ -52,9 +52,7 @@ class Lab(Order):
         wheel=self.base(name)/"websockets.whl"
         if not wheel.exists(): wheel.symlink_to(link.PACKAGE/"node_modules/websockets.whl")
         env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)}
-        # An older program takes any number and asks nobody. This one makes its own, and asks about a saved one at a terminal.
-        if not code: return person.trail(str(link.PACKAGE/"trail"),list(args),d,stdin=text,env=env)
-        return subprocess.run([sys.executable,"-I","-B",str(code/"trail"),*args],input=text,text=True,capture_output=True,timeout=30,env=env)
+        return subprocess.run([sys.executable,"-I","-B",str((code or link.PACKAGE)/"trail"),*args],input=text,text=True,capture_output=True,timeout=30,env=env)
     def message(self,room,mid): return next(m for m in self.facts(room)["messages"] if m["id"]==mid)
     def received(self,name,mid): return [e for e in self.log(name,"received") if e["id"]==mid]
 
@@ -190,10 +188,10 @@ class Window(Lab):
             # Taking it back gives an older note the row it never had. Its limit is the end of the window, as before.
             self.assertEqual(self.message(room,two)["until"],self.cfg["end"])
             keep(two)
-            again,refused=self.notice(room,"旧草稿",key=draft,check=False)
-            # The older program kept less than what this one needs before a number may go out again. Not even a yes changes that.
-            print("旧草稿按原号",refused.returncode,refused.stderr.strip()[-120:],flush=True)
-            self.assertEqual(refused.returncode,1)
+            # The old draft is still listed, and no command takes its number.
+            self.assertIn(draft,self.trail("atlas","notice","list","atlas","--window",self.cfg["space"]).stdout)
+            refused=self.trail("atlas","notice","atlas",room["id"],str(room["rev"]),draft,"--window",self.cfg["space"],"--stdin",text="旧草稿")
+            self.assertEqual(refused.returncode,2)
             self.assertNotIn("旧草稿",[m["body"] for m in self.facts(room)["messages"]])
             _,short=self.notice(room,"新反向留言，有期限","--ttl","5")
             _,long_=self.notice(room,"新反向留言，期限较长","--ttl","600")

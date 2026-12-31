@@ -149,12 +149,12 @@ class Refusals(unittest.TestCase):
                 self.fault={"post":(status,None)}
                 with self.assertRaisesRegex(Error,"http_"+str(status)): first(owner,cmd)
                 self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
-                # Looked up, and never sent again: nobody can tell what became of the first one.
-                with self.assertRaisesRegex(Error,"maybe_sent"): Owner(self.cfg).retry(cmd["key"])
+                # Only looked up: nobody can tell what became of it.
+                self.assertEqual(Owner(self.cfg).receipt(cmd["key"]),dict(status="unknown"))
                 self.assertEqual([m["op"] for m in self.edge.seen if m.get("key")==cmd["key"]],["post","receipt"])
                 self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],[cmd["key"]])
                 self.fault={"receipt":(200,dict(status="stored",answer=dict(id=gen(),room=cmd["room"])))}
-                self.assertTrue(Owner(self.cfg).retry(cmd["key"])["duplicate"])
+                self.assertEqual(Owner(self.cfg).receipt(cmd["key"])["status"],"stored")
                 self.assertEqual(owner.pending(),[])
         self.fault={"post":(409,{"error":"room_changed"})}
         with self.assertRaisesRegex(Error,"room_changed"):
@@ -162,26 +162,23 @@ class Refusals(unittest.TestCase):
         self.assertEqual(owner.pending(),[])
 
     def test_outbox_keeps_every_unresolved_number_and_drops_every_settled_one(self):
-        page,closed=(403,None),(410,{"error":"closed"})
-        cases=[ # replies in order, still pending afterwards
-            ([page],True),([page,page],True),([page,closed],True),([(503,None),closed],True),
-            ([page,(410,{"error":"expired"})],True),([page,(401,{"error":"unauthorized"})],True),
-            # What a later attempt would be told no longer matters. There is no later attempt.
-            ([closed],False),([page,closed,(409,{"error":"room_changed"})],True)]
-        for reason,status in (("busy",429),("window_full",429),("room_limit",429)):
-            cases+=[([(status,{"error":reason})],reason=="busy"),([page,(status,{"error":reason})],True)]
-        for replies,kept in cases:
-            with self.subTest(replies=replies):
+        closed=(410,{"error":"closed"})
+        looks=(None,(403,None),closed,(410,{"error":"expired"}),(401,{"error":"unauthorized"}),(409,{"error":"room_changed"}),(429,{"error":"busy"}))
+        # What the submission itself is told decides. What a later lookup is told does not.
+        cases=[(answer,look,True) for answer in ((403,None),(503,None)) for look in looks]
+        cases+=[(answer,None,False) for answer in (closed,*((429,{"error":x}) for x in ("busy","window_full","room_limit")))]
+        for answer,look,kept in cases:
+            with self.subTest(answer=answer,look=look):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
-                for i,answer in enumerate(replies):
-                    self.fault={"post":answer}
-                    with self.assertRaises(Error):
-                        Owner(self.cfg).retry(cmd["key"]) if i else first(Owner(self.cfg),cmd)
+                self.fault={"post":answer,**({"receipt":look} if look else {})}
+                with self.assertRaises(Error): first(Owner(self.cfg),cmd)
+                if look:
+                    with self.assertRaises(Error): Owner(self.cfg).receipt(cmd["key"])
                 self.assertEqual(cmd["key"] in [p["key"] for p in Owner(self.cfg).pending()],kept)
                 self.assertEqual(sum(m["op"]=="post" and m["key"]==cmd["key"] for m in self.edge.seen),1)
                 self.fault={}
 
-    def test_retry_after_the_window_ended_keeps_the_unresolved_number(self):
+    def test_a_lookup_after_the_window_ended_keeps_the_unresolved_number(self):
         for lost in (404,503):
             with self.subTest(lost=lost):
                 cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
@@ -189,7 +186,7 @@ class Refusals(unittest.TestCase):
                 with self.assertRaises(Error): first(Owner(self.cfg),cmd)
                 sent=len(self.edge.seen)
                 with self.assertRaisesRegex(Error,"expired"):
-                    Owner(dict(self.cfg,end=link.now()-1)).retry(cmd["key"])
+                    Owner(dict(self.cfg,end=link.now()-1)).receipt(cmd["key"])
                 self.assertEqual(len(self.edge.seen),sent)
                 self.assertIn(cmd["key"],[p["key"] for p in Owner(self.cfg).pending()])
         # Nothing left this machine, so there is nothing to look up later.

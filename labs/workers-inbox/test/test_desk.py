@@ -11,7 +11,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
-from person import asks,number
+from person import publish
 from studio import desk,link,minutes,notice
 from studio.owner import Owner
 from studio.link import Error,gen
@@ -29,9 +29,8 @@ class Ledger:
             self.entries.append(dict(seq=n,room=self.rid,id=gen(),root=gen(),kind="note",data=None,
                 who="me",role="owner",body="虚构记录 "+str(n),created=link.now()))
         self.entries[0]["body"]=chr(96)*3+"\n<script>untrusted()</script>\n![third party](https://test.invalid/)"
-    def pending(self):
+    def pending(self,data=None):
         return []
-    def shown(self,data): return self.pending()
     def window_check(self): return "0A1B-2C3D-4E5F"
     def snapshot(self,rid=None,before=None):
         self.calls.append((rid,before))
@@ -120,18 +119,18 @@ class TestLocalGate(unittest.TestCase):
         self.assertTrue(json.loads(body)["local"])
         self.assertEqual(json.loads(body)["window_check"],"0A1B-2C3D-4E5F")
 
-    def test_receipt_query_never_calls_retry(self):
+    def test_receipt_query_only_looks(self):
         key=gen()
-        with patch.object(self.o,"lookup",create=True,return_value={"status":"unknown","local":"draft"}) as receipt:
+        with patch.object(self.o,"lookup",create=True,return_value={"status":"unknown","local":"saved"}) as receipt:
             self.assertEqual(self.call({"op":"receipt","key":key,"body":"ignored"})[0],400)
             status,body=self.call({"op":"receipt","key":key})
             self.assertEqual(status,200)
-            self.assertEqual(json.loads(body),{"status":"unknown","local":"draft"})
+            self.assertEqual(json.loads(body),{"status":"unknown","local":"saved"})
             receipt.assert_called_once_with(key)
 
     def test_malformed_actions_and_download(self):
         for m in ({"op":"stop"},{"op":"stop","confirm":"yes"},{"op":"minutes"},
-                  {"op":"retry","key":[]},{"op":"unsupported"},["view"]):
+                  {"op":"retry","key":gen()},{"op":"unsupported"},["view"]):
             self.assertEqual(self.call(m)[0],400)
         self.assertFalse(self.s.hub.finishing.is_set())
         code,body=self.call({"op":"minutes","room":self.o.rid})
@@ -164,7 +163,6 @@ class TestNotice(unittest.TestCase):
         self.approved=True
         self.sent=[]
         self.hits=0
-        self.unsent=True
 
     def api(self,q):
         if q["op"]=="view":
@@ -172,11 +170,7 @@ class TestNotice(unittest.TestCase):
                  members={"atlas":dict(role="research",publish=self.approved)})]}
         if q["op"]=="receipt": return {"status":"unknown"}
         self.sent.append(q)
-        if len(self.sent)==1:
-            lost=Error("network",503)
-            lost.unsent=self.unsent
-            raise lost
-        return {"id":gen(),"room":q["room"],"duplicate":True}
+        raise Error("network",503)
 
     def generate(self,*args,**kwargs):
         self.hits+=1
@@ -189,24 +183,12 @@ class TestNotice(unittest.TestCase):
         self.assertEqual(self.hits,0)
         self.assertEqual(self.sent,[])
 
-    def test_retry_keeps_bytes_and_uses_no_more_inference(self):
-        def go(metric="score"):
-            return notice.publish(self.link,self.rid,3,self.key,sample=metric,run=self.generate,agree=asks())
-        with number(self.key),self.assertRaisesRegex(Error,"network"): notice.publish(self.link,self.rid,3,sample="score",run=self.generate)
-        self.assertTrue(go()["duplicate"])
-        with self.assertRaisesRegex(Error,"key_conflict"): go("ms")
-        self.assertEqual(self.hits,1)
-        self.assertEqual(self.sent[0],self.sent[1])
-        self.assertNotIn("plan",self.sent[0])
-        self.assertNotIn("who",self.sent[0])
-
-    def test_a_note_that_may_have_left_is_only_looked_up(self):
-        self.unsent=False
-        def go(): return notice.publish(self.link,self.rid,3,self.key,sample="score",run=self.generate,agree=asks())
-        with number(self.key),self.assertRaisesRegex(Error,"network"): notice.publish(self.link,self.rid,3,sample="score",run=self.generate)
-        for _ in range(2):
-            with self.assertRaisesRegex(Error,"maybe_sent"): go()
+    def test_a_generated_note_goes_out_once_and_is_only_looked_up(self):
+        with self.assertRaisesRegex(Error,"network"): publish(self.link,self.rid,3,self.key,sample="score",run=self.generate)
+        for _ in range(2): self.assertIsNone(notice.lookup(self.link,self.key))
         self.assertEqual((len(self.sent),self.hits,notice.pending(self.link)[0]["state"]),(1,1,"unsure"))
+        self.assertEqual(self.sent[0]["data"],{"type":"facts","metric":"score"})
+        self.assertFalse({"plan","who"}&set(self.sent[0]))
 
 
 if __name__=="__main__":

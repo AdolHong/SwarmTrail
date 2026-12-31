@@ -54,14 +54,13 @@ class Sender(unittest.TestCase):
         for _ in range(2): self.assertIn(cancel["id"],t.run_("b","pair","cancel",cancel["key"]))
         t.run_("a","bot","bot-c","--state","paused")
         t.run_("a","bot","bot-c","--state","active")
-        t.refuses("key_conflict","b","pair","say","过期","--to","bot-a","--key",expired["key"],"--ttl","90","--yes")
         time.sleep(5.1)
         for x,n in zip("caa",notes[1:]):
             self.assertEqual(t.raw(x,dict(op="ack",ids=[n["id"]])),{"refused":"not_deliverable"})
         for x in "ac": t.run_(x,"pair","start")
         t.delivered("b",live["key"])
-        for n,x,text in zip(notes,"acaa",["有效","撤权","取消","过期"]):
-            self.assertEqual(t.say("b",x,text,"--key",n["key"])["id"],n["id"])
+        for n in notes:
+            self.assertIn(n["id"],t.status("b",n["key"]))
             self.assertIn("已签收" if n==live else "不再投递",t.status("b",n["key"]))
         self.assertEqual(t.raw("a",dict(op="ack",ids=[live["id"]]))["acked"],1)
         t.refuses("already_final","b","pair","cancel",live["key"])
@@ -96,7 +95,7 @@ class Sender(unittest.TestCase):
                 self.assertIn("权限已变更",p.stderr)
                 self.assertNotIn("choose_room",p.stderr)
             t.refuses("publish_denied","b","pair","cancel",saved["key"])
-        self.assertEqual(t.say("b","a","撤权前","--key",saved["key"])["id"],saved["id"])
+        self.assertIn(saved["id"],t.status("b",saved["key"]))
         self.assertEqual(len(self.history("A–B")["messages"]),1)
         self.assertFalse(self.history("另一个会话")["messages"])
         t.run_("a","pair","start")
@@ -170,10 +169,8 @@ class Online(local_lease.Lab):
             self.assertEqual(notice.cancel(sender,cancel)["id"],stopped)
             time.sleep(5.1)
         with self.gateway():
-            # Replay after a process restart, before the recipient connects.
-            for key,ident,text in [(valid,mid,"有效"),(cancel,stopped,"取消"),(late,expired,"到期")]:
-                replay=person.publish(sender,room["id"],rev,key,text=text)
-                self.assertEqual((replay["id"],replay["duplicate"]),(ident,True))
+            # Looked up after a process restart, before the recipient connects.
+            for key,ident in [(valid,mid),(cancel,stopped),(late,expired)]: self.assertEqual(notice.lookup(sender,key)["id"],ident)
             self.assertTrue(notice.cancel(sender,cancel)["duplicate"])
             iris=self.start("iris")
             self.settle(iris)

@@ -25,7 +25,6 @@ from zipfile import ZipFile
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import outside
 import stand_in
-from person import terminal
 from studio import link
 
 LAB=link.PACKAGE
@@ -144,15 +143,11 @@ class Three(unittest.TestCase):
     # What an assistant program adds for the commands of one conversation.
     within={}
     @classmethod
-    def call(cls,x,*args,stdin="",home=None,ahead=0,extra="",piped=False):
-        """`ahead`: this end's clock is that many hours fast. `extra`: runs first in this one command. `piped`: no terminal, whatever the command is."""
+    def call(cls,x,*args,stdin="",home=None,ahead=0,extra=""):
+        """`ahead`: this end's clock is that many hours fast. `extra`: runs first in this one command. """
         program=(f"import time;_ns=time.time_ns;time.time_ns=lambda:_ns()+{ahead}*3600*10**9\n" if ahead else "")+(OWNER if x=="a" and args[:2] in (("pair","export"),("pair","deploy")) else DEVICE)+extra+RUN
         command=[sys.executable,"-I","-B","-c",program,SYSTEM[x],cls.port,str(cls.code[x]/"trail"),*args]
         env={"PATH":os.environ["PATH"],"HOME":str(home or cls.home[x]),"LANG":"C.UTF-8","PYTHONUTF8":"1",**cls.within}
-        # An original number is only asked about at a terminal. `stdin` is then what the person types there, or the words of a request.
-        if "--key" in args and not piped:
-            words="--stdin" in args
-            return terminal(command,b"yes\n" if words or not stdin else stdin.encode(),stdin if words else None,env=env)
         return subprocess.run(command,input=stdin,text=True,capture_output=True,timeout=60,env=env)
 
     @classmethod
@@ -296,7 +291,6 @@ class Three(unittest.TestCase):
         for (x,to),note in sent.items():
             self.delivered(x,note["key"])
             self.assertIn(note["id"],self.status(x,note["key"]))
-            self.assertEqual(self.say(x,to,f"方向 {x}{to}","--key",note["key"])["id"],note["id"])
             self.assertEqual({y:len(self.inbox(y,f"方向 {x}{to}")) for y in "abc"},{y:int(y==to) for y in "abc"})
             self.assertEqual(self.inbox(to,f"方向 {x}{to}"),[("bot-"+x,f"方向 {x}{to}")])
         # Inspect the gateway independently of the send and receipt commands.
@@ -316,8 +310,8 @@ class Three(unittest.TestCase):
     def test_3_replay_restart_and_a_new_gateway_process_create_nothing_twice(self):
         note=self.say("b","c","只有一份")
         self.delivered("b",note["key"])
-        self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
-        self.refuses("key_conflict","b","pair","say","换了内容","--to","bot-c","--yes","--key",note["key"])
+        # The old number is no way to send, with the same words or others.
+        for words in ("只有一份","换了内容"): self.assertEqual(self.call("b","pair","say",words,"--to","bot-c","--yes","--key",note["key"]).returncode,2)
         answer=self.reply("c",note["id"],"只答一次")
         for x in "bc":
             self.run_(x,"pair","stop")
@@ -334,8 +328,7 @@ class Three(unittest.TestCase):
         log.close()
         pid.write_text(str(self.gateway.pid)+"\n")
         self.until(lambda:self.call("a","status").returncode==0 and self.online()=={"bot-a","bot-b","bot-c"},40)
-        self.assertEqual(self.say("b","c","只有一份","--key",note["key"])["id"],note["id"])
-        self.assertEqual(self.reply("c",note["id"],"只答一次","--key",answer["key"])["id"],answer["id"])
+        for x,n in (("b",note),("c",answer)): self.assertIn(n["id"],self.status(x,n["key"]))
         time.sleep(1)
         self.assertEqual((len(self.inbox("b","只答一次")),self.parents("b")["只答一次"]),(1,note["id"]))
         self.assertEqual(len(self.inbox("c","只有一份")),1)
@@ -424,14 +417,12 @@ link.Link.api=held
         replies={}
         for x,note,text in (("c",asked[1],"C 答群二"),("b",asked[0],"B 答群一"),("c",asked[0],"C 答群一"),("b",asked[1],"B 答群二")):
             replies[text]=(x,note,self.reply(x,note["id"],text))
-        # Lost answer, then the same number again, before and after A returns.
-        x,note,sent=replies["B 答群一"]
-        self.assertEqual(self.reply(x,note["id"],"B 答群一","--key",sent["key"])["id"],sent["id"])
+        # Looked up by its number, before and after A returns.
+        x,_,sent=replies["B 答群一"]
+        self.assertIn(sent["id"],self.status(x,sent["key"]))
         self.run_("a","pair","start")
         self.until(lambda:set(replies)<=set(self.parents("a")))
-        self.assertEqual(self.reply(x,note["id"],"B 答群一","--key",sent["key"])["id"],sent["id"])
-        for args in (("改了正文","--reply",note["id"]),("B 答群一","--reply",asked[1]["id"]),("B 答群一","-r","三端一起")):
-            self.refuses("key_conflict","b","pair","say",*args,"--yes","--key",sent["key"])
+        self.assertIn(sent["id"],self.status(x,sent["key"]))
         got=self.parents("a")
         for text,(x,note,_) in replies.items():
             self.assertEqual(got[text],note["id"])
@@ -482,8 +473,7 @@ link.Link.api=held
             with db: db.execute("INSERT INTO inbox VALUES(?,?)",(asked["id"],json.dumps({k:original[k] for k in fields})))
             db.close()
             sent=self.reply("c",asked["id"],"C 引用")
-            again=self.reply("c",asked["id"],"C 引用","--key",sent["key"])
-            self.assertEqual((again["id"],again["recovered"]),(sent["id"],True))
+            self.assertIn(sent["id"],self.status("c",sent["key"]))
         finally: os.kill(frozen,signal.SIGCONT)
         self.until(lambda:self.inbox("c","B 引用"))
         self.assertEqual((self.inbox("c","三端问"),self.rows("c","SELECT count(*) FROM rejected")[0][0]),([("bot-a","三端问")],0))
@@ -569,18 +559,15 @@ link.Link.api=held
         key=re.search("原编号 ([0-9a-f]{32})",done.stderr)[1]
         again=self.run_("b","delegation","bot-b",key)
         self.assertIn("之前已经交回过本对话",again)
-        # The same number again, also after both devices restarted: the same request, answer and session.
-        self.assertEqual(ask("b","c","--key",key).stdout,again)
+        # Looked up again, also after both devices restarted: the same request, answer and session.
         for x in "bc":
             self.run_(x,"pair","stop")
             self.run_(x,"pair","start")
         self.until(lambda:self.online()=={"bot-a","bot-b","bot-c"})
-        self.assertEqual(ask("b","c","--key",key).stdout,again)
         self.assertEqual(self.run_("b","delegation","bot-b",key),again)
         # Another conversation on B, with the same credential and even the same number.
         talk(other)
         self.assertIn("本对话没有这个编号的委托",self.run_("b","delegation","bot-b",key))
-        self.assertIn("not_yours",ask("b","c","--key",key).stderr)
         talk(first)
         self.assertNotIn("上限是 30",json.dumps(self.raw("b",link.view(rooms()["B–C"]["id"])),ensure_ascii=False))
         time.sleep(1)

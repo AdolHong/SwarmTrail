@@ -146,10 +146,10 @@ class Offline(unittest.TestCase):
 
     def test_1_outbox_to_gateway(self):
         import studio.owner as module
-        cases=[ # fault, saved locally, stored by the gateway
-            ("before outbox commit",lambda o:self.crash_commit(module,"INSERT OR IGNORE INTO outbox"),0,0),
+        cases=[ # fault, what this machine says, stored by the gateway
+            ("before outbox commit",lambda o:self.crash_commit(module,"INSERT INTO outbox"),None,0),
             ("after outbox commit",lambda o:self.cut(o.link,"post","before"),"saved",0),
-            ("connected, before the note that it leaves",lambda o:self.crash_commit(module,"UPDATE outbox SET sent=1"),"unsure",0),
+            ("connected, before the note that it leaves",lambda o:self.crash_commit(module,"UPDATE outbox SET sent=1"),"saved",0),
             ("gateway stored, receipt lost",lambda o:self.cut(o.link,"post","after"),"unsure",1),
             ("before receipt commit",lambda o:self.crash_commit(module,"UPDATE outbox SET answer"),"unsure",1)]
         left=set()
@@ -163,30 +163,19 @@ class Offline(unittest.TestCase):
                     person.first(o,m)
                 self.killed(work)
                 again=Owner(self.cfg)
-                self.assertEqual([(p["key"],p["state"]) for p in again.pending() if p["key"] not in left],[(m["key"],local)] if local else [])
+                mine=[(p["state"],p["body"]) for p in again.pending() if p["key"]==m["key"]]
+                self.assertEqual(mine,[(local,m["body"])] if local else [])
                 self.assertEqual(len(again.snapshot(room["id"])["messages"]),remote)
-                if local: self.assertEqual(again.receipt(m["key"])["status"],"stored" if remote else "unknown")
-                if local=="unsure" and not remote:
-                    # One of its two records says that it left, the other does not. That is no proof, so it is only asked about.
-                    left.add(m["key"])
-                    for digest in (None,"0"*64):
-                        with self.assertRaisesRegex(link.Error,"maybe_sent"): again.write(m,digest)
-                    self.assertEqual(again.snapshot(room["id"])["messages"],[])
-                    self.control(room)
-                    continue
-                state=self.owner.snapshot()
-                if local=="saved":
-                    # It never left, so a person may look at it and send it.
-                    shown=next(x for x in again.shown(state) if x["key"]==m["key"])["shown"]
-                    first=again.write(m,shown["digest"])
-                else: first=again.write(m) if local else person.first(again,m)
-                second=again.write(m)
-                self.assertEqual((first["id"],second["duplicate"]),(second["id"],True))
-                self.assertEqual([p for p in again.pending() if p["key"] not in left],[])
-                with self.assertRaisesRegex(link.Error,"key_conflict"): again.write(dict(m,body="另一段"))
+                # Another process, the same number: it can only be looked up.
+                with self.assertRaisesRegex(link.Error,"not_new"): again.write(m)
+                if mine: self.assertEqual(again.receipt(m["key"])["status"],"stored" if remote else "unknown")
+                self.assertEqual([p["key"] for p in again.pending() if p["key"] not in left],[] if remote or not mine else [m["key"]])
+                if mine and not remote: left.add(m["key"])
+                # What never arrived is written anew.
+                first=again.lookup(m["key"])["answer"]["id"] if remote else again.ask(room,"虚构留言",[])["id"]
                 self.online("atlas")
-                self.assertEqual((len(self.inbox("atlas",first["id"])),len(self.signed(first["id"])),
-                                  self.owner.trace(first["id"])["jobs"]),(1,1,[]))
+                self.assertEqual((len(self.inbox("atlas",first)),len(self.signed(first)),self.owner.trace(first)["jobs"]),(1,1,[]))
+                self.assertEqual(len(again.snapshot(room["id"])["messages"]),1)
                 self.control(room)
 
     def test_2_gateway_to_inbox(self):
@@ -257,10 +246,8 @@ class Offline(unittest.TestCase):
             person.publish(l,room["id"],rev,key,text="设备留言")
         self.killed(work)
         room["rev"]=self.owner.member(room,"iris","review",True)["rev"]
-        got=notice.publish(link.Link(self.cfg,"quill"),room["id"],rev,key,text="设备留言")
-        self.assertTrue(got["duplicate"])
-        with self.assertRaisesRegex(link.Error,"key_conflict"):
-            notice.publish(link.Link(self.cfg,"quill"),room["id"],rev,key,text="另一段")
+        got=notice.lookup(link.Link(self.cfg,"quill"),key)
+        self.assertEqual(notice.pending(link.Link(self.cfg,"quill")),[])
         self.online("iris")
         self.assertEqual([m["body"] for m in self.inbox("iris",got["id"])],["设备留言"])
         self.assertEqual((len(self.signed(got["id"])),self.owner.trace(got["id"])["jobs"]),(1,[]))
@@ -293,7 +280,6 @@ class Offline(unittest.TestCase):
                 # First delivery is stored, the ACK never leaves. Then the same original is redelivered.
                 self.killed(lambda:self.online("atlas",lambda r:self.cut(r.link,"ack","before")))
                 self.assertEqual(self.signed(valid),[])
-                self.assertTrue(self.owner.write(body)["duplicate"])
                 frames=self.online("atlas")
                 self.assertEqual({m["id"] for f in frames for m in f["messages"]},{valid})
                 self.online("atlas")
@@ -346,7 +332,6 @@ class Offline(unittest.TestCase):
         starts=self.started()
         m=link.message(room,"只留言")
         mid=person.first(self.owner,m)["id"]
-        self.assertTrue(self.owner.write(m)["duplicate"])
         self.assertTrue(self.owner.link.api(m)["duplicate"])
         frames=self.online("iris")
         self.assertEqual([len(f["messages"]) for f in frames],[1])
@@ -364,11 +349,10 @@ class Offline(unittest.TestCase):
         room=dict(id=made["room"],rev=made["rev"])
         room["rev"]=self.owner.member(room,"atlas","research",False,True)["rev"]
         key,rev=link.gen(),room["rev"]
-        send=lambda: person.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")
-        mid=send()["id"]
+        mid=person.publish(link.Link(self.cfg,"atlas"),room["id"],rev,key,text="在途留言")["id"]
         self.owner.member(room,"atlas","research",False)
-        # Repeated by hand, the stored note is found by its number. Nothing new is posted without the right.
-        self.assertEqual((send()["id"],send()["duplicate"]),(mid,True))
+        # The stored note is found by its number. Nothing new is posted without the right.
+        self.assertEqual(notice.lookup(link.Link(self.cfg,"atlas"),key)["id"],mid)
         with self.assertRaisesRegex(link.Error,"publish_denied"):
             notice.publish(link.Link(self.cfg,"atlas"),room["id"],self.owner.room(room["id"])["rev"],text="在途留言")
         def lookup():

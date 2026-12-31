@@ -166,32 +166,27 @@ test('the banner separates what never left this machine from what may have arriv
   const x=await desk(()=>({...page([],[]),uncertain}))
   assert.match(x.$('banner').innerHTML,/1 条只存在本机，没有发出/)
   assert.doesNotMatch(x.$('banner').innerHTML,/结果不明/)
-  uncertain=[entry(2,'unsure'),entry(1,'saved')]
+  uncertain=[entry(1,'saved'),entry(2,'unsure')]
   await x.refresh()
-  assert.match(x.$('banner').innerHTML,/1 条操作已发出，结果不明；1 条只存在本机，没有发出。最早一条结果不明/)
+  assert.match(x.$('banner').innerHTML,/1 条操作已发出，结果不明；1 条只存在本机，没有发出。编号只提交一次，之后只能查询。<[^]*对方可能已经收到，另发可能收到两条[^]*其余 1 条[^]*这条没有发出/)
 })
 
-test('a retry is offered only beside everything it would send, and carries the digest of just that',async()=>{
+test('the banner shows the original as text and offers only the lookup and a copy of its words',async()=>{
   const text='<img src=x onerror=1>&"'+'长'.repeat(200)+'末尾'
-  const told=[['会话','<b>分支</b>（群聊）'],['点名','Iris（iris）'],['意图','提问'],['内容',text],['首次保存','2026-01-01']],shown={lines:told,digest:'D"1'}
-  let entry={key:hex(1),op:'post',room:ROOM,at:1,state:'saved',shown}
-  const asked=[],x=await desk(m=>{asked.push(m);return m.op==='receipt'?{status:'unknown',local:'saved'}:{...page([],[]),uncertain:[entry]}})
+  const shown=[['会话','<b>分支</b>（群聊）'],['对象','Iris（iris）'],['意图','提问'],['内容',text],['首次保存','2026-01-01']]
+  const post={key:hex(1),op:'post',room:ROOM,at:1,state:'unsure',body:text,plan:['iris'],mode:'sequence',shown}
+  const asked=[],x=await desk(m=>{asked.push(m);return m.op==='receipt'?{status:'unknown',local:'unsure'}:{...page([],[]),uncertain:[{...post,op:'new',key:hex(2),at:0},post]}})
   const html=()=>x.$('banner').innerHTML
-  for(const word of ['&lt;b&gt;分支&lt;/b&gt;（群聊）','Iris（iris）','提问','&lt;img src=x onerror=1&gt;&amp;&quot;','末尾</div></details>','首次保存','data-shown="D&quot;1"',
-    '点击后先查询；只有网关明确查无、依据齐全、内容和会话及权限都没变时，才按原号提交一次']) assert.ok(html().includes(word),word)
+  for(const word of ['&lt;b&gt;分支&lt;/b&gt;（群聊）','Iris（iris）','提问','&lt;img src=x onerror=1&gt;&amp;&quot;','末尾</div></details>','首次保存']) assert.ok(html().includes(word),word)
   assert.doesNotMatch(html(),/<img|<b>/)
-  assert.match(x.$('explain').textContent,/请先按原编号核对/)
-  // Without the digest there is only the lookup, whether the machine says why or the page alone knows the number.
-  for(const other of [undefined,...['unproven','target_unverified','maybe_sent','was_refused','target_changed'].map(why=>({lines:[['会话','不能核对'],...told.slice(2)],why}))]){
-    entry={...entry,shown:other}
-    await x.refresh()
-    assert.match(html(),/data-do="receipt"/)
-    assert.doesNotMatch(html(),/data-do="retry"|点击后先查询/)
-  }
-  // The changed one can never be stored any more once the gateway does not have it. It no longer blocks the conversation.
+  assert.deepEqual(html().match(/data-do="\w+"/g),['data-do="receipt"','data-do="copy"','data-do="receipt"'])
+  // Looking it up changes nothing. The copy fills the composer, names nobody and sends nothing.
   await x.click('receipt',hex(1))
-  assert.doesNotMatch(x.$('explain').textContent,/请先按原编号核对/)
-  assert.match(html(),/只能查询/)
+  await x.click('copy',hex(1))
+  assert.equal(x.$('body').value,text)
+  assert.equal(x.$('strategy').value,'sequence')
+  assert.equal(x.$('send').disabled,true)
+  assert.match(x.$('toast').textContent,/对方可能已经收到，另发可能收到两条.*没有发送/)
   assert.deepEqual(asked.filter(m=>m.op!=='view').map(m=>m.op),['receipt'])
 })
 

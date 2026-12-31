@@ -19,8 +19,8 @@ LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from newcomer_case import NAME,WHEEL,Case
-from person import asks,number,typing
-from studio import host,link,notice,pair,provision,runner,target
+from person import number
+from studio import host,link,notice,pair,provision,runner
 
 
 def run(code,home,*args,stdin=""):
@@ -120,11 +120,10 @@ class Device(Case):
         return {**dict(id=link.gen(),title="首次留言",rev=2,archived=False,members=members),**more}
 
     def say(self,cfg,text,key=None,answer="yes\n",**options):
-        """Returns (result or refusal, what the person saw). A number without a record here is the next one this program makes."""
-        new=key and not notice.local(link.Link(cfg,"atlas"),key)
-        with patch.object(sys,"stdin",io.StringIO(answer)),typing(answer),number(key) if new else contextlib.nullcontext(), \
+        """Returns (result or refusal, what the person saw). `key`: the next number that this program makes."""
+        with patch.object(sys,"stdin",io.StringIO(answer)),number(key) if key else contextlib.nullcontext(), \
                 contextlib.redirect_stderr(io.StringIO()) as seen:
-            try: result=pair.say(cfg,text,None if new else key,**options)
+            try: result=pair.say(cfg,text,**options)
             except link.Error as e: result=str(e)
         return result,seen.getvalue()
 
@@ -199,90 +198,27 @@ class Device(Case):
             api=link.Link.api
             for answer in ({},{"acked":True},{"acked":0},{"acked":2},{"acked":None},{"acked":"1"}):
                 with patch.object(link.Link,"api",lambda l,m:answer if m["op"]=="ack" else api(l,m)):
-                    self.assertIn("还没有提交",self.say(cfg,"答",reply=mail["id"],yes=True)[0])
+                    self.assertIn("没有发出",self.say(cfg,"答",reply=mail["id"],yes=True)[0])
             self.assertEqual(sent,[])
 
-    def test_a_reply_kept_before_the_first_read_stays_that_reply(self):
+    def test_a_reply_answers_received_mail_and_a_lost_first_read_saves_nothing(self):
         cfg=self.window()
-        room,sent=self.room(),[]
-        mail=[dict(id=x*32,room=room["id"],who="iris",body="问 "+x) for x in "ab"]
-        db=runner.Runner(link.Link(cfg,"atlas"),None,lambda *a,**k:None).db
+        room,sent,me=self.room(),[],link.Link(cfg,"atlas")
+        mail=dict(id="a"*32,room=room["id"],who="iris",body="问")
+        db=runner.Runner(me,None,lambda *a,**k:None).db
         self.addCleanup(db.close)
-        with db: db.executemany("INSERT INTO inbox VALUES(?,?)",[(m["id"],link.encoded(m)) for m in mail])
-        # Not in this inbox: refused from the device's own records, before a number exists.
+        with db: db.execute("INSERT INTO inbox VALUES(?,?)",(mail["id"],link.encoded(mail)))
         with self.gateway(cfg,[room],sent):
+            # Not in this inbox: refused from the device's own records, before a number exists.
             result,seen=self.say(cfg,"答",reply="c"*32,yes=True)
-            self.assertEqual((result,seen,notice.pending(link.Link(cfg,"atlas"))),("reply_unavailable","",[]))
-        def lost(_,m): raise link.Error("http_200",200)
-        key="d"*32
-        target.remember(link.Link(cfg,"atlas"),[room])
-        with patch.object(link.Link,"api",lost): self.assertIn("还没有提交",self.say(cfg,"答",key,reply="a"*8,yes=True)[0])
-        kept,=notice.pending(link.Link(cfg,"atlas"))
-        self.assertEqual((kept["parent"],kept["submitted"]),("a"*32,False))
-        self.assertIn("回复 "+"a"*32,notice.shown(link.Link(cfg,"atlas")))
-        with self.gateway(cfg,[room],sent):
-            for other in (None,"b"*32): self.assertEqual(self.say(cfg,"答",key,reply=other,yes=True)[0],"key_conflict")
-            self.assertEqual(sent,[])
-            self.assertEqual(self.say(cfg,"答",key,reply="a"*8,yes=True)[0]["reply_to"],"a"*32)
-        self.assertEqual([(m["parent"],m["sent"]) for m in sent],[("a"*32,kept["first"])])
+            self.assertEqual((result,seen,notice.pending(me)),("reply_unavailable","",[]))
+        with patch.object(link.Link,"api",side_effect=link.Error("http_502",502)):
+            self.assertRegex(self.say(cfg,"答",reply="a"*8,yes=True)[0],"没有发出，也没有保存")
+        self.assertEqual((notice.pending(me),sent),([],[]))
+        with self.gateway(cfg,[room],sent): self.assertEqual(self.say(cfg,"答",reply="a"*8,ttl=30,yes=True)[0]["reply_to"],"a"*32)
+        self.assertEqual([(m["parent"],m["ttl"]) for m in sent],[("a"*32,30)])
         # The receipt for the original goes first, in case its answer was lost.
         self.assertEqual(self.signed,[["a"*32]])
-
-    def test_deadline_survives_a_lost_first_read_and_a_lost_receipt(self):
-        cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
-        me=link.Link(cfg,"atlas")
-        target.remember(me,[room])
-        with patch.object(link.Link,"api",side_effect=link.Error("http_502",502)):
-            self.assertIn("还没有提交",self.say(cfg,"虚构",key,ttl=30)[0])
-        draft,=notice.pending(me)
-        self.assertEqual((draft["ttl"],draft["submitted"]),(30,False))
-        self.assertIn("有效 30 秒",notice.shown(me))
-        with self.gateway(cfg,[room],sent,refuse="http_502"):
-            self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
-            self.assertFalse(sent)
-            result,shown=self.say(cfg,"虚构",key)
-            self.assertIn("结果未知",result)
-            self.assertIn("入库后 30 秒",shown)
-        self.assertEqual((sent[0]["ttl"],sent[0]["sent"]),(30,draft["first"]))
-        with self.gateway(cfg,[room],sent):
-            self.assertEqual(self.say(cfg,"虚构",key,ttl=40)[0],"key_conflict")
-            self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0],"maybe_sent")
-            self.stored=(key,)
-            self.assertEqual(self.say(cfg,"虚构",key,ttl=30)[0]["key"],key)
-            self.stored=()
-        self.assertEqual(len(sent),1)
-
-    def test_a_kept_number_only_goes_to_the_room_it_was_written_for(self):
-        cfg,room=self.window(),self.room()
-        me=link.Link(cfg,"atlas")
-        third=dict(role="listen")
-        cases=dict(archived=[dict(room,archived=True),self.room()],gone=[self.room()],wider=[dict(room,rev=3,members={**room["members"],"quill":third})],
-                   again=[dict(room,rev=9)],same=[room,self.room(title="另一件事")])
-        for known in (True,False):
-            for name,rooms in cases.items():
-                with self.subTest(case=name,known=known):
-                    key,sent=link.gen(),[]
-                    target.remember(me,[room] if known else [])
-                    with patch.object(link.Link,"api",side_effect=link.Error("network",503)): self.say(cfg,"虚构",key,room="首次留言")
-                    self.assertEqual("无法核实原目标" in notice.shown(me).split(key)[1].split("\n")[0],not known)
-                    for answer in ("\n","yes\n"):
-                        with self.gateway(cfg,rooms,sent): result,_=self.say(cfg,"虚构",key,room="首次留言",answer=answer)
-                    if known and name=="same": self.assertEqual([m["room"] for m in sent],[room["id"]])
-                    else: self.assertEqual((result,sent),("target_changed" if known else "target_unverified",[]))
-        # The same for a program that names the number and version itself.
-        cfg=self.window()
-        me=link.Link(cfg,"atlas")
-        key,sent=link.gen(),[]
-        target.remember(me,[room])
-        with number(key),patch.object(link.Link,"api",side_effect=link.Error("network",503)),self.assertRaises(link.Error): notice.publish(me,room["id"],2,text="程序")
-        other=self.room()
-        with self.gateway(cfg,[room,other],sent):
-            with self.assertRaisesRegex(link.Error,"target_changed"): notice.publish(me,other["id"],2,key,text="程序")
-            # Without a person the number is only looked up, however complete its record is.
-            with self.assertRaisesRegex(link.Error,"not_shown"): notice.publish(me,room["id"],2,key,text="程序")
-            self.assertEqual(sent,[])
-            notice.publish(me,room["id"],2,key,text="程序",agree=asks())
-        self.assertEqual([m["room"] for m in sent],[room["id"]])
 
     def test_busy_after_acquiring_the_lock_is_not_evidence_of_non_submission(self):
         with patch.object(pair,"device",side_effect=link.Error("already_starting")) as device,patch.object(
@@ -291,123 +227,112 @@ class Device(Case):
             device.assert_called_once()
             self.assertNotIn("本次未发送",str(caught.exception))
 
-    def test_a_lost_answer_is_recovered_by_the_number_without_sending_again(self):
-        cfg=self.window()
+    def test_a_lost_answer_is_only_looked_up_by_its_number(self):
+        cfg,key=self.window(),"b"*32
         room,sent,me=self.room(),[],link.Link(cfg,"atlas")
-        for key,recover in (("b"*32,lambda:self.say(cfg,"再来一句","b"*32,answer="")[0]["id"]),
-                ("c"*32,lambda:"f"*32 if "f"*32 in pair.receipt(cfg,"c"*32) else None)):
-            with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"再来一句",key)
-            self.assertEqual([p["key"] for p in notice.pending(me)],[key])
-            # The conversation has moved on meanwhile, which would refuse a new submission.
-            with self.gateway(cfg,[dict(room,rev=9)],sent):
-                self.assertEqual(self.say(cfg,"再来一句",key,yes=True)[0],"maybe_sent")
-                self.stored=(key,)
-                self.assertEqual(recover(),"f"*32 if key=="c"*32 else "e"*32)
-            self.assertEqual(notice.pending(me),[])
-            self.stored=()
-        self.assertEqual(len(sent),2)
-        # Neither a refusal nor an explicit unknown authorizes a resend of what may have arrived.
-        with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"第三句","d"*32)
-        with self.gateway(cfg,[room],sent):
-            api=link.Link.api
-            def older(l,m):
-                if m["op"]=="receipt": raise link.Error("owner_only",403)
-                return api(l,m)
-            with patch.object(link.Link,"api",older):
-                self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"owner_only")
-                self.assertEqual(len(sent),3)
-            self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"maybe_sent")
-        self.assertEqual(len(sent),3)
+        with self.gateway(cfg,[room],sent,refuse="http_502"): told,_=self.say(cfg,"再来一句",key)
+        for words in (key,"结果未知","对方可能已经收到，另发可能收到两条"): self.assertIn(words,told)
+        row,=notice.pending(me)
+        self.assertEqual((row["key"],row["text"],row["last"],row["state"]),(key,"再来一句","http_502","unsure"))
+        with self.gateway(cfg,[dict(room,rev=9)],sent):
+            for _ in range(2):
+                shown=pair.receipt(cfg,key)
+                for words in (room["id"],"留言，不唤醒模型","再来一句","网关目前没有它的记录","会得到新编号"): self.assertIn(words,shown)
+            # Anew: another number, with the original beside it as it was.
+            with self.gateway(cfg,[room],sent): self.assertNotEqual(self.say(cfg,"再来一句")[0]["key"],key)
+            self.assertEqual(notice.pending(me),[row])
+            self.stored=(key,)
+            self.assertIn("e"*32,pair.receipt(cfg,key))
+        self.assertEqual((notice.pending(me),[m["key"] for m in sent].count(key),len(sent)),([],1,2))
+        for code in ("key_conflict","room_changed"):
+            self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
 
-    def test_lookup_and_retry_require_the_same_complete_receipt(self):
+    def test_only_a_complete_receipt_of_its_own_closes_a_number(self):
         cfg=self.window()
         me=link.Link(cfg,"atlas")
-        for retry in (True,False):
-            for field,value in (("id",None),("id",""),("delivery",None),("delivery",""),("id",link.gen()),("delivery","delivered"),("delivery","stopped")):
-                with self.subTest(retry=retry,field=field,value=value):
-                    key,room,sent=link.gen(),self.room(),[]
-                    with self.gateway(cfg,[room],sent,refuse="http_502"):
-                        self.assertIn("http_502",self.say(cfg,"虚构",key,yes=True)[0])
-                    unrelated,other=link.gen(),link.gen()
-                    with contextlib.closing(notice.book(me)) as db,db:
-                        db.execute("INSERT INTO sent VALUES(?,?)",(unrelated,other))
-                        db.executescript("""
-                            CREATE TABLE IF NOT EXISTS completions(key TEXT);
-                            CREATE TRIGGER IF NOT EXISTS completed AFTER UPDATE OF done ON firsts
-                            WHEN NEW.done=1 BEGIN INSERT INTO completions VALUES(NEW.id); END;
-                        """)
-                    def counts():
-                        with contextlib.closing(notice.book(me)) as db:
-                            done,=db.execute("SELECT done FROM firsts WHERE id=?",(key,)).fetchone()
-                            mappings,=db.execute("SELECT count(*) FROM sent WHERE key=?",(key,)).fetchone()
-                            self.assertEqual(db.execute("SELECT key FROM sent WHERE id=?",(unrelated,)).fetchone(),(other,))
-                            self.assertEqual(db.execute("SELECT count(*) FROM completions WHERE key=?",(key,)).fetchone(),(done,))
-                        return len(notice.pending(me)),done,mappings,len(sent)-1
-                    self.assertEqual(counts(),(1,0,0,0))
-                    good=dict(status="stored",id=link.gen(),delivery="waiting")
-                    answer=good.copy()
-                    if value is None: del answer[field]
-                    else: answer[field]=value
-                    with self.gateway(cfg,[room],sent):
-                        api=link.Link.api
-                        def recover():
-                            argv=["pair","say","虚构","--key",key,"--yes"] if retry else ["pair","receipt",key]
-                            with patch.object(sys,"argv",argv),patch.object(pair,"manifest",return_value=cfg), \
-                                    contextlib.redirect_stdout(io.StringIO()) as output:
-                                pair.main()
-                                return output.getvalue()
-                        def check(l,m):
-                            if m["op"]!="receipt": return api(l,m)
-                            if "verify" not in m: return answer
-                            expected=dict(id=good["id"],delivery="waiting",parent=None,original=link.proof(link.encoded(sent[0])))
-                            if m["verify"]!=expected: raise link.Error("incomplete_receipt",409)
-                            return dict(status="verified")
-                        with patch.object(link.Link,"api",check):
-                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as refused:
-                                recover()
-                            self.assertNotRegex(seen.getvalue(),"再加|再次提交|输入 yes|原样提交")
-                            listed=notice.shown(me)
-                            self.assertIn("首次原因 http_502",listed)
-                            self.assertIn("最近原因 incomplete_receipt",listed)
-                            self.assertIn("请勿重发",listed)
-                            for part in (key,"仍待核对，请勿重发，稍后按原号再次查询","incomplete_receipt"):
-                                self.assertIn(part,str(refused.exception))
-                            for private in ("虚构",answer.get("id"),good["id"],other):
-                                if private: self.assertNotIn(private,str(refused.exception))
-                            self.assertEqual(counts(),(1,0,0,0))
-                            if value:
-                                # Older versions could have left a wrong mapping behind.
-                                with contextlib.closing(notice.book(me)) as db,db:
-                                    db.execute("INSERT INTO sent VALUES(?,?)",(link.gen(),key))
-                            incomplete=answer
-                            answer=good
-                            for _ in range(2):
-                                self.assertIn(good["id"],recover())
-                                self.assertEqual(counts(),(0,1,1,0))
-                                with contextlib.closing(notice.book(me)) as db:
-                                    self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
-
-                            answer=incomplete
-                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as partial:
-                                recover()
-                            self.assertNotRegex(seen.getvalue(),"再次提交|输入 yes")
+        for field,value in (("id",None),("id",""),("delivery",None),("delivery",""),("id",link.gen()),("delivery","delivered"),("delivery","stopped")):
+            with self.subTest(field=field,value=value):
+                key,room,sent=link.gen(),self.room(),[]
+                with self.gateway(cfg,[room],sent,refuse="http_502"):
+                    self.assertIn("http_502",self.say(cfg,"虚构",key,yes=True)[0])
+                unrelated,other=link.gen(),link.gen()
+                with contextlib.closing(notice.book(me)) as db,db:
+                    db.execute("INSERT INTO sent VALUES(?,?)",(unrelated,other))
+                    db.executescript("""
+                        CREATE TABLE IF NOT EXISTS completions(key TEXT);
+                        CREATE TRIGGER IF NOT EXISTS completed AFTER UPDATE OF done ON firsts
+                        WHEN NEW.done=1 BEGIN INSERT INTO completions VALUES(NEW.id); END;
+                    """)
+                def counts():
+                    with contextlib.closing(notice.book(me)) as db:
+                        done,=db.execute("SELECT done FROM firsts WHERE id=?",(key,)).fetchone()
+                        mappings,=db.execute("SELECT count(*) FROM sent WHERE key=?",(key,)).fetchone()
+                        self.assertEqual(db.execute("SELECT key FROM sent WHERE id=?",(unrelated,)).fetchone(),(other,))
+                        self.assertEqual(db.execute("SELECT count(*) FROM completions WHERE key=?",(key,)).fetchone(),(done,))
+                    return len(notice.pending(me)),done,mappings,len(sent)-1
+                self.assertEqual(counts(),(1,0,0,0))
+                good=dict(status="stored",id=link.gen(),delivery="waiting")
+                answer=good.copy()
+                if value is None: del answer[field]
+                else: answer[field]=value
+                with self.gateway(cfg,[room],sent):
+                    api=link.Link.api
+                    def recover():
+                        with patch.object(sys,"argv",["pair","receipt",key]),patch.object(pair,"manifest",return_value=cfg), \
+                                contextlib.redirect_stdout(io.StringIO()) as output:
+                            pair.main()
+                            return output.getvalue()
+                    def check(l,m):
+                        if m["op"]!="receipt": return api(l,m)
+                        if "verify" not in m: return answer
+                        expected=dict(id=good["id"],delivery="waiting",parent=None,original=link.proof(link.encoded(sent[0])))
+                        if m["verify"]!=expected: raise link.Error("incomplete_receipt",409)
+                        return dict(status="verified")
+                    with patch.object(link.Link,"api",check):
+                        with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(link.Error) as refused:
+                            recover()
+                        listed=notice.shown(me)
+                        self.assertIn("首次原因 http_502",listed)
+                        self.assertIn("最近原因 incomplete_receipt",listed)
+                        self.assertIn("对方可能已经收到",listed)
+                        for part in (key,"仍待核对，请勿重发，稍后按原号再次查询","incomplete_receipt"):
+                            self.assertIn(part,str(refused.exception))
+                        for private in ("虚构",answer.get("id"),good["id"],other):
+                            if private: self.assertNotIn(private,str(refused.exception))
+                        self.assertEqual(counts(),(1,0,0,0))
+                        if value:
+                            # Older versions could have left a wrong mapping behind.
+                            with contextlib.closing(notice.book(me)) as db,db:
+                                db.execute("INSERT INTO sent VALUES(?,?)",(link.gen(),key))
+                        incomplete=answer
+                        answer=good
+                        for _ in range(2):
+                            self.assertIn(good["id"],recover())
                             self.assertEqual(counts(),(0,1,1,0))
                             with contextlib.closing(notice.book(me)) as db:
                                 self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
-                            with self.subTest(phase="closed"):
-                                message=str(partial.exception)
-                                for part in (key,"本机已结案","仅本次查证材料不全","请勿重发","incomplete_receipt"):
-                                    self.assertIn(part,message)
-                                self.assertNotRegex(message,"待核|已签|重开|已送达")
-                                self.assertNotIn(good["id"],message)
-                            answer={"status":"unknown"}
-                            with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as missing:
-                                recover()
-                            self.assertNotRegex(seen.getvalue(),"再次提交|输入 yes")
-                            self.assertIn("本机已结案",str(missing.exception))
-                            self.assertNotIn("仍待核对",str(missing.exception))
-                            self.assertIn("请勿重发",str(missing.exception))
-                            self.assertEqual(counts(),(0,1,1,0))
+
+                        answer=incomplete
+                        with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as partial:
+                            recover()
+                        self.assertNotRegex(seen.getvalue(),"新编号|可能收到两条")
+                        self.assertEqual(counts(),(0,1,1,0))
+                        with contextlib.closing(notice.book(me)) as db:
+                            self.assertEqual(db.execute("SELECT id FROM sent WHERE key=?",(key,)).fetchall(),[(good["id"],)])
+                        with self.subTest(phase="closed"):
+                            message=str(partial.exception)
+                            for part in (key,"本机已结案","仅本次查证材料不全","请勿重发","incomplete_receipt"):
+                                self.assertIn(part,message)
+                            self.assertNotRegex(message,"待核|已签|重开|已送达")
+                            self.assertNotIn(good["id"],message)
+                        answer={"status":"unknown"}
+                        with contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(link.Error) as missing:
+                            recover()
+                        self.assertNotRegex(seen.getvalue(),"新编号|可能收到两条")
+                        self.assertIn("本机已结案",str(missing.exception))
+                        self.assertNotIn("仍待核对",str(missing.exception))
+                        self.assertIn("请勿重发",str(missing.exception))
+                        self.assertEqual(counts(),(0,1,1,0))
 
     def test_a_state_that_changes_between_the_two_reads_is_read_and_confirmed_again(self):
         cfg=self.window()
@@ -439,152 +364,53 @@ class Device(Case):
                         with self.assertRaises(link.Error): notice.lookup(me,key)
                 self.assertEqual((left,asked),([],[bool(i%2) for i in range(len(answers))]))
 
-    def test_a_state_that_can_not_be_confirmed_again_submits_nothing(self):
-        """Not even a note that never left this machine goes out while the gateway's own record of it stays in doubt."""
+    def test_a_state_that_can_not_be_confirmed_again_closes_and_submits_nothing(self):
+        """The gateway's own record of the number stays in doubt. Then it stays open here, and nothing goes out."""
         cfg=self.window()
         room,me=self.room(),link.Link(cfg,"atlas")
         at=dict(status="stored",id="a"*32,delivery="waiting")
         done,no=dict(at,delivery="delivered"),link.Error("incomplete_receipt",409)
-        for name,left in (("draft",False),("maybe",True)):
-            for what,answers in (("never settles",[at,no,done,no,at,no]),("unchanged",[at,no,at]),("gone",[at,no,dict(status="unknown")]),
-                                 ("lost",[at,no,link.Error("network",503)])):
-                with self.subTest(state=name,answers=what):
-                    key,sent=link.gen(),[]
-                    if left:
-                        with self.gateway(cfg,[room],[],refuse="http_502"): self.say(cfg,"虚构",key)
-                    else:
-                        first,_=notice.keep(me,key,"虚构",fresh=True)
-                        with self.gateway(cfg,[room],[]): notice.compose(me,room["id"],2,key,link.encoded(dict(room=room["id"],rev=2,text="虚构",sample=None)),first,"虚构",None,{},None,True,None)
-                    rest=list(answers)
-                    with self.gateway(cfg,[room],sent):
-                        api=link.Link.api
-                        def doubtful(l,m):
-                            if m["op"]!="receipt": return api(l,m)
-                            given=rest.pop(0)
-                            if isinstance(given,link.Error): raise given
-                            return given
-                        with patch.object(link.Link,"api",doubtful),self.assertRaises(link.Error) as told:
-                            notice.publish(me,room["id"],2,key,text="虚构")
-                    self.assertEqual((sent,rest),([],[]))
-                    self.assertIn("network" if what=="lost" else "incomplete_receipt",str(told.exception))
-                    self.assertEqual([(p["key"],p["state"]) for p in notice.pending(me)][-1:],[(key,"unsure" if left else "saved")])
+        for what,answers in (("never settles",[at,no,done,no,at,no]),("unchanged",[at,no,at]),("gone",[at,no,dict(status="unknown")]),
+                             ("lost",[at,no,link.Error("network",503)])):
+            with self.subTest(answers=what):
+                key,sent=link.gen(),[]
+                with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"虚构",key)
+                rest=list(answers)
+                def doubtful(_,m):
+                    self.assertEqual(m["op"],"receipt")
+                    given=rest.pop(0)
+                    if isinstance(given,link.Error): raise given
+                    return given
+                with patch.object(link.Link,"api",doubtful),contextlib.redirect_stderr(io.StringIO()),self.assertRaises(link.Error) as told: pair.receipt(cfg,key)
+                self.assertEqual((len(sent),rest),(1,[]))
+                self.assertIn("network" if what=="lost" else "incomplete_receipt",str(told.exception))
+                self.assertEqual([(p["key"],p["state"]) for p in notice.pending(me)][-1:],[(key,"unsure")])
 
-    def test_only_an_eligible_miss_can_offer_a_retry(self):
-        cfg,key,room,sent=self.window(),link.gen(),self.room(),[]
-        with self.gateway(cfg,[room],sent,refuse="http_502"):
-            self.say(cfg,"虚构",key)
-        self.assertEqual(len(sent),1)
-        for rev in (3,2):
-            with self.gateway(cfg,[dict(room,rev=rev)],sent):
-                result,text=self.say(cfg,"虚构",key)
-                self.assertEqual(result,"maybe_sent")
-                self.assertNotRegex(text,"再次提交|输入 yes")
-                self.assertEqual(len(sent),1)
-        # This one was composed, but its connection was never made.
-        key,sent=link.gen(),[]
-        me=link.Link(cfg,"atlas")
-        with self.gateway(cfg,[room],[]):
-            api=link.Link.api
-            def nobody(l,m):
-                if m["op"]!="notice": return api(l,m)
-                e=link.Error("network",503)
-                e.unsent=True
-                raise e
-            with patch.object(link.Link,"api",nobody): self.assertIn("没有发出",self.say(cfg,"虚构",key)[0])
-        self.assertEqual(notice.pending(me)[-1]["state"],"saved")
-        with self.gateway(cfg,[dict(room,rev=3)],sent):
-            result,text=self.say(cfg,"虚构",key)
-            self.assertEqual((result,sent),("target_changed",[]))
-            self.assertNotRegex(text,"再次提交|输入 yes")
-        with self.gateway(cfg,[room],sent):
-            api=link.Link.api
-            def observe(client,m):
-                if m["op"]=="receipt": print("查询",file=sys.stderr)
-                return api(client,m)
-            with patch.object(link.Link,"api",observe):
-                result,text=self.say(cfg,"虚构",key,answer="")
-                self.assertEqual(result,"not_sent")
-                self.assertEqual(len(sent),0)
-                self.assertLess(text.index("查询"),text.index("首次保存  "))
-                self.assertLess(text.index("首次保存  "),text.index("输入 yes"))
-                self.assertEqual(self.say(cfg,"虚构",key)[0]["key"],key)
-                self.assertEqual(len(sent),1)
-
-    def test_retry_repeats_the_same_note_and_refuses_other_text(self):
-        cfg=self.window()
-        sent=[]
-        rooms=[self.room()]
-        key="b"*32
-        with self.gateway(cfg,rooms,sent,refuse="http_502"): self.assertIn("http_502",self.say(cfg,"再来一句",key)[0])
-        kept,=notice.pending(link.Link(cfg,"atlas"))
-        self.assertEqual((kept["key"],kept["text"],kept["last"],kept["submitted"]),(key,"再来一句","http_502",True))
-        rooms.append(self.room(title="另一件事"))
-        with self.gateway(cfg,rooms,sent):
-            self.assertEqual(self.say(cfg,"换了内容",key,yes=True)[0],"key_conflict")
-            self.assertEqual(self.say(cfg,"再来一句",key,room="另一件事",yes=True)[0],"key_conflict")
-            # Nobody is asked to confirm what cannot go out any more.
-            result,text=self.say(cfg,"再来一句",key,answer="yes\n")
-            self.assertEqual((result,"输入 yes" in text),("maybe_sent",False))
-            self.stored=(key,)
-            self.assertEqual(self.say(cfg,"再来一句",key,room="首次留言")[0]["key"],key)
-            self.stored=()
-        self.assertEqual(len(sent),1)
-        self.assertEqual(notice.pending(link.Link(cfg,"atlas")),[])
-        # Whether the first one arrived is looked up by the owner. A fresh number could deliver it twice.
-        for code in ("key_conflict","room_changed"):
-            self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
-            self.assertNotRegex(pair.HINTS[code],"新编号|history")
-
-    def test_an_older_gateway_keeps_the_note_and_its_first_time_for_the_retry(self):
-        cfg=self.window()
-        sent=[]
-        rooms=[self.room()]
-        key="d"*32
-        with self.gateway(cfg,rooms,sent,refuse="http_400",status=400):
-            result,_=self.say(cfg,"你好",key)
-        # A bare 400 may come from anywhere, so the old gateway is named as a possibility only.
-        self.assertRegex(result,"可能是网关版本较旧，也可能.*核对网关版本.*先不要重发")
+    def test_an_older_gateway_is_only_named_as_a_possibility(self):
+        cfg,sent,key=self.window(),[],"d"*32
+        with self.gateway(cfg,[self.room()],sent,refuse="http_400",status=400): result,_=self.say(cfg,"你好",key)
+        # A bare 400 may come from anywhere.
+        self.assertRegex(result,"可能是网关版本较旧，也可能.*核对网关版本")
         self.assertIn(key,result)
-        with self.gateway(cfg,rooms,sent): self.assertEqual(self.say(cfg,"你好",key)[0],"maybe_sent")
-        self.assertEqual(len(sent),1)
         self.assertIsInstance(sent[0]["sent"],int)
 
-    def test_an_older_device_record_retries_unchanged_and_a_reply_needs_received_mail(self):
-        cfg=self.window()
-        sent=[]
-        room=self.room()
-        key="e"*32
-        home=link.folder(cfg["space"])
-        # Written by a version that knew neither replies nor message numbers.
+    def test_a_record_of_an_older_version_is_only_looked_up(self):
+        """Written by a version that knew neither first times nor whether anything had left."""
+        cfg,sent,room,key=self.window(),[],self.room(),"e"*32
         old=dict(op="notice",room=room["id"],rev=2,key=key,sent=5,body="旧留言",data=None)
-        db=sqlite3.connect(home/"atlas-notes.sqlite3")
-        db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
-        db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(dict(room=room["id"],rev=2,text="旧留言",sample=None)),link.encoded(old)))
-        db.commit();db.close()
+        with contextlib.closing(sqlite3.connect(link.folder(cfg["space"])/"atlas-notes.sqlite3")) as db, db:
+            db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
+            db.execute("INSERT INTO notes VALUES(?,?,?)",(key,"{}",link.encoded(old)))
         with self.gateway(cfg,[room],sent):
-            # That version did not note whether the note had left.
-            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0],"maybe_sent")
+            shown=pair.receipt(cfg,key)
+            for words in ("旧留言","首次保存  未知","对方可能已经收到"): self.assertIn(words,shown)
             self.assertEqual(sent,[])
             self.stored=(key,)
-            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0]["key"],key)
-            self.stored=()
-            self.assertEqual(self.say(cfg,"回一句",reply="ab"*4,yes=True)[0],"reply_unavailable")
+            self.assertIn("e"*32,pair.receipt(cfg,key))
+            # The older file still takes a new note.
             self.say(cfg,"普通留言",yes=True)
         self.assertEqual([m["body"] for m in sent],["普通留言"])
         self.assertNotIn("parent",sent[0])
-
-    def test_retry_does_not_label_a_legacy_import_time_as_first_save(self):
-        cfg=self.window()
-        room,key,sent=self.room(),link.gen(),[]
-        old=dict(op="notice",room=room["id"],rev=2,key=key,body="旧留言",data=None)
-        intent=dict(room=room["id"],rev=2,text="旧留言",sample=None)
-        with contextlib.closing(notice.book(link.Link(cfg,"atlas"))) as db,db:
-            db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(intent),link.encoded(old)))
-        with self.gateway(cfg,[room],sent):
-            result,shown=self.say(cfg,"旧留言",key,yes=True)
-            self.assertEqual(result,"maybe_sent")
-            self.assertIn("首次保存 未知",shown)
-        self.assertEqual(sent,[])
 
     def test_bot_notice_never_asks_for_input(self):
         cfg=self.window()

@@ -24,7 +24,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
 import person
 from local_lease import Error,Link,Owner
-from studio import cli,link,notice,pair,provision
+from studio import cli,link,notice,pair
 from studio.link import gen,now
 
 OLD="63a5166"
@@ -44,11 +44,7 @@ class Upgrade(local_lease.Lab):
         backup=self.tmp/"backup"
         shutil.copyfile(journal,backup)
         for _ in range(2):
-            for _ in range(2):
-                self.assertEqual(notice.keep(device,key,"虚构"),(first,False))
-                self.assertFalse(notice.tried(device,key))
-            notice.sending(device,key)
-            self.assertTrue(notice.tried(device,key))
+            for _ in range(2): self.assertEqual([(p["key"],p["text"],p["first"],p["state"]) for p in notice.pending(device)],[(key,"虚构",first,"saved")])
             shutil.copyfile(backup,journal)
             self.assertEqual(old["keep"](device,key,"虚构"),(first,False))
             self.assertEqual(journal.read_bytes(),backup.read_bytes())
@@ -109,32 +105,19 @@ class Upgrade(local_lease.Lab):
         watch=patch.object(Link,"api",count)
         watch.start()
         self.addCleanup(watch.stop)
+        atlas=Link(self.cfg,"atlas")
         with self.older(root):
             made=self.raw("me",link.room_spec("升级",[("atlas","advice"),("iris","listen")]))[1]
             rev=self.raw("me",dict(op="member",key=gen(),room=made["room"],rev=made["rev"],bot="atlas",role="advice",
                                    wake=False,publish=True))[1]["rev"]
-            before=now()
             error,shown=self.say(text)
-            after=now()
-            self.assertIsInstance(error,Error)
-            key=shown.split("本次编号 ")[1][:32]
-            # The number, the words and the first time were on this disk before the first read left it.
-            row,=notice.pending(Link(self.cfg,"atlas"))
-            self.assertEqual((row["key"],row["text"],row["submitted"]),(key,text,False))
-            self.assertTrue(before<=row["first"]<=after)
-            # Ask about the version and look first. Nobody claims to know that the gateway is old.
-            told=str(error)
-            for part in (key,"可能","核对网关版本","先不要重发","--from atlas"): self.assertIn(part,told)
-            self.assertNotIn("网关版本较旧。",told)
-            self.assertEqual(self.stored(made["room"]),[])
-            # The same first read, for a program that names the room and its version.
-            mine=gen()
-            with self.assertRaisesRegex(Error,mine): person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
-            # And from the owner's command line.
-            asked=gen()
-            with patch("studio.owner.gen",lambda:asked),patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]):
-                with self.assertRaisesRegex(Error,asked): cli.main()
-            self.assertEqual(self.raw("me",link.view(made["room"]))[1]["messages"],[])
+            # Ask about the version. Nobody claims to know that the gateway is old.
+            for part in ("可能","核对网关版本","没有发出，也没有保存"): self.assertIn(part,str(error))
+            self.assertNotIn("网关版本较旧。",str(error))
+            with self.assertRaisesRegex(Error,"没有保存"): notice.publish(atlas,made["room"],rev,text=program)
+            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]):
+                with self.assertRaisesRegex(Error,"没有保存"): cli.main()
+            self.assertEqual((self.raw("me",link.view(made["room"]))[1]["messages"],notice.pending(atlas),submissions),([],[],[]))
             # A receiving device keeps the words once. The older gateway may well have noted its
             # signature, but the device cannot prove that and closes nothing.
             words=self.raw("me",dict(link.message(dict(id=made["room"],rev=rev),"虚构留言，给设备"),key=gen()))[1]["id"]
@@ -142,94 +125,35 @@ class Upgrade(local_lease.Lab):
             self.until(lambda: [e for e in self.log("iris","link") if e["reason"]=="http_200"])
             self.assertEqual([x["id"] for x in self.log("iris","received")],[words])
             self.end(device[0])
-        firsts={r["key"]:r["first"] for r in notice.pending(Link(self.cfg,"atlas"))}
-        self.assertEqual(set(firsts),{key,mine})
-        self.assertEqual(submissions,[])
-        self.assertEqual(firsts[key],row["first"])
-        time.sleep(1.2)
         upgraded=now()
         with self.gateway():
-            # Look first. Nothing was stored, but this device never learned which room the old gateway meant.
-            self.assertIn("没有这台设备的该操作记录",self.cli("receipt",key,"--from","atlas"))
-            self.assertEqual(submissions,[])
-            self.assertIn(row,notice.pending(Link(self.cfg,"atlas")))
-            refused,shown=self.say(text,key=key)
-            self.assertEqual(str(refused),"target_unverified")
-            for part in ("首次保存",notice.stamp(firsts[key]),key): self.assertIn(part,shown)
-            self.assertEqual(submissions,[])
-            result,shown=self.say(text)
-            fresh=result["key"]
-            with closing(notice.book(Link(self.cfg,"atlas"))) as db: firsts[fresh],=db.execute("SELECT first FROM firsts WHERE id=?",(fresh,)).fetchone()
-            self.assertGreater(firsts[fresh],upgraded)
-            self.assertNotEqual(fresh,key)
-            self.assertEqual(submissions,[fresh])
-            again,shown=self.say(text,key=fresh)
-            for part in ("首次保存",notice.stamp(firsts[fresh]),fresh): self.assertIn(part,shown)
-            self.assertEqual((submissions,again["id"]),([fresh],result["id"]))
-            # The program named the room and its version itself, but the old gateway never showed who was in it.
-            with self.assertRaisesRegex(Error,"target_unverified"): person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
-            self.assertEqual(submissions,[fresh])
-            old_mine,mine=mine,gen()
-            other=person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)
-            with closing(notice.book(Link(self.cfg,"atlas"))) as db: firsts[mine],=db.execute("SELECT first FROM firsts WHERE id=?",(mine,)).fetchone()
-            self.assertTrue(person.publish(Link(self.cfg,"atlas"),made["room"],rev,mine,text=program)["duplicate"])
-            self.assertIn(asked,self.cli("pending"))
-            draft=lambda: next(p for p in json.loads(self.cli("--json","pending")) if p["key"]==asked)
-            before=draft()
-            self.assertLess(before["at"],upgraded)
-            out=io.StringIO()
-            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"],"--key",asked]):
-                with self.assertRaisesRegex(Error,"target_unverified"): cli.main()
-            self.assertEqual(submissions,[fresh,mine])
-            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]),redirect_stdout(out): cli.main()
-            # The new numbers stand beside the old ones. Number, words and first time of the old ones are as they were.
-            left,also=notice.pending(Link(self.cfg,"atlas"))
-            self.assertEqual((also["key"],also["first"],also["submitted"]),(old_mine,firsts[old_mine],False))
-            self.assertEqual({**left,"last":None},{**row,"last":None})
-            self.assertEqual((draft(),before["text"]),(before,owner_text))
-            mail=Owner(self.cfg)
-            with closing(sqlite3.connect(mail.db)) as db: again_asked,=[k for k,b in db.execute("SELECT id,body FROM outbox") if json.loads(b).get("body")==owner_text]
-            self.assertNotEqual(again_asked,asked)
-            self.assertEqual(submissions,[fresh,mine,again_asked])
-            # Both old numbers can still be looked up, here and at the gateway.
-            for part in (notice.stamp(firsts[key]),"网关没有收到"): self.assertIn(part,pair.receipt(self.cfg,key))
-            for part in (notice.stamp(before["at"]),"网关没有收到"): self.assertIn(part,self.cli("receipt",asked))
+            result,_=self.say(text)
+            other=notice.publish(atlas,made["room"],rev,text=program)
+            with patch.object(sys,"argv",["trail","say",owner_text,"-r",made["room"]]),redirect_stdout(io.StringIO()): cli.main()
+            self.assertEqual(submissions[:2],[result["key"],other["key"]])
+            self.assertEqual((len(submissions),notice.pending(atlas),Owner(self.cfg).pending()),(3,[],[]))
             receiver=self.start("iris")
             self.settle(receiver)
             self.until(lambda: all(d["acked"] for d in Owner(self.cfg).snapshot(made["room"])["delivery"] if d["bot"]=="iris"))
             self.assertEqual(len(self.stored(made["room"])),2)
-            for mid,first in ((result["id"],firsts[fresh]),(other["id"],firsts[mine])):
-                lines=Owner(self.cfg).trace(mid)["message"]["timeline"]
+            for sent_ in (result,other):
+                first=notice.local(atlas,sent_["key"])["first"]
+                lines=Owner(self.cfg).trace(sent_["id"])["message"]["timeline"]
                 sent=next(e for e in lines if e["kind"]=="sent")
                 kept=next(e for e in lines if e["kind"]=="stored")
-                # Two clocks, two lines. The first time is the device's word, and older than the upgrade.
+                # Two clocks, two lines. The first time is the device's word.
                 self.assertEqual((sent["at"],sent["clock"],kept["clock"]),(first,"device","gateway"))
-                self.assertTrue(first<=kept["at"] and upgraded<=kept["at"])
-                # Both went out under numbers of the second choice.
-                self.assertGreater(first,upgraded)
-                shown=self.cli("trace",mid)
+                self.assertTrue(upgraded<=first<=kept["at"])
+                shown=self.cli("trace",sent_["id"])
                 self.assertRegex(shown,"设备时间  atlas（unknownpc）首次保存，设备自报")
                 self.assertRegex(shown,"网关时间  网关已保存")
-            own=next(m for m in Owner(self.cfg).snapshot(made["room"])["messages"] if m["body"]==owner_text)
-            # Sent again under a new number, so its first time is that of the second choice. The old one is in `draft`.
-            self.assertGreater(next(e for e in own["timeline"] if e["kind"]=="sent")["at"],upgraded)
             self.assertEqual(sum(words==x["id"] for x in self.log("iris","received")),1)
             self.end(receiver[0])
         with self.gateway():
-            ids=[words,result["id"],other["id"],own["id"]]
             state=Owner(self.cfg).snapshot(made["room"])
-            self.assertCountEqual([m["id"] for m in state["messages"]],ids)
-            self.assertCountEqual([x["id"] for x in self.log("iris","received")],ids)
-            self.assertEqual(sum(d["bot"]=="iris" and bool(d["acked"]) for d in state["delivery"]),4)
-            for k,mid in ((fresh,result["id"]),(mine,other["id"])):
-                self.assertIn(mid,pair.receipt(self.cfg,k))
-            with closing(notice.book(Link(self.cfg,"atlas"))) as db:
-                self.assertCountEqual(db.execute("SELECT key,id FROM sent"),[(fresh,result["id"]),(mine,other["id"])])
-                self.assertCountEqual(db.execute("SELECT id,text,first,done FROM firsts"),
-                                      [(key,text,firsts[key],0),(old_mine,program,firsts[old_mine],0),(fresh,text,firsts[fresh],1),(mine,program,firsts[mine],1)])
-            self.assertIn(notice.stamp(firsts[key]),pair.receipt(self.cfg,key))
-            self.assertEqual(draft(),before)
-            self.assertEqual(submissions,[fresh,mine,again_asked])
+            self.assertEqual([m["body"] for m in state["messages"]],["虚构留言，给设备",text,program,owner_text])
+            self.assertCountEqual([x["id"] for x in self.log("iris","received")],[m["id"] for m in state["messages"]])
+            for sent_ in (result,other): self.assertIn(sent_["id"],pair.receipt(self.cfg,sent_["key"]))
 
 
 if __name__=="__main__":

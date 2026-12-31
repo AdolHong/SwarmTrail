@@ -152,9 +152,9 @@ class Pair(Lab):
         owner.member(owner.room(rid),asker,role,False,True,delegate)
         self.place(asker)
         return owner.room(rid)
-    def ask(self,asker="atlas",to="iris",*more,key=None,code=0,text="上限是 30 吗？",wait=30,env=None):
+    def ask(self,asker="atlas",to="iris",*more,code=0,text="上限是 30 吗？",wait=30,env=None):
         out=self.trail(asker,"delegate",asker,to,"--stdin","--wait",str(wait),*(["--json"] if not code else []),
-                       *(["--key",key] if key else []),*more,text=text,code=code,env=env)
+                       *more,text=text,code=code,env=env)
         return out if code else json.loads(out)
     def look(self,key,asker="atlas",env=None): return json.loads(self.trail(asker,"delegation",asker,key,"--json",env=env))
     def starts(self,event="begin"):
@@ -364,9 +364,6 @@ class Delegation(Pair):
             again=self.trail("atlas","delegation","atlas",numbers[A])
             self.assertIn("甲的问题",again)
             self.assertIn("之前已经交回过",again)
-            self.assertEqual(self.ask(text="甲的问题",key=numbers[A])["state"],"done")
-            self.assertIn("not_yours",self.ask(text="甲的问题",key=numbers[A],code=1,env=dict(CLAUDE_CODE_SESSION_ID=C)))
-            self.assertIn("key_conflict",self.ask(text="别的",key=numbers[A],code=1))
             self.assertEqual((len(self.requests(room)),len(self.starts()),back()),(2,2,[1,1]))
 
     def test_4_replay_restart_reconnect_and_two_access_points(self):
@@ -376,7 +373,7 @@ class Delegation(Pair):
             room=self.pair()
             asked=self.ask(wait=0)
             key=asked["key"]
-            self.assertEqual(self.ask(key=key,wait=0)["id"],asked["id"])
+            self.assertEqual(self.look(key)["id"],asked["id"])
             self.hold()
             self.receiver(name="iris-a")
             self.until(self.starts)
@@ -386,13 +383,13 @@ class Delegation(Pair):
             self.hold(False)
             self.until(lambda: self.look(key)["state"]=="done",40)
             answer=self.look(key)["answer"]
-            self.assertEqual(self.ask(key=key)["answer"],answer)
+            self.assertEqual(self.look(key)["answer"],answer)
             for q in self.procs: self.end(q)
             for name in ("iris-a","iris-b"):
                 q=self.receiver(name=name)
                 time.sleep(.6)
                 self.end(q)
-            self.assertEqual(self.ask(key=key)["answer"],answer)
+            self.assertEqual(self.look(key)["answer"],answer)
             self.assertEqual((len(self.starts()),len(self.requests(room))),(1,1))
 
     def test_5_killed_at_each_boundary(self):
@@ -425,7 +422,7 @@ class Delegation(Pair):
                     job=self.traced(asked["id"],self.job(room,asked["id"])["id"])
                     self.assertEqual((job["acted"],verdict(self.place("iris")/"iris.sqlite3",job["id"])),("yes","yes"))
                     self.assertEqual(len(self.requests(room)),list(expected).index(crash)+1)
-            self.assertEqual(self.ask(key=key,wait=0)["state"],"done")
+            self.assertEqual(self.look(key)["state"],"done")
         leftovers=[s["cwd"] for s in self.starts("read") if Path(s["cwd"]).exists()]
         self.assertEqual(leftovers,[])
 
@@ -572,7 +569,7 @@ class Delegation(Pair):
             self.enable("iris")
             asked=self.ask()
             self.assertEqual((asked["state"],asked["answer"]["data"]["basis"]),("done","text"))
-            self.assertEqual(self.ask(wait=0,key=asked["key"])["answer"]["id"],asked["answer"]["id"])
+            self.assertEqual(self.look(asked["key"])["answer"]["id"],asked["answer"]["id"])
             self.end(p)
             self.receiver(shipped=True)
             time.sleep(.4)

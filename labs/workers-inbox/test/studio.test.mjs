@@ -55,9 +55,9 @@ async function setup(t,{extraEditor=false}={}) {
   }
   const raw=(who,body)=>mf.dispatchFetch(PAGES+'/v1',{method:'POST',body,
     headers:{Authorization:'Bearer '+credentials[who],'Content-Type':'application/json'}})
-  const connect=async(who,expected=101,pulse=false,rooms=false)=>{
+  const connect=async(who,expected=101,pulse=false)=>{
     const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+credentials[who],
-      ...(pulse?{'X-SwarmTrail-Pulse':'1'}:{}),...(rooms?{'X-SwarmTrail-Rooms':'1'}:{})}})
+      ...(pulse?{'X-SwarmTrail-Pulse':'1'}:{})}})
     assert.equal(r.status,expected,r.status===101?'':await r.text())
     if(r.status!==101) return
     const ws=r.webSocket, pending=[], listeners=[]
@@ -95,30 +95,6 @@ test('a silent device expires while another heartbeat stays live, then the same 
   active.close()
   next.close()
   dead.close()
-})
-
-test('a device that asks learns the numbers of its own rooms and nothing more',{timeout:10000},async t=>{
-  const {owner,connect,api}=await setup(t)
-  const first=await owner(newRoom())
-  const told=await connect('atlas',101,false,true), plain=await connect('iris')
-  const shape=async()=>(await api('atlas',view())).rooms.map(({id,title,rev,archived,members})=>({id,title,rev,archived,members})).sort((a,b)=>a.id<b.id?-1:1)
-  const expected=async()=>{
-    const frame=await told.next()
-    assert.deepEqual(frame,{event:'rooms',rooms:await shape()})
-    return frame.rooms
-  }
-  assert.deepEqual((await expected()).map(r=>r.id),[first.room])
-  const hidden=newRoom()
-  hidden.members=hidden.members.filter(m=>m.id!=='atlas')
-  await owner(hidden)
-  // Neither a hidden room nor a message says anything here. The next frame is the next change of its own rooms.
-  const second=await owner(newRoom())
-  assert.deepEqual((await expected()).map(r=>r.id).sort(),[first.room,second.room].sort())
-  const m=await owner(post(first))
-  assert.equal((await told.next()).messages[0].id,m.id)
-  assert.equal((await plain.next()).event,'inbox')
-  told.close()
-  plain.close()
 })
 
 test('offline note survives eviction, no automatic work, receipt and idempotent owner send', {timeout:10000}, async t=>{
