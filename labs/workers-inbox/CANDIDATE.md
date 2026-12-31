@@ -123,19 +123,21 @@
 
 Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账户、真机、真实代理或模型。
 
-**这一版只跑了受影响的套件和正常对照，全套没有重跑。** 都在提交 9552ef2 的干净副本上，之后只改了本文件和 `M2-ACCEPTANCE.md`。
+**全部单元用例和 `npm test` 在最后一个提交的干净副本上各跑一遍**，umask 077，独立的 Python 环境。端到端只跑受影响的几项，也在同一提交上。其余没有重跑。
 
-| 套件 | 首跑 |
+| 套件 | 结果 |
 |---|---|
-| 留言相关的单元用例：`test_pairing`、`test_answers`、`test_hints`、`test_wording`、`test_update`、`test_real`、`test_origin`、`test_install`、`test_service`、`test_source`、`test_newcomer` | 140/140 |
-| 穷举 `test_exhaustive.py` | 10 个入口，370369 种，不符 0 |
-| `node --test`：`mailbox`、`issued`、`pair-page`、`pairing-access`、`reply-access` | 42/42 |
+| `unittest discover` | 289/289，没有跳过 |
+| 其中穷举 `test_exhaustive.py` | 10 个入口，370369 种，不符 0 |
+| `npm test` | 227/227 |
 | 动作返回那一刻的显示 `local_action.py`，新，真实无头 Chromium | 两台各 3 项都通过 |
 | 留言网页 `local_page.py`，真实无头 Chromium | 8/8 |
 | 两端演练 `local_issued.py`，平常、故障 | 2 次都通过 |
-| 按编号首装和更新 `local_install.py`，平常 | 通过 |
+| 按编号首装和更新 `local_install.py`，平常、故障 | 2 次都通过 |
 | `local_revoked.py`、`local_twice.py`、`local_reconnect.py` | 都通过 |
 | 代理 `local_route.py` | 9/9 |
+
+提交 7b61881 只跑了挑出来的单元用例，漏掉了问题：一起跑全部 289 项时 3 项失败、11 项跳过。1 项是请求的操作名改成了变量，静态检查看不清，已改回当场写明，检查没有放宽。另外 2 项和 11 项跳过是同一个原因：穷举用例在载入时把整个进程的临时目录换到了不能执行程序的 `/dev/shm`。文档里的核对和安装命令本身没有问题。
 
 **上一轮全套在提交 ca23e38 上**，成绩如下，不能当作这一版的成绩：
 
