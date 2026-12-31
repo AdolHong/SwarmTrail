@@ -330,7 +330,7 @@ HINTS={
     "model_unusable":"推理程序在这台设备上运行不了，没有写入云端。请重新安装。",
     "not_started":NO_WINDOW,
     "need_key":"请提供发送时显示的完整操作编号。",
-    "npm_ci_needed":"缺少安装服务要用的工具。请在程序目录执行 npm ci，再重试。",
+    "npm_ci_needed":"缺少部署工具，安装服务要用它。请在程序目录执行 npm ci，再重试。",
     "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。请在程序目录执行 npx wrangler login，再重试。",
     "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试。",
     "not_confirmed":"没有收到 yes，未做任何改动。",
