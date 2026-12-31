@@ -30,6 +30,20 @@
 - 断电后旧连接还占着时，原来要 124 秒才恢复，现在 92 秒，两台都不用人处理。
 - 结果不明时原来只说「不要重发」，没有提示另发可能收到两条。命令行和网页都已补上，取消就不发。
 
+## 42280b6 退回后改了什么
+
+| 问题 | 42280b6 | 这一版 | 用例 |
+|---|---|---|---|
+| 对端已撤销、本机还不知道、这次又没问到，执行 `start` | 真实回环两个方向各 3 次，6 次都报「已上线」，`status` 也写在线 | 6 次都写「待确认」和上次看到的时间。问到以后报已撤销 | `local_start.py`，新 |
+| 离线和连接记录在同一毫秒 | 三处都写在线 | 按本机递增的序号分先后，三处都写待确认 | `test_pairing.py`：`what_came_last…` |
+| 在正常往来里插一次矛盾，再接正常答复，1200 个随机序列，固定种子 20261231 | 1200 个都不符 | 0 个不符，都能恢复 | `test_sequences.py`，新 |
+| 点名的 7 个场景，各一条固定用例 | 7 条都不通过 | 都通过 | 同上 |
+
+- 原来的 1200 个不符，多数只是没有把牵涉到的留言记为待核，这是这次才有的要求。真的造成错误的：假信入账 378 个，反复签错号 392 个，改了发件记录 4 个，改了来信记录 5 个，最后不能恢复 207 个。同一个序列可以算进几类。
+- 矛盾共 14 种，每种的个数由用例打印。另用种子 7 跑过 6000 个，也是 0 个不符。
+- 规则只有一处，见[两条留言之间](LOCAL-ISSUER.md#两条留言之间)。能防到哪里、防不住什么，见[待核](LOCAL-ISSUER.md#待核)。
+- 停用和删除的说法统一在[开通方案](LETTERS-PLAN.md#怎样停用会留下什么)一处，使用说明只引用它。原来使用说明写「云端不再保留」，不准确，已改正。
+
 ## 23853dc 退回后改了什么
 
 四组问题有同一个根：状态有多个来源，各处自己拼显示。先收成两件东西再改：
@@ -127,17 +141,17 @@ Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账
 
 | 套件 | 结果 |
 |---|---|
-| `unittest discover` | 289/289，没有跳过 |
+| `unittest discover` | 301/301，没有跳过 |
+| 其中多步序列 `test_sequences.py` | 1200 个，不符 0 |
 | 其中穷举 `test_exhaustive.py` | 10 个入口，370369 种，不符 0 |
 | `npm test` | 227/227 |
-| 动作返回那一刻的显示 `local_action.py`，新，真实无头 Chromium | 两台各 3 项都通过 |
+| 没问到网关时的 `start`，`local_start.py`，新 | 两个方向各 3 次，都通过 |
+| 动作返回那一刻的显示 `local_action.py`，真实无头 Chromium | 两台各 3 项都通过 |
 | 留言网页 `local_page.py`，真实无头 Chromium | 8/8 |
 | 两端演练 `local_issued.py`，平常、故障 | 2 次都通过 |
 | 按编号首装和更新 `local_install.py`，平常、故障 | 2 次都通过 |
 | `local_revoked.py`、`local_twice.py`、`local_reconnect.py` | 都通过 |
 | 代理 `local_route.py` | 9/9 |
-
-提交 7b61881 只跑了挑出来的单元用例，漏掉了问题：一起跑全部 289 项时 3 项失败、11 项跳过。1 项是请求的操作名改成了变量，静态检查看不清，已改回当场写明，检查没有放宽。另外 2 项和 11 项跳过是同一个原因：穷举用例在载入时把整个进程的临时目录换到了不能执行程序的 `/dev/shm`。文档里的核对和安装命令本身没有问题。
 
 **上一轮全套在提交 ca23e38 上**，成绩如下，不能当作这一版的成绩：
 
@@ -197,7 +211,8 @@ Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账
 | 两台真机、真实代理、真实网络、休眠、整机重启 | 真实安装没有批准 |
 | 真实 Cloudflare 账户，包括安装、更新、用量和账单 | 同上 |
 | 第 3 次开通写入在真实平台上的效果，和打开后能否从外面访问 | 只对平台替身验过请求和各种中断，见[第 3 次写入](LOCAL-ISSUER.md#总开关和放行范围) |
-| 答复里两处以上同时出错的全部组合 | 穷举只到一处 |
+| 答复里两处以上同时出错的全部组合，和一个序列里两次以上的矛盾 | 穷举只到一处，序列只插一次 |
+| 在 Cloudflare 控制台删除服务和存储 | 没有真实账户，按官方文档写 |
 | 在 Mac 的终端里执行源码核对和 `pair bundle` | 命令只在 Linux 上跑过 |
 | 真实时长：超过两小时的在线、隔天使用、30 天和 1 年的清理 | 只拨快过时钟 |
 | Mac 的系统代理读取和登录后自动上线 | 只在 Linux 上用替身模拟 |
@@ -215,7 +230,7 @@ Linux arm64，回环网关和本机平台替身，虚构资料。没有真实账
 | 没有人操作时，被撤销的电脑约 2 到 5 秒才得知 | 这几秒里仍写着带时间的「在线」，网关已经拒绝它收发。这时执行任何联网命令会立即得知 |
 | 对方突然断电，网关不会马上知道 | 「对方在线」写着看到的时间，过了 90 秒写「待确认」 |
 | 更新程序时在发出前的一瞬间断掉，本机分不清 | 一直停着不重发。收发照旧，以后不能再用命令更新 |
-| 撤销码丢了，不能撤销也不能换码 | 只能到控制台停掉服务，重新安装 |
+| 撤销码丢了，不能撤销也不能换码 | 只能到控制台删除服务，重新安装 |
 | 托管 CI 在 9f7c48c 上失败过一次，只有 `access/test_loopback.py` | 原因证据不足，没有加重试 |
 
 ## 取得和复验
@@ -239,7 +254,7 @@ PY="$PWD/.local/venv/bin/python -I -B"; export PATH="$PWD/.local/venv/bin:$PATH"
 npm test
 $PY -m unittest discover -s test
 for s in issued install; do for m in "" --faults; do $PY test/local_$s.py --isolated $m; done; done
-for s in reconnect revoked twice; do $PY test/local_$s.py --isolated; done
+for s in reconnect revoked twice start; do $PY test/local_$s.py --isolated; done
 for s in route once offline ownership partial preserve version handoff candidate; do $PY test/local_$s.py -v; done
 export DESK_PLAYWRIGHT=/path/to/playwright/index.mjs
 $PY test/local_page.py --isolated && $PY test/local_action.py --isolated && node --test test/local_desk.mjs

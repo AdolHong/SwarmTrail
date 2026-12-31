@@ -32,7 +32,8 @@
 | **长期配对**　跨过两小时、隔几天、重启都不重配 | `mailbox.test.mjs`：首条把时钟拨快 5 天并重启。`local_issued.py` 两台和网关各重启一次 | **真实时长一次都没有**，拨快时钟不能代替 |
 | **撤销后的显示**　「已上线」只凭这次连接的确认，已撤销优先，不与在线并列，输入的原文保留 | `local_revoked.py` 5 场。`test_pairing.py`：`online_is_said_only…`、`the_words_come_back…`。`local_page.py` 第 8 项 | 真机 |
 | 动作返回的那一次就带最新结论，不等下一轮刷新，草稿保留 | `local_action.py` 在真实无头浏览器里，两台各走查询、取消、撤销后查询。`test_pairing.py`：`every_action_on_the_page…` | 真机 |
-| `start` 只按已采纳的记录回答，分清已上线、正在连接、待确认、没有上线、已撤销 | `test_pairing.py`：`start_tells_what_is_on_record…` | 真机 |
+| 「已上线」只来自这次启动之后、网关对这条连接的确认。没问到、分不出先后都写待确认，带时间 | `local_start.py` 真实回环，两个方向。`test_pairing.py`：`online_after_a_start…`、`what_came_last…`、`start_tells_what_is_on_record…` | 真机 |
+| 互相矛盾的答复不采纳、不签收，牵涉的都写待核，限次再查，拿到相容的记录后恢复 | `test_sequences.py`：1200 个随机序列和点名的场景 | 真机。一个序列里两次以上的矛盾 |
 | 取自本机记录的状态带看到的时间，过时写待确认，命令行和网页一致 | `test_pairing.py`：`whatever_is_shown_from_memory…`。`local_page.py` 第 1、6 项 | 真机 |
 | 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
