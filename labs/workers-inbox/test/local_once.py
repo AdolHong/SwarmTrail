@@ -8,6 +8,7 @@ Run: python3 -I -B test/local_once.py -v
 from collections import Counter
 from contextlib import closing
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -21,10 +22,10 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_lease
 from local_lease import Owner
-from local_timeout import LIMIT,Relay
 from studio import desk,link
 from studio.link import gen
 
+LIMIT=12     # Seconds. As shipped.
 ASK=("ask","虚构提问","-r","事项","--to","iris,quill","--ttl","300","--wait","0")
 SAY=("say","虚构留言","-r","事项")
 DELEGATE=("delegate","atlas","iris","--stdin","--wait","0","--ttl","600")
@@ -35,6 +36,65 @@ CLOSED=("已结案","这次无法核实最新状态","请勿重发")
 
 def rows(path,sql,*args):
     with closing(sqlite3.connect(path)) as db, db: return db.execute(sql,args).fetchall()
+
+
+class Relay(http.server.ThreadingHTTPServer):
+    """Passes every request on unchanged and keeps the answer to the next `hold` operation back.
+    The next `drop` operation meets the same fate at once: the connection ends without an answer."""
+    daemon_threads=True
+    request_queue_size=128      # As the desk itself. The default of 5 resets connections before anybody sees them.
+    def __init__(self,port):
+        super().__init__(("127.0.0.1",0),Pass)
+        self.gateway,self.hold,self.drop,self.free=int(port),None,None,threading.Event()
+        self.short=False        # The held or dropped operation never got as far as the gateway.
+        self.notes,self.posts=[],[]     # Numbers that reached the gateway, by a device and by the owner.
+        self.looks=[]           # Lookups of a number that were asked for, whatever became of them.
+        self.answer=None        # Speaks in place of the gateway: gets a request, returns (genuine, data) or
+        #                       (genuine, data, status), or None to pass it on.
+        self.sent=[]            # Everything that a program tried to submit, whoever answered.
+        self.writes=[]          # The same for every kind of owner operation, new rooms and members included.
+
+
+class Pass(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def do_POST(self):
+        raw=self.rfile.read(int(self.headers["Content-Length"]))
+        m=json.loads(raw)
+        if m["op"] in ("receipt","delegation"): self.server.looks.append(m["key"])
+        if m["op"] in ("post","notice","delegate"): self.server.sent.append(m["key"])
+        if self.server.answer and (said:=self.server.answer(m)):
+            genuine,data,status=(*said,200)[:3]
+            body=json.dumps(data).encode()
+            self.close_connection=True
+            self.send_response(status)
+            if genuine:
+                self.send_header(link.STAMP,link.proof(genuine))
+                self.send_header(link.REQUEST,link.proof(raw.decode()))
+                self.send_header(link.SPEAKS,link.VERSION)
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        held,cut=self.server.hold==m["op"],self.server.drop==m["op"]
+        if held: self.server.hold=None
+        if cut: self.server.drop=None
+        self.close_connection=True
+        # A held read never gets as far as the gateway. A held note does, and only its answer is late.
+        if (held or cut) and (self.server.short or m["op"] in ("view","delegation","receipt")): return held and self.server.free.wait(60)
+        if m["op"] in ("new","edit","member","actor","post","cancel","pin"): self.server.writes.append(m["key"])
+        if m["op"]=="notice": self.server.notes.append(m["key"])
+        if m["op"] in ("post","delegate"): self.server.posts.append(m["key"])
+        con=http.client.HTTPConnection("127.0.0.1",self.server.gateway,timeout=30)
+        con.request("POST",self.path,raw,{k:v for k,v in self.headers.items() if k.lower()!="host"})
+        r=con.getresponse()
+        body=r.read()
+        con.close()
+        if held or cut: return held and self.server.free.wait(60)
+        self.send_response(r.status)
+        for k,v in r.getheaders():
+            if k.lower() not in ("transfer-encoding","content-length","connection","date","server"): self.send_header(k,v)
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 class Case(local_lease.Lab):
@@ -204,7 +264,7 @@ class Own(Case):
         self.losing(False,"post",*SAY)
         key,=self.relay.sent
         for command in ((*SAY,"--key",key),("retry",key),(*ASK,"--key",key),("notice","atlas",self.room["id"],"1",key,"--stdin"),
-                        (*DELEGATE,"--key",key),("pair","say","虚构留言","--key",key,"--yes")):
+                        (*DELEGATE,"--key",key)):
             with self.subTest(command=command[0]): self.assertNotEqual(self.run_(*command,stdin="虚构").returncode,0)
         self.assertEqual((self.relay.sent,self.stored()[0]),([key],1))
         self.note("old number in a command, refused by this machine",False,0,0)

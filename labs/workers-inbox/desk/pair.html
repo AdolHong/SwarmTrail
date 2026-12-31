@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>SwarmTrail · 两台电脑</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/desk.css">
+  <script src="/pair.js" defer></script>
+</head>
+<body class="pair">
+<header class="top"><img src="/mark.svg" width="28" height="28" alt=""><div class="title"><h1>留言</h1><span id="who" class="meta">正在读取本机记录</span></div></header>
+<div id="notice" role="status"></div>
+<main id="notes" aria-label="留言记录" tabindex="0"></main>
+<form id="write">
+  <div id="quote" hidden></div>
+  <label for="body" class="meta">写给对方的留言</label>
+  <textarea id="body" rows="3" placeholder="写下留言…"></textarea>
+  <div class="row"><span id="hint" class="meta"></span><button class="primary" id="send">发送</button></div>
+</form>
+</body>
+</html>

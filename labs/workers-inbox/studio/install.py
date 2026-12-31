@@ -23,7 +23,7 @@ from agents.agent import encoded
 from studio import cloud,gateway,issued,link,provision,real,route
 from studio.link import ID,PACKAGE,Error,gen,need,now,read
 
-MODULES=("issued-worker","studio","studio-store","shared")
+MODULES=("issued-worker","mailbox","shared")
 STORES=dict(MAIL="IssuedMailbox",BOOK="RoundBook")
 CLASSES=sorted(STORES.values())
 DATE="2026-08-01"
@@ -442,14 +442,18 @@ def registration():
     return rec
 
 
-def quiet():
-    """Whether the last window of this machine is proven closed. Closing it cleared what was not delivered yet and ended
-    every right. The number of this program is not asked: it is about to change."""
-    home=link.HOME
-    if not (home/"active").exists(): return True
-    proof=link.folder(read(home/"active"))/"closed"
-    try: return proof.exists() and read(proof)["space"]==proof.parent.name
-    except (ValueError,KeyError,TypeError): return False
+def revoked():
+    """For another version number. Whether this machine has the gateway's own word that its last pairing is over, and what
+    was still undecided in it. That stays as it was in the records here: nothing is sent again, settled or guessed."""
+    from studio.endpoint import ACTIVE,Endpoint,Letters,config
+    if (link.HOME/"opening").exists(): return False,""
+    if not ACTIVE.exists(): return True,""
+    end=Endpoint(config(old=True),offline=True)
+    view=end.get("view")
+    if not (isinstance(view,dict) and any(e.get("revoked") for e in view.get("endpoints",[]))): return False,""
+    shown=Letters(end)
+    open_=[shown.one(r) for r in end.unsettled()]
+    return True,"\n".join([*shown.lines(),*(["本机还有 "+str(len(open_))+" 条没有结果的留言，换程序不会改变它们，也不会自动重发：",*open_] if open_ else [])])
 
 
 def same_stores(facts,rec):
@@ -518,7 +522,10 @@ def replace():
         need(all(facts[k]==rec["receipt"].get(k) for k in facts),"update_changed")
         new=digest(j)
         if new==j["digest"] and rec["version"]==link.VERSION: return dict(updated=False,version=j["version"])
-        if rec["version"]!=link.VERSION: need(quiet(),"update_open")
+        if rec["version"]!=link.VERSION:
+            over,left=revoked()
+            need(over,"update_open")
+            if left: provision.trace(left)
         last=latest(j,"update")
         issued.yes(("上次没有生效，需要你重新确认。\n" if last and last["state"] in ("unsent","refused") else "")+"将给已安装的服务换上这份程序，只发 1 次写入，不自动重发：\n"+named(j)+
             "\n  编号  "+j["worker"]+"\n  地址  "+j["url"]+"，不变\n  程序  "+j["digest"][:12]+" 换成 "+new[:12]+"\n  版本号  "+

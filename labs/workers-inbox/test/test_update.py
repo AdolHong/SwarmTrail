@@ -1,6 +1,7 @@
 """Another program for the installed service: one write by number, and the pairing outlives it. Loopback platform only."""
 import copy
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -8,7 +9,8 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import test_real
-from studio import install,issued,link,pair,provision,real
+from studio import endpoint,install,issued,link,pair,provision,real
+from studio.endpoint import Endpoint
 from test_install import CREATE,DEPLOY,Killed
 from test_real import ENTRY
 
@@ -194,22 +196,51 @@ class Update(test_real.Real):
 
     # Another version number
 
-    def test_another_version_number_waits_for_a_proven_end_of_the_pairing(self):
-        space=link.gen()
-        home=link.folder(space)
-        link.save(link.HOME/"active",space)
-        with patch.object(link,"VERSION","0.2"):
+    def test_another_version_number_waits_for_the_word_that_the_pairing_was_revoked(self):
+        home=link.HOME
+        for obj,key,value in ((endpoint,"HOME",home),(endpoint,"ACTIVE",home/"pairing")): self.enterContext(patch.object(obj,key,value))
+        space,me,peer=link.gen(),link.gen(),link.gen()
+        folder=link.folder(space)
+        link.save(folder/"pairing",dict(space=space,version=link.VERSION,url=self.registered()["url"],local=False,self="bot-a",endpoint=me,conversation=link.gen(),issued=dict(service=link.gen())))
+        link.save(endpoint.ACTIVE,space)
+        end=Endpoint(endpoint.config(),offline=True)
+        def ends(**revoked): return [dict(endpoint=e,identity=i,sys="Linux",online=False,revoked=revoked.get(i.replace("-","_"))) for e,i in ((me,"bot-a"),(peer,"bot-b"))]
+        for text,tried in (("没有交出的话",0),("可能到了的话",1)):
+            end.run("INSERT INTO sent(key,conversation,body,ttl,made,tried) VALUES(?,?,?,?,?,?)",link.gen(),link.gen(),text,60,link.now(),tried)
+        kept=end.rows("SELECT * FROM sent")
+        with patch.object(link,"VERSION","9.9"):
             with self.assertRaises(link.Mismatch): issued.service()
+            for view in (None,dict(me=me,endpoints=ends())):
+                if view: end.put("view",view)
+                self.update(yes=1,code="update_open")
+            count=dict(unsent=1,unsure=1)
+            end.put("view",dict(me=me,endpoints=ends(bot_b=dict(at=link.now(),by=me,to=count,**{"from":count}))))
+            link.save(home/"opening",{})
             self.update(yes=1,code="update_open")
-            link.save(home/"closed",dict(space=link.gen()))
-            self.update(yes=1,code="update_open")
+            (home/"opening").unlink()
             self.sent(*FIRST)
-            link.save(home/"closed",dict(space=space))
             self.update(yes=1)
-            for words in ("0.1 换成 0.2","要重新配对"): self.assertIn(words,self.seen.getvalue())
+            for words in ("换成 9.9","要重新配对","已撤销 Linux（bot-b）","本机还有 2 条没有结果的留言","不会自动重发","没有交出的话","只存在本机，没有发出","可能到了的话","结果不明，可能已经入库"):
+                self.assertIn(words,self.seen.getvalue())
             self.sent(*FIRST,DEPLOY)
-            self.assertEqual(self.registered()["version"],"0.2")
+            self.assertEqual(self.registered()["version"],"9.9")
             issued.service()
+        self.assertEqual(end.rows("SELECT * FROM sent"),kept)
+
+    def test_what_is_sent_is_the_letters_program_alone(self):
+        """No part of the older desk, of tasks or of delegation goes to the platform, and every file that goes is checked."""
+        sent={m["name"]:install.base64.b64decode(m["content_base64"]).decode() for m in install.content(self.journal())["modules"]}
+        self.assertEqual(set(sent),{"issued-worker.mjs","mailbox.mjs","shared.mjs"})
+        for name,text in sent.items():
+            for found in re.findall(r"""(?:from|import)\s*\(?['"]([^'"]+)""",text): self.assertIn(found.removeprefix("./"),{*sent,"cloudflare:workers"},name)
+            self.assertNotRegex(text,r"delegat|claim\(|reviewer|AgentMailbox")
+        for changed in sent:
+            first=install.content
+            def content(*a):
+                out=first(*a)
+                return dict(out,modules=[dict(m,content_base64=m["content_base64"][:-4]+"AAAA") if m["name"]==changed else m for m in out["modules"]])
+            now=install.digest(self.journal())
+            with patch.object(install,"content",content): self.assertNotEqual(install.digest(self.journal()),now,changed)
 
 
 for name in dir(test_real.Real):

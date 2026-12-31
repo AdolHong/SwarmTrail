@@ -5,8 +5,8 @@ import json
 import sqlite3
 import sys
 
-from studio.link import CLOSED,DEFAULT,READ,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
-from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,halt,may_have_run,roles,select,unconfirmed
+from studio.link import CLOSED,DEFAULT,READ,Error,Unsure,folder,message,need,now,save,settings,receipt_errors,WORDS
+from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,halt,may_have_run,roles,unconfirmed
 from studio import provision,timeline
 from studio.original import anew,describe,lines
 from studio.timeline import outcome,refused
@@ -20,7 +20,7 @@ def parser():
     from studio.preserve import HELP
     p=argparse.ArgumentParser(prog="./trail",description="SwarmTrail · 在几台电脑之间收发留言和回复。当前仅限虚构资料。")
     # This version is for letters. A command left out of the list still works in a window that has the rights for it.
-    p.epilog="开窗、登记和收发见 ./trail pair --help。"+HELP
+    p.epilog="两台电脑互发留言见 ./trail pair --help。"+HELP
     p.add_argument("--json",action="store_true",help="供本地程序读取")
     s=p.add_subparsers(dest="cmd",metavar="command")
     for action,summary in [("start","开启试用并进入本机工作台"),("up","只启动网关和两端模型")]:
@@ -34,7 +34,7 @@ def parser():
         s.add_parser(action,help=summary)
     a=s.add_parser("new",help="按主题建群或私聊")
     a.add_argument("title")
-    a.add_argument("--with",dest="bots",default="atlas,iris,quill",help="成员编号，如 bot-a,bot-b")
+    a.add_argument("--with",dest="bots",default="atlas,iris,quill",help="成员编号，如 atlas,iris")
     a.add_argument("--dm",action="store_true",help="固定对象的私聊，--with 只选一个 Bot")
     for action,summary in [("ask","点名委托，默认按点名顺序接力"),("say","发留言")]:
         a=s.add_parser(action,**(dict(help=summary) if action=="say" else dict(description=summary)))
@@ -151,13 +151,6 @@ REVOKE="""将永久撤销 {}。
 它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
 
 
-REVOKE_LETTERS="""将永久撤销 {}。
-生效  以网关确认撤销为准。确认后它不能再读取和发送，还没送达的留言不再投递
-程序  那台电脑上的程序不一定已经停止，但收发不了
-保留  它已收到的内容、过去的记录，以及其他成员之间的会话和连接
-它不能以同一身份恢复。输入 yes 撤销，直接回车返回。"""
-
-
 # Shown right after a change of rights that also ends work. No device can have confirmed a stop yet, so none is claimed.
 CAUTION="结果被拒也不能证明没有执行，未查明前不要重派。"
 HALTED="若有未完成的委托，网关已停止放行，这不代表设备已经停下。执行情况用 ./trail trace 委托编号 查看。"+CAUTION+"已签收的留言不受影响。"
@@ -193,19 +186,9 @@ def run():
     if cmd in ("start","up"):
         cfg=provision.launch(local=a.local,minutes=a.minutes,service=a.service)
     else:
-        if cmd=="stop" and not (provision.HOME/"active").exists():
-            pending=provision.HOME/"pair-pending"
-            need(not pending.exists() or (folder(read(pending))/"sent").exists(),"never_published")
-        if cmd=="reconnect":
-            from studio.pair import recovery_error
-            try: cfg=settings()
-            except Error as exc: raise recovery_error(str(exc)) from None
-            except (OSError,ValueError,RecursionError,KeyError,TypeError): raise recovery_error("record_damaged") from None
-        else: cfg=settings()
+        cfg=settings()
     if cfg.get("web"):
         need(cmd in ("status","reconnect","stop","rooms","people","history","minutes","wait","trace"),"mac_window")
-    plain=cfg.get("letters") is True
-    if cfg.get("issued"): need(cmd not in ("ask","wait","pin") and not (cmd=="member" and (a.wake or a.delegate)),"letters_only")
     if cmd=="reconnect":
         with provision.exclusive():
             state=provision.reconnect(cfg)
@@ -222,8 +205,7 @@ def run():
         seen=provision.stopped(cfg)
         # An empty finding is a local simulation whose gateway process has ended. Nobody was left to ask.
         if not seen: return show({"closed":True,"checked":{}},"本机模拟已结束，它的网关进程已停止。")
-        far="" if not cfg.get("paired") else " 再到 "+("、".join(x[-1].upper() for x in sorted(provision.invited(cfg)-{"bot-a"}))+(" 两端" if len(provision.invited(cfg))>2 else " 端") if cfg.get("self") else "Ubuntu ")+"的解压目录执行 python3 -I -B trail pair retire，核对并清除那台设备的凭据。"
-        return show({"closed":True,"checked":seen},"窗口已关闭。"+far,*provision.told(cfg,seen))
+        return show({"closed":True,"checked":seen},"窗口已关闭。",*provision.told(cfg,seen))
     if cmd in ("start","desk"):
         from studio.desk import serve
         return serve(cfg)
@@ -241,7 +223,7 @@ def run():
         # Notes a device sent are kept on that device.
         pending=owner.pending()
         return show(pending,*([f"{p['op'] or '无法辨认'}  {p['key']}  {words[p['state']]}\n"+lines(p["shown"])+"\n"+anew(p["state"]=="unsure") for p in pending] or ["没有待核对的提交。"]),
-                    "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
+                    "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail notice list 查看。")
     if cmd=="receipt" and a.device:
         with receipt_errors(a.key,"是否结案以发出它的设备为准，这次无法核实最新状态"): result=owner.device_receipt(a.device,a.key)
         if result["status"]=="unknown": return show(result,"网关没有这台设备的该操作记录。未重发。这里没有原设备的结案依据，本次无法核实，以原设备为准。请勿重发，请在那台设备上按原号核对。")
@@ -255,7 +237,7 @@ def run():
             # The first step stands. Only the details are missing, and this machine has no record of its own to add.
             raise Unsure("网关已记录 "+a.device+" 的原操作 "+a.key+"，消息编号 "+ident+"，未重发。随后读取这条消息的投递和执行详情时没有得到可核实的答复，这一步无法核实。"
                 "是否结案以发出它的设备为准。请勿重发，稍后用同一条命令再次查询。（"+str(e)+"）",e.status) from None
-        return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*(x for x in trace_lines(data) if not (plain and x==NO_WORK)))
+        return show(dict(result,trace=data),"网关已记录设备的原操作，未重发。",*trace_lines(data))
     if cmd=="receipt":
         mine=owner.local(a.key)
         need(mine,"no_local_record")
@@ -278,24 +260,24 @@ def run():
         return show(result,here,"网关已收到并记录原操作，未重发。",answer.get("id") or answer.get("room") or a.key)
     if cmd=="trace":
         data=owner.trace(a.id)
-        return show(data,*(x for x in trace_lines(data) if not (plain and x==NO_WORK)))
+        return show(data,*trace_lines(data))
     if cmd in ("status","up","rooms","people","bot"):
         state=owner.snapshot()
         if cmd=="bot":
             bot=next((x for x in state["people"] if x["id"]==a.bot),None)
             need(bot,"not_found")
             if a.state=="revoked" and not a.yes:
-                provision.trace((REVOKE_LETTERS if plain else REVOKE).format(bot["name"]+"（"+bot["device"]+"）"))
+                provision.trace(REVOKE.format(bot["name"]+"（"+bot["device"]+"）"))
                 need(sys.stdin.readline(16).strip()=="yes","not_revoked")
             res=owner.actor(bot,a.state or bot["status"],a.name)
-            return show(res,"已更新 "+a.bot,*([HALTED] if a.state in ("paused","revoked") and not plain else []))
+            return show(res,"已更新 "+a.bot,*([HALTED] if a.state in ("paused","revoked") else []))
         if cmd=="rooms":
             return show(state["rooms"],*([f"{r['id'][:8]}  {r['title']}  "+("已归档" if r["archived"] else "、".join(r["members"])) for r in state["rooms"]] or ["暂无会话。"]))
         if cmd=="people":
             return show(state["people"],*[f"@{x['id']}  {x['name']} · {x['device']}  "+"/".join(LABEL[r] for r in x["caps"]) for x in state["people"]])
         live=[x["id"] for x in state["people"] if x["online"]]
         closing=(owner.link.home/"closing").exists()
-        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else ("Cloudflare 三端" if len(state["people"])>2 else "Cloudflare 两端") if cfg.get("self") else "Cloudflare 双机"
+        title="ChatGPT 与 Mac" if cfg.get("web") else "本机模拟" if cfg["local"] else "Cloudflare 双机"
         hint="执行 ./trail web check 核对回执。" if cfg.get("web") else "执行 ./trail desk 打开工作台。"
         return show(dict(local=cfg["local"],closing=closing,online=live,until=state["until"],pending=len(state["pending"]),
                          window_check=owner.window_check()),
@@ -325,7 +307,7 @@ def run():
     if cmd in ("archive","remove","member"):
         done=(owner.edit(r,archived=True) if cmd=="archive" else owner.member(r,a.bot,None,False) if cmd=="remove" else
               owner.member(r,a.bot,a.role,a.wake,a.publish,a.delegate))
-        return show(done,"已保存 "+done["room"],*([] if plain else [HALTED]))
+        return show(done,"已保存 "+done["room"],HALTED)
     if cmd in ("ask","say"):
         key=owner.number()
         try: answer=owner.write(dict(message(r,a.body,plan,False,parent,getattr(a,"ttl",600),key),mode=mode))
@@ -356,7 +338,7 @@ HINTS={
     "incompatible_state":"存储版本或结构不兼容。保留原件与全部伴随日志，使用原写入版本核对。",
     "draining":"已停收，请等待在途工作结束后再执行保全，勿重发。",
     "window_frozen":"已进入停写保全流程。保留原件和伴随日志，用离线检查核对，勿重发。",
-    "not_started":"找不到原活动窗口。三端禁用新建和发布，已有同版有效原窗才可在原管理端用 ./trail pair resume 恢复。仅在本机体验可用 ./trail start --local。",
+    "not_started":"找不到原活动窗口。仅在本机体验可用 ./trail start --local。",
     "closed":"这个试用窗口已结束。执行 ./trail start 新开一个窗口。",
     "expired":"试用已到期。执行 ./trail start 新开窗口。",
     "another_window":"另一个模式已在运行。用 ./trail status 查看，切换前请先保存记录再 ./trail stop。",
@@ -381,7 +363,6 @@ HINTS={
     "not_found":"没有找到这条记录。请核对编号和会话。",
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
     "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
-    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。请把想说的写成留言发给对方。",
     "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
     "actor_changed":"这个成员的状态已经变化。已撤销的不能恢复，用 ./trail people 查看。",
@@ -393,11 +374,10 @@ HINTS={
     "delegate_denied":"旁听成员不能发起委托。",
     "key_conflict":"网关已有同一编号的另一份内容，没有采用。请保留原记录并核对原操作。",
     "wait_timeout":"等待超时，原委托可能仍在执行。用 ./trail trace 委托编号 查看各分支进度，不用重发。",
-    "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。",
+    "need_key":"请提供完整的 32 位操作编号。本机所有者的操作用 ./trail pending 查看，设备留言的编号在发出它的设备上，用 trail notice list 查看。",
     "network":"连接中断。先用 ./trail pending 查看操作编号，再用 ./trail receipt 原编号 核对回执。",
     "disconnected":"连接已中断。用 ./trail status 看原窗口状态，记录仍在可用期内时可重新连接。",
     "stop_expired":"本机时钟认为窗口已到期，但没有证实远端已停用，所以不能说已关闭。密钥已保留。先核对本机时间，再执行一次 ./trail stop。确实过了到期时间的，网关不再给出可核验的答复，可以直接开新窗口，新的部署会取代旧窗口。",
-    "never_published":"配对包还没有发布过，没有开启任何窗口，不需要关闭。",
     "stop_incomplete":"没有证实窗口停用，旧凭据可能仍然有效。用来重试的凭据已保留，请稍后再执行 ./trail stop。",
     "stop_no_key":"没有证实窗口停用。本机的密钥已经不在，无法再向网关核验，也不能说已关闭。可以直接开新窗口，新的部署会取代旧窗口。",
     "inactive":"这个会话里没有能收信的成员，或成员已被暂停。没有保存，也没有发出。用 ./trail rooms 查看成员。",

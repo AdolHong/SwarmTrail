@@ -193,3 +193,9 @@ dd{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .presets{display:flex;flex-wrap:wrap;gap:5px}
 .mobile-options{display:none}
 @media(max-width:760px){.mobile-options{display:block}}
+.pair{display:flex;flex-direction:column;height:100dvh;max-width:860px;margin:auto}
+.pair #notes{flex:1;overflow:auto;padding:16px 28px;display:block}.pair #notice{padding:0 28px;background:#fdf6ec;color:var(--warn);font-size:.86rem}.pair #notice p{padding:8px 0;white-space:pre-wrap}
+.note{border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin:0 60px 12px 0}.note.mine{margin:0 0 12px 60px;background:var(--soft)}
+.note .plain{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
+.pair form{border-top:1px solid var(--line);padding:12px 28px 18px;display:grid;gap:8px}.pair textarea{width:100%;resize:vertical}.pair form .row{display:flex;justify-content:space-between;align-items:center}
+@media(max-width:600px){.pair #notes,.pair form,.pair header.top,.pair #notice{padding-inline:14px}.note,.note.mine{margin-inline:0}}

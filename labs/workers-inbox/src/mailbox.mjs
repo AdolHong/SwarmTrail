@@ -1,0 +1,318 @@
+// The mailbox of one long-lived pairing. LOCAL-ISSUER.md has the contract and the names.
+// Who may do what follows from the endpoints that the pairing was opened with, never from their number.
+import {DurableObject} from 'cloudflare:workers'
+import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,sameVersion,stamped} from './shared.mjs'
+
+const HOUR=3600_000, DAY=24*HOUR
+export const KEEP=30*DAY          // How long an unsigned note stays here at most, and all records of a revoked pairing.
+export const RECORD=365*DAY       // How long the record of a settled note stays.
+const QUIET=90_000                // Three missed heartbeats.
+const PER_DAY=200, LONGEST=4000   // Provisional guards against a runaway program, not a quota anybody was promised.
+const TRIES=5, BATCH=20, ASK=50
+const CHUNK=10_000                // Records removed at a time: two rows each, and a full year is more than a day's writes.
+
+const failure=e=>e instanceof Denied?json({error:e.message,...e.more},e.status):json({error:'internal_failure'},500)
+const refuse=(status,reason,more)=>{ throw Object.assign(new Denied(status,reason),{more}) }
+const send=(ws,body)=>{ try { ws.send(JSON.stringify(body)); return true } catch { return false } }
+const close=(ws,code,why)=>{ try { ws.close(code,why) } catch {} }
+export const codeOf=(pairing,code)=>digest('swarmtrail-revoke\n'+pairing+'\n'+code)
+
+export class Mailbox extends DurableObject {
+  constructor(ctx,env) {
+    super(ctx,env)
+    // Answered by the platform. It wakes nobody and keeps the object asleep between notes.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('pulse','pulse'))
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pairing (id TEXT PRIMARY KEY, version TEXT NOT NULL, digest TEXT,
+        code TEXT, over INTEGER, issuer_out INTEGER, purged INTEGER);
+      CREATE TABLE IF NOT EXISTS endpoints (id TEXT PRIMARY KEY, identity TEXT NOT NULL, sys TEXT NOT NULL, key TEXT NOT NULL,
+        issuer INTEGER NOT NULL, revoked INTEGER, by TEXT, stopped TEXT);
+      CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS notes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, op TEXT NOT NULL UNIQUE,
+        conversation TEXT NOT NULL, endpoint TEXT NOT NULL, in_reply_to TEXT, digest TEXT NOT NULL, stored INTEGER NOT NULL,
+        until INTEGER NOT NULL, settled INTEGER, body TEXT);
+      CREATE INDEX IF NOT EXISTS sent ON notes(endpoint,stored);
+      CREATE INDEX IF NOT EXISTS due ON notes(until) WHERE settled IS NULL;
+      CREATE INDEX IF NOT EXISTS done ON notes(settled) WHERE settled IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS left_over ON notes(seq) WHERE settled IS NOT NULL AND body IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS deliveries (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, state TEXT NOT NULL, pushed INTEGER,
+        at INTEGER, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS waiting ON deliveries(endpoint,seq) WHERE state='waiting';
+      CREATE TABLE IF NOT EXISTS tries (endpoint TEXT NOT NULL, at INTEGER NOT NULL);`)
+  }
+  all(q,...args) { return [...this.ctx.storage.sql.exec(q,...args)] }
+  one(q,...args) { return this.all(q,...args)[0]??null }
+  run(q,...args) { this.ctx.storage.sql.exec(q,...args) }
+  whole(f) { return this.ctx.storage.transactionSync(f) }
+  endpoints() { return this.all('SELECT * FROM endpoints ORDER BY rowid') }
+
+  // For the front of the service only. No request reaches these by itself.
+  open(p) {
+    return this.whole(()=>{
+      const cur=this.one('SELECT * FROM pairing')
+      if(cur) return cur.id===p.id && cur.digest===p.digest
+      this.run('INSERT INTO pairing VALUES(?,?,?,?,NULL,NULL,NULL)',p.id,VERSION,p.digest,p.code)
+      this.run('INSERT INTO conversations VALUES(?,?)',p.conversation.id,p.conversation.title)
+      for(const e of p.endpoints) this.run('INSERT INTO endpoints VALUES(?,?,?,?,?,NULL,NULL,NULL)',e.id,e.identity,e.sys,e.key,+(e.id===p.issuer))
+      return true
+    })
+  }
+  standing() {
+    const p=this.one('SELECT over,issuer_out FROM pairing')
+    return {open:!!p,over:!!p?.over,issuer:!p?.issuer_out}
+  }
+
+  // Time. Everything here goes by this clock alone, and nothing that happens later gives a note more of it.
+  settle(seq,now) {
+    if(!this.one("SELECT 1 FROM deliveries WHERE seq=? AND state='waiting'",seq)) this.run('UPDATE notes SET settled=? WHERE seq=? AND settled IS NULL',now,seq)
+  }
+  /** Ends what is still waiting of these notes. What had been handed over before keeps that mark: nobody knows its fate. */
+  end(rows,state,at) {
+    for(const {seq,endpoint} of rows) {
+      this.run("UPDATE deliveries SET state=?,at=? WHERE seq=? AND endpoint=? AND state='waiting'",state,at,seq,endpoint)
+      this.settle(seq,at)
+    }
+    return [...new Set(rows.map(r=>r.seq))]
+  }
+  sweep(now) {
+    const p=this.one('SELECT * FROM pairing')
+    if(!p) return []
+    if(p.over && now>=p.over+KEEP) {
+      // From here on nobody is let in any more, also while the rest of a very long record is still being removed.
+      if(!p.purged) {
+        for(const t of ['conversations','endpoints','tries']) this.run('DELETE FROM '+t)
+        this.run('UPDATE pairing SET digest=NULL,code=NULL,purged=1')
+      }
+      this.drop('ORDER BY seq')
+      return []
+    }
+    const changed=[]
+    for(const {seq,until} of this.all('SELECT seq,until FROM notes WHERE settled IS NULL AND until<=?',now))
+      changed.push(...this.end(this.all("SELECT seq,endpoint FROM deliveries WHERE seq=? AND state='waiting'",seq),'expired',until))
+    this.drop('WHERE settled<=? ORDER BY settled',now-RECORD)
+    return changed
+  }
+  drop(which,...args) {
+    const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')'
+    this.run('DELETE FROM deliveries WHERE seq IN '+seqs,...args)
+    this.run('DELETE FROM notes WHERE seq IN '+seqs,...args)
+  }
+  /** Bodies go only after the reason for it is on disk. Stopped in between, the next request or alarm does it. */
+  async clear() {
+    if(!this.one('SELECT 1 FROM notes INDEXED BY left_over WHERE settled IS NOT NULL AND body IS NOT NULL LIMIT 1')) return
+    await this.ctx.storage.sync()
+    this.run('UPDATE notes INDEXED BY left_over SET body=NULL WHERE settled IS NOT NULL AND body IS NOT NULL')
+  }
+  async schedule() {
+    const p=this.one('SELECT over,purged FROM pairing')
+    if(!p) return
+    if(p.purged) { if(this.one('SELECT 1 FROM notes LIMIT 1')) await this.ctx.storage.setAlarm(Date.now()+6*HOUR); return }
+    const due=this.one('SELECT min(until) AS at FROM notes WHERE settled IS NULL').at
+    const old=this.one('SELECT min(settled) AS at FROM notes WHERE settled IS NOT NULL').at
+    const at=Math.min(due??Infinity,old===null?Infinity:Math.max(Date.now(),Math.ceil((old+RECORD)/HOUR)*HOUR),p.over?p.over+KEEP:Infinity)
+    const next=await this.ctx.storage.getAlarm()
+    // An alarm that comes too early finds nothing and sets the right one. Only an earlier need is worth a write.
+    if(at<Infinity && (next===null || at<next)) await this.ctx.storage.setAlarm(at)
+  }
+  async alarm() {
+    const changed=this.whole(()=>this.sweep(Date.now()))
+    this.tell(changed)
+    await this.clear()
+    await this.schedule()
+  }
+
+  // Connections
+  sockets() {
+    const now=Date.now()
+    return this.ctx.getWebSockets().filter(ws=>{
+      if(ws.readyState!==1) return false
+      const heard=Math.max(ws.deserializeAttachment().at,this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()??0)
+      if(now-heard<QUIET) return true
+      close(ws,4000,'quiet')
+      return false
+    })
+  }
+  others(id,body) { for(const ws of this.sockets()) if(ws.deserializeAttachment().endpoint!==id) send(ws,body) }
+  /** The senders hear how their notes ended. Whoever is away asks after connecting again. */
+  tell(seqs) {
+    if(!seqs.length) return
+    const rows=seqs.map(seq=>this.one('SELECT * FROM notes WHERE seq=?',seq)).filter(Boolean)
+    for(const ws of this.sockets()) {
+      const mine=rows.filter(n=>n.endpoint===ws.deserializeAttachment().endpoint)
+      if(mine.length) send(ws,{event:'settled',notes:mine.map(n=>this.record(n))})
+    }
+  }
+  /** What this connection has not been given yet. The mark is written with the handing over, before anybody can have read it. */
+  pump() {
+    for(const ws of this.sockets()) {
+      const meta=ws.deserializeAttachment()
+      const rows=this.all(`SELECT n.* FROM deliveries d JOIN notes n ON n.seq=d.seq
+        WHERE d.endpoint=? AND d.state='waiting' AND d.seq>? ORDER BY d.seq LIMIT ?`,meta.endpoint,meta.last,BATCH)
+      if(!rows.length) continue
+      this.whole(()=>{ for(const n of rows) this.run('UPDATE deliveries SET pushed=? WHERE seq=? AND endpoint=? AND pushed IS NULL',Date.now(),n.seq,meta.endpoint) })
+      ws.serializeAttachment({...meta,last:rows.at(-1).seq})
+      send(ws,{event:'notes',notes:rows.map(({seq,op,settled,...n})=>({...n,key:op}))})
+    }
+  }
+  webSocketMessage(ws) { close(ws,1008,'closed') }
+  webSocketClose(ws,code) {
+    if(code!==1006) close(ws,1000,'closed')
+    this.others(ws.deserializeAttachment().endpoint,{event:'change'})
+  }
+  webSocketError(ws) { close(ws,1011,'closed') }
+
+  // Requests
+  record(n) {
+    return {key:n.op,id:n.id,conversation:n.conversation,endpoint:n.endpoint,in_reply_to:n.in_reply_to,digest:n.digest,stored:n.stored,until:n.until,
+      to:this.all('SELECT endpoint,state,pushed,at FROM deliveries WHERE seq=?',n.seq).map(d=>({...d,pushed:d.pushed!==null}))}
+  }
+  async say(me,m,now) {
+    check(exact(m,['op','key','conversation','in_reply_to','body','ttl']) && isID(m.key) && isID(m.conversation) &&
+      (m.in_reply_to===null || isID(m.in_reply_to)) && typeof m.body==='string' && m.body.trim() && [...m.body].length<=LONGEST &&
+      Number.isSafeInteger(m.ttl) && m.ttl>=5 && m.ttl*1000<=KEEP)
+    const mark=await digest([m.key,m.conversation,m.in_reply_to??'',m.body].join('\n'))
+    return this.whole(()=>{
+      const before=this.one('SELECT * FROM notes WHERE op=?',m.key)
+      if(before) {
+        check(before.endpoint===me.id && before.digest===mark,409,'key_conflict')
+        return this.record(before)
+      }
+      check(this.one('SELECT 1 FROM conversations WHERE id=?',m.conversation),404,'conversation_unavailable')
+      const to=this.endpoints().filter(e=>e.id!==me.id && !e.revoked)
+      check(to.length,409,'no_recipient')
+      if(m.in_reply_to) {
+        const n=this.one('SELECT seq,conversation FROM notes WHERE id=?',m.in_reply_to)
+        check(n,404,'reply_gone')
+        check(n.conversation===m.conversation && this.one("SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'",n.seq,me.id),404,'reply_unavailable')
+      }
+      const room=this.room(me,now)
+      if(room.left<1) refuse(429,'daily_limit',{next:room.next})
+      const seq=this.one(`INSERT INTO notes(id,op,conversation,endpoint,in_reply_to,digest,stored,until,body) VALUES(?,?,?,?,?,?,?,?,?) RETURNING seq`,
+        crypto.randomUUID().replaceAll('-',''),m.key,m.conversation,me.id,m.in_reply_to,mark,now,now+m.ttl*1000,m.body).seq
+      for(const e of to) this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,e.id)
+      return this.record(this.one('SELECT * FROM notes WHERE seq=?',seq))
+    })
+  }
+  /** New notes of one endpoint, each counted for 24 hours from the moment it was stored. */
+  room(me,now) {
+    const {n,first}=this.one('SELECT count(*) AS n,min(stored) AS first FROM notes WHERE endpoint=? AND stored>?',me.id,now-DAY)
+    return {max:PER_DAY,left:Math.max(0,PER_DAY-n),next:n<PER_DAY?null:first+DAY,longest:LONGEST}
+  }
+  ack(me,m,now) {
+    check(exact(m,['op','notes']) && Array.isArray(m.notes) && m.notes.length>0 && m.notes.length<=ASK &&
+      m.notes.every(x=>exact(x,['id','digest']) && isID(x.id) && isSecret(x.digest)))
+    const changed=[]
+    const notes=this.whole(()=>m.notes.map(x=>{
+      const n=this.one('SELECT seq,digest FROM notes WHERE id=?',x.id)
+      const d=n && this.one('SELECT state FROM deliveries WHERE seq=? AND endpoint=?',n.seq,me.id)
+      if(!d) return {id:x.id,state:'unknown'}
+      if(n.digest!==x.digest) return {id:x.id,state:'other_content'}
+      if(d.state==='waiting') changed.push(...this.end([{seq:n.seq,endpoint:me.id}],'acked',now))
+      return {id:x.id,state:d.state==='waiting'?'acked':d.state}
+    }))
+    this.tell(changed)
+    return {notes}
+  }
+  status(me,m) {
+    check(exact(m,['op','keys']) && Array.isArray(m.keys) && m.keys.length>0 && m.keys.length<=ASK && m.keys.every(isID))
+    return {notes:m.keys.map(key=>{
+      const n=this.one('SELECT * FROM notes WHERE op=?',key)
+      return n?this.record(n):{key,state:'unknown'}
+    })}
+  }
+  cancel(me,m,now) {
+    check(exact(m,['op','key']) && isID(m.key))
+    const changed=this.whole(()=>{
+      const n=this.one('SELECT seq FROM notes WHERE op=? AND endpoint=?',m.key,me.id)
+      check(n,404,'note_unavailable')
+      const rows=this.all("SELECT seq,endpoint FROM deliveries WHERE seq=? AND state='waiting'",n.seq)
+      check(rows.length || this.one("SELECT 1 FROM deliveries WHERE seq=? AND state='cancelled'",n.seq),409,'already_final')
+      return this.end(rows,'cancelled',now)
+    })
+    this.tell(changed)
+    return this.record(this.one('SELECT * FROM notes WHERE op=?',m.key))
+  }
+  view(me,m,now) {
+    check(exact(m,['op']))
+    const live=new Set(this.sockets().map(ws=>ws.deserializeAttachment().endpoint)), p=this.one('SELECT * FROM pairing')
+    return {pairing:p.id,me:me.id,now,over:p.over,conversations:this.all('SELECT * FROM conversations'),room:this.room(me,now),
+      endpoints:this.endpoints().map(e=>({endpoint:e.id,identity:e.identity,sys:e.sys,issuer:!!e.issuer,online:live.has(e.id),
+        revoked:e.revoked?{at:e.revoked,by:e.by,...JSON.parse(e.stopped)}:null}))}
+  }
+  /** The person's own code. Every caller has its own count of failures, so a found computer cannot lock the other one out. */
+  async proven(me,code,now) {
+    const given=typeof code==='string' && /^[0-9a-f]{32}$/.test(code)?await codeOf(this.one('SELECT id FROM pairing').id,code):null
+    const result=this.whole(()=>{
+      this.run('DELETE FROM tries WHERE at<=?',now-HOUR)
+      const {n,first}=this.one('SELECT count(*) AS n,min(at) AS first FROM tries WHERE endpoint=?',me.id)
+      if(n>=TRIES) return {reason:'code_locked',next:first+HOUR}
+      if(given && equal(given,this.one('SELECT code FROM pairing').code)) return null
+      this.run('INSERT INTO tries VALUES(?,?)',me.id,now)
+      return {reason:'wrong_code',left:TRIES-1-n}
+    })
+    if(result) { const {reason,...more}=result; refuse(reason==='wrong_code'?403:429,reason,more) }
+  }
+  async revoke(me,m,now) {
+    check(exact(m,['op','endpoint','code']) && isID(m.endpoint))
+    await this.proven(me,m.code,now)
+    const {gone,changed}=this.whole(()=>{
+      const e=this.one('SELECT * FROM endpoints WHERE id=?',m.endpoint)
+      check(e,404,'endpoint_unavailable')
+      if(e.revoked) return {gone:e,changed:[]}
+      const to=this.all("SELECT seq,endpoint,pushed FROM deliveries WHERE endpoint=? AND state='waiting'",e.id)
+      const from=this.all("SELECT d.seq,d.endpoint,d.pushed FROM notes n JOIN deliveries d ON d.seq=n.seq WHERE n.settled IS NULL AND n.endpoint=? AND d.state='waiting'",e.id)
+      const count=rows=>({unsent:rows.filter(r=>r.pushed===null).length,unsure:rows.filter(r=>r.pushed!==null).length})
+      this.run('UPDATE endpoints SET revoked=?,by=?,stopped=? WHERE id=?',now,me.id,JSON.stringify({to:count(to),from:count(from)}),e.id)
+      const changed=this.end([...to,...from],'stopped',now)
+      if(e.issuer) this.run('UPDATE pairing SET issuer_out=?',now)
+      // With nobody left to talk to, the pairing is over, and its records have their last 30 days.
+      if(this.endpoints().filter(x=>!x.revoked).length<2) this.run('UPDATE pairing SET over=? WHERE over IS NULL',now)
+      return {gone:this.one('SELECT * FROM endpoints WHERE id=?',e.id),changed}
+    })
+    for(const ws of this.ctx.getWebSockets()) if(ws.deserializeAttachment().endpoint===gone.id) close(ws,4003,'revoked')
+    this.tell(changed)
+    this.others(gone.id,{event:'change'})
+    return {endpoint:gone.id,identity:gone.identity,sys:gone.sys,issuer:!!gone.issuer,at:gone.revoked,by:gone.by,...JSON.parse(gone.stopped)}
+  }
+  async recode(me,m,now) {
+    check(exact(m,['op','code','next']) && isSecret(m.next))
+    check(me.issuer,403,'issuer_only')
+    await this.proven(me,m.code,now)
+    this.run('UPDATE pairing SET code=?',m.next)
+    return {changed:true}
+  }
+  connect(me,now) {
+    check(!this.sockets().some(ws=>ws.deserializeAttachment().endpoint===me.id),409,'already_connected')
+    const [client,ws]=Object.values(new WebSocketPair())
+    this.ctx.acceptWebSocket(ws)
+    ws.serializeAttachment({endpoint:me.id,at:now,last:0})
+    send(ws,{event:'ready',endpoint:me.id,space:this.one('SELECT id FROM pairing').id,version:VERSION})
+    this.others(me.id,{event:'change'})
+    this.pump()
+    return new Response(null,{status:101,webSocket:client})
+  }
+  async fetch(req) {
+    const claims=JSON.parse(req.headers.get('X-SwarmTrail-Claims'))
+    return stamped(req,claims.pairing,async r=>{
+      try {
+        const now=Date.now(), p=this.one('SELECT * FROM pairing')
+        check(p,403,'not_paired')
+        this.tell(this.whole(()=>this.sweep(now)))
+        check(!this.one('SELECT purged FROM pairing').purged,410,'pairing_gone')
+        const me=this.one('SELECT * FROM endpoints WHERE id=?',claims.endpoint)
+        check(me && equal(me.key,claims.key) && me.identity===claims.identity && equal(await bearer(r),me.key),403,'wrong_grant')
+        // Before anything is read or written for it.
+        check(!me.revoked,410,'revoked')
+        check(sameVersion(p.version),409,'stored_version')
+        await this.clear()
+        if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
+        const m=await input(r)
+        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode'].includes(m.op),400,'bad_operation')
+        const result=await this[m.op](me,m,now)
+        await this.clear()
+        await this.schedule()
+        if(['say','ack'].includes(m.op)) this.pump()
+        return json(result,200,m.op==='revoke' && result.issuer?{'X-SwarmTrail-Retire':'1'}:{})
+      } catch(e) { return failure(e) }
+    })
+  }
+}

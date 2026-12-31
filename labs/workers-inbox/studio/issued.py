@@ -1,29 +1,26 @@
-"""Windows issued on the owner's machine for one service that is installed once. The contract is LOCAL-ISSUER.md.
+"""A pairing signed on the owner's machine for one service that is installed once. The contract is LOCAL-ISSUER.md.
 
-End A holds the signing key and signs; the key is only ever read by issue.mjs. B and C hold one grant and one member
-key each. Nothing here deploys, reconfigures or deletes anything. install.py does the one installation, and refuses
+The Mac holds the signing key; it is only ever read by issue.mjs. Every computer makes its own key and keeps it. The code
+that revokes is shown once and is in no file of any computer. Nothing here deploys, reconfigures or deletes anything. install.py does the one installation, and refuses
 every address except a loopback stand-in.
 """
 import base64
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
 import subprocess
 import sys
-import time
 
-from agents.agent import encoded
 from studio import host,link,provision,real
-from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure,settings,view
+from studio.endpoint import ACTIVE,Endpoint,called,config
+from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure
 
-SKEW=60_000
 PART="[A-Za-z0-9_-]+"
 GRANT=PART+"[.]"+PART+"[.]"+PART
-# A verdict of the service that the opening did not happen and never will as it stands.
-REFUSED={"round_open","wrong_round","key_used","round_used","service_retired","bad_opening"}
+FIELDS={"v","aud","pairing","endpoint","identity","key","sys","jti","until"}
+MAC,OTHER="bot-a","bot-b"       # This version pairs two computers. Nothing below the commands depends on that.
 
 
 def record(): return link.BASE/"service.json"
@@ -55,7 +52,7 @@ def node(action,path,data=None):
     need(program,"node_missing")
     done=subprocess.run([program,str(PACKAGE/"studio/issue.mjs"),action,str(path)],input=data,text=True,capture_output=True,
                         timeout=30,env={"PATH":os.environ.get("PATH","/usr/bin:/bin")})
-    need(done.returncode==0,"approval_changed" if action=="verify" else "issuer_missing")
+    need(done.returncode==0,"issuer_missing")
     return json.loads(done.stdout)
 
 
@@ -114,14 +111,12 @@ def shown(rec): return dict(service=rec["service"],url=rec["url"],issuer=rec["ki
 # Asking the service
 
 class Owner(Link):
-    """A short-lived owner grant that opens nothing. It only reads the book of rounds, or retires the service."""
-    def __init__(self,rec):
-        at=now()//1000
+    """One short errand of the signing machine: read where the service stands, or open a pairing. It never reads a note."""
+    def __init__(self,rec,pairing=None):
         self.secret=secrets.token_urlsafe(32)
-        claims=dict(v=1,aud=rec["service"],round=1,space=gen(),sub="me",key=proof(self.secret),sys=system(),jti=gen(),nbf=at-30,exp=at+90)
-        self.grant=node("sign",key(rec),json.dumps([claims]))["grants"][0]
-        self.cfg=dict(space=claims["space"],end=(at+90)*1000,url=rec["url"],local=rec["local"],issued=dict(service=rec["service"]),self="bot-a")
+        self.cfg=dict(space=pairing or gen(),url=rec["url"],local=rec["local"],issued=dict(service=rec["service"]))
         self.who="me"
+        self.grant=sign(rec,[claims(rec,self.cfg["space"],"owner",None,proof(self.secret),system(),now()//1000+300)])[0]
         self.connect()
 
     def headers(self): return {"Authorization":"Bearer "+self.secret,"X-SwarmTrail-Grant":self.grant}
@@ -130,73 +125,51 @@ class Owner(Link):
 def system(): return "macOS" if sys.platform=="darwin" else "Linux"
 
 
-def status(ask,rec):
-    try: state=ask.api(dict(op="status"))
+def claims(rec,pairing,identity,endpoint,key,sys_,until=None):
+    return dict(v=2,aud=rec["service"],pairing=pairing,endpoint=endpoint,identity=identity,key=key,sys=sys_,jti=gen(),until=until)
+
+
+def sign(rec,every):
+    signed=node("sign",key(rec),json.dumps(every))
+    need(signed["kid"]==rec["kid"],"issuer_missing")
+    return signed["grants"]
+
+
+def look(rec):
+    try: state=Owner(rec).api(dict(op="standing"))
     except Error as e:
+        if str(e)=="service_retired": retired(rec)
         if (e.outside or str(e)=="network") and not isinstance(e,link.Mismatch): raise Error("status_unknown") from None
         raise
-    need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"],"wrong_service")
-    need(type(state.get("round")) is int and type(state.get("now")) is int and type(state.get("retired")) is bool and
-         ((state.get("state")=="none" and state["round"]==0 and state.get("space") is None) or
-          (state.get("state")!="none" and state["round"]>0 and isinstance(state.get("space"),str) and re.fullmatch(ID,state["space"]))) and
-         state.get("state") in ("none","opening","open","closed","expired"),"wrong_service")
+    need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"] and state.get("state") in ("none","opening","open","over"),"wrong_service")
     return state
 
 
-def look(rec): return status(Owner(rec),rec)
+def retired(rec): save(record(),dict(rec,state="retired"))
 
 
-def over(cfg):
-    """The second half of a confirmed close: the book of rounds says so too."""
-    ask=Link(cfg,"me")
-    ask.asking=True
-    try: state=status(ask,dict(service=cfg["issued"]["service"],kid=cfg["issued"]["kid"]))
-    except Error: return False
-    return state["round"]>cfg["issued"]["round"] or state["round"]==cfg["issued"]["round"] and state["state"]=="closed"
+# The program for the other computer, once
 
-
-# Programs for the invited ends, once
-
-OTHERS=("bot-b","bot-c")
-
-
-def invited():
-    """The other ends that got a program. A window opens when exactly these have answered."""
-    path=link.BASE/"invited.json"
-    if not path.exists(): return OTHERS
-    ends=read(path)
-    need(isinstance(ends,list) and ends and tuple(ends)==tuple(x for x in OTHERS if x in ends),"record_damaged")
-    return tuple(ends)
-
-
-def bundles(ends=None):
+def bundle():
     from studio import pair
     need(sys.platform=="darwin","mac_required")
     rec=service()
-    revision,files=provision.release(pair.FILES)
     wheel=link.BASE/pair.WHEEL
     need(wheel.is_file(),"wheel_missing")
     link.check_wheel(wheel)
-    made=[]
-    place=secure(link.BASE/"bundles")
-    ends=[x for x in OTHERS if x in (ends or OTHERS)]
-    for who in OTHERS: (place/(who+".zip")).unlink(missing_ok=True)
-    for who in ends:
-        path=place/(who+".zip")
-        info={"service.json":dict(v=1,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=who,revision=revision)}
-        made.append(pair.packed(path,info,files,wheel))
-    save(link.BASE/"invited.json",ends)
-    return dict(bundles=made)
+    path=secure(link.BASE/"bundles")/(OTHER+".zip")
+    path.unlink(missing_ok=True)
+    info=dict(v=2,version=link.VERSION,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=OTHER)
+    return pair.packed(path,{"service.json":info},provision.release(pair.FILES)[1],wheel)
 
 
 def package():
-    """Which end of which service this unpacked folder is."""
-    from studio import pair
+    """Which computer of which service this unpacked folder is for."""
     path=PACKAGE/"service.json"
     need(path.is_file() and not path.is_symlink(),"missing_manifest")
     info=json.loads(path.read_text())
-    need(isinstance(info,dict) and set(info)=={"v","service","kid","url","local","self","revision"} and info["v"]==1 and
-         info["self"] in OTHERS and info["revision"]==provision.release(pair.FILES)[0],"wrong_window")
+    link.matching(info.get("version") if isinstance(info,dict) else None)
+    need(set(info)=={"v","version","service","kid","url","local","self"} and info["v"]==2 and info["self"]==OTHER,"wrong_package")
     need(real.usable(info),"wrong_service")
     return info
 
@@ -204,316 +177,220 @@ def package():
 def bundled(): return (PACKAGE/"service.json").exists()
 
 
-def current():
-    """The window this end is in now."""
-    info=package()
-    need((HOME/"active").exists(),"join_first")
-    cfg=settings()
-    need(cfg.get("issued",{}).get("service")==info["service"] and cfg["self"]==info["self"] and cfg["revision"]==info["revision"],"wrong_window")
-    return cfg
+# Pairing
 
-
-# Every round
-
-def following(info): return HOME/("next-"+info["self"])
+def answer_file(): return HOME/"answer"
 
 
 def join():
-    """A new member key for the coming round. Asking again before it is used gives the same receipt."""
+    """A new key for this computer. Asking again before it is used gives the same receipt."""
     from studio import pair
     info=package()
     if (PACKAGE/pair.WHEEL).is_file(): link.install_wheel(PACKAGE/pair.WHEEL)
     link.wheel()
-    path=following(info)
-    if not path.exists(): save(path,dict(service=info["service"],key=secrets.token_urlsafe(32)))
-    saved=read(path)
-    need(saved["service"]==info["service"],"wrong_window")
-    mine=proof(saved["key"])
-    provision.trace("本机是 "+info["self"]+"，本轮指纹 "+pair.mark(mine)+"。请和 A 批准时显示的核对。")
-    return dict(v=1,service=info["service"],self=info["self"],system=system(),proof=mine)
+    secure(link.BASE)
+    secure(HOME)
+    if not answer_file().exists() or read(answer_file())["service"]!=info["service"]:
+        save(answer_file(),dict(service=info["service"],key=secrets.token_urlsafe(32),endpoint=gen()))
+    mine=read(answer_file())
+    provision.trace("本机指纹 "+mark(proof(mine["key"]))+"。把下面一行交给 Mac，请和 Mac 批准时显示的指纹核对。")
+    return dict(v=2,service=info["service"],self=info["self"],endpoint=mine["endpoint"],system=system(),proof=proof(mine["key"]))
 
 
-def window(rec,round,space,until,who,revision):
-    return dict(space=space,version=link.VERSION,url=rec["url"],revision=revision,end=until,local=rec["local"],paired=True,letters=True,self=who,
-                issued=dict(service=rec["service"],kid=rec["kid"],round=round))
+def mark(digest):
+    """Short enough to read out. It is already a digest of the key."""
+    return digest[:4]+" "+digest[4:8]
 
 
-def receipts(rec,lines,ends):
-    """One receipt from each of these ends, no fewer and no others."""
-    need(isinstance(lines,list) and 0<len(lines)==len(ends),"three_receipts")
-    good=[x for x in lines if isinstance(x,dict) and set(x)=={"v","service","self","system","proof"} and type(x["v"]) is int and x["v"]==1 and x["self"] in ends and
-          x["service"]==rec["service"] and x["system"] in ("Linux","macOS") and isinstance(x["proof"],str) and
-          re.fullmatch("[A-Za-z0-9_-]{43}",x["proof"])]
-    need(len(good)==len({x["self"] for x in good})==len({x["proof"] for x in good})==len(ends),"three_receipts")
-    return sorted(good,key=lambda x:x["self"])
+def receipt(rec,x):
+    need(isinstance(x,dict) and set(x)=={"v","service","self","endpoint","system","proof"} and x["v"]==2 and x["self"]==OTHER and x["service"]==rec["service"] and
+         x["system"] in ("Linux","macOS") and all(isinstance(x[k],str) and re.fullmatch(p,x[k]) for k,p in (("endpoint",ID),("proof","[A-Za-z0-9_-]{43}"))),"bad_receipt")
+    return x
 
 
-def display(remote):
-    from studio import pair
-    return "\n".join("  "+x["self"]+"  "+x["system"]+"  指纹 "+pair.mark(x["proof"]) for x in remote)
+def prepare(info,pairing,endpoint,conversation,identity,secret,grant):
+    """The folder of one pairing on this machine. The caller decides whether it becomes the current one."""
+    cfg=dict(space=pairing,version=link.VERSION,url=info["url"],local=info["local"],self=identity,endpoint=endpoint,conversation=conversation,
+             issued=dict(service=info["service"],kid=info["kid"]))
+    home=folder(pairing)
+    save(home/"token",secret)
+    save(home/"grant",grant)
+    save(home/"pairing",cfg)
+    host.route_for(cfg,False)
+    return cfg
 
 
-def approve(minutes,answer):
-    from studio import pair
+def enter(cfg):
+    """From now on this is the pairing of this machine. The records of the one before stay, its receiver does not."""
+    if ACTIVE.exists() and read(ACTIVE)!=cfg["space"]:
+        old=config(old=True)
+        Endpoint(old,offline=True).stop()
+        if host.service_path(old).exists():
+            host.autostart(old,False)
+            provision.trace("旧配对的开机自动上线已关闭。新配对默认不开，需要时执行 pair autostart on。")
+    save(ACTIVE,cfg["space"])
+    return Endpoint(cfg).start()
+
+
+def code():
+    """128 random bits in groups to be written down. Only a digest of it ever leaves here, and no file has it."""
+    return secrets.token_hex(16)
+
+
+def grouped(x): return " ".join(x[i:i+4] for i in range(0,32,4))
+
+
+def digest(pairing,x): return proof("swarmtrail-revoke\n"+pairing+"\n"+x)
+
+
+def typed(ask):
+    """The code as the person has it on paper. One that cannot be right is not even sent, and costs no attempt."""
+    x=re.sub(r"[\s-]","",ask()).lower()
+    need(re.fullmatch("[0-9a-f]{32}",x),"code_format")
+    return x
+
+
+def show(new,ask):
+    provision.trace("撤销码（只显示这一次）\n\n    "+grouped(new)+"\n\n请现在抄在纸上并自己保管，不要存进任何一台电脑。以后在任何一台上撤销电脑、或更换这个码，都要用到它。"
+                    "\n丢了不影响收发，但不能撤销，也不能换码，只能到 Cloudflare 控制台停掉服务。抄好后，请输入最后一组四位。")
+    need(ask().strip().lower()==new[-4:],"code_not_kept")
+
+
+def approve(answer,ask):
+    """Two computers become a pair, with their conversation, and stay one until somebody revokes."""
     need(sys.platform=="darwin","mac_required")
-    need(5<=minutes<=120,"pair_duration")
     rec=service()
-    old=settings(over=True) if (HOME/"active").exists() else None
-    if old and not old.get("issued"): pair.available()
-    if old and old.get("issued"):
-        prior=folder(old["space"])
-        need(not os.path.lexists(prior/"closing"),"stop_incomplete")
-        if now()<old["end"] and provision.stopped(old) is None:
-            need(not os.path.lexists(prior/"opening"),"unfinished_round")
-            need(os.path.lexists(prior/"opened"),"approval_changed")
+    pending=HOME/"opening"
+    if pending.exists(): return finish(rec,read(pending))
     state=look(rec)
-    need(not state["retired"],"service_retired")
-    # The service decides whether the last round is over. What this machine believes does not count.
-    need(state["state"] in ("none","closed","expired"),"round_open")
-    need(abs(now()-state["now"])<=SKEW,"clock_off")
-    if old and old.get("issued") and state["state"]=="closed" and old["space"]==state["space"]:
-        need(provision.stopped(old),"stop_incomplete")
-    checked=""
+    if state["state"]=="open" and ACTIVE.exists() and read(ACTIVE)==state["pairing"] and (folder(state["pairing"])/"handover").exists():
+        provision.trace("已经配对。下面仍是当时给 Linux 的那一行，没有新签发。要换电脑，请先执行 pair revoke。")
+        return read(folder(state["pairing"])/"handover")
+    need(state["state"] in ("none","over"),"pairing_open")
     if rec.get("receipt"):
         from studio import install
         install.recheck(rec)
-        checked="安装回执已只读重核，没有变化。"
-    ends=invited()
-    remote=receipts(rec,answer(ends),ends)
-    round=state["round"]+1
-    start=state["now"]//1000
-    until=(start+minutes*60)*1000
-    lines=display(remote)
-    yes("将批准"+("这两端" if len(remote)>1 else "这一端")+"，并开启第 "+str(round)+" 轮：\n"+lines+"\n到期  "+time.strftime("%m-%d %H:%M",time.localtime(until/1000))+
-        "，服务  "+rec["url"]+"\n系统名称由对方自报。请和"+("两端" if len(remote)>1 else "对方")+" join 时显示的指纹核对。"+checked+"不会发布或修改服务。输入 yes 批准，其他输入都会放弃。")
-    cfg=window(rec,round,gen(),until,"bot-a",provision.release(pair.FILES)[0])
-    home=folder(cfg["space"])
-    active=(HOME/"active").read_text() if old else None
-    try:
-        host.check(cfg)
-        keys={who:secrets.token_urlsafe(32) for who in ("me","bot-a")}
-        people=[("me",system(),proof(keys["me"])),("bot-a",system(),proof(keys["bot-a"])),*((x["self"],x["system"],x["proof"]) for x in remote)]
-        claims=[dict(v=1,aud=rec["service"],round=round,space=cfg["space"],sub=who,key=digest,sys=its,jti=gen(),nbf=start,exp=until//1000)
-                for who,its,digest in people]
-        signed=node("sign",key(rec),json.dumps(claims))
-        need(signed["kid"]==rec["kid"],"issuer_missing")
-        save(home/"config",cfg)
-        for who,value in keys.items(): save(home/(who+".token"),value)
-        for who,grant in zip(("me","bot-a"),signed["grants"]): save(home/(who+".grant"),grant)
-        save(home/"enrolled",remote)
-        save(home/"approved",dict(grants=signed["grants"],shown=lines))
-        save(home/"opening",dict(at=now(),digest=proof("\n".join(signed["grants"]))))
+    x=receipt(rec,answer())
+    provision.trace("将把这台 Mac 和下面这台电脑配对：\n  "+called(x["self"])+"  "+x["system"]+"  指纹 "+mark(x["proof"])+
+        "\n一次配对，一直有效，直到你撤销其中一台。两台之间建立一个对话，互相可以留言。\n系统名称由对方自报，请核对指纹。输入 yes 继续，其他输入都会放弃。")
+    need(ask().strip()=="yes","not_confirmed")
+    link.wheel()
+    host.loads(HOME,"pair")
+    new=code()
+    show(new,ask)
+    pairing,mine,secret,conversation=gen(),gen(),secrets.token_urlsafe(32),gen()
+    grants=sign(rec,[claims(rec,pairing,MAC,mine,proof(secret),system()),claims(rec,pairing,x["self"],x["endpoint"],x["proof"],x["system"])])
+    try: prepare(rec,pairing,mine,conversation,MAC,secret,grants[0])
     except BaseException:
-        shutil.rmtree(home)     # Nothing has left this machine, and all of it was made a moment ago.
+        shutil.rmtree(folder(pairing))      # Nothing has left this machine, and all of it was made a moment ago.
         raise
-    save(HOME/"active",cfg["space"])
-    try: return opened(cfg)
-    except Error as e:
-        if not e.outside and str(e) in REFUSED:
-            # Refused for good. Keep no key for a round that never was.
-            shutil.rmtree(home)
-            if active is None: (HOME/"active").unlink()
-            else: save(HOME/"active",json.loads(active))
-        raise
+    save(folder(pairing)/"handover",grants[1])
+    save(pending,dict(op="open",pairing=pairing,grants=grants,issuer=mine,code=digest(pairing,new),conversation=dict(id=conversation,title="Mac 和 Linux")))
+    return finish(rec,read(pending))
 
 
-def opened(cfg):
+def finish(rec,opening):
     """Send the opening. The same one may be sent again: the service opens it once and gives the same answer."""
-    from studio import pair
-    home=folder(cfg["space"])
-    grants=read(home/"approved")["grants"]
-    host.route_for(cfg)
-    me=Link(cfg,"me")
-    try: result=me.api(dict(op="open",grants=grants))
+    pairing=opening["pairing"]
+    try: need(Owner(rec,pairing).api({k:v for k,v in opening.items() if k!="pairing"}).get("opened")==pairing,"incomplete_receipt")
     except Error as e:
         if e.outside or str(e)=="network": raise Error("opening_unknown") from None
+        # Only these prove that this pairing was never opened. Any other no may follow an opening whose answer was lost.
+        if str(e) in ("bad_opening","key_used","pairing_used","pairing_open"):
+            (HOME/"opening").unlink()
+            shutil.rmtree(folder(pairing))
+            provision.trace("网关明确拒绝了这次配对。刚才抄下的撤销码作废。")
+        elif str(e) in ("pairing_over","service_retired"): (HOME/"opening").unlink()
         raise
-    need(result.get("opened")==cfg["issued"]["round"] and result.get("space")==cfg["space"] and result.get("until")==cfg["end"],"wrong_service")
-    save(home/"opened",now())
-    (home/"opening").unlink()
-    ready=pair.start_mac(cfg,me)
-    provision.trace("第 "+str(cfg["issued"]["round"])+" 轮已开启。所有者和 A 端材料留在本机。"+("分别执行 " if len(grants)>3 else "执行 ")+" 和 ".join("pair handoff "+x["self"] for x in read(home/"enrolled"))+"，"+("每次" if len(grants)>3 else "")+"只交给指定端。")
-    return dict(ready,round=cfg["issued"]["round"])
-
-
-def evidence(cfg,rec):
-    """Verify every saved grant with the original public key. Never sign a replacement."""
-    home=folder(cfg["space"])
-    try:
-        approval=read(home/"approved")
-        grants=approval["grants"]
-        remote=read(home/"enrolled")
-        need(isinstance(grants,list) and isinstance(remote,list) and len(grants)==2+len(remote) and
-             remote==receipts(rec,remote,[x for x in OTHERS if x in [r["self"] for r in remote]])
-             and approval==dict(grants=grants,shown=display(remote)),"approval_changed")
-        claims=list(map(content,grants))
-        check=dict(pub=rec["pub"],kid=rec["kid"],grants=grants)
-        need(node("verify","-",json.dumps(check))["valid"],"approval_changed")
-        start=claims[0]["nbf"]
-        need(300<=cfg["end"]//1000-start<=7200,"approval_changed")
-        for i,who in enumerate(("me","bot-a",*(x["self"] for x in remote))):
-            c=claims[i]
-            need(c["aud"]==rec["service"] and c["space"]==cfg["space"] and c["sub"]==who and
-                 c["round"]==cfg["issued"]["round"] and c["nbf"]==start and c["exp"]*1000==cfg["end"],"approval_changed")
-            if i<2:
-                need(read(home/(who+".grant"))==grants[i] and c["key"]==proof(read(home/(who+".token"))),"approval_changed")
-            else:
-                need(c["sys"]==remote[i-2]["system"] and c["key"]==remote[i-2]["proof"],"approval_changed")
-        pending=not os.path.lexists(home/"opened")
-        if pending:
-            marker=read(home/"opening")
-            at=marker["at"]
-            need(marker==dict(at=at,digest=proof("\n".join(grants))),"approval_changed")
-        else: at=read(home/"opened")
-        need(type(at) is int and start*1000-SKEW<=at<=now() and at<cfg["end"],"approval_changed")
-        return approval,pending,start*1000
-    except (Error,OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError):
-        raise Error("approval_changed") from None
-
-
-def handoff(who):
-    """Read one verified grant. No opening, signing, launch or evidence repair."""
-    from studio import pair
-    need(sys.platform=="darwin" and not bundled() and who in OTHERS,"owner_only")
-    rec=service()
-    cfg=settings()
-    need(cfg.get("issued") and cfg.get("self")=="bot-a" and real.usable(rec),"wrong_window")
-    pair.resumable(cfg)
-    need(cfg==window(rec,cfg["issued"]["round"],cfg["space"],cfg["end"],"bot-a",cfg["revision"]),"wrong_window")
-    approval,pending,start=evidence(cfg,rec)
-    grant=next((g for g in approval["grants"] if content(g)["sub"]==who),None)
-    need(grant,"not_invited")
-    need(not pending,"unfinished_round")
-    me=Link(cfg,"me")
-    state=status(me,rec)
-    need(not state["retired"],"service_retired")
-    need(abs(now()-state["now"])<=SKEW,"clock_off")
-    need(start<=state["now"]<cfg["end"],"expired")
-    need((state["round"],state["space"],state["state"])==(cfg["issued"]["round"],cfg["space"],"open"),"round_over")
-    need(provision.snapshot(me)["until"]==cfg["end"],"wrong_window")
-    return grant
-
-
-def resume(cfg,entry="resume"):
-    from studio import pair
-    home=folder(cfg["space"])
-    need(settings()==cfg and cfg["self"]=="bot-a","wrong_window")
-    pair.resumable(cfg)
-    rec=service(ready=False)
-    need(cfg==window(rec,cfg["issued"]["round"],cfg["space"],cfg["end"],"bot-a",cfg["revision"]),"wrong_window")
-    approval,pending,start=evidence(cfg,rec)
-    me=Link(cfg,"me")
-    state=status(me,rec)
-    need(abs(now()-state["now"])<=SKEW,"clock_off")
-    need(start<=state["now"]<cfg["end"],"expired")
-    same=(state["round"],state["space"])==(cfg["issued"]["round"],cfg["space"])
-    previous=state["round"]==cfg["issued"]["round"]-1 and state["state"] in ("none","closed","expired")
-    if same and state["state"]=="open":
-        provision.trace("已核实有效原窗，只恢复原连接，不重新开窗或延时。")
-        need(provision.snapshot(me)["until"]==cfg["end"],"wrong_window")
-        if pending:
-            save(home/"opened",now())
-            (home/"opening").unlink()
-        result=dict(pair.start_mac(cfg,me),round=state["round"])
-    else:
-        need(pending and (previous or same and state["state"]=="opening"),"round_over")
-        need(not state["retired"] and rec["state"]=="installed","service_retired")
-        need(entry=="resume","unfinished_round")
-        yes("仅继续原批准的第 "+str(cfg["issued"]["round"])+" 轮：\n"+approval["shown"]+
-            "\n到期  "+time.strftime("%m-%d %H:%M",time.localtime(cfg["end"]/1000))+"。输入 yes 继续，直接回车返回。")
-        pair.resumable(cfg)
-        need(settings()==cfg and evidence(cfg,rec)==(approval,pending,start),"approval_changed")
-        result=opened(cfg)
-    if entry=="reconnect": return provision.snapshot(Link(cfg,"me"))
-    if entry=="start": return host.request(cfg,"status")
-    return result
+    online=enter(config(pairing))
+    (HOME/"opening").unlink()
+    provision.trace("已配对。"+("Mac 已上线。" if online else "Mac 正在后台连接。")+"把下面一行交给 Linux，在那里执行 pair accept。")
+    return read(folder(pairing)/"handover")
 
 
 def content(grant):
     """The fields of a grant, unverified. Only the service can judge the signature, and it does so on every request."""
     need(isinstance(grant,str) and len(grant)<=1200 and re.fullmatch(GRANT,grant),"invalid_grant")
     part=grant.split(".")[1]
-    try: claims=json.loads(base64.urlsafe_b64decode(part+"="*(-len(part)%4)))
+    try: found=json.loads(base64.urlsafe_b64decode(part+"="*(-len(part)%4)))
     except (ValueError,RecursionError): raise Error("invalid_grant") from None
-    need(isinstance(claims,dict) and set(claims)=={"v","aud","round","space","sub","key","sys","jti","nbf","exp"} and
-         all(type(claims[k]) is int for k in ("v","round","nbf","exp")) and claims["v"]==1,"invalid_grant")
-    return claims
+    need(isinstance(found,dict) and set(found)==FIELDS and found["v"]==2 and isinstance(found["pairing"],str) and re.fullmatch(ID,found["pairing"]),"invalid_grant")
+    return found
 
 
 def accept(grant):
-    """B or C takes its own grant. It counts only once the service has let this member in with it."""
-    from studio import pair
+    """The other computer takes its grant. It counts only once the service has let this computer in with it."""
     info=package()
-    claims=content(grant)
-    need(claims["aud"]==info["service"],"wrong_service")
-    need(claims["sub"]==info["self"],"grant_not_mine")
-    need(now()<claims["exp"]*1000,"expired")
-    if (HOME/"active").exists() and (old:=settings(over=True)).get("issued",{}).get("round")==claims["round"] and old["space"]==claims["space"]:
-        need(read(folder(old["space"])/(info["self"]+".grant"))==grant,"grant_not_mine")
-        return pair.device("start")
-    path=following(info)
-    need(path.exists(),"join_first")
-    mine=read(path)["key"]
-    need(claims["key"]==proof(mine),"grant_not_mine")
-    cfg=window(info,claims["round"],claims["space"],claims["exp"]*1000,info["self"],info["revision"])
-    home=folder(cfg["space"])
+    c=content(grant)
+    need(c["aud"]==info["service"],"wrong_service")
+    if ACTIVE.exists() and read(ACTIVE)==c["pairing"]: return Endpoint(config()).start()
+    need(answer_file().exists(),"join_first")
+    mine=read(answer_file())
+    need((c["identity"],c["endpoint"],c["key"])==(info["self"],mine["endpoint"],proof(mine["key"])),"grant_not_mine")
+    host.loads(HOME,"pair")
     try:
-        host.check(cfg)
-        save(home/"config",cfg)
-        save(home/(cfg["self"]+".token"),mine)
-        save(home/(cfg["self"]+".grant"),grant)
-        host.route_for(cfg)
-        # Let in under the new identity. The service opens no round before the last one is over.
-        state=provision.snapshot(Link(cfg,cfg["self"]))
-        need(state.get("who")==cfg["self"] and state["until"]==cfg["end"],"wrong_window")
+        cfg=prepare(info,c["pairing"],mine["endpoint"],None,info["self"],mine["key"],grant)
+        cfg["conversation"]=Endpoint(cfg).look()["conversations"][0]["id"]
+        save(folder(cfg["space"])/"pairing",cfg)
     except BaseException:
-        shutil.rmtree(home)     # The member key for this round stays in its own file, so the grant can be tried again.
+        shutil.rmtree(folder(c["pairing"]))     # The key stays in its own file, so the same grant can be tried again.
         raise
-    if (HOME/"active").exists():
-        old=settings(over=True)
-        host.stop(old)
-        link.remove_tokens(old)
-    save(HOME/"active",cfg["space"])
-    path.unlink()
-    return dict(pair.device("start"),round=cfg["issued"]["round"],end=cfg["end"])
+    online=enter(cfg)
+    answer_file().unlink()
+    return online
 
 
-def retire():
-    """For good: this service never opens another window. For a key that is lost trust, not for the end of a round."""
-    need(sys.platform=="darwin","mac_required")
-    rec=service(ready=False)
-    need(rec["state"]=="installed","service_retired" if rec["state"]=="retired" else "service_unfinished")
-    state=look(rec)
-    if not rec.get("local"): need(state["state"] in ("none","closed","expired"),"round_open")
-    if not state["retired"]:
-        yes("将永久停用这个服务的开窗能力，不能撤回。不会删除服务。现有窗口仍须单独关窗。输入 yes 停用，直接回车返回。")
-        try:
-            result=Owner(rec).api(dict(op="retire",service=rec["service"]))
-            need(result.get("retired") is True,"retire_unknown")
-            state=look(rec)
-        except Error: raise Error("retire_unknown") from None
-    need(state["retired"] is True,"retire_unknown")
-    save(record(),dict(rec,state="retired"))
-    if state["state"] in ("open","opening"):
-        provision.trace("已永久停收新窗。原窗尚未确认结束，请执行 ./trail stop 并核对关窗结果。")
-    return dict(retired=True,state=state["state"])
+# Out again
+
+def revoke(target,ask,secret):
+    end=Endpoint(config())
+    view=end.look()
+    mine=view["me"]
+    print_=provision.trace
+    print_("这次配对里的电脑：\n"+"\n".join("  "+called(e["identity"])+"  "+e["sys"]+("  本机" if e["endpoint"]==mine else "")+("  已撤销" if e["revoked"] else "") for e in view["endpoints"]))
+    if not target:
+        print_("要撤销哪一台？请输入括号里的名字。")
+        target=ask().strip()
+    e=next((e for e in view["endpoints"] if e["identity"]==target),None)
+    need(e,"endpoint_unavailable")
+    print_("将撤销 "+called(target)+("，也就是本机" if e["endpoint"]==mine else "")+"：\n  网关立即拒绝它收发和查询，不能恢复，以后只能重新配对。\n  和它有关、还没签收的留言，两个方向都停止投递。"
+           "\n  它已经收到的内容收不回。那台电脑上的程序不一定已经停止，只是连不上了。"+
+           ("\n  这台 Mac 的签发和管理权同时停用。这个服务以后不能再配新电脑，要重新安装服务。" if e["issuer"] else "")+"\n输入 yes 继续，其他输入都会返回。")
+    need(ask().strip()=="yes","not_confirmed")
+    try: done=end.api(dict(op="revoke",endpoint=e["endpoint"],code=typed(secret)))
+    except Error as x:
+        if x.outside or str(x)=="network": raise Error("revoke_unknown") from None
+        raise
+    need(done.get("endpoint")==e["endpoint"] and type(done.get("at")) is int,"revoke_unknown")
+    if done["issuer"] and not bundled(): retired(service(ready=False))
+    for x in view["endpoints"]:
+        if x is e: x["revoked"]={k:done[k] for k in ("at","by","to","from")}
+    end.put("view",dict(view,seen=now()))
+    if e["endpoint"]==mine: end.put("ended","revoked")
+    return end
+
+
+def recode(ask,secret):
+    """A new code against the old one. The signing key alone is not enough, or whoever finds this Mac could make yours void."""
+    need(sys.platform=="darwin" and not bundled(),"mac_required")
+    end=Endpoint(config())
+    old=typed(secret)
+    new=code()
+    show(new,ask)
+    try: need(end.api(dict(op="recode",code=old,next=digest(end.cfg["space"],new))).get("changed") is True,"incomplete_receipt")
+    except Error as e:
+        if e.outside or str(e)=="network": raise Error("recode_unknown") from None
+        provision.trace("没有更换。刚才显示的新码作废，请划掉。")
+        raise
 
 
 def inspect():
-    """An explicit read of the isolated service, even after an uncertain command."""
+    """An explicit read of the service, even after an uncertain command."""
     rec=service(ready=False)
-    need(sys.platform=="darwin","wrong_service")
+    need(sys.platform=="darwin","mac_required")
     need(rec["state"]!="prepared","service_unfinished")
     need(real.usable(rec),"wrong_service")
     state=look(rec)
-    hint={
-        "none":"尚未开窗。已有原批准时用 pair resume 核验，否则先分别登记。",
-        "opening":"开窗未完成。保留原批准，用 pair resume 核验。",
-        "open":"原窗仍有效。恢复用 pair resume，结束用 stop。若已请求关窗，请用 stop 核对。",
-        "closed":"服务已登记关闭。若本机仍未确认，请用 stop 核对后再批准新一轮。",
-        "expired":"原窗已到期，不能恢复或延时。另开须重新登记和批准。"
-    }[state["state"]]
-    if state["retired"]:
-        hint="已永久停收新窗。"+("原窗仍待结束，请用 stop 核对。" if state["state"] in ("opening","open") else "不能再批准。")
-    provision.trace(hint)
-    return dict(round=state["round"],state=state["state"],retired=state["retired"])
+    provision.trace({"none":"服务已就绪，还没有配对。","opening":"上次的配对没有做完。再执行一次 pair approve 会继续原来那次。",
+        "open":"已配对，一直有效，直到撤销。","over":"上一次配对已经撤销，可以重新配对。"}[state["state"]])
+    return dict(state=state["state"],pairing=state["pairing"])

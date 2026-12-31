@@ -12,6 +12,7 @@ sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolv
 import test_install
 from cloud_api import ACCOUNT
 from studio import cloud,gateway,install,issued,link,pair,provision,real,route
+from studio.endpoint import Endpoint
 from test_install import CREATE,DEPLOY,Killed
 
 ENTRY="PATCH /workers/workers/NUMBER"
@@ -101,13 +102,13 @@ class Real(test_install.Install):
             self.nothing("unbound_write",install.permit)
             self.nothing("unbound_write",lambda:install.run(rec))
             self.nothing("unbound_write",lambda:install.recheck(rec))
-            for call in (issued.service,issued.install,issued.bundles,issued.inspect,issued.retire,lambda:issued.handoff("bot-b"),lambda:issued.approve(60,lambda _:[]),lambda:issued.Owner(rec)):
+            for call in (issued.service,issued.install,issued.bundle,issued.inspect,lambda:issued.approve({},str),lambda:issued.Owner(rec)):
                 self.nothing("unbound_write",call)
-            for who in ("me","bot-a"): self.nothing("unbound_write",lambda:link.Link(cfg,who))
+            self.nothing("unbound_write",lambda:Endpoint(cfg))
             j=install.load()
             for kind,method in (("create","POST"),("deploy","POST"),("entry","PATCH")): self.nothing("unbound_write",lambda:install.deliver(j,kind,method,install.at(j)))
-            for op in ("install","bundle","approve","accept","handoff","inspect","seal"):
-                with patch.object(sys,"argv",["pair",op,*(["bot-b"] if op=="handoff" else [])]),self.subTest(op),self.assertRaisesRegex(link.Error,"unbound_write"): pair.main()
+            for op in ("install","bundle","join","approve","accept","inspect"):
+                with patch.object(sys,"argv",["pair",op]),self.subTest(op),self.assertRaisesRegex(link.Error,"unbound_write"): pair.main()
         # Neither does a rehearsal open the real one, whatever the switch says.
         with patch.object(link,"ISOLATED",True): self.nothing("unbound_write",install.permit)
         with patch.object(provision,"API","https://api.example.invalid/client/v4"): self.nothing("unbound_write",install.permit)
@@ -148,7 +149,7 @@ class Real(test_install.Install):
             cfg=dict(version=link.VERSION,space=link.gen(),end=link.now()+60000,local=False,self="bot-a",
                      url=other if key=="url" else rec["url"],issued=dict(service=other if key=="service" else rec["service"]))
             if key in ("service","url"):
-                for who in ("me","bot-a"): self.nothing("wrong_service",lambda:link.Link(cfg,who))
+                self.nothing("wrong_service",lambda:Endpoint(cfg))
         issued.service()
 
     def test_without_a_whole_record_no_address_is_real(self):
@@ -171,15 +172,15 @@ class Real(test_install.Install):
         package=link.secure(link.secure(self.base)/"unpacked")
         cfg=dict(version=link.VERSION,space=link.gen(),end=link.now()+60000,local=False,self="bot-b",url=info["url"],issued=dict(service=info["service"]))
         with patch.object(link,"PACKAGE",package):
-            self.nothing("wrong_service",lambda:link.Link(cfg,"bot-b"))
+            self.nothing("wrong_service",lambda:Endpoint(cfg))
             (package/"service.json").write_text(json.dumps(info))
-            link.Link(cfg,"bot-b")
+            Endpoint(cfg)
             self.assertTrue(real.usable(info))
             for change in (dict(url=real.place(name,"other")),dict(url=real.place("swarmtrail-"+"2"*20,"someone")),dict(issued=dict(service=link.gen())),dict(url="https://example.com")):
-                self.nothing("wrong_service",lambda:link.Link(dict(cfg,**change),"bot-b"))
+                self.nothing("wrong_service",lambda:Endpoint(dict(cfg,**change)))
             for change in (dict(self="bot-a"),dict(local=True),dict(url=None)):
                 (package/"service.json").write_text(json.dumps(dict(info,**change)))
-                self.nothing("wrong_service",lambda:link.Link(cfg,"bot-b"))
+                self.nothing("wrong_service",lambda:Endpoint(cfg))
 
     # The third write
 

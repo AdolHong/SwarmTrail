@@ -265,19 +265,16 @@ function evidence(m){
     <td>${esc(x.score)}</td><td>${esc(x.ms)}</td><td>${esc(x.loss)}</td></tr>`).join('')+
     '</tbody></table>虚构数据。高亮代表当次标准下的首选。</details>'
 }
-// A window that only carries letters shows nothing of the rest. The gateway refuses it there in any case.
-const letters=()=>data?.letters===true
 const missed=id=>data.stopped.filter(d=>d.msg===id)
 // The gateway judges each message against its original recipients. Never infer that here.
-const signed=r=>letters()?(r.total>1?r.acked+'/'+r.total+' 已送达':''):r.total?r.acked+'/'+r.total+' 已签收':r.acked?r.acked+' 人已签收':''
+const signed=r=>r.total?r.acked+'/'+r.total+' 已签收':r.acked?r.acked+' 人已签收':''
 const noteStatus=r=>[receiptPhase[r.state],...r.reasons.filter(x=>x!==r.state).map(x=>noteReason[x]||x)].join(' · ')
 function message(m){
   const jobs=data.jobs.filter(j=>j.root===m.id)
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
   const receipt=m.receipt
-  const answered=letters()&&data.messages.some(x=>x.parent===m.id&&x.who!==m.who)
   const status=jobs.length?tally(jobs):
-    m.kind==='note'?(letters()?'留言':m.who==='me'?'只留言':'主动留言')+' · '+noteStatus(receipt)+(answered?' · 已回复':''):''
+    m.kind==='note'?(m.who==='me'?'只留言':'主动留言')+' · '+noteStatus(receipt):''
   const ref=m.parent&&findMsg(m.parent)
   const adoptable=m.kind==='answer'&&!['missing','refused','conflict'].includes(m.data?.type)
   const pinned=room.pinned===m.id
@@ -289,7 +286,7 @@ function message(m){
   ${ref?`<button class="navref" data-do="jump" data-id="${ref.id}">回复 ${esc(name(ref.who))} · ${esc(ref.body.slice(0,54))}</button>`:''}
   <p class="prose">${esc(m.body)}</p>${evidence(m)}
   <div class="controls">
-    ${!room.archived?`<button data-do="quote" data-id="${m.id}">${svg('reply')}${letters()?'回复':'追问'}</button>`:''}
+    ${!room.archived?`<button data-do="quote" data-id="${m.id}">${svg('reply')}追问</button>`:''}
     ${adoptable&&!room.archived?`<button class="${pinned?'selected':''}" data-do="pin" data-id="${m.id}">${svg('pin')}${pinned?'取消采纳':'采纳'}</button>`:''}
     ${pending?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消委托</button>`:''}
     ${m.who==='me'&&m.kind==='note'&&m.state==='queued'?`<button class="cancel" data-do="cancel" data-id="${m.id}">取消留言</button>`:''}
@@ -314,7 +311,6 @@ function drawMessages(fresh){
 }
 function welcome(){
   if(room.archived) return '<div class="empty"><h2>会话已归档</h2><p>恢复会话后可以继续讨论。</p></div>'
-  if(letters()) return '<div class="empty"><h2>从一条留言开始</h2><p>对方不在线时先存着，上线后送达。想请对方做什么，直接写在留言里。</p></div>'
   const members=allowed(room)
   const research=members.some(id=>room.members[id].role==='research')
   const editor=members.some(id=>room.members[id].role==='editor')
@@ -340,8 +336,8 @@ function detail(){
   $('detail').innerHTML=`<section><div class="row"><h3>成员与角色</h3>
     ${room.kind==='group'&&!room.archived?'<button class="link" data-do="add">添加成员</button>':''}</div>
     <div class="people">${list.map(id=>person(id,role[room.members[id].role]+' · '+(data.local?'本机':byId(id).device)+
-      (room.members[id].publish?' · 可主动留言':'')+(room.members[id].delegate?' · 可委托复核':'')+(room.members[id].wake||letters()?'':' · 不唤醒'))).join('')}</div>
-    <p class="hint">${room.kind==='dm'?'私聊内容只对你和这位成员可见。':'全体成员能看到入群后的消息。'+(letters()?'':'只有被点名的成员会执行委托。')}</p></section>`+
+      (room.members[id].publish?' · 可主动留言':'')+(room.members[id].delegate?' · 可委托复核':'')+(room.members[id].wake?'':' · 不唤醒'))).join('')}</div>
+    <p class="hint">${room.kind==='dm'?'私聊内容只对你和这位成员可见。':'全体成员能看到入群后的消息。'+'只有被点名的成员会执行委托。'}</p></section>`+
    (latest?`<section><div class="row"><h3>最近的委托</h3><button class="link" data-do="jump" data-id="${latest.id}">定位</button></div>
     <p class="hint">${esc(latest.body.slice(0,95))}</p>
     <ol class="track">${steps.map(j=>`<li class="${j.state}"><i>${outcome(j)===phase.done?svg('check'):''}</i><div class="row">
@@ -350,7 +346,7 @@ function detail(){
       <span>${outcome(j)}</span></div>
       ${ending(j,reviewed(j)).map(x=>`<div class="meta">${x}</div>`).join('')}<div class="meta">${(j.state==='queued'&&!byId(j.bot)?.online?'设备离线。':'')+progress(j)}</div></li>`).join('')}</ol>
     ${activeJobs?`<p class="hint">还有 ${activeJobs} 步未结束。</p>`:''}</section>`:
-    letters()?'':'<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
+    '<section><h3>如何点名</h3><p class="hint">选好协作方式，按希望的顺序点击成员。再次点击可移除。选择只留言，消息就不会唤醒模型。</p></section>')+
    (data.messages.length?' <section><button class="link" data-do="minutes">保存会话纪要</button><p class="hint">仅下载这件事的结论、依据和全部对话。</p></section>':'')+
    `<section class="mobile-options"><button class="flat" data-do="rename">修改名称</button>
      <button class="flat" data-do="bots">管理 Bot</button></section>`
@@ -361,11 +357,10 @@ function canAudit(ids) {
 function composer(){
   const targets=allowed(room)
   const note=draft.mode==='note'
-  $('strategy').hidden=letters()
   $('bottom').hidden=room.archived
   $('strategy').disabled=busy
   $('strategy').value=draft.mode
-  $('body').placeholder=letters()?'写下留言…':note?'写下留言，@名字也不会启动 AI…':'写下要交给已点名成员的问题…'
+  $('body').placeholder=note?'写下留言，@名字也不会启动 AI…':'写下要交给已点名成员的问题…'
   $('choice').innerHTML=note?'':targets.map(id=>{
     const i=draft.plan.indexOf(id)
     return `<button type="button" data-do="choose" data-id="${id}" aria-pressed="${i!==-1}">${i!==-1?`<b>${i+1}</b>`:''}${esc(name(id))} · ${role[room.members[id].role]}</button>`
@@ -376,7 +371,7 @@ function composer(){
   $('quote').hidden=!draft.reply
   $('quote').innerHTML=draft.reply?`<span>引用 ${esc(draft.reply.body.slice(0,78))}</span><button type="button" class="icon" data-do="unquote" aria-label="取消引用">${svg('x')}</button>`:''
   $('explain').textContent=stale?'成员或设置已变更，请先核对。':
-    letters()?'发给本会话的全部成员。':note?'只投递消息，不唤醒模型。':!targets.length?'请先在成员设置中开放委托。':
+    note?'只投递消息，不唤醒模型。':!targets.length?'请先在成员设置中开放委托。':
     badAudit?errors.need_reviewers:invalid?'至少两位成员，最后再选一位汇总员。':
     draft.mode==='audit'?name(draft.plan[0])+' → '+draft.plan.slice(1,3).map(name).join('、')+' 同时复核 → '+name(draft.plan[3]):
     !draft.plan.length?'请点名成员。':draft.mode==='parallel'?'分别接收问题，独立作答。':
@@ -399,7 +394,7 @@ function render(fresh=false){
   }
   $('archive').hidden=$('rename').hidden=false
   $('heading').textContent=room.title
-  $('sub').textContent=(room.archived?'已归档 · ':'')+(room.kind==='dm'?'私聊':'群聊')+' · '+visibleMembers(room).length+(letters()?' 位成员':' 位 AI')
+  $('sub').textContent=(room.archived?'已归档 · ':'')+(room.kind==='dm'?'私聊':'群聊')+' · '+visibleMembers(room).length+' 位 AI'
   $('archive').textContent=room.archived?'恢复':'归档'
   $('pin').hidden=!data.highlight
   if(data.highlight) $('pin').innerHTML=svg('pin')+`<span>已采纳 · ${esc(data.highlight.body)}</span><button class="link" data-do="trace" data-id="${data.highlight.id}">查看</button>`
@@ -449,11 +444,6 @@ async function refresh(id=active,older=false){
   }
   active=state.room
   data=state
-  if(letters()) {
-    for(const p of data.people) p.caps=p.caps.filter(c=>c==='advice'||c==='listen')
-    Object.assign(role,{advice:'收发',listen:'只收'})
-    Object.assign(receiptPhase,{waiting:'等待送达',all:'已送达',partial:'部分送达'})
-  }
   // The machine that sent it knows best whether it ever left.
   for(const x of data.uncertain||[]) unconfirmed.delete(x.key)
   room=state.rooms.find(r=>r.id===active)
@@ -529,20 +519,20 @@ function input(title,val='',id='item',limit=48){
 function roleSelect(p,id,selected){
   return `<select id="${id}" aria-label="${esc(p.name)} 的角色">`+p.caps.map(v=>`<option value="${v}" ${selected===v?'selected':''}>${role[v]}</option>`).join('')+'</select>'
 }
-const wakeBox=checked=>`<label ${letters()?'hidden':''}><input id="wake" type="checkbox" ${checked?'checked':''}>允许被点名执行委托</label>`
+const wakeBox=checked=>`<label><input id="wake" type="checkbox" ${checked?'checked':''}>允许被点名执行委托</label>`
 function createRoom(){
   const people=data.people.filter(p=>p.status==='active')
   const choices=people.map((p,i)=>`<div class="row form-person"><label><input type="checkbox" name="who" value="${p.id}" ${i<3?'checked':''}>${esc(p.name)}</label>
     ${roleSelect(p,'cap-'+p.id,p.caps[0])}</div>`).join('')
   dialog('新建会话',input('要一起解决什么？')+`<label>会话类型<select id="kind"><option value="group">群聊</option>
     <option value="dm">私聊 · 固定一位成员</option></select></label>
-    <p class="hint">成员能看到本会话的消息。${letters()?'':'旁听只收留言，其余角色可以被点名。'}</p>
-    <div class="presets" ${letters()?'hidden':''}><button type="button" class="link" data-do="preset" data-id="check">查证与复核</button>
+    <p class="hint">成员能看到本会话的消息。旁听只收留言，其余角色可以被点名。</p>
+    <div class="presets"><button type="button" class="link" data-do="preset" data-id="check">查证与复核</button>
     <button type="button" class="link" data-do="preset" data-id="audit">查证后双人复核</button>
     <button type="button" class="link" data-do="preset" data-id="discuss">两人讨论后汇总</button></div>${choices}`,'创建会话',()=>{
     const members=Array.from(document.querySelectorAll('#fields input[name=who]:checked'),el=>{
       const cap=$('cap-'+el.value).value
-      return {id:el.value,role:cap,wake:!letters()&&cap!=='listen'}
+      return {id:el.value,role:cap,wake:cap!=='listen'}
     })
     const title=$('item').value.trim()
     if(!title||!members.length||($('kind').value==='dm'&&members.length!==1)) throw new Error('bad_members')
@@ -563,14 +553,14 @@ function member(id){
   const bot=byId(id)
   const current=room.members[id]
   const fixed=bindTo(room)
-  const warning=!letters()&&data.pending.some(j=>j.room===room.id)?'<p class="hint warn">变更名单或权限会取消本会话未完成的委托。</p>':''
+  const warning=data.pending.some(j=>j.room===room.id)?'<p class="hint warn">变更名单或权限会取消本会话未完成的委托。</p>':''
   dialog((current?'设置 ':'添加 ')+bot.name,`<p class="hint">${esc(data.local?'本机试用':bot.device)} · @${id} · ${actorState[bot.status]}</p>
     <label>在本会话中的角色${roleSelect(bot,'cap',current?.role||bot.caps[0])}</label>
     ${wakeBox(current?.wake??false)}
     <label><input id="publish" type="checkbox" ${current?.publish?'checked':''}>允许主动发来留言</label>
-    ${letters()?'':'<p class="hint">主动留言只进入本会话，不会唤醒其他成员。</p>'}
-    <label ${letters()?'hidden':''}><input id="delegate" type="checkbox" ${current?.delegate?'checked':''}>允许点名对方做一次只读复核</label>
-    <p class="hint" ${letters()?'hidden':''}>只在两人会话中有效。对方还要有复核角色和执行权，并在自己的设备上启用。</p>
+    <p class="hint">主动留言只进入本会话，不会唤醒其他成员。</p>
+    <label><input id="delegate" type="checkbox" ${current?.delegate?'checked':''}>允许点名对方做一次只读复核</label>
+    <p class="hint">只在两人会话中有效。对方还要有复核角色和执行权，并在自己的设备上启用。</p>
     <p class="hint">${current?'只影响当前会话。':'新成员只能看到加入后的消息。默认只收留言。'}</p>${warning}`+
     (current&&room.kind==='group'?`<button class="destructive" type="button" data-do="remove" data-id="${id}">移出群聊</button>`:''),
     '保存',()=>({op:'member',...fixed,bot:id,role:$('cap').value,wake:$('wake').checked&&$('cap').value!=='listen',
@@ -584,7 +574,7 @@ function editBot(id){
   dialog('管理 '+p.name,input('显示名',p.name,'botName',24)+`<p class="hint">@${p.id} · ${esc(data.local?'本机模拟':p.device)} · ${p.caps.map(r=>role[r]).join(' / ')}</p>`+
     (disabled?'<p>该身份在本次试用中已撤销。</p>':`<label>本次试用中的状态<select id="actor-state">
       <option value="active">正常</option><option value="paused" ${p.status==='paused'?'selected':''}>暂停</option></select></label>
-      <p class="hint">暂停会阻止该身份收发${letters()?'。':'，并关闭所在会话未完成的委托。恢复后需要重新发起已取消的委托。'}</p>
+      <p class="hint">暂停会阻止该身份收发，并关闭所在会话未完成的委托。恢复后需要重新发起已取消的委托。</p>
       <button class="destructive" type="button" data-do="disable" data-id="${id}">撤销本次身份</button>`),
     disabled?null:'保存',()=>({op:'actor',bot:id,previous:p.status,name:$('botName').value.trim(),status:$('actor-state').value}))
 }
@@ -594,19 +584,19 @@ function inspect(id){
   const deliveries=data.delivery.filter(x=>x.msg===id)
   const jobs=data.jobs.filter(j=>j.root===m.root && (!m.parent||m.kind==='request'||j.reply===m.id))
   return `<p class="prose">${esc(m.body)}</p>${evidence(m)}
-    <dl><dt>消息编号</dt><dd>${m.id}</dd>${letters()?'':`<dt>原委托</dt><dd>${m.root}</dd>`}
+    <dl><dt>消息编号</dt><dd>${m.id}</dd><dt>原委托</dt><dd>${m.root}</dd>
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
     ${m.kind!=='answer'?`<p class="hint">${esc([noteStatus(m.receipt),signed(m.receipt)].filter(Boolean).join(' · '))}</p>`:''}
-    ${m.kind==='note'&&!jobs.length&&!letters()?'<p class="hint">仅留言 · 0 个任务</p>':''}
-    ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+(letters()?' 已送达':' 已签收'):letters()?'等待送达':'待签收'}</p>`).join('')}
+    ${m.kind==='note'&&!jobs.length?'<p class="hint">仅留言 · 0 个任务</p>':''}
+    ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+' 已签收':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}
     ${jobs.map(j=>`<p class="hint">${esc(name(j.bot))} · ${role[j.role]}${j.state==='running'&&execution(j)||' · '+outcome(j)+execution(j)}</p>
       ${ending(j,reviewed(j)).map(x=>`<p class="hint">${x}</p>`).join('')}<p class="hint">${progress(j)}</p>
       <dl><dt>子任务</dt><dd>${j.id}</dd>${j.reply?`<dt>${refused(j)?'拒绝说明':'回信'}</dt><dd>${j.reply}</dd>`:''}</dl>`).join('')}
     ${jobs.some(doubtful)?`<p class="hint">稍后按原委托再次查询，也可在终端执行 ./trail trace ${m.root}</p>`:''}
     ${m.history?.length?`<h3>时间线</h3><ol class="history">${m.history.map(x=>`<li class="hint">${esc(x)}</li>`).join('')}</ol>`:''}
-    <p class="hint">${letters()?'已送达说明留言已存到对方电脑。':'签收说明消息已存到收件端。只有回复才会带回结果。'}</p>`
+    <p class="hint">签收说明消息已存到收件端。只有回复才会带回结果。</p>`
 }
 function trace(id){
   const html=inspect(id)
@@ -702,8 +692,8 @@ async function send(body){
     }
     if(body.op==='new') $('body').focus()
     toast(({new:'会话已建立',post:'网关已保存',pin:body.id?'已采纳结论':'已取消采纳',cancel:findMsg(body.id)?.kind==='request'?'网关已停止放行，这不代表设备已经停下。执行情况请看详情。'+caution:'未送达的部分不再投递',
-      receipt:'已查到原回执，未重发',edit:body.archived?'会话已归档。'+(letters()?'':halting):'会话已更新',member:'成员已更新。'+(letters()?'':halting),
-      actor:body.status==='active'?'Bot 已更新':'Bot 已更新。'+(letters()?'':halting)})[body.op]||'已保存')
+      receipt:'已查到原回执，未重发',edit:body.archived?'会话已归档。'+halting:'会话已更新',member:'成员已更新。'+halting,
+      actor:body.status==='active'?'Bot 已更新':'Bot 已更新。'+halting})[body.op]||'已保存')
   }catch(exc){
     if(!ended){
       if(confirmed){
@@ -749,7 +739,7 @@ $('compose').onsubmit=ev=>{
     draft.plan=[]
     draft.reply=null
     composer()
-    return toast(letters()?'成员有变化，请核对后再发送。':'请按最新名单重新点名，再发送。')
+    return toast('请按最新名单重新点名，再发送。')
   }
   if(!draft.body.trim()||$('send').disabled) return
   const body=draft.body.trim(),note=draft.mode==='note'
@@ -759,7 +749,7 @@ $('compose').onsubmit=ev=>{
   const people=recipients.map(id=>name(id)+(room.members[id]?(byId(id)?.online?'':'（离线）'):'')).join('、')
   const again=pending().some(x=>doubled(x)&&x.body===body)
   dialog(note?'确认发送留言？':'确认发起委托？',
-    `<p class="hint">${esc(note?'将发给当前会话成员：'+people+(letters()?'。':'。只投递消息，不唤醒模型。'):'将委托给：'+people+'。')}</p>`+
+    `<p class="hint">${esc(note?'将发给当前会话成员：'+people+'。只投递消息，不唤醒模型。':'将委托给：'+people+'。')}</p>`+
     (again?`<p>相同内容的上一条结果不明。${twice}</p>`:'')+`<p class="prose">${esc(body)}</p>`,'确认发送',()=>cmd)
 }
 $('body').oninput=()=>{if(draft){draft.body=$('body').value;composer()}}
@@ -818,7 +808,7 @@ document.addEventListener('click',async e=>{
     try { left=(await api({op:'doubts'})).jobs } catch {}
     if(ended) return
     return dialog('结束本次试用？',
-      '<p class="hint">关闭网关窗口，清空本次云端消息，并停止'+(letters()?'本机程序':'两端的试用模型')+'。仅关闭网页可以稍后继续。</p>'+
+      '<p class="hint">关闭网关窗口，清空本次云端消息，并停止两端的试用模型。仅关闭网页可以稍后继续。</p>'+
       (!Array.isArray(left)?'<p class="hint">没有核对到是否还有设备未确认停止，不能当作没有。</p>':
         left.length?`<p>有 ${left.length} 项设备没有确认停止。关闭后网关不再保留记录，也不会再收到确认。需要时先抄下清单。</p>
         <ul class="history">${left.map(x=>`<li class="hint">${esc(name(x.bot))} · 委托 ${esc(x.root)} · 子任务 ${esc(x.id)} · ${esc(x.text)}</li>`).join('')}</ul>`:''),
@@ -918,7 +908,7 @@ document.addEventListener('click',async e=>{
         break
       }
       case 'remove':
-        dialog('移出 '+name(id)+'？','<p class="hint">'+(letters()?'':'网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。')+'重新加入后，这位成员只能读取重新加入后的内容。</p>',
+        dialog('移出 '+name(id)+'？','<p class="hint">网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。重新加入后，这位成员只能读取重新加入后的内容。</p>',
           '移出群聊',()=>({op:'member',...bind,bot:id,role:null,wake:false}),true)
         break
       case 'rename':
@@ -928,7 +918,7 @@ document.addEventListener('click',async e=>{
       case 'archive':{
         const cmd={op:'edit',...bind,title:room.title,archived:!room.archived}
         if(room.archived) await send(cmd)
-        else dialog('归档这件事？','<p class="hint">'+(letters()?'':'网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。')+'记录会保留至本次试用结束，恢复后仍可继续讨论。</p>','归档',()=>cmd)
+        else dialog('归档这件事？','<p class="hint">网关会停止放行本会话未完成的委托。已获准的动作仍可能发生一次。记录会保留至本次试用结束，恢复后仍可继续讨论。</p>','归档',()=>cmd)
         break
       }
     }

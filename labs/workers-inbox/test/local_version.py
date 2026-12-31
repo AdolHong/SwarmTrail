@@ -25,7 +25,7 @@ import versions
 from local_door import Door
 from local_action_gate import ASK,Error,Owner,gen,link,now
 
-OTHERS=("0.2","1.1")
+OTHERS=("0.3","1.1")
 SAYS="版本不一致：对方是 {}，本机程序是 {}"
 
 
@@ -87,7 +87,7 @@ class Constants(unittest.TestCase):
         for folder,kind,own in (("src","*.mjs","shared.mjs"),("studio","*.py","link.py")):
             for p in (lab/folder).glob(kind):
                 if p.name!=own: self.assertNotRegex(p.read_text(),r"(?:[=!]==?\s*(?:link\.)?VERSION\b|\bVERSION\s*[=!]==?)",p.name)
-        for v in ("0.1 ","0.2","1.1","0","0.10",None,0.1,["0.1"]):
+        for v in ("0.2 ","0.3","1.1","0","0.20",None,0.2,["0.2"]):
             with self.subTest(v=v),self.assertRaises(link.Mismatch): link.matching(v)
         link.matching(link.VERSION)
 
@@ -111,7 +111,7 @@ class Gateway(Version):
             answers=set()
             for who,ops in (("atlas",device),("me",owner)):
                 for name,body in ops.items():
-                    for version in (None,"","0.2","1.1","0.1.0","x"*200):
+                    for version in (None,"","0.3","1.1","0.2.0","x"*200):
                         for key in (None,"x"*43):
                             with self.subTest(who=who,op=name,version=version and version[:9],credential="own" if key is None else "unknown"):
                                 got=self.ask_raw(who,version,body,"/stream" if body is None else "/v1",key)
@@ -186,7 +186,7 @@ class Device(Version):
         with self.gateway():
             self.settle(running:=self.start(self.who))
             before=self.dump()
-        with self.under("0.2"):
+        with self.under("0.3"):
             self.until(lambda: running[0].poll() is not None,40)
             self.assertEqual(len(self.log(self.who,"version_mismatch")),1)
             self.assertEqual(self.dump(),before)
@@ -199,14 +199,14 @@ class Person(Version):
             root=Owner(self.cfg).ask(Owner(self.cfg).room(room["id"]),ASK,[self.who])["id"]
             before=self.dump()
         key=link.read(self.home/"me.token")
-        with self.under("0.2"):
+        with self.under("0.3"):
             kept=self.files("client")
             for args in (("status",),("history",room["id"]),("trace",root),("cancel",room["id"],root),("receipt",gen())):
                 code,text=self.command("client",*args)
                 with self.subTest(command=args[0]):
                     if args[0]!="receipt":      # An unknown number is answered from this machine alone.
                         self.assertEqual(code,1,text)
-                        self.assertIn(SAYS.format("0.2",link.VERSION),text)
+                        self.assertIn(SAYS.format("0.3",link.VERSION),text)
                     self.assertEqual(self.dump(),before)
             for args in (("ask","虚构提问","-r",room["id"],"--to","atlas"),("say","虚构留言","-r",room["id"])):
                 code,text=self.command("client",*args)
@@ -220,7 +220,7 @@ class Person(Version):
                 threading.Thread(target=server.serve_forever,daemon=True).start()
                 try:
                     self.until(lambda: "版本不一致" in server.hub.link)
-                    self.assertIn(SAYS.format("0.2",link.VERSION),server.hub.link)
+                    self.assertIn(SAYS.format("0.3",link.VERSION),server.hub.link)
                     for op in (link.view(),dict(op="cancel",key=server.hub.owner.number(),room=room["id"],rev=1,id=root)):
                         con=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
                         host="127.0.0.1:"+str(server.server_port)
@@ -249,7 +249,7 @@ class Person(Version):
         base,path=self.base("client"),self.home/"config"
         far=self.base(self.who)/"studio"/self.cfg["space"]/"config"
         run=dict(kind="worker",run="r",space="s",digest="d")
-        for found in ("0.2",None):
+        for found in ("0.3",None):
             with self.subTest(version=found):
                 mark={} if found is None else dict(version=found)
                 cfg={**{k:v for k,v in self.cfg.items() if k!="version"},**mark}

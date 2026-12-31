@@ -1,26 +1,21 @@
-"""The whole way on one machine: install by number, two windows, and no management write after the second.
+"""The whole way on one machine: install by number, then everything local_issued.py does, with no further management write.
 
-It reuses the two rounds of local_issued.py unchanged. What differs is the installation: the shipped commands write to a
+The story after the installation is the one of local_issued.py. What differs is the installation: the shipped commands write to a
 loopback platform (platform_api.py), which starts exactly the version it was sent. Only the test process names that
 platform. Accounts, login, the public address and the exchange between people are stand-ins.
 """
 import copy
-import hashlib
 import json
 import os
 from pathlib import Path
-import select
-import socket
 import subprocess
 import sys
-import tempfile
 import time
-from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_issued
 import outside
-from local_issued import LAB,STATE,Trial,link
+from local_issued import LAB,Trial
 from cloud_api import ACCOUNT
 from platform_api import Platform
 
@@ -31,10 +26,10 @@ def stray(event,args):
     if seen is None or seen=='127.0.0.1' or isinstance(seen,tuple) and seen[0]=='127.0.0.1' and str(seen[1]) in (port,provision.API.split(':')[2].split('/')[0]): return
     with (root/'strays').open('a') as f: print(seen,file=f)
 sys.addaudithook(stray)
-# B and C have no part of the installer.
+# Linux has no part of the installer.
 if Path.home()==root/'a':
     from studio import cloud,gateway,install,setup
-    if os.environ['LOSE']!='switch': install.STAND_IN=provision.API
+    if not os.environ.get('SHUT'): install.STAND_IN=provision.API
     install.address=lambda:'http://127.0.0.1:'+port
     install.PAUSE=.1
     def accounts():
@@ -62,56 +57,56 @@ class First(Trial):
     want=[]
 
     def totals(self):
-        calls=(self.root/"counts").read_text().splitlines() if (self.root/"counts").exists() else []
-        assert "management" not in calls and not self.cloud.leaks and not self.cloud.unknown
+        assert not self.cloud.leaks and not self.cloud.unknown
         assert self.cloud.writes()==self.want,self.cloud.writes()
-        return [sum(k=="create" for k,_ in self.cloud.effects),*(calls.count(k) for k in ("status","open","close","retire"))]
 
     def identity(self):
         """How often the login was asked for its accounts. That goes to the platform too, past the stand-in."""
         return len((self.root/"identity").read_text().splitlines()) if (self.root/"identity").exists() else 0
 
-    def serve(self,version):
-        """The platform starts what it was sent, before it answers."""
-        self.gateway.stdin.write(json.dumps(version)+"\n")
-        self.gateway.stdin.flush()
-        assert select.select([self.gateway.stdout],[],[],20)[0] and self.gateway.stdout.readline()=="ready\n"
+    def start(self,version): self.tell(json.dumps(version)+"\n")     # The platform starts what it was sent, before it answers.
+
+    def serve(self):
+        return subprocess.Popen(["node","test/platform-local.mjs",self.port,str(self.root/"gw")],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+            text=True,env=dict(PATH=os.environ["PATH"],HOME=str(self.root)))
 
     def broken(self):
         """Every write loses its answer once. Reading settles it, and a write that has not left needs its own yes."""
         cloud,yes=self.cloud,"yes\n"
-        self.refuses("unbound_write","a","pair","install",stdin=yes*2,lose="switch")
-        self.refuses("discard_closed","a","pair","discard",stdin=yes,lose="switch")
+        self.env["SHUT"]="1"
+        self.no("unbound_write","a","install",stdin=yes*2)
+        self.no("discard_closed","a","discard",stdin=yes)
+        del self.env["SHUT"]
         assert not cloud.requests and not self.identity()
-        self.refuses("not_confirmed","a","pair","install",stdin=yes)
+        self.no("not_confirmed","a","install",stdin=yes)
         self.totals()
         cloud.fault("POST","workers/workers$","lost")
-        self.refuses("install_unknown","a","pair","install",stdin=yes*2)
+        self.no("install_unknown","a","install",stdin=yes*2)
         self.want.append(CREATE)
-        self.refuses("not_confirmed","a","pair","install")
+        self.no("not_confirmed","a","install")
         self.totals()
         # The platform refuses the program, so the service is provably empty. That is the only kind that may be deleted.
         cloud.fault("POST","versions$","refuse",status=400,code=10021)
-        self.refuses("install_refused","a","pair","install",stdin=yes)
+        self.no("install_refused","a","install",stdin=yes)
         self.want.append(DEPLOY)
-        self.refuses("service_unfinished","a","pair","bundle")
-        self.refuses("not_confirmed","a","pair","discard")
+        self.no("service_unfinished","a","bundle")
+        self.no("not_confirmed","a","discard")
         self.totals()
-        assert json.loads(self.run_("a","pair","discard",stdin=yes))["removed"]
+        assert json.loads(self.do("a","discard",stdin=yes))["removed"]
         self.want.append(DELETE)
         self.totals()
         # The next one is a new plan with a new name, a new key and its own two writes. This time the answer to the
         # deletion is lost. Nothing that is read afterwards proves it, so the machine keeps its record and stops.
         cloud.fault("POST","versions$","refuse",status=400,code=10021)
-        self.refuses("install_refused","a","pair","install",stdin=yes*2)
+        self.no("install_refused","a","install",stdin=yes*2)
         self.want+=[CREATE,DEPLOY]
         cloud.fault("DELETE","workers","lost")
-        self.refuses("discard_unknown","a","pair","discard",stdin=yes)
+        self.no("discard_unknown","a","discard",stdin=yes)
         self.want.append(DELETE)
         assert not cloud.missed() and [k for k,_ in cloud.effects]==["create","delete"]*2 and not cloud.services
         for _ in range(2):
-            self.refuses("discard_unknown","a","pair","discard",stdin=yes)
-            self.refuses("discard_unfinished","a","pair","install",stdin=yes*2)
+            self.no("discard_unknown","a","discard",stdin=yes)
+            self.no("discard_unfinished","a","install",stdin=yes*2)
         self.totals()
         lab=".local/share/swarmtrail/workers-lab"
         assert (self.home["a"]/lab/"install.json").exists()
@@ -119,121 +114,99 @@ class First(Trial):
         self.home["a"].rename(self.root/"stopped")
         self.home["a"].mkdir(mode=0o700)
         cloud.fault("POST","versions$","lost")
-        self.refuses("install_unknown","a","pair","install",stdin=yes*2)
+        self.no("install_unknown","a","install",stdin=yes*2)
         self.want+=[CREATE,DEPLOY]
         # It may be deployed, so it is not deleted, whether the lists are old or not. Each command is a new process.
         kept={n:(self.home["a"]/lab/n).read_bytes() for n in ("install.json","service.json")}
         before=len(cloud.requests),self.identity()
         for late in (0,0,10**6,10**6):
             cloud.late=late
-            self.refuses("discard_deployed","a","pair","discard",stdin=yes)
+            self.no("discard_deployed","a","discard",stdin=yes)
         assert before==(len(cloud.requests),self.identity())
         cloud.late=0
         assert kept=={n:(self.home["a"]/lab/n).read_bytes() for n in kept} and (len(cloud.services),len(cloud.stores))==(1,2)
         self.totals()
-        self.run_("a","pair","install")
+        self.do("a","install")
         assert not cloud.missed()
         print("建服务、部署和清理的答复各丢失 1 次，部署被明确拒绝 2 次，都已核实确实注入。没有重发。")
         print("空服务清理 1 次成功，1 次丢失答复后停下并保留记录，余下换用一台空白的模拟电脑。可能已部署的，重复确认清理 4 次，删除 0 次，平台请求和身份读取均为 0 次，记录不变。")
 
-    def test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse(self):
-        """In the first window the service also gets another program while one letter is still waiting for B."""
-        if not (self.root/"newer").exists():
-            self.run_("b","pair","stop")
-            self.until(lambda:"bot-b" not in self.online())
-            waiting=self.say("a","b","更新前写的")
-            stores=copy.deepcopy(self.cloud.stores)
-            (self.root/"newer").touch()
-            self.step("所有者","pair update · 给同一个服务换程序，有一封信还没送达")
-            assert json.loads(self.run_("a","pair","update",stdin="yes\n"))["updated"] is True
-            self.want.append(DEPLOY)
-            self.totals()
-            assert json.loads(self.run_("a","pair","update"))["updated"] is False
-            assert self.cloud.stores==stores
-            self.run_("b","pair","start")
-            self.delivered("a",waiting["key"])
-            assert len(self.inbox("b","更新前写的"))==1
-            self.until(lambda:self.online()=={"bot-"+x for x in "a"+self.far},40)
-            back=self.reply("b",waiting["id"][:8],"更新后回的")
-            self.delivered("b",back["key"])
-            assert self.parents("a")["更新后回的"]==waiting["id"]
-            print("按编号更新程序 1 次，管理写入 1 次。没有重新配对，更新前没送达的那封只收到 1 份，更新后回复归到原信。")
-        super().test_4_offline_end_waits_while_the_others_go_on_and_receipts_arrive_in_reverse()
+    def letters(self):
+        """Afterwards the service gets another program while one note is still waiting for Linux. Nobody pairs again."""
+        super().letters()
+        self.do("b","stop")
+        waiting,ident=self.say("a","更新前写的")
+        stores=copy.deepcopy(self.cloud.stores)
+        paired=(self.at("a")/"pairing").read_bytes(),(self.at("b")/"grant").read_bytes()
+        (self.root/"newer").touch()
+        self.step("Mac","pair update · 给同一个服务换程序，有一封信还没送达")
+        assert json.loads(self.do("a","update",stdin="yes\n"))["updated"] is True
+        self.want.append(DEPLOY)
+        self.totals()
+        assert json.loads(self.do("a","update"))["updated"] is False
+        assert self.cloud.stores==stores
+        self.until(lambda:self.online("a"),60)
+        self.do("b","start")
+        self.until(lambda:self.got("b").count("更新前写的")==1)
+        self.say("b","更新后回的","--reply",ident[:8])
+        self.until(lambda:self.got("a")[-1]=="更新后回的")
+        self.until(lambda:"已回复" in self.do("a","receipt",waiting))
+        assert self.got("b").count("更新前写的")==1
+        assert paired==((self.at("a")/"pairing").read_bytes(),(self.at("b")/"grant").read_bytes())
+        # The digest of the code outlived it too: the wrong one is still refused, and the right one is used further on.
+        self.no("wrong_code","a","revoke","bot-b",stdin="yes\n"+"1"*32+"\n")
+        print("按编号更新程序 1 次，管理写入 1 次。没有重新配对，更新前没送达的那条只收到 1 份，回复归到原信，撤销码照旧有效。",flush=True)
 
     def changed(self):
-        """Between the windows. A service that is not the one on the receipt gets no second window."""
+        """A service that is not the one on the receipt gets no pairing."""
         kept=copy.deepcopy(self.cloud.services)
         w,=self.cloud.services.values()
         w["versions"].append(dict(w["versions"][0],id="1"*8+"-1111-1111-1111-"+"1"*12))
-        self.refuses("install_receipt","a","pair","approve",stdin="yes\n")
+        self.no("install_receipt","a","approve",stdin="{}\n")
         self.cloud.services=kept
 
     def rehearse(self,root):
-        cls=type(self)
-        cls.root,cls.want=root,[]
-        cls.home={x:root/x for x in "abc"}
-        cls.code=dict(a=LAB,b=root/"xb",c=root/"xc")
-        for d in (*cls.home.values(),cls.code["b"],cls.code["c"]): d.mkdir(mode=0o700)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1",0))
-            cls.port=str(s.getsockname()[1])
-        self.cloud.live=self.serve
+        self.want,self.env=[],dict(CLOUDFLARE_API_BASE_URL=self.cloud.url)
+        self.cloud.live=self.start
         watch=outside.Watch(root)
         watch.begin()
-        with subprocess.Popen(["node","test/platform-local.mjs",cls.port],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-            text=True,env=dict(PATH=os.environ["PATH"],HOME=str(root))) as cls.gateway:
-            outside.children.append(cls.gateway)
-            try:
-                start=time.monotonic()
-                if self.faults: self.broken()
-                else:
-                    self.step("所有者","pair install · 先看两次写入的内容，再确认向本机替身首装")
-                    self.run_("a","pair","install",stdin="yes\nyes\n")
-                    self.want+=[CREATE,DEPLOY]
-                self.totals()
-                rec=json.loads((self.home["a"]/".local/share/swarmtrail/workers-lab/service.json").read_text())
-                w,=self.cloud.services.values()
-                assert (rec["state"],rec["receipt"]["worker"],rec["receipt"]["version"])==("installed",w["id"],w["versions"][0]["id"])
-                assert w["subdomain"]==dict(enabled=False,previews_enabled=False)
-                print("按编号首装完成，公开和预览入口仍关闭，秒数",round(time.monotonic()-start,2),flush=True)
-                self.run_("a","pair","install")
-                self.refuses("discard_refused","a","pair","discard",stdin="yes\n")
-                self.inspect(0,"none")
-                self.step("所有者","pair bundle · 两份无密钥程序包，由工具分别交给 B 和 C")
-                made=json.loads(self.run_("a","pair","bundle"))
-                for x,bundle in zip("bc",made["bundles"]):
-                    assert hashlib.sha256(Path(bundle["file"]).read_bytes()).hexdigest()==bundle["sha256"]
-                    with ZipFile(bundle["file"]) as z:
-                        assert not any("install" in p or p.endswith((".pem",".token",".grant")) for p in z.namelist())
-                        z.extractall(cls.code[x])
-                self.run_round(1)
-                self.changed()
-                reads,writes,asked=len(self.cloud.reads()),self.cloud.writes(),self.identity()
-                self.run_round(2)
-                assert self.cloud.writes()==writes==self.want
-                assert len(self.cloud.reads())>reads     # The receipt was checked again, by reading.
-                self.refuses("discard_refused","a","pair","discard",stdin="yes\n")
-                print("第二窗管理写入 0 次，只读重核安装回执",len(self.cloud.reads())-reads,"次请求，另有身份读取",self.identity()-asked,"次。全程管理写入",len(writes),"次。")
-            finally: outside.tidy(*self.ending(),watch.end)
+        try: super().rehearse(root)
+        finally: watch.end()
         assert not (root/"strays").exists()
         watch.verdict()
         assert not [p for _,p in self.cloud.requests if not p.startswith("/client/v4/accounts/"+ACCOUNT+"/workers/")]
         print("替身之外的网络请求 0。命令内逐次检查，所有进程另从外部抽样，方式",outside.method,"，抽到的",watch.seen,"个连接都在本机。真实安装和人工交接均零。")
 
+    def install(self):
+        begun=time.monotonic()
+        if self.faults: self.broken()
+        else:
+            self.step("Mac","pair install · 先看两次写入的内容，再确认向本机替身首装")
+            self.do("a","install",stdin="yes\nyes\n")
+            self.want+=[CREATE,DEPLOY]
+        self.totals()
+        rec=json.loads((self.home["a"]/".local/share/swarmtrail/workers-lab/service.json").read_text())
+        w,=self.cloud.services.values()
+        assert (rec["state"],rec["receipt"]["worker"],rec["receipt"]["version"])==("installed",w["id"],w["versions"][0]["id"])
+        assert w["subdomain"]==dict(enabled=False,previews_enabled=False)
+        print("按编号首装完成，公开和预览入口仍关闭，秒数",round(time.monotonic()-begun,2),flush=True)
+        self.do("a","install")
+        self.no("discard_refused","a","discard",stdin="yes\n")
+
+    def pair(self,lose=""):
+        self.changed()
+        reads,asked=len(self.cloud.reads()),self.identity()
+        super().pair(lose)
+        self.totals()
+        assert len(self.cloud.reads())>reads     # The receipt was checked again, by reading.
+        self.no("discard_refused","a","discard",stdin="yes\n")
+        print("配对的管理写入 0 次，只读重核安装回执",len(self.cloud.reads())-reads,"次请求，另有身份读取",self.identity()-asked,"次。全程管理写入",len(self.want),"次。",flush=True)
+
 
 if __name__=="__main__":
-    if not __debug__ or sys.argv[1:] not in (["--isolated"],["--isolated","--faults"],["--isolated","--steps"]):
-        raise SystemExit("仅限 --isolated 虚构演练，可追加 --faults 或 --steps")
-    wheel=LAB/"node_modules/websockets.whl"
-    if not wheel.is_file() or wheel.is_symlink() or hashlib.sha256(wheel.read_bytes()).hexdigest()!=link.WHEEL:
-        raise SystemExit("缺少已固定的离线通信轮包或摘要不符，未开始演练。")
-    if not (LAB/"node_modules/miniflare").is_dir(): raise SystemExit("缺少离线模拟组件，未开始演练。")
     local_issued.BOOT=BOOT
-    First.steps="--steps" in sys.argv
-    First.faults="--faults" in sys.argv
     First.cloud=Platform()
-    try:
-        with tempfile.TemporaryDirectory(prefix="st-",dir="/tmp") as tmp: First().rehearse(Path(tmp))
+    try: local_issued.main(First())
     except Exception as exc:
         import traceback
         outside.report("按编号首装演练",exc)

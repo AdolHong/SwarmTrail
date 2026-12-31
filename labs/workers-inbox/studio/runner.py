@@ -610,10 +610,6 @@ class Runner:
                 self.note("link",reason=str(e)[:48],status=e.status,**({"cause":route.trouble} if route.trouble and e.status==503 else {}),**(
                     {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是别的页面或窗口作答。"}
                     if e.status in (101,200) else {}))
-                # A second paired installation must not wait in line to take over.
-                # A previously established stream can still recover from a transient outage.
-                if not connected and self.link.cfg.get("self") and str(e)=="already_connected":
-                    return
                 if ended(e):
                     self.lapse(True)
                     # Paused or revoked, but known: it gets no stream, and still has to say that its work has stopped.
@@ -638,9 +634,7 @@ def main():
     p.add_argument("who",choices=list(DEFAULT))
     a=p.parse_args()
     cfg=settings(a.space)
-    # The host opens the model socket before it starts any member.
-    waiting=cfg.get("letters")=="ubuntu" and not (folder(cfg["space"])/"m.sock").exists()
-    action=None if cfg.get("letters") is True or waiting else act
+    action=act
     if cfg.get("web"):
         from studio.mac import answer
         action=answer

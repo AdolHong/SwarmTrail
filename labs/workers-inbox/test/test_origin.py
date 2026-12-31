@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from person import first,publish
-from studio import cli,desk,link,mac,notice,pair,provision,ubuntu_device
+from studio import cli,desk,link,mac,notice,provision,ubuntu_device
 from studio.brain import READS,declare
 from studio.delegate import Asker,keys
 from studio.link import Error,Link,gen
@@ -447,7 +447,7 @@ class Origin(unittest.TestCase):
         full["id"]=gen()
         self.fault["notice"]=lambda q:self.ok(q,dict(room=room))
         with self.assertRaises(Error): new(key)
-        with patch.object(pair,"actor",return_value="iris"): self.assertIn(full["id"],pair.receipt(self.cfg,key))
+        self.assertEqual(notice.lookup(link.Link(self.cfg,"iris"),key)["id"],full["id"])
         self.assertEqual((self.sent("notice",key),listed(key)["state"]),(1,"kept"))
         with patch.object(mac,"control",return_value=dict(room=room)),self.assertRaisesRegex(Error,"incomplete_receipt"): mac.note(self.cfg)
 
@@ -622,30 +622,6 @@ class Origin(unittest.TestCase):
             self.fault.update({op:self.verdict(410,"closed") for op in ("post","notice")})
             self.assertEqual(provision.retire(self.cfg),[])
             self.assertFalse((link.folder(self.cfg["space"])/"me.token").exists())
-
-    def test_deploy_opens_only_on_an_answer_from_this_window(self):
-        """A page that looks exactly like the opened window proves nothing without its origin. Nothing is sent twice."""
-        cfg=dict(self.cfg,paired=True,letters=True,revision="r"*24)
-        for x in ("config","enrolled"): (link.folder(cfg["space"])/x).unlink(missing_ok=True)
-        link.save(link.folder(cfg["space"])/"config",cfg)
-        response=dict(space=cfg["space"],revision=cfg["revision"],proofs=dict(atlas="a",quill="q"))
-        state=json.dumps(dict(until=cfg["end"],people=[],rooms=[])).encode()
-        here,this=link.proof(cfg["space"]),lambda m:link.proof(link.encoded(m))
-        wrong=[lambda m:(200,state,(None,this(m)),0),lambda m:(200,state,(link.proof(gen()),this(m)),0),
-               lambda m:(200,state,(here,None),0),lambda m:(200,state,(here,link.proof("x")),0),
-               lambda m:(200,state,(here,this(m)),40),lambda m:(410,b'{"error":"closed"}',None,0)]
-        pages=iter([*wrong,lambda m:(200,state,(here,this(m)),0)])
-        self.fault={"view":lambda m:next(pages)(m)}
-        with patch.object(pair,"HOME",link.HOME),patch.object(pair,"PENDING",link.HOME/"pair-pending"), \
-                patch.object(pair.sys,"platform","darwin"),patch.object(provision,"release",return_value=(cfg["revision"],{})), \
-                patch.object(provision,"control",return_value={}),patch.object(provision,"bindings"), \
-                patch.object(provision,"deploy") as deploy,patch.object(pair.time,"sleep"),patch.object(pair,"start_mac") as start:
-            link.save(link.HOME/"pair-pending",cfg["space"])
-            pair.finish(response)
-            self.assertEqual((deploy.call_count,start.call_count,len(self.net.seen)),(1,1,len(wrong)+1))
-            self.fault={"view":wrong[0]}
-            with self.assertRaisesRegex(Error,"release_not_ready"): pair.finish(response)
-            self.assertEqual(start.call_count,1)
 
     def test_stop_before_any_deployment_needs_no_confirmation(self):
         self.assertEqual(provision.retire(self.cfg,deployed=False),[])

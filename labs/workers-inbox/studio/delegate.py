@@ -16,7 +16,7 @@ import sys
 import time
 
 from agents.agent import encoded
-from studio.link import DEFAULT,ID,PACKAGE,READ,Error,Link,gen,need,now,proof,settings,submit,verdict,view,wants,whole,WORDS,CLOSED
+from studio.link import DEFAULT,ID,READ,Error,Link,gen,need,now,proof,settings,submit,verdict,view,wants,whole,WORDS,CLOSED
 from studio.original import anew,describe,lines
 
 OPEN=("queued","running")
@@ -47,9 +47,7 @@ def keys(number):
 
 
 def window(space=None):
-    """The named window, the one this device was paired for, or the active one."""
-    paired=PACKAGE/"pair.json"
-    if space is None and paired.is_file(): space=json.loads(paired.read_text())["space"]
+    """The named window, or the active one."""
     return settings(space)
 
 
@@ -176,7 +174,6 @@ def show(data,mine=None):
 
 
 HINTS={
-    "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。请把想说的写成留言发给对方。",
     **WORDS,
     "no_conversation":"认不出是哪个助手对话。没有发出请求，也没有查询。请在 Codex 或 Claude Code 的对话里，让助手自己运行这条命令。",
     "delegate_denied":"没有委托权，或已被撤回。请所有者在两人会话中授予。没有发出请求。",
@@ -211,7 +208,6 @@ def main():
         # Without a conversation nothing is read, kept or sent.
         conversation()
         cfg=window(a.window)
-        need(not cfg.get("issued"),"letters_only")
         asker=Asker(Link(cfg,a.bot))
         if not looking:
             number=asker.save(a.to,sys.stdin.read(1202),a.ttl,a.room)

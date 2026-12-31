@@ -114,15 +114,14 @@ class Ownership(Case):
 
     def window(self):
         self.ready()
-        pair.export(30,True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=dict(space=cfg["space"],revision=cfg["revision"],proofs={k:link.proof(k) for k in ("atlas","quill")})
+        name,origin,url=provision.existing_project()
+        cfg=dict(version=link.VERSION,space=link.gen(),name=name,origin=origin,url=url,revision="0"*24,end=link.now()+1800_000,local=False,web=True)
+        link.prepare(cfg,["me","iris"])
         return cfg
 
     def finish(self,cfg,again=False):
-        with patch.object(pair,"start_mac",return_value={"ready":True}),patch.object(pair.time,"sleep"), \
-                patch.object(link.Link,"api",lambda *a:dict(until=cfg["end"],people=[])):
-            return pair.finish(self.receipt,again)
+        """Publishes this window, or finds it already published."""
+        provision.deploy(cfg,{who:link.proof(link.read(link.folder(cfg["space"])/(who+".token"))) for who in ("me","iris")},again=again)
 
     def worker(self): return self.cloud.workers[NAME]
     def project(self): return self.cloud.projects[NAME]
@@ -139,40 +138,14 @@ class Ownership(Case):
             message=str(error.exception)
             self.assertIn(reason,message)
             self.assertNotIn("pair setup",message)
-            self.assertNotIn("pair deploy",message)
-            self.assertNotIn("pair export",message)
             self.assertEqual(self.cloud.writes(),[])
-            self.assertFalse(gateway.path().exists() or pair.PENDING.exists())
+            self.assertFalse(gateway.path().exists())
             return message
-        with patch.object(link,"BASE",self.base/"empty"):
-            self.assertIn("通信组件",check("wheel_missing","export","--three"))
         with patch.object(provision,"WRANGLER",self.base/"absent"):
             self.assertIn("部署工具",check("npm_ci_needed","setup"))
         with patch.object(provision,"worker",return_value='{"loggedIn":false}'):
             self.assertIn("登录",check("not_logged_in","setup"))
-        for reason,args in (("project_missing",["export","--three"]),("unbound_write",["setup"]),
-                            ("not_started",["connect"]),("prepare_first",["deploy","--again"])):
-            message=check(reason,*args)
-            for tip in ("禁用新建和发布","pair resume","原窗"):
-                self.assertIn(tip,message)
-
-    def test_default_setup_and_two_valid_receipts_leave_no_release_or_owner_grants(self):
-        with patch.object(Gate,"require_binding",staticmethod(DENY)):
-            self.sends([],self.setup,code="unbound_write")
-            self.assertFalse(gateway.path().exists())
-            self.assertFalse(self.cloud.projects or self.cloud.workers)
-        self.ready()
-        before=copy.deepcopy((self.cloud.projects,self.cloud.workers))
-        with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
-                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
-        with patch.object(Gate,"require_binding",staticmethod(DENY)),patch.object(sys,"stdin",io.StringIO("yes\n")):
-            self.sends([],self.finish,cfg,code="unbound_write")
-        self.assertEqual((self.cloud.projects,self.cloud.workers),before)
-        home=link.folder(cfg["space"])
-        self.assertFalse(any((home/k).exists() for k in ("me.token","bot-a.token","approved","enrolled","sent")))
-        self.assertFalse((link.HOME/"active").exists())
+        self.assertIn("禁用这条旧流程的新建和发布",check("unbound_write","setup"))
 
     def test_unbound_writer_cannot_send_even_after_a_passing_guard(self):
         cfg=self.window()
@@ -321,172 +294,6 @@ class Ownership(Case):
                 self.ready()
                 cfg=research.create()
                 self.sends(WORKER+PAGES,research.deploy,cfg,link.proof("device"),"full",code="http_404")
-
-    def test_three_ends_open_with_one_deploy_and_only_after_both_are_approved(self):
-        self.ready()
-        with patch.object(pair,"system",return_value="macOS"): made=pair.export(30,three=True)
-        self.assertEqual([Path(b["file"]).name for b in made["bundles"]],["bot-b.zip","bot-c.zip"])
-        cfg=link.settings(link.read(pair.PENDING))
-        one=lambda who,key,**k:{**dict(space=cfg["space"],revision=cfg["revision"],self=who,system="Linux",proofs={who:link.proof(key)}),**k}
-        b,c=one("bot-b","b"),one("bot-c","c")
-        def deploy(response,answer="yes\n"):
-            self.receipt=response
-            with patch.object(sys,"stdin",io.StringIO(answer)): return self.finish(cfg)
-        for bad in (b,[b],[b,b],[b,b,c],[b,dict(b,self="bot-c")],[b,one("me","x")],[b,None]):
-            self.sends([],deploy,bad,code="three_receipts|enrollment_failed")
-        for bad in (one("bot-c","b"),dict(c,space=link.gen()),dict(c,revision="1"*24),dict(c,system="x"*40),
-                    dict(c,proofs={**c["proofs"],"me":link.proof("x")}),dict(c,extra=1)):
-            self.sends([],deploy,[b,bad],code="enrollment_failed")
-        for answer in ("","no\n"): self.sends([],deploy,[b,c],answer,code="not_confirmed")
-        self.assertFalse((link.HOME/"active").exists())
-        self.sends(WORKER+PAGES,deploy,[c,b])
-        served={b["name"]:b.get("text") for b in self.worker()["versions"][-1]["resources"]["bindings"]}
-        self.assertEqual([(p["id"],p["device"].split(" · ")[1]) for p in json.loads(served["PEOPLE"])][1:],[("bot-b","Linux"),("bot-c","Linux")])
-        # The same two again need no second approval. Another key for an approved end is refused.
-        self.sends([],deploy,[b,c],"")
-        self.sends([],deploy,[b,one("bot-c","other")],code="changed_device")
-
-    def test_partial_release_reports_pending_without_changing_approval(self):
-        self.ready()
-        self.signed_in()
-        pair.export(30,three=True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
-                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
-        push=gateway.push
-        def cut(rec,kind,args,space,build,**kw):
-            if kind=="worker": return push(rec,kind,args,space,build,**kw)
-            rec["runs"].append(dict(kind=kind,run="a"*40,space=space,digest=build,state="open",version=None))
-            link.save(gateway.path(),rec)
-            raise link.Error("deploy_unknown")
-        with patch.object(gateway,"push",cut),patch.object(sys,"stdin",io.StringIO("yes\n")):
-            self.sends(WORKER,self.finish,cfg,code="deploy_unknown")
-        home=link.folder(cfg["space"])
-        original=(home/"approved").read_bytes()
-        self.enterContext(patch.object(Gate,"require_binding",staticmethod(DENY)))
-        for _ in range(2):
-            with patch.object(sys,"stdin",io.StringIO("yes\n")):
-                self.sends([],self.finish,cfg,code="deploy_unknown")
-            self.sends([],pair.resume_owner,cfg,code=re.escape(str(pair.recovery_error("deploy_unknown"))))
-        self.assertEqual(len(gateway.unresolved(gateway.load())),1)
-        self.sends([],self.setup,"",code="deploy_unknown")
-        with patch.object(provision,"trace") as trace:
-            self.sends([],self.setup,NAME+"\n")
-        self.assertNotIn("允许再发送",str(trace.call_args_list))
-        self.assertIn("不能重发",str(trace.call_args_list))
-        rec=gateway.load()
-        self.assertEqual((len(gateway.unresolved(rec)),rec["runs"][-1]["state"]),(0,"dropped"))
-        self.sends([],pair.resume_owner,cfg,code=re.escape(str(pair.recovery_error("release_not_ready"))))
-        with patch.object(sys,"stdin",io.StringIO("yes\n")):
-            self.sends([],self.finish,cfg,True,code="unbound_write")
-        self.assertEqual((home/"approved").read_bytes(),original)
-
-    def test_partial_deploy_never_rebuilds_missing_approval_even_when_forced(self):
-        self.ready()
-        self.signed_in()
-        with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
-                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
-        push=gateway.push
-        def cut(rec,kind,*args,**kw):
-            if kind=="ingress": raise link.Error("cloudflare_read")
-            return push(rec,kind,*args,**kw)
-        def counts(): return len(self.worker()["deployments"])-1,len(self.project()["deployments"])
-        with patch.object(gateway,"push",cut),patch.object(sys,"stdin",io.StringIO("yes\n")):
-            self.sends(WORKER,self.finish,cfg,code="cloudflare_read")
-        self.assertEqual(counts(),(1,0))
-        path=link.folder(cfg["space"])/"approved"
-        good=link.read(path)
-        path.unlink()
-        old=gateway.load()
-        self.project()["id"]=uuid()
-        link.save(gateway.path(),dict(old,project=self.project()["id"]))
-        for missing in (True,False):
-            if not missing: link.save(path,good)
-            for force in (False,True):
-                with patch.object(sys,"stdin",io.StringIO("yes\n")):
-                    self.sends([],self.finish,cfg,force,code="approval_changed")
-                self.assertEqual(path.exists(),not missing)
-                self.assertEqual(counts(),(1,0))
-        self.project()["id"]=old["project"]
-        link.save(gateway.path(),old)
-        with patch.object(sys,"stdin",io.StringIO("")):
-            self.sends([],self.finish,cfg,True,code="not_confirmed")
-        with patch.object(sys,"stdin",io.StringIO("yes\n")),patch.object(provision,"trace") as trace:
-            self.sends(PAGES,self.finish,cfg)
-        shown="".join(str(c.args[0]) for c in trace.call_args_list)
-        for key in ("identity","project","store","branch","digest","account","url"):
-            self.assertIn(good[key],shown)
-        self.sends([],self.finish,cfg)
-        self.assertEqual(counts(),(1,1))
-
-    def test_recovering_an_approved_deploy_shows_its_scope_and_asks(self):
-        self.ready()
-        with patch.object(pair,"system",return_value="macOS"): pair.export(30,three=True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
-        def deploy(answer):
-            with patch.object(sys,"stdin",io.StringIO(answer)),patch.object(provision,"trace") as trace:
-                try: return self.finish(cfg)
-                finally: self.shown_text="".join(str(c.args[0]) for c in trace.call_args_list)
-        # Until the first possible write there is no outstanding approval to resume.
-        home=link.folder(cfg["space"])
-        before={p.name:p.read_bytes() for p in home.iterdir()}
-        with patch.object(provision,"deploy",side_effect=link.Error("not_logged_in")): self.sends([],deploy,"yes\n",code="not_logged_in")
-        for answer in ("","no\n"):
-            self.sends([],deploy,answer,code="not_confirmed")
-            for part in ("将批准","bot-b","bot-c",pair.mark(link.proof("bot-c")),cfg["url"]): self.assertIn(part,self.shown_text)
-        with patch.object(gateway,"push",side_effect=link.Error("cloudflare_read")): self.sends([],deploy,"yes\n",code="cloudflare_read")
-        self.assertEqual({p.name:p.read_bytes() for p in home.iterdir()},before)
-        # Interrupt immediately after recording that a write is possible. Recovery must retain
-        # and recheck the complete original scope even if the next lookup fails.
-        def interrupted(*args,begin,**kw):
-            begin()
-            raise link.Error("cloudflare_read")
-        with patch.object(gateway,"push",interrupted): self.sends([],deploy,"yes\n",code="cloudflare_read")
-        for answer in ("","no\n"):
-            self.sends([],deploy,answer,code="not_confirmed")
-            for part in ("不是新的批准","bot-b","bot-c",pair.mark(link.proof("bot-c")),cfg["url"],self.worker()["versions"][-1]["id"]): self.assertIn(part,self.shown_text)
-        with patch.object(gateway,"push",side_effect=link.Error("cloudflare_read")): self.sends([],deploy,"yes\n",code="cloudflare_read")
-        self.sends([],deploy,"",code="not_confirmed")
-        # The target or the content is no longer what was approved.
-        scope=link.folder(cfg["space"])/"approved"
-        good=link.read(scope)
-        # Simulate the interrupted last leg with both the target and its
-        # registration replaced. Neither confirmation nor force can fill a gap.
-        old=copy.deepcopy(gateway.load())
-        project=self.project()["id"]
-        scope.unlink()
-        for swapped in (False,True):
-            self.project()["id"]=uuid() if swapped else project
-            link.save(gateway.path(),dict(old,project=self.project()["id"]))
-            for force in (False,True):
-                with patch.object(sys,"stdin",io.StringIO("yes\n")):
-                    self.sends([],self.finish,cfg,force,code="approval_changed")
-                self.assertFalse(scope.exists())
-                self.assertEqual((len(self.worker()["deployments"]),len(self.project()["deployments"])),(1,0))
-        self.project()["id"]=project
-        link.save(gateway.path(),old)
-        link.save(scope,good)
-        with patch.object(sys,"stdin",io.StringIO("")):
-            self.sends([],self.finish,cfg,True,code="not_confirmed")
-        for key in good:
-            link.save(scope,{**good,key:"other"})
-            self.sends([],deploy,"yes\n",code="approval_changed")
-        link.save(scope,good)
-        kept=copy.deepcopy(self.project())
-        self.project()["id"]=uuid()
-        self.sends([],deploy,"yes\n",code="gateway_changed")
-        self.cloud.projects[NAME]=kept
-        # An unknown result is not something a yes can recover.
-        self.cloud.fault("POST","/scripts/[^/]+/versions$","refuse",times=9,status=503)
-        self.sends(WORKER[:1],deploy,"yes\n",code="deploy_unknown")
-        self.cloud.faults.clear()
-        self.sends([],deploy,"yes\n",code="deploy_unknown")
-        self.sends([],self.setup,NAME+"\n")
-        self.sends(WORKER+PAGES,deploy,"yes\n")
-        self.sends([],deploy,"")
 
     def test_every_way_to_open_a_window_writes_nothing_when_the_store_was_swapped(self):
         cfg=self.window()
@@ -725,7 +532,6 @@ class Ownership(Case):
 
     def test_redeploying_on_purpose_is_recorded(self):
         cfg=self.window()
-        self.sends([],self.finish,cfg,True,code="prepare_first")
         self.sends(WORKER+PAGES,self.finish,cfg)
         self.sends(WORKER+PAGES,self.finish,cfg,True)
         self.sends([],self.finish,cfg)
@@ -753,7 +559,7 @@ class Ownership(Case):
             self.assertEqual(self.sends([],provision.retire,cfg),["gateway"])
         self.assertIn(("me","close"),asked)
         kept={p.stem for p in link.folder(cfg["space"]).glob("*.token")}
-        self.assertEqual((kept,link.settings()["space"]),({"me","iris","pico"},cfg["space"]))
+        self.assertEqual((kept,link.settings()["space"]),({"me","iris"},cfg["space"]))
 
     # Cleaning up: nothing is ever deleted by the program
 
@@ -805,7 +611,7 @@ class Ownership(Case):
 
     def test_cleanup_requires_closure_identity_dependencies_and_positive_removal(self):
         self.closed_gateway()
-        home=link.folder(link.read(pair.PENDING))
+        home=link.folder(link.read(link.HOME/"active"))
         proof=home/"closed"
         saved=link.read(proof)
         def blocked(reason):
@@ -965,37 +771,6 @@ class Ownership(Case):
         self.assertEqual(self.sends(CREATE+FIRST,self.setup)["name"],"swarmtrail-lab-abcdef0123")
         self.assertEqual(len(list(self.base.glob("gateway.old-*.json"))),1)
         self.assertIn(NAME,self.cloud.workers)
-
-    def test_same_window_reads_both_live_versions_without_entering_the_publisher(self):
-        self.ready()
-        self.signed_in()
-        pair.export(30,three=True)
-        cfg=link.settings(link.read(pair.PENDING))
-        self.receipt=[dict(space=cfg["space"],revision=cfg["revision"],self=w,system="Linux",
-                           proofs={w:link.proof(w)}) for w in ("bot-b","bot-c")]
-        # Seed an already-approved window in the isolated fake only.
-        with patch.object(sys,"stdin",io.StringIO("yes\n")):
-            self.sends(WORKER+PAGES,self.finish,cfg)
-        rec=gateway.path().read_bytes()
-        def snapshot(client):
-            return dict(who=client.who,until=cfg["end"],people=[dict(id=w,status="active",online=True)
-                        for w in ("bot-a","bot-b","bot-c")])
-        def check(code=None):
-            for entry in ("start","reconnect","resume"):
-                self.sends([],pair.resume_owner,cfg,entry,code=re.escape(str(pair.recovery_error(code))) if code else None)
-                self.assertEqual(gateway.path().read_bytes(),rec)
-        with patch.object(Gate,"require_binding",staticmethod(DENY)),patch.object(provision,"snapshot",snapshot), \
-             patch.object(pair,"start_mac",return_value={"ready":True}) as starts, \
-             patch.object(pair.host,"request",return_value={"live":["bot-a"]}), \
-             patch.object(provision,"deploy",side_effect=AssertionError("unexpected deployment")):
-            check()
-            self.assertEqual(starts.call_count,3)
-            with patch.object(cloud,"clock",return_value=cfg["end"]): check("expired_or_changed")
-            with patch.dict(self.worker(),tag=uuid()): check("gateway_changed")
-            with patch.dict(self.project(),id=uuid()): check("gateway_changed")
-            with patch.object(cloud,"live_ingress",return_value=None): check("gateway_changed")
-            with patch.object(gateway,"digest",return_value="other"): check("approval_changed")
-            self.assertEqual(starts.call_count,3)
 
 
 if __name__=="__main__":

@@ -1,6 +1,4 @@
 """Optional local façade. The browser gets a per-launch loopback token, never gateway credentials."""
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import hmac
 import json
 import secrets
 import subprocess
@@ -9,8 +7,9 @@ from threading import Condition,Event,Thread
 import webbrowser
 
 from agents.agent import encoded
-from studio.link import Error,Mismatch,PACKAGE,ended,need,now,folder
+from studio.link import Error,Mismatch,ended,need,now,folder
 from studio.owner import Owner,WRITES
+from studio.page import Desk,Page
 from studio.minutes import minutes
 from studio import provision,timeline
 
@@ -58,55 +57,11 @@ class Hub:
         self.change("closed")
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version="HTTP/1.1"
-    server_version="SwarmTrail"
-    sys_version=""
-    def log_message(self,*args):
-        pass
-
-    def headers_for(self,status,kind,count=None):
-        self.send_response(status)
-        self.send_header("Content-Type",kind+"; charset=utf-8")
-        self.send_header("Cache-Control","no-store")
-        self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Content-Security-Policy","default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-                         "style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'")
-        if count is not None:
-            self.send_header("Content-Length",str(count))
-        self.send_header("Connection","close")
-        self.close_connection=True
-        self.end_headers()
-
-    def output(self,data,status=200,kind="application/json"):
-        if type(data)!=bytes:
-            data=encoded(data).encode()
-        self.headers_for(status,kind,len(data))
-        self.wfile.write(data)
-
-    def valid(self,authenticated=True):
-        host="127.0.0.1:"+str(self.server.server_port)
-        if self.headers.get_all("Host")!=[host] or self.headers.get("Transfer-Encoding"):
-            return False
-        if self.headers.get("Origin","http://"+host)!="http://"+host:
-            return False
-        if authenticated:
-            if self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin":
-                return False
-            if not hmac.compare_digest(self.headers.get("Authorization","").encode(),
-                                       ("Bearer "+self.server.secret).encode()):
-                return False
-        return True
+class Handler(Page):
+    assets=ASSETS
 
     def do_GET(self):
-        if not self.valid(authenticated=self.path not in ASSETS):
-            return self.output({"error":"forbidden"},403)
-        if self.path in ASSETS:
-            name,kind=ASSETS[self.path]
-            return self.output((PACKAGE/"desk"/name).read_bytes(),200,kind)
-        if self.path!="/changes":
-            return self.output({},404)
+        if self.path!="/changes" or not self.valid(): return super().do_GET()
         hub=self.server.hub
         self.headers_for(200,"application/x-ndjson")
         seq=-1
@@ -140,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.output({"error":"stop_incomplete"},409)
             if op=="view":
                 data=owner.snapshot(body.get("room"),body.get("before"))
-                data.update(local=owner.cfg["local"],letters=owner.cfg.get("letters") is True,uncertain=owner.pending(data),window_check=owner.window_check())
+                data.update(local=owner.cfg["local"],uncertain=owner.pending(data),window_check=owner.window_check())
                 for m in data["messages"]:
                     if m.get("timeline"): m["history"]=timeline.lines(m)
             elif op=="number":
@@ -180,21 +135,6 @@ class Handler(BaseHTTPRequestHandler):
             self.output({"error":"invalid_request"},400)
         except (OSError,RuntimeError):
             self.output({"error":"local_error"},500)
-
-
-class Desk(ThreadingHTTPServer):
-    daemon_threads=False
-    block_on_close=True
-    # The default of 5 waiting connections lets the system reset a burst of tabs before this program sees them.
-    request_queue_size=128
-    def get_request(self):
-        sock,addr=super().get_request()
-        sock.settimeout(15)
-        return sock,addr
-
-    def handle_error(self,request,client_address):
-        # No URLs, request content or credentials in diagnostic output.
-        print("本机请求中断，请核对会话记录。",file=sys.stderr)
 
 
 def build(cfg):
