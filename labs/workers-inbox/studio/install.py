@@ -431,13 +431,19 @@ def recheck(rec):
 
 # Another program for the same service, a command of its own
 
+def renumbered(rec):
+    """Whether it was registered by a program of another version number."""
+    try: link.matching(rec["version"])
+    except link.Mismatch: return True
+    except (KeyError,TypeError): raise Error("install_damaged") from None
+    return False
+
+
 def registration():
     """The finished registration, also one that was written under another version number. Never both numbers at once."""
     rec=read(issued.record()) if issued.record().exists() else None
     need(rec,"service_missing")
-    try: old=rec["version"]
-    except (KeyError,TypeError): raise Error("install_damaged") from None
-    if old==link.VERSION: return issued.service()
+    if not renumbered(rec): return issued.service()
     need(rec.get("state")=="installed" and real.usable(rec),"service_unfinished")
     return rec
 
@@ -521,15 +527,16 @@ def replace():
         facts=verify(dict(j,public=not j["local"]))
         need(all(facts[k]==rec["receipt"].get(k) for k in facts),"update_changed")
         new=digest(j)
-        if new==j["digest"] and rec["version"]==link.VERSION: return dict(updated=False,version=j["version"])
-        if rec["version"]!=link.VERSION:
+        another=renumbered(rec)
+        if new==j["digest"] and not another: return dict(updated=False,version=j["version"])
+        if another:
             over,left=revoked()
             need(over,"update_open")
             if left: provision.trace(left)
         last=latest(j,"update")
         issued.yes(("上次没有生效，需要你重新确认。\n" if last and last["state"] in ("unsent","refused") else "")+"将给已安装的服务换上这份程序，只发 1 次写入，不自动重发：\n"+named(j)+
             "\n  编号  "+j["worker"]+"\n  地址  "+j["url"]+"，不变\n  程序  "+j["digest"][:12]+" 换成 "+new[:12]+"\n  版本号  "+
-            (rec["version"]+" 换成 "+link.VERSION+"。原来的配对已经撤销，换好后要重新配对" if rec["version"]!=link.VERSION else link.VERSION+"，不变。配对和还没送达的留言保留")+
+            (rec["version"]+" 换成 "+link.VERSION+"。原来的配对已经撤销，换好后要重新配对" if another else link.VERSION+"，不变。配对和还没送达的留言保留")+
             "\n  存储类  不新建，不删除\n换的时候连接会断开片刻，然后自动重连。输入 yes 继续，直接回车返回。")
         need(digest(j)==new,"install_changed")
         def program(step):
