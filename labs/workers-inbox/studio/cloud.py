@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from studio import provision
+from studio import provision,route
 from studio.link import Error,need
 
 UUID=r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -48,7 +48,9 @@ def fetch(path,**query):
     url=provision.API+path+("?"+urllib.parse.urlencode(query) if query else "")
     request=urllib.request.Request(url,headers={**credential(),"User-Agent":"SwarmTrail-Studio/0.4"},method="GET")
     try:
-        with urllib.request.build_opener(Stay).open(request,timeout=15) as r:
+        # The same way out as the letters take, and never another one on its own.
+        way=route.detect(urllib.parse.urlsplit(url).hostname)
+        with urllib.request.build_opener(Stay,urllib.request.ProxyHandler({"https":way.proxy} if way.proxy else {})).open(request,timeout=15) as r:
             raw=r.read(MAX+1)
             told["date"]=r.headers.get("Date")
         need(len(raw)<=MAX,"cloudflare_answer")
@@ -57,6 +59,7 @@ def fetch(path,**query):
         except (OSError,ValueError,KeyError,TypeError,RecursionError,http.client.HTTPException): codes=set()
         if e.code==404 and codes & MISSING: raise Missing("missing",404) from None
         raise Error("cloudflare_read") from None
+    except route.Refused as e: raise Error(e.code) from None
     except (OSError,http.client.HTTPException): raise Error("cloudflare_read") from None
     try: data=json.loads(raw)
     except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
