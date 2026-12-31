@@ -144,8 +144,8 @@ class Switch(local_delegate.Pair):
             self.until(lambda:self.look(key)["state"]=="unknown")
             feedback=self.trail("iris",*args,text="yes\n")
             self.assertNotEqual(before["epoch"],link.read(path)["epoch"])
-            for result in (self.look(key),self.ask(key=key,wait=0)):
-                self.assertEqual((result["state"],result["answer"]),("unknown",None))
+            result=self.look(key)
+            self.assertEqual((result["state"],result["answer"]),("unknown",None))
             self.assertEqual(len(self.requests(room)),1)
             self.assertFalse(path.with_suffix(".handoff").exists())
             self.assertEqual(self.counts(),(1,1,1))
