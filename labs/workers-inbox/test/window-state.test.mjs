@@ -40,13 +40,13 @@ function lab(t,end=Date.now()+600000) {
     assert.deepEqual(inventory(),before)
     assert.equal(statSync(dir,{bigint:true}).ctimeNs,ctime)
   }
-  const restore=(reader='M2')=>windowState(['restore',reader,copy,current,target])
+  const restore=()=>windowState(['restore',copy,current,target])
   return {open,current,copy,target,restore,unchanged,space,end}
 }
 
 for(const [why,change] of Object.entries({
-  future:"UPDATE window_format SET version='M3'",
-  older:"UPDATE window_format SET version='M1'",
+  future:"UPDATE window_format SET version='9.9'",
+  older:"UPDATE window_format SET version='M2'",
   missing:"DELETE FROM window_format",
   unrecognized:"DROP TABLE window_format; DROP TABLE recipients",
   incomplete:'DROP TABLE delivery',
@@ -61,16 +61,14 @@ for(const [why,change] of Object.entries({
   x.unchanged(()=>x.restore())
 })
 
-test('older reader, wrong window, extended grant, sidecar or existing target cannot change the copy',t=>{
+test('wrong window, extended grant, sidecar or existing target cannot change the copy',t=>{
   const x=lab(t),a=x.open(x.copy)
   x.unchanged(()=>a.boot(uid()))
   x.unchanged(()=>a.boot(x.space,x.end+1))
   assert.equal(a.writes(),0)
   a.db.close()
-  windowState(['check','M2',x.copy])
-  x.unchanged(()=>windowState(['check','M1',x.copy]))
-  x.unchanged(()=>x.restore('M1'))
-  x.unchanged(()=>windowState(['restore','M2',x.copy,x.copy,x.target]))
+  windowState(['check',x.copy])
+  x.unchanged(()=>windowState(['restore',x.copy,x.copy,x.target]))
   writeFileSync(x.target,'occupied')
   x.unchanged(()=>x.restore())
   rmSync(x.target)
@@ -102,7 +100,7 @@ test('cold restore retains four original requests, grants, two receipts and one 
       const ack={op:'ack',ids:[root]}
       call(id,ack)
       const claim={job:s.one('SELECT id FROM jobs WHERE root=?',root).id,attempt:uid()}
-      call(id,{op:'claim',...claim,guarded:true})
+      call(id,{op:'claim',...claim})
       call(id,{op:'start',...claim})
       const finish={op:'finish',...claim,outcome:id==='iris'?'done':'unknown',
         result:id==='iris'?{body:'虚构答复',data:{}}:null}
@@ -155,6 +153,6 @@ for(const [name,mutation] of Object.entries({
   x.unchanged(()=>a.boot())
   assert.equal(a.writes(),0)
   a.db.close()
-  x.unchanged(()=>windowState(['check','M2',x.copy]))
+  x.unchanged(()=>windowState(['check',x.copy]))
   x.unchanged(()=>x.restore())
 })

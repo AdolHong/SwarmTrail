@@ -128,8 +128,7 @@ class Door(Real):
             row=s.execute("""SELECT attempt,phase,started,shut,basis,first,tries,noted,reason FROM attempts LEFT JOIN doors ON job=id
                 WHERE id=?""",(jid,)).fetchone()
             steps=[tuple(r) for r in s.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,))]
-        # -1 is a stop that is still owed.
-        return row and dict(row,steps=steps,noted=None if row["noted"]==-1 else row["noted"],owed=row["noted"]==-1)
+        return row and dict(row,steps=steps,owed=row["shut"] is not None and row["noted"] is None)
     def received(self,root,jid): return self.traced(root,jid)["door"]
     def target(self,jid):
         """The target's own ledger for one claim. The number in a request leads to the claim, the job in a read as well."""
@@ -416,74 +415,6 @@ class Ordinary(Door):
             self.assertEqual([x["id"] for x in link.read(self.home/"unconfirmed.json")["jobs"]],[jid])
 
 
-class Sides(Door):
-    old="d59f799"
-    def older(self):
-        gate.OLD,kept=self.old,gate.OLD
-        try: return gate.Versions.older(self)
-        finally: gate.OLD=kept
-    def withdrawn(self,**kw):
-        self.model.rows.clear()
-        room=self.dm("iris","review")
-        self.freeze("check")
-        p=self.start("iris",model=None,**kw)
-        root,ids=self.ask(room,["iris"])
-        self.frozen(p[0])
-        self.withdraw("revoke",room,root)
-        time.sleep(.05)     # Taking the right back takes a few ms. The last yes is good for 10, and has to be over.
-        p[0].send_signal(signal.SIGCONT)
-        self.reached("iris",ids["iris"],"stopped")
-        time.sleep(.5)
-        self.assertIsNone(p[0].poll())
-        self.assertEqual([e for e in self.log("iris","link") if e["reason"] not in ("already_connected","disconnected","network")],[])
-        self.end(p[0])
-        return root,ids["iris"]
-
-    def test_either_side_older_works_and_stays_unconfirmed(self):
-        old,package=self.older(),link.PACKAGE
-        try:
-            link.PACKAGE=old
-            with self.gateway():
-                root,jid=self.withdrawn()
-                self.assertNotIn("door",self.traced(root,jid))
-        finally: link.PACKAGE=package
-        # The same database under the new gateway: the device's saved word is handed in when it connects again.
-        with self.gateway():
-            self.assertNotIn("确认停止",self.words(root))
-            self.settle(p:=self.start("iris",model=None))
-            self.end(p[0])
-            self.assertTrue(self.words(root).startswith("已确认停止"))
-            root2,jid2=self.withdrawn(code=old)
-            self.assertIsNone(self.received(root2,jid2))
-            self.assertNotIn("确认停止",self.words(root2))
-        # Back to the older gateway with that word in its database, and forward again.
-        try:
-            link.PACKAGE=old
-            with self.gateway(): self.assertEqual(self.traced(root,jid)["state"],"cancelled")
-        finally: link.PACKAGE=package
-        with self.gateway(): self.assertTrue(self.words(root).startswith("已确认停止"))
-
-
-    def test_work_left_by_the_older_device_program(self):
-        """Killed after its action, upgraded, withdrawn. The new program cannot say what was done, only that no more will be."""
-        old=self.older()
-        for point in ("finish.before","check"):
-            with self.subTest(killed=point),self.gateway():
-                room=self.dm("iris","review")
-                self.freeze(point)
-                p=self.device("iris",model=None,code=old)
-                root,ids=self.ask(room,["iris"])
-                self.frozen(p)
-                acts=len(self.did(ids["iris"]))
-                self.end(p)
-                self.withdraw("revoke",room,root)
-                self.settle(p:=self.start("iris",model=None))
-                self.end(p[0])
-                self.assertEqual(self.received(root,ids["iris"])["basis"],"none")
-                self.assertEqual(self.words(root),"已确认停止。设备报告：此前做过什么没有记录")
-                self.assertEqual(len(self.did(ids["iris"])),acts)
-
-
 import local_delegate
 class Review(local_delegate.Pair):
     def test_a_review_by_another_bot_never_confirms(self):
@@ -530,7 +461,7 @@ class Untouched(Door):
                 room,p,root,jid=self.begin(point,ttl=8 if how=="lease" else 300)
                 self.end_right(how,room,root)
                 self.end(p)
-                # Started again it hands in what it owes under the older rules, and stands right before the word.
+                # Started again it submits the unknown result first, and stands right before the word.
                 self.freeze("door.before",self.who)
                 p=self.device(self.who)
                 self.frozen(p,self.who)
@@ -563,50 +494,37 @@ class Untouched(Door):
     def test_cancel(self): self.around("cancel")
 
 
-class Mixed(Sides):
-    """Stopped under a gateway that keeps no such word, and then without any right to connect. The rights never come back."""
-    test_either_side_older_works_and_stays_unconfirmed=test_work_left_by_the_older_device_program=None
-    def under(self,code):
-        link.PACKAGE=code
-        return self.gateway()
+class Rights(Door):
+    """Stopped, saved, and killed right before it could say so. Its rights are gone, and never come back."""
     def leave(self,status):
-        """The old gateway, the new device: stopped at look.3, its rights gone, resumed until the stop is saved."""
         room,p,root,jid=self.begin("look.3")
         self.person(status)
         self.until(lambda: self.jobs(room,root)[self.who]["finished"])
+        self.freeze("door.before",self.who)
         p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.saved(jid)["phase"]=="stopped")
+        self.frozen(p,self.who)
         self.end(p)
         saved=self.saved(jid)
-        self.assertEqual((bool(saved["shut"]),saved["first"],saved["tries"],saved["noted"]),(True,None,0,None))
+        self.assertEqual((saved["phase"],saved["owed"],saved["tries"]),("stopped",True,1))
         return room,root,jid
     def without_rights(self,status):
-        old,new=self.older(),link.PACKAGE
-        self.addCleanup(setattr,link,"PACKAGE",new)
-        with self.under(old):
+        with self.gateway():
             room,root,jid=self.leave(status)
-            kept=self.dump()
-            for n in (1,2):
-                # Tried once for each start, refused, still owed. The older gateway is left as it was.
-                self.reopen(True)
-                self.assertEqual((self.saved(jid)["tries"],self.saved(jid)["noted"]),(n,None))
-                self.assertEqual(self.log(self.who,"door_refused")[-1]["reason"],"inactive")
-                self.assertEqual(self.dump(),kept)
-        counts=self.counts(jid)
-        with self.under(new):
-            self.unconfirmed(room,root,jid)
             before=self.dump()
+        counts=self.counts(jid)
+        with self.gateway():
+            self.unconfirmed(room,root,jid)
             # The receipt is lost once: killed after the gateway has it.
             self.freeze("door",self.who)
             p=self.device(self.who)
             self.frozen(p,self.who)
             door=self.received(root,jid)
-            self.assertEqual((door["saved"],self.saved(jid)["noted"]),(self.saved(jid)["shut"],None))
+            self.assertEqual((door["saved"],self.saved(jid)["owed"]),(self.saved(jid)["shut"],True))
             self.end(p)
             for _ in range(2):
                 self.reopen(True)
                 self.assertTrue(self.saved(jid)["noted"])
-                self.assertEqual((self.saved(jid)["tries"],self.received(root,jid)),(4,door))
+                self.assertEqual((self.saved(jid)["tries"],self.received(root,jid)),(3,door))
             after=self.dump()
             self.same(before,after,jid,True)
             self.assertTrue(self.words(root).startswith("已确认停止。设备报告：停止前读取 0 次，模型请求 2 次"))
@@ -614,30 +532,24 @@ class Mixed(Sides):
             job=self.traced(root,jid)
             self.assertEqual((person["status"],job["state"],job["reply"],len(self.facts(room)["jobs"])),(status,"cancelled",None,1))
             with self.assertRaisesRegex(Error,"inactive"): Link(self.cfg,self.who).api(link.view())
-        with self.under(old):
-            self.assertEqual(self.traced(root,jid)["state"],"cancelled")
-            self.reopen(True)
-            self.assertEqual((self.dump(),self.saved(jid)["tries"]),(after,4))
-        with self.under(new): self.assertEqual(self.received(root,jid),door)
+        with self.gateway(): self.assertEqual((self.received(root,jid),self.dump()),(door,after))
         self.assertEqual(self.counts(jid),counts)
-        print(status,"· saved",door["saved"],"· received",door["at"],"· tries 2 refused, 1 receipt lost, 1 repeated · counts",counts,flush=True)
+        print(status,"· saved",door["saved"],"· received",door["at"],"· tries 1 never sent, 1 receipt lost, 1 repeated · counts",counts,flush=True)
     def test_paused(self): self.without_rights("paused")
     def test_revoked_for_good(self): self.without_rights("revoked")
 
     def test_a_credential_the_gateway_does_not_know(self):
         """401 before anything else is looked at. Nothing is sent under it, and the stop stays owed on the device."""
-        old,new=self.older(),link.PACKAGE
-        self.addCleanup(setattr,link,"PACKAGE",new)
-        with self.under(old): room,root,jid=self.leave("paused")
+        with self.gateway(): room,root,jid=self.leave("paused")
         path=self.base(self.who)/"studio"/self.cfg["space"]/(self.who+".token")
         good=link.read(path)
-        with self.under(new):
+        with self.gateway():
             before=self.dump()
             link.save(path,"x"*43)
             for _ in range(2):
                 self.reopen(True)
                 self.assertEqual(self.log(self.who,"door_kept")[-1],dict(who=self.who,reason="unauthorized",count=1,event="door_kept"))
-                self.assertEqual((self.saved(jid)["tries"],self.saved(jid)["noted"]),(0,None))
+                self.assertEqual((self.saved(jid)["tries"],self.saved(jid)["owed"]),(1,True))
                 self.assertEqual(self.dump(),before)
                 self.unconfirmed(room,root,jid)
             # It was kept: with the credential of this member it is handed in, still without any right.
@@ -645,200 +557,7 @@ class Mixed(Sides):
             self.reopen(True)
             self.assertTrue(self.received(root,jid))
 
-
-class Books(Sides):
-    """The device's own database, which this version gives two more tables, under the version before and after it."""
-    test_either_side_older_works_and_stays_unconfirmed=test_work_left_by_the_older_device_program=None
-    NEW=dict(steps=["job","n","kind","state"],doors=["job","shut","basis","first","tries","noted","reason"])
-    def tables(self):
-        with closing(sqlite3.connect(f"file:{self.book('iris')}?mode=ro",uri=True)) as s:
-            self.assertEqual(s.execute("PRAGMA integrity_check").fetchone()[0],"ok")
-            names=[n for n, in s.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-            return ({n:[c[1] for c in s.execute(f"PRAGMA table_info({n})")] for n in names},
-                    {n:sorted(map(repr,s.execute(f"SELECT * FROM {n}"))) for n in names})
-    def done(self,code=None):
-        """One ordinary job, on whichever program the device has."""
-        room=self.dm("iris","review")
-        self.settle(p:=self.start("iris",model=None,code=code))
-        root,ids=self.ask(room,["iris"])
-        self.until(lambda: self.jobs(room,root)["iris"]["state"]=="done")
-        self.end(p[0])
-        self.assertEqual(self.did(ids["iris"]),["iris"])
-        return root,ids["iris"],"done",1
-    def cut(self,code=None):
-        """095b881 does not look again inside its action, so it still acts once. That is its known fault. This one may not."""
-        root,jid=self.withdrawn(code=code)
-        acts=len(self.did(jid))
-        if self.old!="095b881" or not code: self.assertEqual(acts,0)
-        return root,jid,"cancelled",acts
-    def there_and_back(self,version):
-        self.old=version
-        old,new=self.older(),link.PACKAGE
-        self.addCleanup(setattr,link,"PACKAGE",new)
-        known=[]
-        def same():
-            for root,jid,state,acts in known: self.assertEqual((self.traced(root,jid)["state"],len(self.did(jid))),(state,acts))
-        link.PACKAGE=old
-        with self.gateway(): known+=[self.done(old),self.cut(old)]
-        columns,rows=self.tables()
-        self.assertFalse(set(self.NEW)&set(columns))
-        # Upgraded: two tables more, and not one older column or row is different.
-        link.PACKAGE=new
-        with self.gateway():
-            self.settle(p:=self.start("iris",model=None))
-            self.end(p[0])
-            self.assertEqual(self.tables()[0],{**columns,**self.NEW})
-            self.assertEqual({n:v for n,v in self.tables()[1].items() if n in rows},rows)
-            # The older program kept no word of a stop, and this one does not make one up for work that was over before.
-            self.assertIsNone(self.received(*known[1][:2]))
-            known+=[self.done(),self.cut()]
-            root,jid=known[-1][:2]
-            door=self.received(root,jid)
-            self.assertTrue(door and self.words(root).startswith("已确认停止"))
-            same()
-        kept=self.tables()
-        # Taken back: the older program works on beside them and leaves them alone.
-        link.PACKAGE=old
-        with self.gateway():
-            known+=[self.done(old),self.cut(old)]
-            same()
-            self.assertNotIn("door",self.traced(root,jid))
-        now_=self.tables()
-        self.assertEqual(now_[0],kept[0])
-        for n in self.NEW: self.assertEqual(now_[1][n],kept[1][n])
-        # And forward again. Nothing runs twice, and only what this version saw has a stop.
-        link.PACKAGE=new
-        with self.gateway():
-            for _ in range(2):
-                self.settle(p:=self.start("iris",model=None))
-                self.end(p[0])
-            same()
-            self.assertEqual(self.received(root,jid),door)
-            self.assertIsNone(self.received(*known[-1][:2]))
-            self.assertEqual({n:self.tables()[1][n] for n in self.NEW},{n:kept[1][n] for n in self.NEW})
-        print(version,"· tables",sorted(columns),"+",sorted(self.NEW),"· jobs",[x[2:] for x in known],flush=True)
-    def test_095b881(self): self.there_and_back("095b881")
-    def test_48b655f(self): self.there_and_back("48b655f")
-
-
-class Back(Door):
-    """The gateway goes back to one of the two versions that kept such a word in another way, 5f3af87 also as a judgement about the
-    work. They may not take one from this device, and nothing of theirs may be rewritten by it."""
-    def program_of(self,commit):
-        root=self.tmp/("at-"+commit)
-        if not root.exists():
-            root.mkdir()
-            got=subprocess.run(["git","-C",str(HERE.parents[3]),"archive",commit+":labs/workers-inbox"],capture_output=True)
-            self.assertEqual(got.returncode,0,"commit "+commit+" is not in this repository")
-            subprocess.run(["tar","-x","-C",str(root)],input=got.stdout,check=True)
-            (root/"node_modules").symlink_to(HERE.parents[1]/"node_modules")
-        return root
-    def under(self,code):
-        self.addCleanup(setattr,link,"PACKAGE",HERE.parents[1])
-        link.PACKAGE=code
-        return self.gateway()
-    def expired(self,room,root,jid):
-        """The two false marks an older gateway leaves: expired, and never used."""
-        job=self.traced(root,jid)
-        self.assertEqual((job["state"],job["start"]),("unknown","cleared"))
-        self.assertNotIn("没有执行","".join(self.lines(root)))
-    def round(self,commit,lost,paused):
-        """Cleared, frozen, expired, killed. `lost`: the newer gateway has the word already, the receipt never arrived."""
-        old,new=self.program_of(commit),HERE.parents[1]
-        for q in self.procs: self.end(q)
-        for f in self.tmp.glob("atlas.log*"): f.unlink()
-        self.model.rows.clear()
-        with self.under(new):
-            room,p,root,jid=self.begin("check",ttl=8)
-            self.end_right("lease",room,root)
-            self.end(p)
-            self.freeze("door" if lost else "door.before",self.who)
-            p=self.device(self.who)
-            self.frozen(p,self.who)
-            self.end(p)
-            if paused: self.person("paused")
-            self.expired(room,root,jid)
-            door=self.received(root,jid)
-            self.assertEqual((bool(door),self.saved(jid)["owed"]),(lost,True))
-            kept=self.dump()
-        tries=self.saved(jid)["tries"]
-        with self.under(old):
-            for n in (1,2):
-                self.reopen(paused)
-                now_=self.saved(jid)
-                # With a connection the versions are compared and nothing is sent. Without one it is tried once for each start.
-                self.assertEqual((now_["owed"],now_["tries"]-tries,now_["reason"]),(True,n*paused,"invalid_request" if paused else None))
-                self.assertEqual(self.dump(),kept)
-            # What was kept stays readable where the older program knows the place, and is nowhere shown as something else.
-            seen=self.traced(root,jid)
-            self.assertEqual((seen["state"],seen["start"],seen["acted"],seen.get("door")),("unknown","cleared","unknown",door if commit=="49d8e2b" else None))
-        with self.under(new):
-            for _ in range(2): self.reopen(paused)
-            last=self.saved(jid)
-            self.assertEqual((bool(last["noted"]),last["tries"]-tries,last["reason"]),(True,2*paused+1,None))
-            self.same(kept,{**self.dump()},jid,True) if not lost else self.assertEqual(self.dump(),kept)
-            if lost: self.assertEqual(self.received(root,jid),door)
-            self.expired(room,root,jid)
-            self.assertIn("停止前没有读取，也没有模型请求",self.words(root))
-            if paused: self.person("active")
-        print(commit,"receipt lost" if lost else "never received","paused" if paused else "active","· refused there",2*paused,"· kept once here",flush=True)
-    def back_to(self,commit):
-        for lost in (False,True):
-            for paused in (False,True):
-                with self.subTest(gateway=commit,lost=lost,paused=paused): self.round(commit,lost,paused)
-    def test_gateway_5f3af87(self): self.back_to("5f3af87")
-    def test_gateway_49d8e2b(self): self.back_to("49d8e2b")
-
-    def older_device(self,commit):
-        """The older device with this gateway: its word is evidence here as well. Then its journal goes to this device and back."""
-        code=self.program_of(commit)
-        with self.under(HERE.parents[1]):
-            room=self.dm("iris","review")
-            self.freeze("check")
-            p=self.device("iris",model=None,code=code)
-            root,ids=self.ask(room,["iris"],ttl=8)
-            jid=ids["iris"]
-            self.frozen(p)
-            self.until(lambda: self.jobs(room,root)["iris"]["finished"],15)
-            self.end(p)
-            self.freeze("door.before")
-            p=self.device("iris",model=None,code=code)
-            self.frozen(p)
-            before=self.dump()
-            p.send_signal(signal.SIGCONT)
-            self.follow(root,jid,lambda j: j["door"])
-            self.same(before,self.dump(),jid,True)
-            self.end(p)
-            self.expired(room,root,jid)
-            # The same once more, but killed right before it says so. This version finds the stop and hands it in.
-            self.freeze("check")
-            p=self.device("iris",model=None,code=code)
-            root2,ids=self.ask(room,["iris"],ttl=8)
-            jid2=ids["iris"]
-            self.frozen(p)
-            self.until(lambda: self.jobs(room,root2)["iris"]["finished"],15)
-            self.end(p)
-            self.freeze("door.before")
-            p=self.device("iris",model=None,code=code)
-            self.frozen(p)
-            self.end(p)
-            before=self.dump()
-        # Its own gateway now, with this device and then with the older one again: nothing owed is sent to it.
-        with self.under(code):
-            for c in (None,code):
-                self.settle(p:=self.start("iris",model=None,code=c))
-                self.end(p[0])
-                self.assertEqual(self.dump(),before)
-        with self.under(HERE.parents[1]):
-            self.settle(p:=self.start("iris",model=None))
-            self.end(p[0])
-            self.same(before,self.dump(),jid2,True)
-            self.expired(room,root2,jid2)
-            self.assertEqual((self.did(jid),self.did(jid2)),([],[]))
-    def test_device_5f3af87(self): self.older_device("5f3af87")
-    def test_device_49d8e2b(self): self.older_device("49d8e2b")
-
-    def test_a_contradiction_is_refused_and_kept_as_owed(self):
+    def test_a_contradiction_is_refused_once_and_never_confirmed(self):
         """One saved step is changed on the device. The gateway takes no evidence from it, and the reason stays on the device."""
         with self.gateway():
             room,p,root,jid=self.begin("look.3")
@@ -849,17 +568,13 @@ class Back(Door):
             self.end(p)
             before=self.dump()
             with closing(sqlite3.connect(self.book(self.who))) as s, s: s.execute("UPDATE steps SET state='sent' WHERE job=? AND n=1",(jid,))
-            for n in (1,2):
+            for _ in range(2):
                 self.reopen()
                 got=self.saved(jid)
-                self.assertEqual((got["owed"],got["reason"],got["tries"]),(True,"door_mismatch",n+1))
+                self.assertEqual((got["owed"],got["noted"],got["reason"],got["tries"]),(False,0,"door_mismatch",2))
                 self.assertEqual(self.dump(),before)
                 self.unconfirmed(room,root,jid)
                 self.assertIn("1 项未确认停止",self.cli("trace",root))
-            with closing(sqlite3.connect(self.book(self.who))) as s, s: s.execute("UPDATE steps SET state='answered' WHERE job=? AND n=1",(jid,))
-            self.reopen()
-            self.assertTrue(self.saved(jid)["noted"])
-            self.same(before,self.dump(),jid,True)
 
 
 class Mutant(Door):

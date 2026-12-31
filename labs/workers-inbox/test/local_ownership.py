@@ -666,7 +666,7 @@ class Ownership(Case):
         self.cloud.publish(NAME,self.project()["deployments"][0]["deployment_trigger"]["metadata"]["commit_hash"])
         self.sends([],self.finish,cfg,code="gateway_changed")
 
-    def test_missing_evidence_stops_every_write_until_the_owner_fills_it_in(self):
+    def test_missing_evidence_stops_every_write(self):
         cfg=self.window()
         whole=gateway.load()
         for name in ("project","store"):
@@ -677,18 +677,9 @@ class Ownership(Case):
                 link.save(gateway.path(),rec)
                 for call in (lambda:self.finish(cfg),lambda:provision.launch(False,30),lambda:mac.launch(30),research.create,gateway.cleanup):
                     self.sends([],call,code="identity_missing|another_window")
-                for answer in ("","no\n"): self.sends([],self.setup,answer,code="not_confirmed")
+                # Nobody's word makes up for it.
+                for answer in ("","yes\n"): self.sends([],self.setup,answer,code="identity_missing")
                 self.assertEqual(gateway.load(),rec)
-                with patch.object(setup,"trace") as trace: self.sends([],self.setup)
-                for part in (self.project()["id"],self.worker()["store"],"不能证明"): self.assertIn(part,trace.call_args_list[0].args[0])
-                self.assertEqual(gateway.load()["project"],self.project()["id"])
-                self.sends([],gateway.own)
-                # The owner's word allows using it. It does not make it something this program lists for removal.
-                self.sends([],gateway.cleanup,code="cleanup_adopted")
-        # What the old record does say still has to fit, whatever the owner answers.
-        rec=copy.deepcopy(whole);del rec["project"];link.save(gateway.path(),rec)
-        self.cloud.live(self.worker(),self.cloud.version(self.worker(),"other"))
-        self.sends([],self.setup,code="gateway_changed")
 
     def test_a_target_or_record_replaced_between_any_two_writes_stops_there_and_is_not_a_success(self):
         self.signed_in()
@@ -974,20 +965,6 @@ class Ownership(Case):
         self.assertEqual(self.sends(CREATE+FIRST,self.setup)["name"],"swarmtrail-lab-abcdef0123")
         self.assertEqual(len(list(self.base.glob("gateway.old-*.json"))),1)
         self.assertIn(NAME,self.cloud.workers)
-
-    def test_an_older_registration_needs_a_look_and_a_yes_and_leaving_changes_nothing(self):
-        self.cloud.project(NAME,"trial")
-        w=self.cloud.worker(NAME)
-        for key,value in dict(name=NAME,origin=f"https://{NAME}.x.workers.dev",pages=f"https://{NAME}-a1b.pages.dev").items():
-            (self.base/key).write_text(value)
-        self.sends([],gateway.own,code="record_missing")
-        with patch.object(setup,"trace") as trace: self.sends([],self.setup,"",code="not_confirmed")
-        for part in (w["store"],w["versions"][-1]["id"],"不能证明"): self.assertIn(part,trace.call_args.args[0])
-        self.assertFalse(gateway.path().exists())
-        self.sends([],self.setup)
-        self.sends([],gateway.own)
-        self.sends([],gateway.cleanup,code="cleanup_adopted")
-
 
     def test_same_window_reads_both_live_versions_without_entering_the_publisher(self):
         self.ready()

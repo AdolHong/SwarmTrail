@@ -4,6 +4,13 @@ export const SCOPES = ['desk.notify', 'desk.read']
 export const EVENT = 'message.created'
 export const SENDER = 'unknownpc'
 export const MAX_INPUT = 16 * 1024
+// Major.minor of everything a gateway and its devices share: requests, answers, rights and stored tables. Raise it with
+// any change to one of them, here and in studio/link.py. A window keeps the one it was opened with.
+export const VERSION = '0.1'
+// The only comparison on this side.
+export const sameVersion = found => found === VERSION
+// What the owner's and the devices' own programs call. The pages and the MCP endpoint of ChatGPT know no version.
+const PROGRAM = /^(\/ubuntu)?\/(v1|stream|control|signal|letter)$|^\/mac-control$/
 export const encoder = new TextEncoder()
 export const b64 = bytes => btoa(String.fromCharCode(...bytes))
 export const random = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)))
@@ -73,12 +80,16 @@ export async function limited(body, limit) {
 }
 // Names the window that answered, without revealing it, and the exact request it answered.
 // Clients settle nothing on an answer that lacks either or carries another digest.
+// A program of another version is refused here, before its credential is looked at and before the window is opened. It
+// learns the gateway's version, which is no secret, and nothing about the window or whether its credential is good.
 export async function stamped(req,space,answer) {
   const sent=req.method==='POST'?limited(req.clone().body,MAX_INPUT).then(digest).catch(()=>null):null
-  const res=await answer(req)
+  const res=PROGRAM.test(new URL(req.url).pathname) && !sameVersion(req.headers.get('X-SwarmTrail-Version'))?
+    json({error:'version_mismatch'},426):await answer(req)
   if(res.status===101) return res
   const out=new Response(res.body,res), request=await sent
   out.headers.set('X-SwarmTrail-Window',await digest(space))
+  out.headers.set('X-SwarmTrail-Version',VERSION)
   if(request) out.headers.set('X-SwarmTrail-Request',request)
   return out
 }

@@ -48,7 +48,7 @@ function setup(t) {
     assert.throws(()=>call(who,m),e=>e.message===why,why)
     assert.deepEqual(totals(),before)
   }
-  const work=(key,claim={guarded:true,session:epochs.iris})=>{
+  const work=(key,claim={session:epochs.iris})=>{
     const {id}=look(key), job=db.prepare('SELECT id FROM jobs WHERE root=?').get(id).id, attempt=uid()
     call('iris',{op:'ack',ids:[id]})
     return {id,job,attempt,claim:()=>call('iris',{op:'claim',job,attempt,...claim}),start:()=>call('iris',{op:'start',job,attempt}),
@@ -138,16 +138,16 @@ test('no broadcast, no extra fields and no more than eight in a window',t=>{
   refused(packet(other,{to:'quill'}),'delegation_limit','iris')
 })
 
-test('an older device cannot take a delegated review, and no other work accepts the new mark',t=>{
+test('only a device that names the opening can take a delegated review, and no other work accepts that number',t=>{
   const {db,call,me,pair,packet,rev,epochs}=setup(t), room=pair(), m=packet(room)
   const {id}=call('atlas',m), job=db.prepare('SELECT id FROM jobs').get().id
   call('iris',{op:'ack',ids:[id]})
-  for(const mark of [{},{guarded:true},{guarded:true,session:true}]) assert.throws(()=>call('iris',{op:'claim',job,attempt:uid(),...mark}),/session_required/)
+  for(const mark of [{},{session:true}]) assert.throws(()=>call('iris',{op:'claim',job,attempt:uid(),...mark}),mark.session?/invalid_request/:/session_required/)
   assert.equal(db.prepare('SELECT state FROM jobs').get().state,'queued')
   const other=me({op:'post',key:uid(),room,rev:rev(room),body:'普通委托',plan:['iris'],mode:'sequence',ttl:300,parent:null}).id
   call('iris',{op:'ack',ids:[other]})
   const plain=db.prepare('SELECT id FROM jobs WHERE root=?').get(other).id
-  assert.throws(()=>call('iris',{op:'claim',job:plain,attempt:uid(),guarded:true,session:epochs.iris}),/not_delegated/)
+  assert.throws(()=>call('iris',{op:'claim',job:plain,attempt:uid(),session:epochs.iris}),/not_delegated/)
 })
 
 test('rights are asked again at the claim and at the start, and restoring them revives nothing',t=>{
@@ -238,7 +238,7 @@ test('turning reviews on counts from then on, whatever any clock says',t=>{
   call('atlas',next)
   const w=work(next.key)
   assert.deepEqual(call('iris',{op:'reviews',epoch:epochs.iris,bytes:4000}),{epoch:epochs.iris,closed:0})
-  assert.throws(()=>call('iris',{op:'claim',job:w.job,attempt:w.attempt,guarded:true,session:first}),/review_closed/)
+  assert.throws(()=>call('iris',{op:'claim',job:w.job,attempt:w.attempt,session:first}),/review_closed/)
   assert.equal(reviews().closed,1)
   assert.deepEqual(state(next),['cancelled','no'])
   // The number stands on its own, even if nothing had ended the work.

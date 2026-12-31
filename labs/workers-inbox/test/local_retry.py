@@ -208,7 +208,7 @@ class Browser(Base):
         # It stays listed. The conversation is free for something else.
         self.assertIn("虚构工作台",after["after"])
         self.assertNotIn("请先按原编号",after["composer"])
-        # A page of an older version, or anything else that asks for it all the same.
+        # Any page that asks for it all the same.
         self.assertEqual(self.act(op="retry",key=m["key"],shown="x"),(409,{"error":"maybe_sent"}))
         self.assertEqual(self.count(m),0)
 
@@ -247,7 +247,7 @@ class Browser(Base):
             for word in ("机密新名","事项","Iris",RULE): self.assertNotIn(word,before["text"])
 
     def test_missing_evidence(self):
-        """An older journal without the fields that this version checks, and a quote that cannot be found."""
+        """A record without the fields that a second sending needs, and a quote that cannot be found."""
         m=self.post(plan=[])
         body=dict(m)
         del body["plan"]

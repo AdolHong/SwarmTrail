@@ -1,3 +1,4 @@
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash, randomBytes} from 'node:crypto'
@@ -46,18 +47,20 @@ async function setup(t,{extraEditor=false}={}) {
   }
   await start()
   t.after(async()=>{await mf.dispose();await rm(dir,{recursive:true,force:true})})
+  // A claim goes on to its start at once, unless the test wants to stand in between: `only`.
   const api=async (who,body,code=200,headers={})=>{
-    const r=await mf.dispatchFetch(PAGES+'/v1',{method:'POST',headers:{Authorization:'Bearer '+(credentials[who]||grant()),
+    const r=await mf.dispatchFetch(PAGES+'/v1',{method:'POST',headers:{'X-SwarmTrail-Version':VERSION,Authorization:'Bearer '+(credentials[who]||grant()),
       'Content-Type':'application/json',...headers},body:JSON.stringify(body)})
     const txt=await r.text()
     assert.equal(r.status,code,who+' '+body.op+' '+txt.slice(0,220))
+    if(body.op==='claim'&&code===200&&!headers.only) await api(who,{op:'start',job:body.job,attempt:body.attempt})
     return txt?JSON.parse(txt):{}
   }
   const raw=(who,body)=>mf.dispatchFetch(PAGES+'/v1',{method:'POST',body,
-    headers:{Authorization:'Bearer '+credentials[who],'Content-Type':'application/json'}})
-  const connect=async(who,expected=101,pulse=false,rooms=false)=>{
-    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+credentials[who],
-      ...(pulse?{'X-SwarmTrail-Pulse':'1'}:{}),...(rooms?{'X-SwarmTrail-Rooms':'1'}:{})}})
+    headers:{'X-SwarmTrail-Version':VERSION,Authorization:'Bearer '+credentials[who],'Content-Type':'application/json'}})
+  const connect=async(who,expected=101,rooms=false)=>{
+    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{'X-SwarmTrail-Version':VERSION,Upgrade:'websocket',Authorization:'Bearer '+credentials[who],
+      ...(rooms?{'X-SwarmTrail-Rooms':'1'}:{})}})
     assert.equal(r.status,expected,r.status===101?'':await r.text())
     if(r.status!==101) return
     const ws=r.webSocket, pending=[], listeners=[]
@@ -77,20 +80,20 @@ async function setup(t,{extraEditor=false}={}) {
 test('a silent device expires while another heartbeat stays live, then the same inbox resumes',{timeout:42000},async t=>{
   const {owner,connect,api}=await setup(t)
   const r=await owner(newRoom())
-  const dead=await connect('atlas',101,true)
-  const active=await connect('iris',101,true)
+  const dead=await connect('atlas')
+  const active=await connect('iris')
   const timer=setInterval(()=>active.ws.send('pulse'),6000)
   t.after(()=>clearInterval(timer))
-  await connect('atlas',409,true)
+  await connect('atlas',409)
   await wait(25000)
   const state=await owner(view(r.room))
   assert.equal(state.people.find(x=>x.id==='atlas').online,false)
   assert.equal(state.people.find(x=>x.id==='iris').online,true)
   const stored=await owner(post(r))
-  const next=await connect('atlas',101,true)
+  const next=await connect('atlas')
   assert.equal((await next.next()).messages[0].id,stored.id)
   await api('atlas',ack(stored.id))
-  await connect('atlas',409,true)
+  await connect('atlas',409)
   clearInterval(timer)
   active.close()
   next.close()
@@ -100,7 +103,7 @@ test('a silent device expires while another heartbeat stays live, then the same 
 test('a device that asks learns the numbers of its own rooms and nothing more',{timeout:10000},async t=>{
   const {owner,connect,api}=await setup(t)
   const first=await owner(newRoom())
-  const told=await connect('atlas',101,false,true), plain=await connect('iris')
+  const told=await connect('atlas',101,true), plain=await connect('iris')
   const shape=async()=>(await api('atlas',view())).rooms.map(({id,title,rev,archived,members})=>({id,title,rev,archived,members})).sort((a,b)=>a.id<b.id?-1:1)
   const expected=async()=>{
     const frame=await told.next()
@@ -322,6 +325,7 @@ test('lease expiry and offline TTL are final, no late wake or double execution',
   call('iris',ack(sent.id))
   const j=claim(queued.id)
   call('iris',j)
+  call('iris',{op:'start',job:j.job,attempt:j.attempt})
   assert.equal(s.alarmTime(),6000)
   now+=5001
   assert.equal(s.expire(now),1)
@@ -348,10 +352,12 @@ test('an expired reviewer cannot renew, take over or invalidate the other review
   const [a,b]=call('me',view()).jobs.map(j=>claim(j.id))
   for(const who of ['atlas','iris']) call(who,ack(q.id))
   const first=call('atlas',a)
+  call('atlas',{op:'start',job:a.job,attempt:a.attempt})
   now+=30000
   assert.equal(call('atlas',a).lease,first.lease)
   assert.throws(()=>call('atlas',claim(a.job)),/claimed/)
   const other=call('iris',b)
+  call('iris',{op:'start',job:b.job,attempt:b.attempt})
   now=first.lease
   assert.throws(()=>call('atlas',a),/unavailable/)
   assert.equal(s.expire(now),1)
@@ -365,38 +371,6 @@ test('an expired reviewer cannot renew, take over or invalidate the other review
   assert.equal(end.messages.length,2)
   assert.equal(end.messages[1].parent,q.id)
   assert.equal(end.pending.length,0)
-})
-
-test('upgrade retires only the legacy shared delegation room before reconnect',async t=>{
-  const {DatabaseSync}=await import('node:sqlite')
-  const {Studio}=await import('../src/studio-store.mjs')
-  const db=new DatabaseSync(':memory:')
-  t.after(()=>db.close())
-  const sql={exec:(q,...args)=>q.includes('CREATE TABLE')?db.exec(q):db.prepare(q).all(...args)}
-  const space=uid(),end=Date.now()+60000,open=()=>new Studio(sql,space,end,bots)
-  let s=open()
-  const call=(who,m)=>s.handle(who,m,digest(JSON.stringify(m)),Date.now(),[])
-  const shared=call('me',newRoom()),other=call('me',newRoom())
-  const saved=call('me',post(other,['iris']))
-  const request=call('me',post(shared,['atlas']))
-  call('atlas',ack(request.id))
-  sql.exec("INSERT INTO flags VALUES('mac_web',?)",JSON.stringify({
-    delegateRoom:shared.room,delegationDrafts:{old:{}},requests:{}}))
-  s=open()
-  const state=call('me',view(shared.room))
-  assert.equal(state.jobs[0].state,'cancelled')
-  assert.equal(state.delivery.length,1)
-  assert.ok(state.delivery[0].acked)
-  for(const actor of ['atlas','iris','quill']){
-    assert.deepEqual(s.pending(actor).messages.map(m=>m.id),[saved.id])
-    assert.throws(()=>call(actor,view(shared.room)),/room_unavailable/)
-  }
-  const old=JSON.parse(s.one("SELECT value FROM flags WHERE id='mac_web'").value)
-  assert.equal(old.delegateRoom,undefined)
-  assert.deepEqual(old.delegationDrafts,{})
-  s=open()
-  assert.deepEqual(call('me',view(shared.room)),state)
-  assert.equal(s.pending('iris').jobs[0].root,saved.id)
 })
 
 test('offline note status separates queued, delivered, cancelled, expired and revoked outcomes',async t=>{
@@ -615,22 +589,20 @@ test('offline batch with expiry, cancellation, revoked contact, lost first ACK a
   assert.deepEqual((await api('atlas',view(r.room))).messages.map(m=>m.id),[a.id,next.id])
 })
 
-test('a guarded claim cannot be finished unless its start was cleared, and an expired one never started',async t=>{
+test('a claim cannot be finished unless its start was cleared, and an expired one never started',async t=>{
   const {owner,api}=await setup(t)
   const r=await owner(newRoom([team[1]],'dm'))
-  const take=async(ttl=300,guarded=true)=>{
+  const take=async(ttl=300)=>{
     const q=await owner(post(r,['iris'],{ttl}))
     const job=async()=>(await owner(view(r.room))).jobs.find(j=>j.root===q.id)
-    const c={...claim((await job()).id),...(guarded?{guarded:true}:{})}
+    const held=claim((await job()).id)
     await api('iris',ack(q.id))
-    const {lease}=await api('iris',c)
-    const {guarded:_,...held}=c
-    return {q,c,held,lease,job,start:{...held,op:'start'}}
+    const {lease}=await api('iris',held,200,{only:'1'})
+    return {q,held,lease,job,start:{...held,op:'start'}}
   }
   const a=await take()
   assert.deepEqual(await a.job().then(j=>[!!j.claimed,j.start,j.cleared,j.began,'started' in j]),[true,'none',null,null,false])
   assert.equal((await api('iris',reply(a.held),409)).error,'start_required')
-  assert.equal((await api('iris',a.held,409)).error,'start_required')
   assert.equal((await api('iris',{...a.start,attempt:uid()},409)).error,'claimed')
   await api('atlas',a.start,403)
   await api('iris',{...a.start,extra:1},400)
@@ -645,14 +617,12 @@ test('a guarded claim cannot be finished unless its start was cleared, and an ex
   assert.deepEqual(await a.job().then(j=>[j.start,j.began]),['began',cleared+1])
   await api('iris',a.start,409)
 
-  // Without the promise, the gateway cannot say that nothing ran.
-  const plain=await take(5,false),never=await take(5),asked=await take(5)
-  await api('iris',plain.start,409)
+  const never=await take(5),asked=await take(5)
   await api('iris',asked.start)
   await wait(Math.max(0,asked.lease-Date.now())+60)
   await api('iris',never.start,409)
-  assert.deepEqual([await plain.job(),await never.job(),await asked.job()].map(j=>[j.state,j.start]),
-    [['unknown','unrecorded'],['expired','none'],['unknown','cleared']])
+  assert.deepEqual([await never.job(),await asked.job()].map(j=>[j.state,j.start]),
+    [['expired','none'],['unknown','cleared']])
 })
 
 test('every answer names its window and request, and a refused result keeps what the device reported',async t=>{
@@ -669,7 +639,7 @@ test('every answer names its window and request, and a refused result keeps what
     const job=async()=>(await owner(view(r.room))).jobs.find(j=>j.root===q.id)
     const held=claim((await job()).id)
     await api('iris',ack(q.id))
-    const {lease}=await api('iris',{...held,guarded:true})
+    const {lease}=await api('iris',held,200,{only:'1'})
     return {q,held,lease,job,start:{...held,op:'start'}}
   }
   const cancel=async x=>owner({op:'cancel',key:uid(),room:r.room,rev:r.rev,id:x.q.id})
@@ -678,7 +648,7 @@ test('every answer names its window and request, and a refused result keeps what
   const never=await take(),unused=await take(),acted=await take(),lost=await take()
   for(const x of [unused,acted,lost]) assert.ok((await api('iris',x.start)).left>2000)
   for(const x of [never,unused,acted,lost]) await cancel(x)
-  assert.equal((await api('iris',{...never.held,guarded:true},409)).error,'never_cleared')
+  assert.equal((await api('iris',never.held,409)).error,'never_cleared')
   await api('iris',{...never.start},409)
   await api('iris',unused.start,409)
   await api('iris',{...reply(acted.held),began:7},409)

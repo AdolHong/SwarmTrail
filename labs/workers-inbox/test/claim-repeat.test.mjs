@@ -20,7 +20,7 @@ function lab(t){
   const root=call('me',{op:'post',key:uid(),...room,body:'虚构委托',plan:['atlas'],mode:'sequence',ttl:300,parent:null}).id
   const job=call('me',{op:'view',room:room.room,before:null}).jobs[0].id
   call('atlas',{op:'ack',ids:[root]})
-  const claim={op:'claim',job,attempt:uid(),guarded:true}
+  const claim={op:'claim',job,attempt:uid()}
   const first=call('atlas',claim)
   call('atlas',{op:'start',job,attempt:claim.attempt})
   const rows=()=>Object.fromEntries(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()

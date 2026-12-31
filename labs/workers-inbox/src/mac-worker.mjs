@@ -38,7 +38,6 @@ const steps={
   await_device:d=>`Stored by the gateway. ${d} has not received it. ${wait}`,
   await_start:d=>`${d} received it but has not started. Delivery is not an answer. ${wait}`,
   await_clearance:d=>`${d} claimed the work. A start is not confirmed. ${wait}`,
-  start_unrecorded:d=>`${d} claimed the work. Whether it started was not recorded. No answer yet, which is not a failure. ${wait}`,
   await_reply:d=>`${d} was allowed to start. The actual start is only reported with the result. No answer yet, which is not a failure. ${wait}`,
   check_device:d=>`The outcome is unknown. The action may already have run on ${d}. `+
     `Ask the user to look up this request_id in the execution record on ${d}. Do not send it again, even under a new tag, until that is settled.`,

@@ -1,7 +1,7 @@
 """One message's history as text. The desk and ./trail trace print the same lines."""
 from datetime import datetime
 
-from studio import owner
+from studio import link,owner
 
 CLOCK={"gateway":"网关时间","device":"设备时间","owner":"本机时间"}
 REASON={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
@@ -12,8 +12,8 @@ LOST={"publish":"撤销主动留言权","status":"暂停或撤销身份"}
 ROLE={"research":"查证","review":"复核","editor":"汇总","advice":"建议","listen":"旁听"}
 END={"cancelled":"已取消","expired":"已过期","unknown":"结果未知","skipped":"已跳过"}
 STEP={"claim":"领取","clear":"获准启动"}
-START={"none":"从未启动","unused":"没有启动","cleared":"可能已经启动","unrecorded":"是否启动没有记录","began":"已经启动"}
-ABSENT={"none":"。网关从未准许它启动","unused":"。曾获准启动，设备没有使用这次许可","cleared":"。已获准启动，设备没有上报","unrecorded":"。设备或当时的网关版本较旧"}
+START={"none":"从未启动","unused":"没有启动","cleared":"可能已经启动","began":"已经启动"}
+ABSENT={"none":"。网关从未准许它启动","unused":"。曾获准启动，设备没有使用这次许可","cleared":"。已获准启动，设备没有上报"}
 
 
 def refused(job):
@@ -91,9 +91,6 @@ def line(e):
     at,known=e.get("at"),"at" in e
     try: when=None if at is None else stamp(at)
     except (TypeError,ValueError,OverflowError,OSError): when,known=None,False
-    if kind=="gap":
-        try: return f"{stamp(e['until'])} 之前的权限变化和推送没有记录，不能据此判断当时的权限。"
-        except (KeyError,TypeError,ValueError,OverflowError,OSError): return "更早的权限变化和推送没有记录，不能据此判断当时的权限。"
     try: said=describe(dict(e,at=at))
     except (KeyError,TypeError,ValueError,AttributeError): said="这一条记录缺少内容，无法辨认"
     if kind=="began" and e.get("start") in ("none","unused"): return "确认没有  "+said
@@ -104,4 +101,7 @@ def line(e):
 
 def lines(message):
     rows=message.get("timeline")
-    return [line(e) for e in rows] if isinstance(rows,list) else []
+    review=owner.delegated(message)
+    # Withdrawn once the words of a review were, or may have been, with the other Bot.
+    read=lambda e: review and isinstance(e,dict) and (e.get("kind"),e.get("state"))==("end","cancelled") and (e.get("during") or {}).get("start") in ("cleared","began")
+    return [line(e)+("，"+link.READ if read(e) else "") for e in rows] if isinstance(rows,list) else []

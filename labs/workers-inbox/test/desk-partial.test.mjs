@@ -37,7 +37,7 @@ const page=(messages,jobs,next=null)=>({who:'me',room:ROOM,messages,jobs,deliver
     members:{atlas:{role:'research',wake:true},iris:{role:'review',wake:true}}}],
   people:['atlas','iris'].map(id=>({id,name:id,device:'sandbox',status:'active',caps:['research','review'],online:true}))})
 const message=(seq,kind='note',extra={})=>({id:hex(seq),seq,room:ROOM,who:'me',role:'owner',kind,body:'虚构 '+seq,data:null,
-  parent:null,root:hex(seq),created:1000+seq,...extra})
+  parent:null,root:hex(seq),created:1000+seq,receipt:{state:'waiting',acked:0,total:1,reasons:[]},...extra})
 const job=(n,bot,state,progress,extra={})=>({id:hex(n),root:hex(1),position:0,bot,role:'review',state,until:9e12,
   claimed:null,start:null,lease:null,finished:null,reply:null,reason:null,...extra,
   progress:{last:'stored',at:60_000,confirmed:false,answered:false,next:null,...progress}})
@@ -62,8 +62,8 @@ test('a claim without a confirmed start is its own state, before and after it en
   let state='running',extra={last:'claimed',next:'await_clearance'}
   const x=await desk(()=>page([message(1,'request')],[
     job(901,'atlas',state,extra,{claimed:60_000,start:'none'}),
-    job(902,'iris','running',{last:'claimed',next:'start_unrecorded'},{claimed:60_000,start:'unrecorded'})]))
-  assert.match(article(x.$('messages').innerHTML,1),/1 已领取，启动未确认 · 1 已领取，启动未记录/)
+    job(902,'iris','running',{last:'cleared',next:'await_reply'},{claimed:60_000,cleared:60_000,start:'cleared'})]))
+  assert.match(article(x.$('messages').innerHTML,1),/1 已领取，启动未确认 · 1 已获准启动/)
   assert.match(x.$('detail').innerHTML,/启动还没有确认/)
   assert.doesNotMatch(x.$('detail').innerHTML,/处理中|\d 秒/)
   state='cancelled';extra={last:'claimed',confirmed:true,next:'not_run'}
@@ -140,7 +140,7 @@ test('a finished branch counts only once its answer is on this page',async()=>{
       parts=[x.$('detail').innerHTML,x.$('fields').innerHTML]
     }
   }
-  assert.deepEqual(seen,[['0 / 2 已回复 · 2 同步中',0],['1 / 2 已回复 · 1 同步中',1],['2 / 2 已回复',2]])
+  assert.deepEqual(seen,[['0 / 2 已回复 · 2 同步中 · 0/1 已签收',0],['1 / 2 已回复 · 1 同步中 · 0/1 已签收',1],['2 / 2 已回复 · 0/1 已签收',2]])
   for(const part of parts) {
     assert.match(part,/iris · 复核[^]*同步中[^]*回信已存网关，正在取回/)
     assert.equal(part.split('同步中').length,2)

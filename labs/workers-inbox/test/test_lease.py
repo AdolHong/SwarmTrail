@@ -30,8 +30,12 @@ class Edge(BaseHTTPRequestHandler):
         if data is not None:
             self.send_header(link.STAMP,self.server.stamp)
             self.send_header(link.REQUEST,link.proof(link.encoded(m)))
+            if self.server.version: self.send_header(link.SPEAKS,self.server.version)
         self.end_headers()
         self.wfile.write(raw)
+
+
+def row_phase(r): return [c[1] for c in r.db.execute("PRAGMA table_info(attempts)")].index("phase")
 
 
 class Refusals(unittest.TestCase):
@@ -44,6 +48,7 @@ class Refusals(unittest.TestCase):
             self.addCleanup(p.stop)
         self.edge=HTTPServer(("127.0.0.1",0),Edge)
         self.edge.seen=[]
+        self.edge.version=link.VERSION
         thread=Thread(target=self.edge.serve_forever,daemon=True)
         thread.start()
         def stop():
@@ -51,7 +56,7 @@ class Refusals(unittest.TestCase):
             self.edge.server_close()
             thread.join()
         self.addCleanup(stop)
-        self.cfg=dict(local=True,url="http://127.0.0.1:"+str(self.edge.server_port),
+        self.cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:"+str(self.edge.server_port),
                       space=gen(),end=link.now()+600000)
         self.edge.stamp=link.proof(self.cfg["space"])
         link.prepare(self.cfg,["me","iris"])
@@ -66,6 +71,7 @@ class Refusals(unittest.TestCase):
             return 200,dict(id=m["job"],role="review",room=self.job["room"],
                 question=dict(id=self.job["root"]),lease=link.now()+60000)
         if m["op"]=="start": return 200,dict(id=m["job"],left=60000)
+        if m["op"]=="door": return 200,dict(id=m["job"],noted=True)
         if m["op"]=="finish": return 200,dict(id=gen(),state=m["outcome"])
         if m["op"]=="receipt": return 200,dict(status="unknown")
         return 200,dict(id=gen(),room=m["room"])
@@ -109,37 +115,59 @@ class Refusals(unittest.TestCase):
         phase,starts,result=r.db.execute("SELECT phase,started,result FROM attempts").fetchone()
         self.assertEqual((phase,starts,self.starts),("stopped",1,1))
         self.assertEqual(json.loads(result)["result"]["body"],"ok")
-        self.assertEqual([m["op"] for m in self.edge.seen],["claim","start","finish"])
+        self.assertEqual([m["op"] for m in self.edge.seen],["claim","start","finish","door"])
 
-    def test_older_gateway_never_leads_to_a_start(self):
-        """It refuses the claim as malformed, with or without a stamp. The task stays unclaimed there."""
-        for page in ((400,{"error":"invalid_request"}),(400,None)):
-            with self.subTest(page=page):
-                self.job["id"]=gen()
-                self.starts=0
-                told=[]
-                r=self.device()
-                r.report=lambda event,**kw: told.append((event,kw.get("hint","")))
-                for _ in range(2):
-                    self.fault={"claim":page}
-                    with self.assertRaisesRegex(Error,"gateway_outdated"): r.process(self.job)
-                self.assertEqual(self.starts,0)
-                self.assertEqual([e for e,_ in told],["gateway_outdated"])
-                self.assertIn("请先更新网关",told[0][1])
-                r.process(self.job)     # The gateway has been updated.
-                self.assertEqual(self.starts,1)
-        # Rolled back between the claim and the check: the old gateway does not know the question.
-        self.job["id"],self.starts=gen(),0
-        self.fault={"start":(403,{"error":"owner_only"})}
-        r=self.device()
-        r.process(self.job)
-        self.assertEqual((self.starts,r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
-                                                   (self.job["id"],)).fetchone()),(0,("stopped",0)))
-        job=dict(id=gen(),root=gen(),bot="iris",state="queued",claimed=None,reply=None)
-        for known in (True,False):
-            shown=" ".join(cli.trace_lines(dict(room=gen(),message=dict(id=job["root"],root=job["root"],kind="request"),
-                delivery=[],jobs=[dict(job,start=None) if known else job])))
-            self.assertEqual("请先更新网关" in shown,not known)
+    def test_a_gateway_of_another_version_settles_nothing_and_starts_nothing(self):
+        """Refused by it, or answered as if nothing were wrong: the device stops at once and its journal stays as it was."""
+        row=lambda r:r.db.execute("SELECT * FROM attempts WHERE id=?",(self.job["id"],)).fetchall()
+        for op,starts in (("claim",0),("start",0),("finish",1)):
+            for version in ("0.2","1.1",None):
+                for refused in (True,False):
+                    with self.subTest(op=op,version=version,refused=refused):
+                        self.job["id"],self.starts=gen(),0
+                        if op!="claim":     # Everything before this step went to a gateway of the same version.
+                            r=self.device()
+                            self.fault={op:(503,None)}
+                            with self.assertRaises(Error): r.process(self.job)
+                            r.db.close()
+                        r=self.device()
+                        def other(m):
+                            if m["op"]==op: self.edge.version=version
+                            return (426,dict(error="version_mismatch")) if refused and m["op"]==op else self.reply(m)
+                        self.edge.reply=other
+                        before,sent=row(r),len(self.edge.seen)
+                        with self.assertRaisesRegex(link.Mismatch,(version or "没有标明版本")+".*本机程序是 "+link.VERSION+".*同一版本"): r.process(self.job)
+                        if op!="claim": self.assertEqual(row(r),before)
+                        self.assertEqual((row(r)[0][row_phase(r)],self.starts),("ready" if op=="finish" else "pending",starts))
+                        self.assertEqual(self.edge.seen[-1]["op"],op)
+                        # The same version again: the same number goes on, and the action happens once.
+                        self.edge.reply,self.edge.version=self.reply,link.VERSION
+                        r.db.close()
+                        r=self.device()
+                        r.process(self.job)
+                        self.assertEqual((row(r)[0][row_phase(r)],self.starts),("done",1))
+                        r.db.close()
+
+    def test_the_owner_keeps_a_number_that_a_gateway_of_another_version_answered(self):
+        for refused in (True,False):
+            with self.subTest(refused=refused):
+                cmd=link.message(dict(id=gen(),rev=1),"虚构委托",["iris"])
+                self.edge.version="0.2"
+                if refused: self.fault={"post":(426,dict(error="version_mismatch"))}
+                with self.assertRaisesRegex(link.Mismatch,"0.2.*同一版本"): first(Owner(self.cfg),cmd)
+                # A refusal comes before anything is read or written, so nothing is open. After any other answer it is, and a
+                # lookup that such a gateway refuses takes nothing back.
+                kept=[] if refused else [cmd["key"]]
+                self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],kept)
+                if kept:
+                    self.fault={"receipt":(426,dict(error="version_mismatch"))}
+                    with self.assertRaises(link.Mismatch): Owner(self.cfg).retry(cmd["key"])
+                    self.assertEqual([p["key"] for p in Owner(self.cfg).pending()],kept)
+                self.edge.version=link.VERSION
+                if kept:
+                    self.fault={"receipt":(200,dict(status="stored",answer=dict(id=gen(),room=cmd["room"])))}
+                    Owner(self.cfg).retry(cmd["key"])
+                self.assertEqual(sum(m["op"]=="post" and m["key"]==cmd["key"] for m in self.edge.seen),1)
 
     def test_uncertain_request_keeps_its_number_when_the_reply_is_not_from_the_gateway(self):
         for status in (401,403,404,410):
@@ -202,20 +230,21 @@ class Uncertain(unittest.TestCase):
     def test_cancelled_after_claim_warns_that_the_action_may_have_happened(self):
         def lines(**job):
             root=gen()
-            return " ".join(cli.trace_lines(dict(room=gen(),message=dict(id=root,root=root,kind="request"),
-                delivery=[],jobs=[dict(dict(id=gen(),root=root,bot="iris",started=None,reply=None),**job)])))
+            return " ".join(cli.trace_lines(dict(room=gen(),message=dict(id=root,root=root,kind="request",
+                receipt=dict(state="all",acked=1,total=1,reasons=[])),delivery=[],
+                jobs=[dict(dict(id=gen(),root=root,bot="iris",claimed=None,start=None,reply=None,
+                    progress=dict(last="claimed",at=5,confirmed=False,next=None)),**job)])))
         for state in ("unknown","cancelled"):
-            for start in ("cleared","began","unrecorded"):
+            for start in ("cleared","began"):
                 self.assertIn("未查明前不要重派",lines(state=state,claimed=5,start=start,cleared=6,began=7))
-            self.assertIn("未查明前不要重派",lines(state=state,started=5))     # An older gateway's claim.
         for job in (dict(state="cancelled"),dict(state="queued"),dict(state="done",claimed=5,start="began",began=7),
                     dict(state="cancelled",claimed=5,start="none"),dict(state="expired",claimed=5,start="none")):
             self.assertNotIn("未查明前不要重派",lines(**job))
 
     def test_a_claim_is_never_shown_as_a_start(self):
         base=dict(claimed=5,cleared=None,began=None)
-        for job,text in ((dict(base,start="none"),"已领取，未启动"),(dict(base,start="unrecorded"),"启动未记录"),
-                         (dict(started=5),"启动未记录"),(dict(base,start="cleared",cleared=6),"实际启动未上报"),
+        for job,text in ((dict(base,start="none"),"已领取，未启动"),
+                         (dict(base,start="cleared",cleared=6),"实际启动未上报"),
                          (dict(base,start="began",cleared=6,began=7),"动作已发生，设备记录于 "+cli.clock(7))):
             self.assertIn(text,cli.execution(job))
         self.assertEqual(cli.execution(dict(claimed=None,start=None)),"未领取")

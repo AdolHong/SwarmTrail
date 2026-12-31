@@ -1,4 +1,5 @@
 /** What a freshly paired device may and may not do. Each refusal also proves that no message or job exists. */
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
@@ -43,13 +44,13 @@ async function gateway(t) {
   t.after(async()=>{await mf?.dispose();await rm(dir,{recursive:true,force:true})})
   const api=async(token,body,status=200,headers={},path='/v1')=>{
     const r=await mf.dispatchFetch(PAGES+path,{method:'POST',body:JSON.stringify(body),headers:{
-      'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...headers}})
+      'Content-Type':'application/json','X-SwarmTrail-Version':VERSION,...(token?{Authorization:'Bearer '+token}:{}),...headers}})
     const text=await r.text()
     assert.equal(r.status,status,`${body.op} ${path} ${text.slice(0,160)}`)
     try { return JSON.parse(text) } catch { return {} }
   }
   const stream=async(token,status=101)=>{
-    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+token}})
+    const r=await mf.dispatchFetch(PAGES+'/stream',{headers:{'X-SwarmTrail-Version':VERSION,Upgrade:'websocket',Authorization:'Bearer '+token}})
     assert.equal(r.status,status)
     if(status!==101) return
     const events=[]

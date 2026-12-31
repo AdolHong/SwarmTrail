@@ -1,4 +1,5 @@
 /** The service side of LOCAL-ISSUER.md in real workerd: what a grant must be, and what an opening may do. */
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto'
@@ -44,7 +45,7 @@ async function service(t) {
   }
   const ask=async(grant,token,body,status=200,{path='/v1',headers={},method='POST'}={})=>{
     const r=await mf.dispatchFetch(ORIGIN+path,{method,...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{}),headers:{
-      'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(grant?{'X-SwarmTrail-Grant':grant}:{}),...headers}})
+      'Content-Type':'application/json','X-SwarmTrail-Version':VERSION,...(token?{Authorization:'Bearer '+token}:{}),...(grant?{'X-SwarmTrail-Grant':grant}:{}),...headers}})
     const text=await r.text()
     assert.equal(r.status,status,(body?.op??'')+' '+text.slice(0,200))
     return text?JSON.parse(text):{}

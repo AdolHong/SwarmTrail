@@ -5,9 +5,9 @@ import json
 import sqlite3
 import sys
 
-from studio.link import CLOSED,DEFAULT,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
+from studio.link import CLOSED,DEFAULT,READ,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
 from studio.notice import stamp
-from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,may_have_run,roles,select,unconfirmed
+from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,halt,may_have_run,roles,select,unconfirmed
 from studio import again,provision,target as targets,timeline
 from studio.timeline import outcome,refused
 
@@ -79,10 +79,9 @@ def parser():
 
 EVIDENCE={"stored":"已存网关","delivered":"已签收","claimed":"已领取","cleared":"已获准启动","reported":"执行端已上报","replied":"已收到回信","refused":"已收到拒绝说明",
           "rejected":"结果已被网关拒收","unused":"设备重新核对时确认没有执行"}
-# check_device keeps its own warning below, which also covers records without progress.
+# check_device keeps its own warning below.
 NEXT={"await_device":"等待设备上线签收，不用重发。","await_start":"等待设备领取。签收不等于完成，不用重发。",
       "await_clearance":"设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。",
-      "start_unrecorded":"设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。",
       "await_reply":"等待回信。获准启动不代表已经执行。实际启动时间随结果上报，设备记录的时间可能晚于动作。等待到期不代表执行失败，不用重发。","await_previous":"等待上一步完成。",
       "review_failure":"先看接收端执行记录里的失败原因，再决定是否新开委托。",
       "see_previous":"上一步没有有效结果，请看上一步。","read_reason":"请看回信里的原因。",
@@ -111,13 +110,9 @@ def trace_lines(data):
     stopped=data.get("stopped",[])
     lines=[f"网关已存  {msg['id']}  ·  会话 {data['room']}"]
     if msg["kind"]=="request" and msg.get("who","me")!="me": lines.append("由 "+msg["who"]+" 委托")
-    if msg["kind"]=="note" or msg["kind"]=="request" and msg.get("receipt"):
-        # Judged by the gateway against the original recipients. An older one sends no such summary.
-        r=msg.get("receipt")
-        if not r:
-            acked=sum(1 for d in data["delivery"] if d["acked"])
-            final=not acked and msg.get("state") in ("cancelled","expired")
-            r=dict(state=msg["state"] if final else "unknown",acked=acked,total=None,reasons=[msg["reason"]] if final else [])
+    if msg["kind"]!="answer":
+        # Judged by the gateway against the original recipients.
+        r=msg["receipt"]
         count=[f"{r['acked']}/{r['total']} 已签收"] if r["total"] else [f"{r['acked']} 人已签收"] if r["acked"] else []
         lines.append(" · ".join([labels[r["state"]],*[reasons.get(x,x) for x in r["reasons"]],*count]))
     for d in data["delivery"]:
@@ -132,19 +127,16 @@ def trace_lines(data):
         lines.append(job["bot"]+" · "+(outcome(job)+" · " if job["state"]!="running" else "")+execution(job)+
                      " · 子任务 "+job["id"]+(" · "+("拒绝说明 " if refused(job) else "回信 ")+job["reply"] if job.get("reply") else ""))
         lines.extend("  "+x for x in ending(job,review))
-        progress=job.get("progress")
-        if progress:
-            lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
-                         ("" if progress["confirmed"] else "，之后未确认"))
-            if progress["next"] in NEXT: lines.append("  下一步 "+NEXT[progress["next"]])
+        progress=job["progress"]
+        lines.append("  最后证据 "+clock(progress["at"])+" "+EVIDENCE.get(progress["last"],progress["last"])+
+                     ("" if progress["confirmed"] else "，之后未确认"))
+        if progress["next"] in NEXT: lines.append("  下一步 "+NEXT[progress["next"]])
         if job.get("reply") in answers:
             lines.extend("    "+line for line in answers[job["reply"]].split("\n"))
         if job["state"]=="unknown" or (job["state"]=="cancelled" and may_have_run(job)):
             lines.append("请按子任务编号核对接收端执行记录，未查明前不要重派。")
             doubt=True
     if doubt: lines.append("稍后按原委托再次查询  ./trail trace "+(msg.get("root") or msg["id"]))
-    if any("start" not in j and j["state"] in ("queued","running") for j in data["jobs"]):
-        lines.append("网关版本较旧，不支持启动前核对，新版设备不会启动任务。请先更新网关。")
     if msg.get("root") and msg["root"]!=msg["id"]:
         lines.append("原委托 "+msg["root"])
     if msg["kind"]=="note" and msg.get("parent"): lines.append("回复原消息 "+msg["parent"])
@@ -241,7 +233,7 @@ def run():
         lines=[f"{m['id'][:8]}  {m['who']}  "+(f"回复 {m['parent'][:8]}  " if m.get("parent") and m["kind"]=="note" else "")+m["body"] for m in data["messages"]]
         for root in dict.fromkeys(j["root"] for j in data["jobs"]):
             review=delegated(next((m for m in data["messages"] if m["id"]==root),None))
-            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j)+("（未确认停止）" if unconfirmed(j,review) else "")
+            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j)+("（"+READ+"）" if halt(j,review)=="review_read" else "（未确认停止）" if unconfirmed(j,review) else "")
                                                   for j in data["jobs"] if j["root"]==root))
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))
@@ -251,8 +243,8 @@ def run():
         pending=owner.pending()+[dict(key=d["key"],op="draft",state="saved",room=None,at=d["at"],text=d["text"],intent=d["intent"]) for d in owner.drafts()]
         def about(p):
             if p["op"]!="draft": return ""
-            plan=p["intent"] and p["intent"]["plan"]
-            return "  "+("旧版本留下，缺少点名对象和期限的记录，只能查询。" if plan is None else "委托 "+"、".join(plan) if plan else "留言")+"  "+p["text"]
+            plan=p["intent"]["plan"]
+            return "  "+("委托 "+"、".join(plan) if plan else "留言")+"  "+p["text"]
         return show(pending,*([f"{p['op'] or '无法辨认'}  {p['key']}  {words[p['state']]}  首次保存 {again.when(p['at'])}{about(p)}" for p in pending] or ["没有待核对的提交。"]),
                     "这里只有本机所有者的操作。设备留言的编号在发出它的设备上，用 trail pair pending 或 trail notice list 查看。")
     if cmd=="receipt" and a.device:
@@ -298,7 +290,7 @@ def run():
             answer=owner.saved(a.key)[1]
             return Unsure("原操作编号 "+a.key+" "+CLOSED+"。网关早先的回执是 "+(answer.get("id") or answer.get("room") or answer.get("bot"))+"，没有重发。"
                 +(step+"这一步没有得到可核实的答复。" if step else "")+"请勿重发，稍后用 ./trail receipt "+a.key+" 只读查询。（"+str(e)+"）",e.status)
-        why="没有等到网关的答复。" if str(e)=="network" or not e.outside else "答复不能确认来自本窗口的网关，或缺少必需的内容。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本，先不要重发。"
+        why="没有等到网关的答复。" if str(e)=="network" or not e.outside else "答复不能确认来自本窗口的网关，或缺少必需的内容。可能是别的页面或窗口作答，先不要重发。"
         return Unsure(why+owner.unsent(a.key)+"（"+str(e)+"）",e.status)
     if cmd=="retry":
         # Everything that is about to go out again is listed first. Then only the person at this terminal can say yes.
@@ -417,7 +409,6 @@ HINTS={
     "no_local_record":"本机没有这个编号的所有者操作，没有向网关查询。设备留言请加 --from 设备名，或在发出它的设备上查询。",
     "missing_origin":"找到了答复，但原委托不在记录里。请用 ./trail history 会话名 核对。",
     "draft_only":"本机有这个编号的草稿，没有发出，没有可以原样重试的提交。原条件都不变时，请用原命令加 --key 和这个编号提交。有任何改动，请不带 --key 再发一次，由程序生成新编号。",
-    "intent_unverified":"无法核实原内容：旧版本只保存了原文，没有保存类型、收件人和期限。没有发出。原编号和首次保存时间都保留，仍可按原号查询。仍要发送时，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
     "letters_only":"这个窗口只收发留言，没有这项功能。没有保存，也没有发出。",
     "bad_actor":"没有这个成员，没有发出。请用 ./trail people 核对成员编号。",
     "not_revoked":"已返回，没有撤销。",
@@ -452,7 +443,7 @@ HINTS={
     "revision_changed":"本机程序与窗口记录的版本不同，没有继续。请用原版本操作这个窗口。",
     "different_project":"这不是同一个测试项目，没有继续。请核对项目后再试。",
     "unknown_host":"窗口记录里没有这台设备，没有继续。请核对原窗口记录。",
-    "wrong_thread":"网关的答复里混有别的会话，没有采用。请稍后重试，仍出现时先核对网关版本。",
+    "wrong_thread":"网关的答复里混有别的会话，没有采用。请稍后重试。",
     "invalid_page":"网关给出的历史记录前后不连续，没有导出。请稍后重试。",
     "release_not_ready":"未等到试用网关启用。请检查该测试项目是否可达。"
 }
@@ -468,7 +459,7 @@ def main():
         if code.startswith("cloudflare_"):
             hint="原 Cloudflare 测试项目未就绪。没有新建项目，仍可尝试 ./trail start --local。"
         if exc.status in (101,200) and exc.outside:
-            hint="答复不能确认完整并来自本窗口的网关，结果未知。可能是网关版本较旧，也可能是别的页面或窗口作答，请核对网关版本。如果这次是提交，编号已保留，用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
+            hint="答复不能确认完整并来自本窗口的网关，结果未知。可能是别的页面或窗口作答。如果这次是提交，编号已保留，用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if not hint and exc.outside:
             hint="答复不能确认来自本窗口的网关，结果未知。如果这次是提交，编号已保留，稍后用 ./trail pending 查看，再用 ./trail receipt 原编号 核对。"
         if code=="incomplete_receipt":

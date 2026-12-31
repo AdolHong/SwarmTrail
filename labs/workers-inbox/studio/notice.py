@@ -10,7 +10,7 @@ import sys
 from agents.agent import encoded
 from studio import again,target
 from studio.brain import act
-from studio.link import CLOSED,DEFAULT,ID,Error,Link,Unsure,gen,grow,need,now,proof,receipt_errors,settings,view,wants,whole
+from studio.link import CLOSED,DEFAULT,ID,Error,Link,Unsure,gen,need,now,proof,receipt_errors,settings,view,wants,whole
 
 SAMPLES={"score":"哪个实验得分最高？","ms":"哪项耗时最短？","loss":"哪项实验损失最低？"}
 
@@ -20,13 +20,9 @@ def book(link):
     db=sqlite3.connect(link.home/(link.who+"-notes.sqlite3"))
     db.execute("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS firsts (id TEXT PRIMARY KEY, text TEXT NOT NULL, first INTEGER NOT NULL,
-        last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)""")
-    # 0 while nothing has left this device, even if the exact note is already composed in `notes`.
-    grow(db,"firsts","tried","id IN (SELECT id FROM notes)")
-    # The whole request as it was first saved, with what was left out named as such. Missing on a note of an older version.
-    if not any(x[1]=="said" for x in db.execute("PRAGMA table_info(firsts)")):
-        try: db.execute("ALTER TABLE firsts ADD COLUMN said TEXT")
-        except sqlite3.OperationalError: pass   # Another process was faster.
+        last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT, tried INTEGER NOT NULL DEFAULT 0, said TEXT NOT NULL)""")
+    # `tried` is 0 while nothing has left this device, even if the exact note is already composed in `notes`.
+    # `said` is the whole request as it was first saved, with what was left out named as such.
     # Optional deadline, also for a draft saved before the first network read.
     db.execute("CREATE TABLE IF NOT EXISTS note_limits (id TEXT PRIMARY KEY, ttl INTEGER NOT NULL)")
     # Lets this device show which of its own notes a reply belongs to.
@@ -59,19 +55,15 @@ def keep(link,key,text,parent=None,ttl=None,fresh=False):
     if not fresh and not local(link,key): absent(link,key)
     with closing(book(link)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        # A note saved by an older version has its time in the packet, if anywhere. Zero means that nobody knows it.
-        old=db.execute("SELECT body FROM notes WHERE id=?",(key,)).fetchone()
-        first=(json.loads(old[0]).get("sent") or 0) if old else now()
-        # A packet from before this journal may have been sent. Only a number that is new here is known not to be.
-        new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent,tried,said) VALUES(?,?,?,?,?,?)",
-                       (key,text,first,parent,int(bool(old)),None if old else saying(text,parent,ttl))).rowcount
+        new=db.execute("INSERT OR IGNORE INTO firsts(id,text,first,parent,said) VALUES(?,?,?,?,?)",
+                       (key,text,now(),parent,saying(text,parent,ttl))).rowcount
         saved,first,about=db.execute("SELECT text,first,parent FROM firsts WHERE id=?",(key,)).fetchone()
-        if new and not old and ttl is not None:
+        if new and ttl is not None:
             db.execute("INSERT INTO note_limits VALUES(?,?)",(key,ttl))
         limit=db.execute("SELECT ttl FROM note_limits WHERE id=?",(key,)).fetchone()
         need(saved==text and about==parent and (limit[0] if limit else None)==ttl,"key_conflict")
-    if new and not old: again.made(link,key,first)
-    return first,bool(new and not old)
+    if new: again.made(link,key,first)
+    return first,bool(new)
 
 
 def forget(link,key):
@@ -106,9 +98,7 @@ def sending(link,key):
 def state(link,key):
     """How far a number got, in the words of the shared decision."""
     with closing(book(link)) as db: row=db.execute("SELECT tried,done FROM firsts WHERE id=?",(key,)).fetchone()
-    # A packet without this journal is from an older version.
-    if not row: return again.MAYBE if composed(link,key) else None
-    return again.standing(link,key,bool(row[0]),bool(row[1]))
+    return row and again.standing(link,key,bool(row[0]),bool(row[1]))
 
 
 def record(link,key):
@@ -142,7 +132,6 @@ def found(link,key,ident):
         # A closed record keeps its message. Another number under the same operation is not ours to believe.
         mine={x[0] for x in db.execute("SELECT id FROM sent WHERE key=?",(key,))}
         need(not mine or ident in mine or not db.execute("SELECT 1 FROM firsts WHERE id=? AND done=1",(key,)).fetchone(),"incomplete_receipt")
-        # A pre-upgrade lookup could have left multiple answers for this key.
         # Only the verified operation can replace its own mappings.
         db.execute("DELETE FROM sent WHERE key=? AND id<>?",(key,ident))
         db.execute("INSERT OR IGNORE INTO sent VALUES(?,?)",(ident,key))
@@ -180,9 +169,7 @@ def shown(link):
 def local(link,key):
     """What this device alone knows about a number: whether it may have left, and when it was first saved."""
     with closing(book(link)) as db:
-        row=db.execute("SELECT tried,first FROM firsts WHERE id=?",(key,)).fetchone()
-        # A packet of an older version may have been sent, and its first time is not known.
-        return row or ((1,None) if db.execute("SELECT 1 FROM notes WHERE id=?",(key,)).fetchone() else None)
+        return db.execute("SELECT tried,first FROM firsts WHERE id=?",(key,)).fetchone()
 
 
 def closed(link,key):
@@ -209,7 +196,7 @@ def unsure(e,link,key,submitted):
     lookup=here if link.who.startswith("bot-") else here+"，或"+owner if link.who=="atlas" else owner
     if e.outside:
         why=("网关的回执缺少必需的内容" if str(e)=="incomplete_receipt" else "答复不能确认来自本窗口的网关")+(
-            "。可能是网关版本较旧，也可能是别的页面或窗口作答。请核对网关版本与设备是否一致，先不要重发")
+            "。可能是别的页面或窗口作答，先不要重发")
     else: why="没有等到网关的答复" if str(e)=="network" else "网关没有完成这次请求"
     if closed(link,key): return Unsure(why+"。原操作编号 "+key+" "+CLOSED+"。请勿重发，稍后"+lookup+" 只读查询。（"+str(e)+"）",e.status)
     return Unsure(why+"。"+("这次提交的结果未知，可能已经入库" if submitted else "留言还没有提交，没有发出")+
@@ -287,11 +274,6 @@ def publish(link,room,rev,key=None,*,text=None,sample=None,parent=None,run=act,t
         settle(link,key,str(e))
         # A connection that was never made has sent nothing. The record knows, see link.submit.
         if open_ended(e): raise unsure(e,link,key,tried(link,key)) from None
-        # This window's gateway answered, but does not know the packet. It is older than `sent`.
-        # Never strip the field or try again here.
-        if e.status!=400 or str(e)!="invalid_request": return
-        raise Error("网关不接受这条留言的格式，需要先更新网关。编号 "+key+
-                    "、原文和首次时间已存在本机，没有自动重试。这个编号只能查询，不能再提交。更新后仍要发送时，请不带编号再发一次，由程序生成新编号。（gateway_outdated）",400) from None
     return again.once(link,key,fresh=fresh,state=lambda: saved_as(link,key,intent),record=lambda: record(link,key),look=look,ready=ready,
                       agree=agree,save=lambda _: None,mark=lambda: sending(link,key),done=done,failed=failed)
 

@@ -124,6 +124,7 @@ test('an answer names neither the request nor another answer to a member that go
   const work=(who)=>{
     const job=x.db.prepare('SELECT id FROM jobs WHERE bot=? AND root=?').get(who,root).id, attempt=uid()
     const task=x.call(who,{op:'claim',job,attempt})
+    x.call(who,{op:'start',job,attempt})
     return [task,x.call(who,{op:'finish',job,attempt,outcome:'done',result:{body:'虚构答复',data:{type:'advice'}}}).id]
   }
   const [,one]=work('atlas'), [task,two]=work('iris')

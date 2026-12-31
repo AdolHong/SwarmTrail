@@ -37,6 +37,10 @@ IDS = {"me",*(x["id"] for x in ACTORS)}
 ID = r"[0-9a-f]{32}"
 STAMP = "X-SwarmTrail-Window"
 REQUEST = "X-SwarmTrail-Request"
+SPEAKS = "X-SwarmTrail-Version"
+# Major.minor of everything a gateway and its devices share, here and in src/shared.mjs. That file says when to raise it.
+# It also covers the journals and the config of a window on this machine: none of them is ever converted.
+VERSION = "0.1"
 MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
 # Set only inside the explicit rehearsal child, never by config or environment.
@@ -95,6 +99,20 @@ class Unsure(Error):
     outside=True
 
 
+class Mismatch(Unsure):
+    """This program and the gateway, or this program and a saved window, are not of the same version."""
+    def __init__(self,found,refused=True):
+        super().__init__(f"版本不一致：对方是 {found or '没有标明版本的旧程序'}，本机程序是 {VERSION}。没有继续，也没有改动。几台设备必须用同一版本：旧窗口、旧记录和旧登记不迁移，请用原版本查看和关闭这个窗口，"
+                         "再把几台设备一起换成同一版本，然后新开窗口。（version_mismatch）",426)
+        # The gateway's own refusal comes before any write. An answer of another version may follow one.
+        self.outside=not refused
+
+
+def matching(found,refused=True):
+    """The only comparison on this side."""
+    if found!=VERSION: raise Mismatch(found if isinstance(found,str) and re.fullmatch(r"[0-9.]{1,12}",found) else None,refused)
+
+
 def closed(e):
     """The window's own gateway says it was closed. Its other 410s, such as expired or closing, do not say that,
     and a bare 410 from anything else says nothing."""
@@ -103,7 +121,7 @@ def closed(e):
 
 def ended(e):
     """This identity has no further business in the window. An unknown origin never proves that."""
-    return not e.outside and (e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"))
+    return isinstance(e,Mismatch) or not e.outside and (e.status in (401,403,410) or str(e) in ("expired","closed","wrong_window","wrong_key"))
 
 
 # What every command says about a refusal that is not special to it. Each names what happened and what to do next.
@@ -114,7 +132,7 @@ WORDS={
     "need_key":"请提供完整的 32 位操作编号，没有发出，也没有查询。",
     "unsupported_sample":"只有 Atlas 能发本机的虚构实验记录，这次没有发出。请改用 --stdin 写正文，或换成可选的记录名。",
     "missing":"没有读到所需的本机结果，这次没有发出。请核对本机程序和数据后再发。",
-    "owner_only":"这条命令只限所有者端，或网关版本较旧。没有发出，请在所有者的电脑上执行，或先更新网关。",
+    "owner_only":"这条命令只限所有者端。没有发出，请在所有者的电脑上执行。",
     "incomplete_receipt":"网关作了答，但回执缺少必需的内容，不能算已保存。没有重发，请稍后按原号只读查询。",
     "bad_actor":"没有这个成员，这次没有发出。请核对完整的成员编号。",
     "bad_room":"会话编号不完整，这次没有发出。请核对完整的会话编号。",
@@ -171,12 +189,14 @@ def folder(space):
     return secure(secure(secure(BASE)/"studio")/space)
 
 
-def settings(space=None):
+def settings(space=None,over=False):
+    """`over`: the caller only makes room for a new window. One that has ended does not stand in its way, whatever its version."""
     if space is None:
         need((HOME/"active").exists(),"not_started")
         space=read(HOME/"active")
     cfg=read(folder(space)/"config")
     need(space==cfg["space"],"wrong_window")
+    if not (over and (cfg["end"]<=now() or (folder(space)/"retired").exists())): matching(cfg.get("version"))
     return cfg
 
 
@@ -199,6 +219,8 @@ def submit(link,packet,mark,**kw):
 
 # A complete receipt was kept here before. A lost answer now takes nothing back, and proves nothing new either.
 CLOSED="本机已结案，这次无法核实最新状态"
+# The rights ended after the text had been handed over, or nobody can tell that it had not.
+READ="对方可能已读到，回答不采用"
 
 
 @contextmanager
@@ -225,21 +247,10 @@ def whole(data,*names):
     """A view of the window with the fields that a reader relies on, in all its lists or in the named ones.
     One without them shows nothing for certain."""
     parts=dict(rooms=("id","rev","archived","members",*(() if names else ("title",))),people=("id",),messages=("id","root","who","kind","body"),
-               jobs=("id","root","bot","state"),delivery=("bot","msg"))
+               jobs=("id","root","bot","state","claimed","start","progress"),delivery=("bot","msg"))
     if not (isinstance(data,dict) and all(isinstance(data.get(name),list) and all(isinstance(x,dict) and set(fields)<=set(x) for x in data[name])
             for name,fields in parts.items() if not names or name in names)): raise Error("incomplete_receipt",200)
     return data
-
-
-def grow(db,table,column,known):
-    """Add a 0/1 column to a journal of an older version, whose open rows count as sent: nobody can tell any more."""
-    if any(x[1]==column for x in db.execute("PRAGMA table_info("+table+")")): return
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        # Another process may have been faster.
-        if any(x[1]==column for x in db.execute("PRAGMA table_info("+table+")").fetchall()): return
-        db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0")
-        db.execute("UPDATE "+table+" SET "+column+"=1 WHERE "+known)
 
 
 def log(name,**info):
@@ -254,6 +265,7 @@ def draft(cfg,members):
 
 def prepare(cfg,members,keys=None):
     """Generate credentials on this machine. Only the SHA-256 digests leave provisioning."""
+    matching(cfg.get("version"))
     d=folder(cfg["space"])
     need(0 < int(cfg["end"])-now() <= MAX_WINDOW_MS,"expired")
     need(site(cfg) or not cfg.get("issued") and re.fullmatch(PAGES,cfg["url"]),"wrong_site")
@@ -320,7 +332,6 @@ class Link:
         try: self.route=route.of(self.cfg,getattr(self,"home",None))
         except route.Refused as e: raise Error(e.code) from None
         self.tls=None if self.local else ssl.create_default_context()
-        self.door=None          # Does this gateway keep a device's word that it has stopped? None until a stream has said so.
         self.rooms=False        # Set by the running member alone: also hear about changes of its own rooms.
         self.asking=False       # Only while checking a stop: ask the gateway whatever this clock or an old record says.
 
@@ -337,7 +348,7 @@ class Link:
 
     def ours(self,headers,body,sent=None):
         """The one proof of origin, for good news and bad: this window, this request, nothing missing.
-        An edge page, another window or a gateway older than the stamp all count as origin unknown."""
+        An edge page and another window count as origin unknown. Raises if it is this window, but of another version."""
         try:
             size=headers.get("Content-Length")
             # Chunks announce their own end, and a missing one has already failed as a broken connection.
@@ -348,7 +359,10 @@ class Link:
             data=json.loads(body)
         # LookupError: a header that came more than once.
         except (ValueError,TypeError,RecursionError,LookupError): return None
-        return data if isinstance(data,dict) else None
+        if not isinstance(data,dict): return None
+        if data.get("error")=="version_mismatch": raise Mismatch(headers.get(SPEAKS))
+        matching(headers.get(SPEAKS),False)
+        return data
 
     def refusal(self,status,headers,body,sent=None):
         error=(self.ours(headers,body,sent) or {}).get("error")
@@ -372,7 +386,7 @@ class Link:
         text=encoded(data)
         raw=text.encode()
         need(len(raw)<=16384,"too_large")
-        headers={**self.headers(),"Content-Type":"application/json","User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"}
+        headers={**self.headers(),"Content-Type":"application/json",SPEAKS:VERSION,"User-Agent":"SwarmTrail-Studio/0.2","Connection":"close"}
         con=(http.client.HTTPConnection(self.parts.hostname,self.port,timeout=12) if self.local else
              http.client.HTTPSConnection(self.parts.hostname,self.port,timeout=12,context=self.tls))
         try:
@@ -405,14 +419,7 @@ class Link:
     def stream(self):
         from_web=wheel()
         wsurl=("ws://" if self.local else "wss://")+self.parts.netloc+("/ubuntu/stream" if self.cfg.get("ubuntu") else "/stream")
-        headers=self.headers()
-        # Whatever an earlier connection said may be out of date by now.
-        self.door=None
-        if self.who!="me":
-            headers["X-SwarmTrail-Pulse"]="1"
-            headers["X-SwarmTrail-Door"]="2"
-            # An older gateway ignores both. Then the rooms are only known from this device's own reads.
-            if self.rooms: headers["X-SwarmTrail-Rooms"]="1"
+        headers={**self.headers(),SPEAKS:VERSION,**({"X-SwarmTrail-Rooms":"1"} if self.rooms else {})}
         try:
             with self.route.open(self.parts.hostname,self.port) as sock:
                 with from_web(wsurl,sock=sock,ssl=self.tls,
@@ -424,8 +431,8 @@ class Link:
                     if not (isinstance(ready,dict) and ready.get("event")=="ready" and ready.get("who")==self.who and
                             ready.get("space")==self.cfg["space"]): raise Error("http_101",101)
                     if not self.local: route.reached()
-                    self.door=ready.get("door")==2 and type(ready["door"]) is int
-                    if self.who=="me" or ready.get("heartbeat")!=8000:
+                    matching(ready.get("version"),False)
+                    if self.who=="me":
                         yield ws
                         return
                     # Keep presence separate from model work and the job lease.

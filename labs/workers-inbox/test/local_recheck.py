@@ -19,7 +19,7 @@ import unittest
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import versions
-from local_action_gate import ASK,Error,Owner,Real,Versions,gen,link,now
+from local_action_gate import ASK,Error,Owner,Real,gen,link,now
 
 
 class Relay:
@@ -324,18 +324,6 @@ class Sides(Recheck):
             self.go_on(p,jid)
             self.acted(root,jid,"Q12 without the lookup",(1,2,2))
 
-    def test_Q11_new_device_with_the_older_gateway(self):
-        old,package=Versions.older(self),link.PACKAGE
-        link.PACKAGE=old
-        try:
-            with self.gateway():
-                room=self.group()
-                p,root,jid=self.pause(room,"look.3")
-                self.end_right("revoke",room,root)
-                self.go_on(p,jid)
-                link.PACKAGE=package
-                self.acted(root,jid,"Q11 gateway 095b881",(1,2,0))
-        finally: link.PACKAGE=package
 
 
 def load_tests(loader,_,__):

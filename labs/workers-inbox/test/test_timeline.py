@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from person import asks,first,number
-from studio import cli,link
+from studio import cli,link,timeline
 from studio.link import gen
 from studio.notice import publish
 from studio.owner import Owner
@@ -51,10 +51,9 @@ class Timeline(unittest.TestCase):
 
     def test_missing_times_are_named_and_never_filled_in(self):
         text=self.lines(entry("stored",T),entry("ack",T,"iris"),entry("sent",None,clock="device"),
-            entry("push",None,"iris"),dict(kind="gap",at=None,clock="gateway",until=T+5000))
+            entry("push",None,"iris"))
         self.assertIn("  未记录  atlas（unknownpc）首次保存，设备自报",text)
         self.assertIn("  未记录  已推送到 iris（Mac）的连接，不代表收到",text)
-        self.assertTrue(any("之前的权限变化和推送没有记录" in x and "+0800" in x for x in text))
 
     def test_the_other_events_read_as_facts(self):
         text="\n".join(self.lines(entry("publish",T,on=True,left=False,by="me"),entry("publish",T,on=False,left=True,by="me"),
@@ -83,18 +82,14 @@ class Timeline(unittest.TestCase):
             entry("end",T,"iris",state="unknown",reason="timeout",during=dict(step="clear",ms=120000,start="cleared")),
             entry("end",T,"iris",state="skipped",reason="previous_failed"),
             entry("clear",None),entry("began",None,clock="device",start="cleared"),
-            entry("began",None,"iris",clock="device",start="unrecorded"),
-            entry("role",T,"iris",to="editor",by="me",**{"from":"review"}),entry("member",T,"iris",on=True,by="me"),
-            entry("wake",T,"iris",on=False,left=True,by="me",during=dict(step="claim",ms=1000,start="unrecorded"))))
+            entry("role",T,"iris",to="editor",by="me",**{"from":"review"}),entry("member",T,"iris",on=True,by="me")))
         for part in ("网关准许 atlas（unknownpc）启动，实际启动另计",
                      "设备时间  atlas（unknownpc）的动作已发生。这是设备事后记录的时刻，动作不晚于它，也不与其他行比先后","atlas（unknownpc）提交结果 · 已回复",
                      "已答复，没有结论","iris（Mac）提交结果 · 失败","iris（Mac）提交结果 · 已拒绝",
                      "iris（Mac）的任务结果未知 · 等待到期 · 获准启动 2 分钟后，可能已经启动",
                      "iris（Mac）的任务已跳过 · 上一步没有完成",
                      "未记录  网关准许 atlas（unknownpc）启动","未记录  atlas（unknownpc）实际启动。已获准启动，设备没有上报",
-                     "未记录  iris（Mac）实际启动。设备或当时的网关版本较旧",
-                     "我把 iris（Mac）的角色由复核改为汇总","我把 iris（Mac）加入会话",
-                     "执行权，随移出会话一并撤销 · 领取 1 秒后，是否启动没有记录"): self.assertIn(part,text)
+                     "我把 iris（Mac）的角色由复核改为汇总","我把 iris（Mac）加入会话"): self.assertIn(part,text)
 
     def test_owner_note_uses_the_time_kept_on_this_machine(self):
         with tempfile.TemporaryDirectory() as d:
@@ -133,25 +128,25 @@ class Timeline(unittest.TestCase):
             self.assertEqual(len(sent),2)
             self.assertLess(abs(json.loads(sent[0])["sent"]-link.now()),5000)
 
-    def test_older_gateway_keeps_the_note_and_asks_for_an_update_first(self):
+    def test_a_400_is_tried_once_and_the_number_is_never_sent_again(self):
         for reply in (link.Error("http_400",400),link.Error("invalid_request",400)):
             with self.subTest(reply=str(reply)),tempfile.TemporaryDirectory() as d:
-                sent,old=[],[True]
+                sent,wrong=[],[True]
                 room=dict(id=gen(),rev=1,archived=False,members=dict(iris=dict(role="review",publish=True)))
                 def api(m):
                     if m["op"]=="view": return dict(rooms=[room])
                     if m["op"]=="receipt": return dict(status="unknown")
                     sent.append(json.dumps(m,sort_keys=True))
-                    if old: raise reply
+                    if wrong: raise reply
                     return dict(id="a"*32,room=m["room"])
                 device=type("T",(),dict(home=Path(d),who="iris"))()
                 device.api=api
                 key=gen()
-                with self.assertRaisesRegex(link.Error,"可能是网关版本较旧.*"+key if reply.outside else "先更新网关.*"+key+".*gateway_outdated"),number(key):
+                with self.assertRaisesRegex(link.Error,"先不要重发.*"+key if reply.outside else "invalid_request"),number(key):
                     publish(device,room["id"],1,text="虚构留言")
                 # One attempt, no silent retry and no stripped copy.
                 self.assertEqual(len(sent),1)
-                old.clear()
+                wrong.clear()
                 if reply.outside:
                     # Nobody knows who answered, so the note may have arrived.
                     with self.assertRaisesRegex(link.Error,"maybe_sent"): publish(device,room["id"],1,key,text="虚构留言")
@@ -208,19 +203,6 @@ class Timeline(unittest.TestCase):
             with self.assertRaisesRegex(link.Unsure,"没有发出.*亲手确认"),number(key): publish(device,room["id"],1,text="虚构留言")
             self.assertFalse(notice.tried(device,key))
 
-    def test_a_packet_older_than_the_journal_may_have_been_sent(self):
-        from contextlib import closing
-        from studio import notice
-        with tempfile.TemporaryDirectory() as d:
-            device=type("T",(),dict(home=Path(d),who="iris"))()
-            key=gen()
-            with closing(notice.book(device)) as db, db:
-                db.execute("INSERT INTO notes VALUES(?,?,?)",(key,"{}",link.encoded(dict(key=key))))
-            notice.keep(device,key,"虚构留言")
-            self.assertTrue(notice.tried(device,key))
-            self.assertIn("请勿重发",notice.shown(device))
-            self.assertNotIn("没有发出",notice.shown(device))
-
     def test_web_greeting_keeps_its_number_until_the_gateway_answers(self):
         with tempfile.TemporaryDirectory() as d:
             calls,fail=[],[link.Error("network",503)]
@@ -245,6 +227,11 @@ class Timeline(unittest.TestCase):
             self.assertEqual([p["key"] for p in notice.pending(transport)],[calls[0][2],calls[2][2]])
             self.assertEqual(calls[0],calls[1])
             self.assertNotEqual(calls[1][2],calls[2][2])
+
+    def test_a_review_withdrawn_after_it_may_have_been_read_says_so(self):
+        for mode,start,said in (("delegate","cleared",True),("delegate","began",True),("delegate","unused",False),("sequence","cleared",False)):
+            row=dict(kind="end",state="cancelled",at=1,clock="gateway",bot="iris",during=dict(start=start))
+            self.assertEqual("回答不采用" in timeline.lines(dict(data=dict(mode=mode),timeline=[row]))[0],said)
 
 
 if __name__=="__main__": unittest.main()

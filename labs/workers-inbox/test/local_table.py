@@ -623,15 +623,6 @@ class Lookups(Owned):
         def open_(key): return not rows(self.home/"atlas-delegations.sqlite3","SELECT closed FROM asks WHERE id=?",self.mark(key))[0][0]
         self.held=lambda m: Delegate.held(self,m)
         self.close(lambda state: Delegate.lose(self,state),look,open_,lambda: Delegate.wrong(self),lambda m: (self.space,self.held(m)))
-        # An older version kept no original packet. Its answer can still be read, but there is nothing to close it with.
-        key,_=Delegate.lose(self,"maybe")
-        rows(self.home/"atlas-delegations.sqlite3","UPDATE asks SET packet=NULL WHERE id=?",self.mark(key))
-        book=self.journal(key)
-        self.relay.answer=lambda m: (self.space,self.held(m)) if m["op"]=="delegation" else None
-        look(key)
-        self.relay.answer=None
-        self.show("LOOKUP",state="maybe, original packet missing",answer="stored",submitted=0,closed=False,changed=self.journal(key)!=book)
-        self.assertEqual(self.journal(key),book)
 
 
 class Crowded(local_intent.Page):

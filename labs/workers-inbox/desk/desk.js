@@ -28,7 +28,6 @@ const proof={stored:'已存网关',delivered:'已签收',claimed:'已领取',cle
 // check_device has its own warning, which names the step to check.
 const nextStep={await_device:'等待设备上线签收，不用重发。',await_start:'等待设备领取。签收不等于完成，不用重发。',
   await_clearance:'设备已领取，启动还没有确认。等它在启动前再核对一次授权，不用重发。',
-  start_unrecorded:'设备已领取，但记录里没有它是否启动。等待回信，不用重发。到期仍无回信，先核对执行记录。',
   await_reply:'等待回信。获准启动不代表已经执行。实际启动时间随结果上报，设备记录的时间可能晚于动作。等待到期不代表执行失败，不用重发。',await_previous:'等待上一步完成。',
   review_failure:'先看接收端执行记录里的失败原因，再决定是否新开委托。',see_previous:'上一步没有有效结果，请看上一步。',
   read_reason:'请看回信里的原因。',read_refusal:'请看拒绝说明里的原因。这条委托没有得到结果，不用原样重发。',not_run:'没有设备获准开始。如仍需要，由本人新开委托。',
@@ -65,27 +64,27 @@ const samples=[
   ['讨论一次复验的取舍','虚构检索项目中，新方案得分更高却更慢。只够再做一次对照实验，怎样决定是否保留？']]
 // A claim is not a start. The gateway says which one is on record.
 const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.state==='running'?' · 启动未确认':' · 未启动',unused:' · 获准启动，设备没有执行',began:j.began?' · 动作已发生，设备记录于 '+short(j.began)+'（设备时间，动作不晚于此刻）'+(j.refused?' · '+short(j.refused)+' 结果被拒':''):'',
-  cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start]??' · 启动未记录')
+  cleared:j.cleared?' · '+short(j.cleared)+' 获准启动，实际启动未上报':''}[j.start])
 // Same words and same rule as STOPS and halt() in studio/owner.py. The gateway stopping new work is not a stopped device.
 const stops={idle:'没有执行，网关从未准许',unused:'没有执行，设备确认许可没有用上',acted:'动作已发生，结果未采用；没有证据证明已全部停止',
   waiting:'网关已停止放行，设备未确认，可能还有一次在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
   unsure:'网关已停止放行，设备不能确定是否执行',begun:'网关已停止放行，动作已发生，不能确定是否已停止',
-  review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，不能确定复核进程是否已退出',
-  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止'}
+  review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，正文没有交出，不能确定复核进程是否已退出',
+  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止',
+  review_read:'对方可能已读到，回答不采用；不能确定复核进程是否已退出'}
 const delegated=m=>m?.data&&typeof m.data==='object'&&!Array.isArray(m.data)?m.data.mode==='delegate':null
 const notRun=['idle','unused']
 function door(j){
   const d=j.door,number=v=>Number.isSafeInteger(v)&&v>=0
   return d&&typeof d==='object'&&['reads','requests','other','at','saved'].every(k=>number(d[k]))&&Array.isArray(d.open)&&d.open.every(number)&&
-    (d.doubt===null||number(d.doubt))&&['live','saved','none'].includes(d.basis)?d:null
+    (d.doubt===null||number(d.doubt))&&['live','saved'].includes(d.basis)?d:null
 }
 function halt(j,review){
   if(!['cancelled','expired','unknown'].includes(j.state)) return null
-  if(j.claimed===undefined||j.start===undefined) return 'unclear'
-  if(j.claimed===null&&j.start===null||j.start==='none') return 'idle'
-  if(!['unused','began','cleared'].includes(j.start)) return 'unclear'
+  if(j.start==='none'||j.start===null&&j.claimed===null) return 'idle'
+  if(j.start===null) return 'unclear'
   if(review===null&&j.role==='review') return j.start==='began'?'begun':'unclear'
-  if(review) return {unused:'review_unused',began:'review_acted'}[j.start]??'review'
+  if(review) return j.start==='unused'?'review_unused':j.state==='cancelled'?'review_read':j.start==='began'?'review_acted':'review'
   if(j.start==='unused') return 'unused'
   if(j.start==='began') return j.refused?'acted':'begun'
   if(j.refused||j.state==='unknown'&&j.reason!=='timeout') return 'unsure'
@@ -93,11 +92,12 @@ function halt(j,review){
 }
 // The device's word is shown apart from how the work ended. A zero in it is a count, never "没有执行".
 function word(j,review){
-  if(!['cancelled','expired','unknown'].includes(j.state)||!j.claimed||!['unused','began','cleared'].includes(j.start)) return null
+  if(!['cancelled','expired','unknown'].includes(j.state)||!['unused','began','cleared'].includes(j.start)) return null
   return review||review===null&&j.role==='review'?null:door(j)
 }
 function fact(j,review){
   const kind=halt(j,review)
+  if(kind==='idle'&&review) return stops[kind]+'，正文没有交出'
   if(!kind||notRun.includes(kind)||!word(j,review)) return kind&&stops[kind]
   const acted=['acted','begun'].includes(kind)?'动作已发生，结果未采用':''
   if(j.state==='unknown') return '已到期，结果未知'+(acted?'。'+acted:'')
@@ -108,7 +108,7 @@ function evidenceOf(j,review){
   if(!d) return null
   const parts=[`读取 ${d.reads} 次`,`模型请求 ${d.requests} 次`,...(d.other?[`其他动作 ${d.other} 次`]:[])]
   return ['已确认停止'+(j.state==='unknown'?'，在到期之后才交回，不能说明到期后没有动作':''),
-    '设备报告：'+(d.basis==='none'?'此前做过什么没有记录':d.reads+d.requests+d.other?'停止前'+parts.join('，'):'停止前没有读取，也没有模型请求'),
+    '设备报告：'+(d.reads+d.requests+d.other?'停止前'+parts.join('，'):'停止前没有读取，也没有模型请求'),
     ...(d.open.length?[`第 ${d.open.join('、')} 步的模型请求没有答复记录，可能仍在途或已受理，收不回`]:[]),
     ...(d.doubt!==null?[`第 ${d.doubt} 步是否真的执行不能确定，已计入`]:[])].join('。')
 }
@@ -122,12 +122,12 @@ const short=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-
 const byId=id=>data?.people.find(p=>p.id===id)
 // The gateway judges whether a reply is an answer, as it does for receipts.
 // A refusal is final, but it is neither an answer nor a conclusion.
-const refused=j=>j.progress?.last==='refused'
+const refused=j=>j.progress.last==='refused'
 // Pages of one refresh are read one after another, so a request can be newer than the answers beside it.
 // Count an answer only when it is here. Its own change event brings it with the next refresh.
 const syncing=j=>!!j.reply&&!findMsg(j.reply)
-const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress?.answered===false?'已答复，没有结论':
-  j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]??'已领取，启动未记录'):phase[j.state]
+const outcome=j=>syncing(j)?'同步中':refused(j)?'已拒绝':j.state==='done'&&j.progress.answered===false?'已答复，没有结论':
+  j.state==='running'?({none:'已领取，启动未确认',unused:'已领取，启动未确认',cleared:'已获准启动'}[j.start]):phase[j.state]
 function tally(jobs){
   const left=jobs.filter(j=>unsettled(j,reviewed(j))).length
   const names=jobs.map(outcome),others=[...new Set(names)].filter(n=>n!==phase.done)
@@ -136,12 +136,9 @@ function tally(jobs){
     ...(left?[left+' 项未确认停止']:[])].join(' · ')
 }
 // The same branches that carry the check_device warning.
-const doubtful=j=>j.progress?!syncing(j)&&j.progress.next==='check_device':
-  j.state==='unknown'||j.state==='cancelled'&&!!(j.claimed||j.started)&&!['none','unused'].includes(j.start)
+const doubtful=j=>!syncing(j)&&j.progress.next==='check_device'
 function progress(j){
   const p=j.progress
-  // A window opened before this version sends no progress. Keep the warning either way.
-  if(!p) return doubtful(j)?nextStep.check_device:''
   return `最后证据 ${esc(new Date(p.at).toLocaleString('zh-CN'))} ${proof[p.last]}${p.confirmed?'':'，之后未确认'}`+
     (syncing(j)?'<br>回信已存网关，正在取回。':p.next?`<br>下一步 ${nextStep[p.next]}`:'')
 }
@@ -184,11 +181,13 @@ async function api(body){
   let response
   try {response=await r.json()}catch{throw new Error('network')}
   if(!r.ok){
-    if(r.status===410 || ['closed','expired','forbidden','revoked'].includes(response.error)) finish(response.error)
+    if(r.status===410 || ['closed','expired','forbidden','revoked'].includes(response.error)||mismatch(response.error)) finish(response.error)
     throw Object.assign(new Error(response.error),{status:r.status})
   }
   return response
 }
+// The whole text comes from Mismatch in studio/link.py. It names both versions and what to do.
+const mismatch=reason=>String(reason).startsWith('版本不一致')
 function finish(reason='closed'){
   if(ended) return
   ended=true
@@ -206,7 +205,7 @@ function finish(reason='closed'){
   unconfirmed.clear()
   absent.clear()
   if($('dialog').open) $('dialog').close()
-  $('shell').innerHTML=`<main class="ended"><img src="/mark.svg" width="40" height="40" alt=""><h1>${esc(errors[reason]||errors.closed)}</h1><p>再次打开 SwarmTrail 可以开始新的试用。</p></main>`
+  $('shell').innerHTML=`<main class="ended"><img src="/mark.svg" width="40" height="40" alt=""><h1>${esc(mismatch(reason)?reason:errors[reason]||errors.closed)}</h1>${mismatch(reason)?'':'<p>再次打开 SwarmTrail 可以开始新的试用。</p>'}</main>`
 }
 function connection(){
   if(ended) return
@@ -269,13 +268,12 @@ function evidence(m){
 const letters=()=>data?.letters===true
 const missed=id=>data.stopped.filter(d=>d.msg===id)
 // The gateway judges each message against its original recipients. Never infer that here.
-const receiptOf=m=>m.receipt||{state:'unknown',acked:data.delivery.filter(d=>d.msg===m.id&&d.acked).length,total:null,reasons:[]}
 const signed=r=>letters()?(r.total>1?r.acked+'/'+r.total+' 已送达':''):r.total?r.acked+'/'+r.total+' 已签收':r.acked?r.acked+' 人已签收':''
 const noteStatus=r=>[receiptPhase[r.state],...r.reasons.filter(x=>x!==r.state).map(x=>noteReason[x]||x)].join(' · ')
 function message(m){
   const jobs=data.jobs.filter(j=>j.root===m.id)
   const pending=jobs.some(j=>['queued','running','waiting'].includes(j.state))
-  const receipt=receiptOf(m)
+  const receipt=m.receipt
   const answered=letters()&&data.messages.some(x=>x.parent===m.id&&x.who!==m.who)
   const status=jobs.length?tally(jobs):
     m.kind==='note'?(letters()?'留言':m.who==='me'?'只留言':'主动留言')+' · '+noteStatus(receipt)+(answered?' · 已回复':''):''
@@ -492,7 +490,7 @@ async function watch(){
           if(msg.revision===seq) continue
           seq=msg.revision
           hub=msg.state
-          if(hub==='closed') return finish()
+          if(hub==='closed'||mismatch(hub)) return finish(hub)
           connection()
           if(hub==='ready'){
             pause=1000
@@ -599,7 +597,7 @@ function inspect(id){
     <dl><dt>消息编号</dt><dd>${m.id}</dd>${letters()?'':`<dt>原委托</dt><dd>${m.root}</dd>`}
     ${m.parent?`<dt>直接引用</dt><dd>${m.parent}</dd>`:''}
     <dt>网关已存</dt><dd>${esc(new Date(m.created).toLocaleString('zh-CN'))}</dd></dl>
-    ${m.kind==='note'||m.receipt&&m.kind==='request'?`<p class="hint">${esc([noteStatus(receiptOf(m)),signed(receiptOf(m))].filter(Boolean).join(' · '))}</p>`:''}
+    ${m.kind!=='answer'?`<p class="hint">${esc([noteStatus(m.receipt),signed(m.receipt)].filter(Boolean).join(' · '))}</p>`:''}
     ${m.kind==='note'&&!jobs.length&&!letters()?'<p class="hint">仅留言 · 0 个任务</p>':''}
     ${deliveries.map(x=>`<p class="hint">${esc(name(x.bot))} · ${x.acked?short(x.acked)+(letters()?' 已送达':' 已签收'):letters()?'等待送达':'待签收'}</p>`).join('')}
     ${missed(id).map(x=>`<p class="hint">${esc(name(x.bot))} · 未送达 · ${esc(noteReason[x.reason]||x.reason)}</p>`).join('')}

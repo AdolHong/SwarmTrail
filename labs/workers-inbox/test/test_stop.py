@@ -33,7 +33,7 @@ class Window(Case):
         self.addCleanup(lambda:(self.net.shutdown(),self.net.server_close(),thread.join()))
         self.says={}
         self.shut=False
-        self.cfg=dict(space=gen(),url="http://127.0.0.1:"+str(self.net.server_address[1]),local=True,paired=True,letters=True,
+        self.cfg=dict(version=link.VERSION,space=gen(),url="http://127.0.0.1:"+str(self.net.server_address[1]),local=True,paired=True,letters=True,
                       revision="r"*24,end=link.now()+HOUR,self="bot-a")
         link.prepare(self.cfg,["me","bot-a"])
         self.home=link.folder(self.cfg["space"])
@@ -208,7 +208,7 @@ class Approval(Case):
         super().setUp()
         link.secure(self.base)
         self.enterContext(patch.object(provision,"release",lambda *a:("0"*24,{})))
-        self.cfg=dict(space=gen(),name=NAME,origin="https://x.invalid",url=f"https://{NAME}.pages.dev",revision="0"*24,
+        self.cfg=dict(version=link.VERSION,space=gen(),name=NAME,origin="https://x.invalid",url=f"https://{NAME}.pages.dev",revision="0"*24,
                       end=link.now()+HOUR,local=False,paired=True,letters=True,self="bot-a")
         self.home=link.folder(self.cfg["space"])
         link.save(self.home/"config",self.cfg)

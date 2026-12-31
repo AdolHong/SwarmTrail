@@ -1,3 +1,4 @@
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomBytes,createHash} from 'node:crypto'
@@ -10,7 +11,7 @@ const hash=raw=>createHash('sha256').update(raw).digest('base64url')
 const redirect='https://chatgpt.com/connector_platform_oauth_redirect'
 const client={client_id:'swarmtrail-chatgpt',redirect_uri:redirect,resource:home+'/mcp',scope:'mac.send mac.read'}
 const encode=obj=>new URLSearchParams(obj).toString()
-const bearer=token=>token?{Authorization:'Bearer '+token}:{}
+const bearer=token=>token?{'X-SwarmTrail-Version':VERSION,Authorization:'Bearer '+token}:{}
 const modules=(...names)=>names.map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
 
 async function lab(t) {
@@ -36,7 +37,11 @@ async function lab(t) {
   const ctl=(op,extra={},status=200,who=me)=>post('/mac-control',who,{op,...extra},status)
   const rpc=(token,method,params={},status=200)=>post('/mcp',token,{jsonrpc:'2.0',id:1,method,params},status)
   const call=async (key,name,args)=> (await rpc(key,'tools/call',{name,arguments:args})).result
-  const api=(body,status=200,who=iris)=>post('/v1',who,body,status)
+  const api=async(body,status=200,who=iris)=>{
+    const got=await post('/v1',who,body,status)
+    if(body.op==='claim'&&status===200) await post('/v1',who,{op:'start',job:body.job,attempt:body.attempt})
+    return got
+  }
   const form=(path,obj,headers={})=>get(path,{method:'POST',body:encode(obj),
     headers:{'Content-Type':'application/x-www-form-urlencoded',...headers}})
   const authorize=async()=>{

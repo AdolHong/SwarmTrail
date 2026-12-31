@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -58,7 +57,7 @@ class EmptyHome(unittest.TestCase):
 class Device(Case):
     platform="linux"
     def window(self,letters=True):
-        cfg=dict(space=link.gen(),url=f"https://{NAME}.pages.dev",revision="0"*24,end=link.now()+60000,
+        cfg=dict(version=link.VERSION,space=link.gen(),url=f"https://{NAME}.pages.dev",revision="0"*24,end=link.now()+60000,
                  local=False,paired=True,letters=letters)
         link.prepare(cfg,["atlas","quill"])
         return cfg
@@ -310,10 +309,10 @@ class Device(Case):
         with self.gateway(cfg,[room],sent,refuse="http_502"): self.say(cfg,"第三句","d"*32)
         with self.gateway(cfg,[room],sent):
             api=link.Link.api
-            def older(l,m):
+            def denied(l,m):
                 if m["op"]=="receipt": raise link.Error("owner_only",403)
                 return api(l,m)
-            with patch.object(link.Link,"api",older):
+            with patch.object(link.Link,"api",denied):
                 self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"owner_only")
                 self.assertEqual(len(sent),3)
             self.assertEqual(self.say(cfg,"第三句","d"*32)[0],"maybe_sent")
@@ -376,7 +375,7 @@ class Device(Case):
                                 if private: self.assertNotIn(private,str(refused.exception))
                             self.assertEqual(counts(),(1,0,0,0))
                             if value:
-                                # Older versions could have left a wrong mapping behind.
+                                # A wrong mapping is not believed either.
                                 with contextlib.closing(notice.book(me)) as db,db:
                                     db.execute("INSERT INTO sent VALUES(?,?)",(link.gen(),key))
                             incomplete=answer
@@ -535,56 +534,27 @@ class Device(Case):
             self.assertIn("./trail receipt 原操作编号 --from atlas",pair.HINTS[code])
             self.assertNotRegex(pair.HINTS[code],"新编号|history")
 
-    def test_an_older_gateway_keeps_the_note_and_its_first_time_for_the_retry(self):
+    def test_a_bare_400_keeps_the_note_and_its_first_time(self):
         cfg=self.window()
         sent=[]
         rooms=[self.room()]
         key="d"*32
         with self.gateway(cfg,rooms,sent,refuse="http_400",status=400):
             result,_=self.say(cfg,"你好",key)
-        # A bare 400 may come from anywhere, so the old gateway is named as a possibility only.
-        self.assertRegex(result,"可能是网关版本较旧，也可能.*核对网关版本.*先不要重发")
+        # A bare 400 may come from anywhere, so nothing is concluded from it.
+        self.assertRegex(result,"不能确认来自本窗口的网关.*先不要重发")
         self.assertIn(key,result)
         with self.gateway(cfg,rooms,sent): self.assertEqual(self.say(cfg,"你好",key)[0],"maybe_sent")
         self.assertEqual(len(sent),1)
         self.assertIsInstance(sent[0]["sent"],int)
 
-    def test_an_older_device_record_retries_unchanged_and_a_reply_needs_received_mail(self):
-        cfg=self.window()
-        sent=[]
-        room=self.room()
-        key="e"*32
-        home=link.folder(cfg["space"])
-        # Written by a version that knew neither replies nor message numbers.
-        old=dict(op="notice",room=room["id"],rev=2,key=key,sent=5,body="旧留言",data=None)
-        db=sqlite3.connect(home/"atlas-notes.sqlite3")
-        db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
-        db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(dict(room=room["id"],rev=2,text="旧留言",sample=None)),link.encoded(old)))
-        db.commit();db.close()
-        with self.gateway(cfg,[room],sent):
-            # That version did not note whether the note had left.
-            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0],"maybe_sent")
-            self.assertEqual(sent,[])
-            self.stored=(key,)
-            self.assertEqual(self.say(cfg,"旧留言",key,yes=True)[0]["key"],key)
-            self.stored=()
+    def test_a_reply_needs_received_mail(self):
+        cfg,sent=self.window(),[]
+        with self.gateway(cfg,[self.room()],sent):
             self.assertEqual(self.say(cfg,"回一句",reply="ab"*4,yes=True)[0],"reply_unavailable")
             self.say(cfg,"普通留言",yes=True)
         self.assertEqual([m["body"] for m in sent],["普通留言"])
         self.assertNotIn("parent",sent[0])
-
-    def test_retry_does_not_label_a_legacy_import_time_as_first_save(self):
-        cfg=self.window()
-        room,key,sent=self.room(),link.gen(),[]
-        old=dict(op="notice",room=room["id"],rev=2,key=key,body="旧留言",data=None)
-        intent=dict(room=room["id"],rev=2,text="旧留言",sample=None)
-        with contextlib.closing(notice.book(link.Link(cfg,"atlas"))) as db,db:
-            db.execute("INSERT INTO notes VALUES(?,?,?)",(key,link.encoded(intent),link.encoded(old)))
-        with self.gateway(cfg,[room],sent):
-            result,shown=self.say(cfg,"旧留言",key,yes=True)
-            self.assertEqual(result,"maybe_sent")
-            self.assertIn("首次保存 未知",shown)
-        self.assertEqual(sent,[])
 
     def test_bot_notice_never_asks_for_input(self):
         cfg=self.window()

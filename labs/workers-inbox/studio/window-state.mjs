@@ -14,7 +14,7 @@ function standalone(file) {
   for(const suffix of ['-wal','-shm','-journal']) requireSafe(!stat(file+suffix))
 }
 
-function inspect(file,reader) {
+function inspect(file) {
   standalone(file)
   const info=stat(file)
   requireSafe(info?.isFile() && info.nlink===1)
@@ -24,7 +24,7 @@ function inspect(file,reader) {
   requireSafe(bytes[18]===1 && bytes[19]===1)
   const db=new DatabaseSync(file,{readOnly:true})
   try {
-    const flags=inspectWindow({exec:q=>db.prepare(q).all()},reader)
+    const flags=inspectWindow({exec:q=>db.prepare(q).all()})
     const rows=db.prepare('PRAGMA integrity_check').all()
     requireSafe(rows.length===1 && rows[0].integrity_check==='ok')
     requireSafe(!flags.has('closed') && !flags.has('draining'))
@@ -32,13 +32,13 @@ function inspect(file,reader) {
   } finally { db.close() }
 }
 
-export function windowState([action,reader,source,current,target,...extra]) {
+export function windowState([action,source,current,target,...extra]) {
   requireSafe(!extra.length && source && (action==='check' && current===undefined ||
     action==='restore' && current && target))
-  const copy=inspect(source,reader)
+  const copy=inspect(source)
   if(action==='check') return requireSafe(Date.now()<copy.end)
   // A good but older copy cannot establish whether access has since changed.
-  const latest=inspect(current,reader)
+  const latest=inspect(current)
   requireSafe(copy.info.dev!==latest.info.dev || copy.info.ino!==latest.info.ino)
   requireSafe(copy.bytes.equals(latest.bytes) && !stat(target))
   standalone(target)
@@ -55,7 +55,7 @@ export function windowState([action,reader,source,current,target,...extra]) {
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     windowState(process.argv.slice(2))
-    console.log('M2 · 离线核验通过，未启动服务。')
+    console.log('离线核验通过，未启动服务。')
   } catch {
     console.error('未通过离线核验。业务状态或结构无法识别时请保留原件和伴随日志，用原写入版本核对，勿重建或重发。请核对版本、期限、最新副本和空目标。')
     process.exitCode=1

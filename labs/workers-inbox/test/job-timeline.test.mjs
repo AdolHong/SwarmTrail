@@ -25,7 +25,7 @@ function lab(t,plan=['atlas'],{ttl=300,mode='parallel'}={}) {
   x.actor=(status,previous,bot)=>{me({op:'actor',key:uid(),bot,name:bot,status,previous});x.room.rev++}
   x.cancel=()=>me({op:'cancel',key:uid(),...x.room,id:x.root})
   x.ack=who=>x.call(who,{op:'ack',ids:[x.root]})
-  x.claim=(who,guarded=true)=>x.call(who,{op:'claim',job:ids[who],attempt:attempts[who]??=uid(),...(guarded?{guarded}:{})})
+  x.claim=who=>x.call(who,{op:'claim',job:ids[who],attempt:attempts[who]??=uid()})
   x.clear=who=>x.call(who,{op:'start',job:ids[who],attempt:attempts[who]})
   x.finish=(who,extra={},outcome='done')=>x.call(who,{op:'finish',job:ids[who],attempt:attempts[who],outcome,
     result:outcome==='done'?{body:'虚构',data:{type:'facts'}}:null,...extra})
@@ -124,22 +124,12 @@ test('events in one instant keep their order, also after a restart',t=>{
   assert.deepEqual(x.brief(),seen)
 })
 
-test('an older device leaves clearance and start unrecorded, and a revocation then settles nothing',t=>{
-  const x=lab(t)
-  x.now=2000;x.ack('atlas');x.claim('atlas',false)
-  x.now=4000;x.member('atlas',{wake:false})
-  assert.deepEqual(x.brief(),['2000 claim atlas','4000 wake atlas false claim+2000:unrecorded','4000 end atlas cancelled',
-    ' clear atlas',' began atlas unrecorded'])
-})
-
-test('a refused submission is marked as refused, also when the database kept no events',t=>{
+test('a refused submission is marked as refused',t=>{
   const x=lab(t)
   x.ack('atlas');x.claim('atlas');x.clear('atlas')
   x.now=2000;x.finish('atlas',{result:{body:'超出范围',data:{type:'refused'}}})
   const submit=()=>x.line().find(e=>e.kind==='submit')
   assert.deepEqual([submit().at,submit().outcome,submit().answered,submit().refused],[2000,'done',false,true])
-  x.db.exec("DELETE FROM events WHERE kind='submit'")
-  assert.deepEqual([submit().at,submit().refused],[2000,true])
 })
 
 test('no member sees the timeline, the rights changes or the steps of other branches',t=>{

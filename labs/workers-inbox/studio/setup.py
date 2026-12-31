@@ -53,7 +53,7 @@ def current():
     """The saved record, or None. Also whether a damaged one is in the way. Nothing is moved here."""
     try: return gateway.load(),False
     except Error as e:
-        if str(e) not in ("record_damaged","record_missing","project_missing"): raise
+        if str(e) not in ("record_damaged","project_missing"): raise
         return None,str(e)=="record_damaged"
 
 
@@ -66,53 +66,13 @@ def write(rec,damaged):
     save(gateway.path(),rec)
 
 
-def adopt(rec,damaged):
-    """A project from before gateway.json. Its owner vouches for it once. It is never listed for removal."""
-    name,origin,pages=gateway.legacy()
-    rec.update(name=name,origin=origin,pages=pages,step="ready")
-    vouch(rec,"本机登记过一个旧网关 "+name+"，没有归属记录。")
-    write(rec,damaged)
-
-
-def vouch(rec,why):
-    """Fill in evidence that an older record never had, from what is live now and the owner's word."""
-    p=gateway.project(rec)
-    need(p and "https://"+p["subdomain"]==rec["pages"] and rec.get("project") in (None,p["id"]),"wrong_project")
-    seen={kind:gateway.live(rec,kind) for kind in gateway.KINDS}
-    need(seen["worker"],"missing_worker")
-    for kind,found in seen.items():
-        known=rec.get(kind)
-        # What the record does say still has to fit. Only what is missing can be vouched for.
-        need(not known or found and known["version"]==found["id"] and known.get("store") in (None,found["store"]) and known.get("identity") in (None,found.get("identity")),"gateway_changed")
-    confirm(why+"\n"
-            "  Pages 项目编号    "+p["id"]+"\n  线上 Worker 版本  "+seen["worker"]["id"]+"\n  数据存储          "+seen["worker"]["store"]+"\n"
-            "  线上 Pages 部署   "+(seen["ingress"] or {"id":"没有成功的部署"})["id"]+"\n"
-            "能登录这个账户，不能证明这些版本是你部署的，也不代表已有备份。\n"
-            "继续后只在本机登记，下次开窗会覆盖它们，本程序不会把它们列为可清理。请先按 PAIRING.md「已有旧网关的 Mac」逐项核对。")
-    now={kind:gateway.live(rec,kind) for kind in gateway.KINDS}
-    q=gateway.project(rec)
-    need(q and q["id"]==p["id"] and now==seen,"gateway_changed")
-    rec.update(project=p["id"],branch=p.get("production_branch") or "trial",adopted=True)
-    for kind,found in seen.items():
-        if found: rec[kind]={**dict(space="",digest=""),**(rec.get(kind) or {}),"version":found["id"],**({"store":found["store"],"identity":found["identity"]} if kind=="worker" else {})}
-
-
 def setup():
     need(sys.platform=="darwin","mac_required")
     need(provision.WRANGLER.exists(),"npm_ci_needed")
     secure(link.BASE)
     rec,damaged=current()
     if rec and rec["step"]!="creating":
-        try: rec=gateway.own()
-        except Error as e:
-            if str(e)!="identity_missing": raise
-            rec=gateway.load()
-            gateway.use(rec["account"])
-            before=gateway.load()
-            vouch(rec,"网关 "+rec["name"]+" 的登记缺少归属证据，补全之前不会写入。")
-            gateway.unchanged(before)
-            save(gateway.path(),rec)
-            gateway.check(rec)
+        rec=gateway.own()
         gateway.resolve(rec)
     else:
         if rec:
@@ -124,21 +84,19 @@ def setup():
                 return dict(name=rec["name"],pages=rec["pages"])
             # Somebody else's project has the name we asked for. Leave it alone and start over.
             damaged=True
-        rec=dict(account=account(),step="creating",pages=None,origin=None,worker=None,ingress=None,runs=[])
+        rec=dict(version=link.VERSION,account=account(),step="creating",pages=None,origin=None,worker=None,ingress=None,runs=[])
         gateway.use(rec["account"])
-        if gateway.legacy(): adopt(rec,damaged)
-        else:
-            # A window that is still open belongs to a gateway this record would not know.
-            need(not gateway.open_window(),"window_open")
-            rec["name"]="swarmtrail-lab-"+secrets.token_hex(5)
-            rec["branch"]="trial-"+secrets.token_hex(8)
-            # Never take over something that merely has the same name, nor a store that an earlier one left behind.
-            free(rec)
-            confirm("本版禁用新建和发布，不能重发。已有同版有效原窗请在原管理端用 ./trail pair resume 恢复。待核对的名称为 "+rec["name"]+"。\n"
-                    "确认不会解除禁写。")
-            Gate.require_binding()
-            write(rec,damaged)
-            create(rec)
+        # A window that is still open belongs to a gateway this record would not know.
+        need(not gateway.open_window(),"window_open")
+        rec["name"]="swarmtrail-lab-"+secrets.token_hex(5)
+        rec["branch"]="trial-"+secrets.token_hex(8)
+        # Never take over something that merely has the same name, nor a store that an earlier one left behind.
+        free(rec)
+        confirm("本版禁用新建和发布，不能重发。已有同版有效原窗请在原管理端用 ./trail pair resume 恢复。待核对的名称为 "+rec["name"]+"。\n"
+                "确认不会解除禁写。")
+        Gate.require_binding()
+        write(rec,damaged)
+        create(rec)
     fetch_wheel()
     return dict(name=rec["name"],pages=rec["pages"])
 

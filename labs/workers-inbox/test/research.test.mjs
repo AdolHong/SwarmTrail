@@ -1,3 +1,4 @@
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,createHmac,randomBytes} from 'node:crypto'
@@ -9,7 +10,7 @@ const callback='https://connectors.api.openai.com/synthetic-only'
 const id=()=>randomBytes(16).toString('hex')
 const gen=()=>randomBytes(32).toString('base64url')
 const hash=s=>createHash('sha256').update(s).digest('base64url')
-const auth=token=>token?{Authorization:'Bearer '+token}:{}
+const auth=token=>({'X-SwarmTrail-Version':VERSION,...token?{Authorization:'Bearer '+token}:{}})
 const modules=(...names)=>names.map(name=>({type:'ESModule',path:'src/'+name+'.mjs'}))
 const redirect='https://chatgpt.com/connector_platform_oauth_redirect'
 const scopes='research.read research.submit desk.notify desk.read'
@@ -75,7 +76,12 @@ async function lab(t,outboundService=()=>{throw Error('unexpected outbound reque
   const ctl=(op,extra={},key=owner,code=200)=>post('/ubuntu/control',key,{op,...extra},code)
   const rpc=(key,method,params={},code=200)=>post('/ubuntu/mcp',key,{jsonrpc:'2.0',id:1,method,params},code)
   const call=async(key,name,args)=>(await rpc(key,'tools/call',{name,arguments:args})).result
-  const api=(value,code=200,key=device)=>post('/ubuntu/v1',key,value,code)
+  // A claim goes on to its start at once. `post` leaves it at the claim.
+  const api=async(value,code=200,key=device)=>{
+    const got=await post('/ubuntu/v1',key,value,code)
+    if(value.op==='claim'&&code===200) await post('/ubuntu/v1',key,{op:'start',job:value.job,attempt:value.attempt})
+    return got
+  }
   const login=async(asMac=false)=>{
     const verifier=gen(),state='a= a&b+%ä'
     const prefix=asMac?'':'/ubuntu'
@@ -512,7 +518,7 @@ test('members expose only granted capabilities and directed delegation keeps rev
   const statusIris=await call(key,'delegation_status',{request_id:irisRoot})
   assert.equal(statusIris.structuredContent.status,'done')
   assert.equal(statusIris.structuredContent.claimed,true)
-  assert.equal(statusIris.structuredContent.start,'unrecorded')
+  assert.equal(statusIris.structuredContent.start,'cleared')
   assert.equal(statusIris.structuredContent.received,true)
   assert.equal(statusIris.structuredContent.reply.reply_id,finishIris.id)
   assert.equal(statusIris.structuredContent.reply.body,'Mac 回执 test')
@@ -645,6 +651,7 @@ test('two live grants on separate entries finish in reverse order and keep reque
     await post(s.path,s.device,{op:'ack',ids:[root]})
     const task=await post(s.path,s.device,{op:'claim',job,attempt})
     assert.equal(task.question.id,root)
+    await post(s.path,s.device,{op:'start',job,attempt})
     const data=side==='laptop'?{type:'facts'}:{type:'ranking',metric:'score',rank:1,
       source:'fixture-abcdef123456',sample_date:'2026-12-28',selected_id,value:90}
     const reply=await post(s.path,s.device,{op:'finish',job,attempt,outcome:'done',
@@ -709,7 +716,7 @@ test('two live grants on separate entries finish in reverse order and keep reque
 for(const action of ['revoke','relogin','expiry']){
   test(action+' ends every read and submission of the old grant and hides its work from the next login',
     {timeout:20000},async t=>{
-    const {login,get,call,api,rpc,ctl,letter,skew,probe,owner,device}=await lab(t,undefined,{clock:true})
+    const {login,get,post,call,api,rpc,ctl,letter,skew,probe,owner,device}=await lab(t,undefined,{clock:true})
     const old=await login(),secret='LAB-777'
     // Leave one minute so that queued and running work is still live when the grant ends.
     if(action==='expiry') await skew(3540000)
@@ -723,7 +730,7 @@ for(const action of ['revoke','relogin','expiry']){
     const claim=async(root,clear=true)=>{
       const job=(await jobs()).find(j=>j.root===root).id,attempt=id()
       await api({op:'ack',ids:[root]})
-      await api({op:'claim',job,attempt,guarded:true})
+      await post('/ubuntu/v1',device,{op:'claim',job,attempt})
       if(!clear) return {op:'finish',job,attempt,outcome:'done',result:null}
       await api({op:'start',job,attempt})
       return {op:'finish',job,attempt,outcome:'done',began:Date.now(),result:{body:'answer '+secret,data:{type:'ranking',metric:'score',
@@ -744,17 +751,20 @@ for(const action of ['revoke','relogin','expiry']){
     assert.equal((await call(old,'message_status',{message_id:mail.id})).structuredContent.reply.body,'旧会话回复 '+secret)
     const {grantUntil}=await ctl('status')
 
-    const ws=(await get('/ubuntu/stream',{headers:{Upgrade:'websocket',...auth(device)}})).webSocket
     const pushed=[],first=Promise.withResolvers(),fresh=Promise.withResolvers()
-    let ended=false
-    ws.addEventListener('message',e=>{
-      const p=JSON.parse(e.data)
-      if(p.event!=='inbox')return
-      if(p.messages.some(m=>m.body.startsWith('WEB-630005')))first.resolve()
-      if(p.messages.some(m=>m.body.startsWith('WEB-630010')))fresh.resolve()
-      if(ended)pushed.push(p)
-    })
-    ws.accept()
+    let ended=false,ws
+    const listen=async()=>{
+      ws=(await get('/ubuntu/stream',{headers:{Upgrade:'websocket',...auth(device)}})).webSocket
+      ws.addEventListener('message',e=>{
+        const p=JSON.parse(e.data)
+        if(p.event!=='inbox')return
+        if(p.messages.some(m=>m.body.startsWith('WEB-630005')))first.resolve()
+        if(p.messages.some(m=>m.body.startsWith('WEB-630010')))fresh.resolve()
+        if(ended)pushed.push(p)
+      })
+      ws.accept()
+    }
+    await listen()
     try{
       // This call is waiting for the device when its grant ends.
       const waiting=rpc(old,'tools/call',{name:'ask_experiment',arguments:question('WEB-630005')},401)
@@ -764,6 +774,8 @@ for(const action of ['revoke','relogin','expiry']){
       else if(action==='expiry')await skew(3601000)
       else next=await login()
       ended=true
+      // An hour without a pulse closes the stream, as for any device that went quiet.
+      if(action==='expiry')await listen()
       const total=(await jobs()).length
       assert.equal(total,5)
       const before=await probe()
@@ -771,7 +783,7 @@ for(const action of ['revoke','relogin','expiry']){
       assert.deepEqual([before.requests,before.delegations,before.jobs,before.claims,before.clearances,before.starts_reported],
         [4,1,5,2,1,1])
       const {work}=await ctl('status')
-      assert.deepEqual(work,{jobs:5,claims:2,clearances:1,starts_reported:1,starts_unrecorded:0,results_refused:0})
+      assert.deepEqual(work,{jobs:5,claims:2,clearances:1,starts_reported:1,results_refused:0})
       if(action==='expiry'){
         // Only the grant ran out. The window has most of its second hour left, so this is not the 410 path.
         const {end,grantUntil:left}=await ctl('status')
@@ -838,47 +850,47 @@ for(const action of ['revoke','relogin','expiry']){
   })
 }
 
-test('status counts requests, jobs, claims, clearances and reported starts apart, and an old claim as not recorded',async t=>{
-  const {login,call,api,ctl,owner}=await lab(t)
-  const key=await login(),empty={jobs:0,claims:0,clearances:0,starts_reported:0,starts_unrecorded:0,results_refused:0}
+test('status counts requests, jobs, claims, clearances and reported starts apart',async t=>{
+  const {login,post,call,api,ctl,owner,device}=await lab(t)
+  const key=await login(),empty={jobs:0,claims:0,clearances:0,starts_reported:0,results_refused:0}
   assert.deepEqual((await ctl('status')).work,empty)
-  const take=async(tag,extra)=>{
+  const take=async tag=>{
     const root=(await call(key,'ask_unknownpc',{tag,metric:'hello'})).structuredContent.request_id
     const job=(await api({op:'view',room:null,before:null},200,owner)).jobs.find(j=>j.root===root).id,attempt=id()
     await api({op:'ack',ids:[root]})
-    await api({op:'claim',job,attempt,...extra})
+    await post('/ubuntu/v1',device,{op:'claim',job,attempt})
     return {job,attempt}
   }
   const check=async want=>{
     const s=await ctl('status')
     assert.deepEqual([s.requests,s.work],[want.jobs,{...empty,...want}])
   }
-  const work=await take('WEB-640001',{guarded:true})
+  const work=await take('WEB-640001')
   await check({jobs:1,claims:1})
   await api({op:'start',...work})
   await check({jobs:1,claims:1,clearances:1})
   await api({op:'finish',...work,outcome:'done',began:Date.now(),result:{body:'hello',data:{type:'greeting'}}})
   await check({jobs:1,claims:1,clearances:1,starts_reported:1})
-  await take('WEB-640002',{})
-  await check({jobs:2,claims:2,clearances:1,starts_reported:1,starts_unrecorded:1})
+  await take('WEB-640002')
+  await check({jobs:2,claims:2,clearances:1,starts_reported:1})
   // A member that declines has still run. It counts like any other start and is nobody's refused result.
-  const declined=await take('WEB-640003',{guarded:true})
+  const declined=await take('WEB-640003')
   await api({op:'start',...declined})
   await api({op:'finish',...declined,outcome:'done',began:Date.now(),result:{body:'out of scope',data:{type:'refused'}}})
-  await check({jobs:3,claims:3,clearances:2,starts_reported:2,starts_unrecorded:1})
+  await check({jobs:3,claims:3,clearances:2,starts_reported:2})
   const branch=async job=>(await api({op:'view',room:null,before:null},200,owner)).jobs.find(j=>j.id===job)
   const said=await branch(declined.job)
   assert.deepEqual([said.state,said.acted,said.refused,said.progress.last],['done','yes',null,'refused'])
   // A result that arrives after the right was withdrawn is refused, but its start still happened.
-  const late=await take('WEB-640004',{guarded:true})
+  const late=await take('WEB-640004')
   await api({op:'start',...late})
   // Cleared, withdrawn, and asked again: this device never used its yes.
-  const unused=await take('WEB-640005',{guarded:true})
+  const unused=await take('WEB-640005')
   await api({op:'start',...unused})
   await ctl('revoke')
   await api({op:'finish',...late,outcome:'done',began:Date.now(),result:{body:'hello',data:{type:'greeting'}}},409)
   await api({op:'start',...unused},409)
-  await check({jobs:5,claims:5,clearances:4,starts_reported:3,starts_unrecorded:1,results_refused:1})
+  await check({jobs:5,claims:5,clearances:4,starts_reported:3,results_refused:1})
   const lost=await branch(late.job),idle=await branch(unused.job)
   assert.deepEqual([lost.state,lost.acted,!!lost.refused,lost.progress.last,lost.progress.next],['cancelled','yes',true,'rejected','check_device'])
   assert.deepEqual([idle.state,idle.start,idle.acted,idle.refused,idle.progress.next,idle.progress.last],['cancelled','unused','no',null,'not_used','unused'])
@@ -934,6 +946,7 @@ test('an unknown outcome tells ChatGPT to check first, only under the grant that
     const work={job:(await all()).find(j=>j.root===request_id).id,attempt:id()}
     await post(path,bot,{op:'ack',ids:[request_id]})
     await post(path,bot,{op:'claim',...work})
+    await post(path,bot,{op:'start',...work})
     await post(path,bot,{op:'finish',...work,outcome:'unknown',result:null})
     for(const look of [read,...again?[again]:[]]){
       const seen=await look(request_id)
@@ -980,7 +993,7 @@ test('the original request shows its last evidence, time and next step without c
     await expect(root,'delivered',false,/has not started.*Do not send it again/)
     const [a,b]=[work(root),work(refused)]
     await api({op:'claim',...a})
-    await expect(root,'claimed',false,/No answer yet.*not a failure.*Do not send it again/)
+    await expect(root,'cleared',false,/No answer yet.*not a failure.*Do not send it again/)
     await api({op:'claim',...b})
     await api({op:'finish',...b,outcome:'done',result:{body:'缺少依据',data:{type:'refused'}}})
     const no=await expect(refused,'refused',true,/refused this request.*not an answer/)

@@ -239,7 +239,7 @@ class Trial(local_three.Three):
                     con=http.client.HTTPConnection("127.0.0.1",int(self.port),timeout=5)
                     try:
                         con.request("POST","/v1",json.dumps(link.view()),{"Content-Type":"application/json",
-                                    "Authorization":"Bearer "+k,"X-SwarmTrail-Grant":g})
+                                    "Authorization":"Bearer "+k,"X-SwarmTrail-Grant":g,link.SPEAKS:link.VERSION})
                         assert con.getresponse().status==status
                     finally: con.close()
         self.previous=taken

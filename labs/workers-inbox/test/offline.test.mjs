@@ -3,6 +3,7 @@
  * inside the SQLite transaction, "after" kills it once the commit is on disk and before the
  * response leaves. Neither path exists in the shipped Worker.
  */
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
@@ -59,7 +60,7 @@ async function setup(t) {
   await mf.ready
   t.after(async()=>{await mf.dispose();await rm(dir,{recursive:true,force:true})})
   const send=(who,body,fault)=>mf.dispatchFetch(PAGES+'/v1',{method:'POST',body:JSON.stringify(body),
-    headers:{Authorization:'Bearer '+tokens[who],'Content-Type':'application/json',...(fault?{'X-Fault':fault}:{})}})
+    headers:{'X-SwarmTrail-Version':VERSION,Authorization:'Bearer '+tokens[who],'Content-Type':'application/json',...(fault?{'X-Fault':fault}:{})}})
   const api=async(who,body,code=200)=>{
     const r=await send(who,body), txt=await r.text()
     assert.equal(r.status,code,who+' '+body.op+' '+txt.slice(0,200))
@@ -129,6 +130,7 @@ test('gateway crash on either side of every commit: original id decides, retry a
       assert.equal((await job()).state,stored?'running':'queued')
       await api('atlas',c)
       await api('atlas',{...c,attempt:uid()},409)
+      await api('atlas',{...c,op:'start'})
       const f={...c,op:'finish',outcome:'done',result:{body:'LAB-101',data:{source:'mock'}}}
       await crash('atlas',f,when)
       assert.equal((await job()).state,stored?'done':'running')

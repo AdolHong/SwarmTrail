@@ -37,6 +37,7 @@ def service(ready=True):
     need(isinstance(rec,dict) and rec.get("v")==1 and rec.get("state") in ("prepared","installed","retired") and
          isinstance(rec.get("service"),str) and re.fullmatch(ID,rec["service"]) and
          all(isinstance(rec.get(k),str) and re.fullmatch("[A-Za-z0-9_-]{43}",rec[k]) for k in ("pub","kid")),"record_damaged")
+    link.matching(rec.get("version"))
     # An installation that is not finished has no address yet. install.py decides whether it may go on.
     need(link.ISOLATED and (rec["state"]=="prepared" or rec.get("local") is True and link.site(rec)),"wrong_service")
     if ready:
@@ -97,7 +98,7 @@ def install():
     from studio.setup import fetch_wheel
     fetch_wheel()
     if not rec:
-        rec=dict(v=1,service=gen(),state="prepared",url=None,local=False)
+        rec=dict(v=1,version=link.VERSION,service=gen(),state="prepared",url=None,local=False)
         rec.update(node("make",key(rec)))
         save(record(),rec)
     rec.update(cloud_install(dict(rec)))
@@ -132,7 +133,7 @@ def system(): return "macOS" if sys.platform=="darwin" else "Linux"
 def status(ask,rec):
     try: state=ask.api(dict(op="status"))
     except Error as e:
-        if e.outside or str(e)=="network": raise Error("status_unknown") from None
+        if (e.outside or str(e)=="network") and not isinstance(e,link.Mismatch): raise Error("status_unknown") from None
         raise
     need(state.get("service")==rec["service"] and state.get("kid")==rec["kid"],"wrong_service")
     need(type(state.get("round")) is int and type(state.get("now")) is int and type(state.get("retired")) is bool and
@@ -233,7 +234,7 @@ def join():
 
 
 def window(rec,round,space,until,who,revision):
-    return dict(space=space,url=rec["url"],revision=revision,end=until,local=rec["local"],paired=True,letters=True,self=who,
+    return dict(space=space,version=link.VERSION,url=rec["url"],revision=revision,end=until,local=rec["local"],paired=True,letters=True,self=who,
                 issued=dict(service=rec["service"],kid=rec["kid"],round=round))
 
 
@@ -257,7 +258,7 @@ def approve(minutes,answer):
     need(sys.platform=="darwin","mac_required")
     need(5<=minutes<=120,"pair_duration")
     rec=service()
-    old=settings() if (HOME/"active").exists() else None
+    old=settings(over=True) if (HOME/"active").exists() else None
     if old and not old.get("issued"): pair.available()
     if old and old.get("issued"):
         prior=folder(old["space"])
@@ -447,7 +448,7 @@ def accept(grant):
     need(claims["aud"]==info["service"],"wrong_service")
     need(claims["sub"]==info["self"],"grant_not_mine")
     need(now()<claims["exp"]*1000,"expired")
-    if (HOME/"active").exists() and (old:=settings()).get("issued",{}).get("round")==claims["round"] and old["space"]==claims["space"]:
+    if (HOME/"active").exists() and (old:=settings(over=True)).get("issued",{}).get("round")==claims["round"] and old["space"]==claims["space"]:
         need(read(folder(old["space"])/(info["self"]+".grant"))==grant,"grant_not_mine")
         return pair.device("start")
     path=following(info)
@@ -469,7 +470,7 @@ def accept(grant):
         shutil.rmtree(home)     # The member key for this round stays in its own file, so the grant can be tried again.
         raise
     if (HOME/"active").exists():
-        old=settings()
+        old=settings(over=True)
         host.stop(old)
         link.remove_tokens(old)
     save(HOME/"active",cfg["space"])

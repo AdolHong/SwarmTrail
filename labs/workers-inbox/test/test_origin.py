@@ -53,12 +53,14 @@ class Page(socketserver.StreamRequestHandler):
         window,sent=stamp if isinstance(stamp,tuple) else (stamp,link.proof(link.encoded(m)))
         if window: out+="X-SwarmTrail-Window: "+window+"\r\n"
         if sent: out+="X-SwarmTrail-Request: "+sent+"\r\n"
+        if window and self.server.version: out+=link.SPEAKS+": "+self.server.version+"\r\n"
         try: self.wfile.write(out.encode()+b"\r\n"+body)
         except OSError: pass
 
 
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address=daemon_threads=True
+    version=link.VERSION
 
 
 class Stop(Exception): pass
@@ -81,7 +83,7 @@ class Origin(unittest.TestCase):
             self.net.server_close()
             thread.join()
         self.addCleanup(stop)
-        self.cfg=dict(local=True,url="http://127.0.0.1:"+str(self.net.server_address[1]),
+        self.cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:"+str(self.net.server_address[1]),
                       space=gen(),end=link.now()+600000)
         link.prepare(self.cfg,["me","iris"])
         self.fault={}
@@ -106,6 +108,7 @@ class Origin(unittest.TestCase):
         if m["op"]=="start": return ok(dict(id=m["job"],lease=link.now()+60000,left=60000))
         if m["op"]=="finish": return ok(dict(id=gen(),state=m["outcome"]))
         if m["op"]=="receipt": return ok(dict(status="stored",answer=dict(id=self.kept,room=self.msg["room"])))
+        if m["op"]=="door": return ok(dict(id=m["job"],noted=True))
         if m["op"]=="ack": return ok(dict(acked=len(m["ids"]),more=False))
         return ok(dict(id=gen(),room=self.msg["room"]))
 
@@ -191,7 +194,7 @@ class Origin(unittest.TestCase):
             status,body,_,cut=self.answer(m)
             sent=link.proof(link.encoded(m))
             yield "no marker",(status,body,None,cut)
-            yield "older gateway, no digest",(status,body,(link.proof(space),None),cut)
+            yield "no digest of the request",(status,body,(link.proof(space),None),cut)
             yield "cut short after a complete body",(status,body,(link.proof(space),sent),30)
             yield "other window",(status,body,(link.proof(gen()),sent),cut)
             yield "other request",(status,body,(link.proof(space),link.proof("x")),cut)
@@ -211,7 +214,7 @@ class Origin(unittest.TestCase):
                     row=r.db.execute("SELECT phase FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
                     self.assertEqual((row and row[0],self.starts),(phase,starts))
                     # A broken transfer is an ordinary lost connection. The rest names both possible reasons.
-                    if which<6: self.assertRegex("".join(told),"可能.*网关版本")
+                    if which<6: self.assertRegex("".join(told),"可能是别的页面或窗口作答")
                     self.fault={}
                     self.serve(r,1,[frame])
                     self.assertEqual(r.db.execute("SELECT phase,started FROM attempts WHERE id=?",
@@ -401,7 +404,7 @@ class Origin(unittest.TestCase):
                             self.assertRaisesRegex(Error,key+" 仍待核对，请勿重发，稍后按原号再次查询.*incomplete_receipt"):
                         cli.main()
                     self.assertEqual(self.state(key),"unsure")
-                    # An older version has already put such an answer aside as final.
+                    # Even one that was put aside as final.
                     owner=Owner(self.cfg)
                     with contextlib.closing(sqlite3.connect(owner.db)) as db, db: db.execute("UPDATE outbox SET answer=? WHERE id=?",(link.encoded(part),key))
                     self.assertEqual(self.state(key),"unsure")
@@ -412,21 +415,6 @@ class Origin(unittest.TestCase):
                     self.assertEqual((self.state(key),Owner(self.cfg).retry(key)),("kept",dict(full,duplicate=True)))
                     # Sent once in all, and the repaired answer needs no gateway.
                     self.assertEqual((self.sent(op,key),len(self.net.seen)),(1,before))
-
-    def test_an_older_journal_counts_as_sent(self):
-        """It never said whether anything left, so nothing may be called unsent."""
-        m=self.post()
-        home=link.folder(self.cfg["space"])
-        with contextlib.closing(sqlite3.connect(home/"outbox.sqlite3")) as db, db:
-            db.execute("CREATE TABLE outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
-            db.execute("INSERT INTO outbox VALUES(?,?,NULL,1)",(m["key"],link.encoded(m)))
-        with contextlib.closing(sqlite3.connect(home/"iris-notes.sqlite3")) as db, db:
-            db.execute("CREATE TABLE notes (id TEXT PRIMARY KEY,intent TEXT,body TEXT)")
-            db.execute("CREATE TABLE firsts (id TEXT PRIMARY KEY, text TEXT NOT NULL, first INTEGER NOT NULL, last TEXT, done INTEGER NOT NULL DEFAULT 0, parent TEXT)")
-            db.execute("INSERT INTO notes VALUES('a','{}','{}')")
-            db.executemany("INSERT INTO firsts(id,text,first) VALUES(?,'虚构',1)",[("a",),("b",)])
-        self.assertEqual(self.state(m["key"]),"unsure")
-        self.assertEqual({p["key"]:p["state"] for p in notice.pending(Link(self.cfg,"iris"))},dict(a="unsure",b="saved"))
 
     def test_a_device_note_keeps_the_same_three_states_and_needs_its_number(self):
         room=self.msg["room"]
@@ -527,7 +515,7 @@ class Origin(unittest.TestCase):
             calls.append(m)
             return {k:v for k,v in dict(id=m["id"],status="stored",duplicate=False).items() if k!=self.fault.get("lost")}
         def state(kind):
-            if kind=="signal": return ubuntu_device.signal_state(home)
+            if kind=="signal": return link.read(home/"signal.state")
             with contextlib.closing(sqlite3.connect(home/"letters.sqlite3")) as db:
                 sent,tried=db.execute("SELECT sent,tried FROM letters").fetchone()
             return "kept" if sent else "unsure" if tried else "saved"

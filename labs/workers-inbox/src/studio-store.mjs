@@ -1,7 +1,7 @@
 /** One owner, many principals. Only this module changes room, work or delivery state.
  * All calls run synchronously inside one SQLite transaction in the Durable Object.
  */
-import {check,exact,hex,isID,isObject,isSecret} from './shared.mjs'
+import {check,exact,hex,isID,isObject,isSecret,sameVersion,VERSION} from './shared.mjs'
 
 const ACTIVE = "('waiting','queued','running')"
 const actorName = /^[a-z][a-z0-9_-]{1,24}$/
@@ -28,16 +28,15 @@ const MIN_LEFT_MS = 2000
 // All members together, per window, whatever became of them. A delegated review spends the receiver's own allowance.
 const MAX_DELEGATIONS = 8
 // jobs.started keeps its old column name but only ever meant the claim. It is never shown as a start.
-// A claim without a clearance row comes from before this check, so its start was not recorded.
 export const START = `started AS claimed,c.cleared,c.began,CASE WHEN started IS NULL THEN NULL
   WHEN c.began IS NOT NULL THEN 'began' WHEN f.acted='no' THEN 'unused' WHEN c.cleared IS NOT NULL THEN 'cleared'
-  WHEN c.job IS NOT NULL THEN 'none' ELSE 'unrecorded' END AS start,
+  ELSE 'none' END AS start,
   CASE WHEN f.acted='no' THEN NULL ELSE f.at END AS refused,CASE WHEN f.acted='no' THEN f.at END AS unused_at,
   CASE WHEN started IS NULL THEN NULL WHEN c.began IS NOT NULL OR state='done' THEN 'yes'
-  WHEN f.acted='no' OR (c.job IS NOT NULL AND c.cleared IS NULL) THEN 'no' ELSE 'unknown' END AS acted,
+  WHEN f.acted='no' OR c.cleared IS NULL THEN 'no' ELSE 'unknown' END AS acted,
   (SELECT cause FROM refusals d WHERE d.job='door:'||c.job) AS door`
 // A device that shut the door behind one claim says so once. The word has a row of its own in `refusals`, under 'door:' and
-// the number of the job. No other statement finds it, and an older gateway opens the same window.
+// the number of the job. No other statement finds it.
 const doorOf=cause=>{
   if(typeof cause!=='string' || !cause.startsWith('{')) return null
   try { return parse(cause).door??null } catch { return null }
@@ -100,48 +99,29 @@ function progress(j,{sent,acked,answer}) {
   // Allowed and proven not to have acted is not the same as never allowed.
   const ended=j.start==='unused'?'not_used':'not_run'
   const next=uncertain?'check_device':({waiting:'await_previous',queued:acked?'await_start':'await_device',
-    running:{none:'await_clearance',unrecorded:'start_unrecorded'}[j.start]??'await_reply',failed:'review_failure',skipped:'see_previous',expired:ended,cancelled:ended,
+    running:j.start==='none'?'await_clearance':'await_reply',failed:'review_failure',skipped:'see_previous',expired:ended,cancelled:ended,
     done:answer==='refused'?'read_refusal':unanswered.has(answer)?'read_reason':null})[j.state]
   return {last,at,confirmed:!uncertain&&!['waiting','queued','running'].includes(j.state),
     answered:j.state==='done'&&!unanswered.has(answer),next}
 }
 
-// Inspect before DDL, expiry or any other write. Only the known unmarked
-// window schema can enter the additive migration path, never offline restore.
+// Inspect before DDL, expiry or any other write. A window of another version is left exactly as it is.
 const compact=q=>q.replace(' IF NOT EXISTS ',' ').replace(/\s+/g,' ').trim()
 const schema=new Map(tables.trim().split(/;\s*/).filter(Boolean).map(q=>[q.match(/^CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)/)[1],compact(q)]))
-// The optional groups appeared on separate development lines before merging.
-const base=['people','rooms','messages','conversation','delivery','unread','jobs','assigned','journal','flags']
-const notes=[...base,'note_state']
-const stopped=[...notes,'stopped']
-const audience=[...stopped,'audience']
-const recorded=[...audience,'events','note_events','sender_events']
-const cleared=[...recorded,'clearance']
-const refusals=[...cleared,'refusals']
-const delegation=[...refusals,'openings','origins']
-const legacy=[base,notes,stopped,[...stopped,'clearance'],audience,recorded,cleared,refusals,
-  delegation,[...delegation,'recipients','notice_origin']]
-export function inspectWindow(sql,reader='M2',initialize=false) {
+export function inspectWindow(sql,initialize=false) {
   const requireState=ok=>check(ok,409,'incompatible_state')
   const objects=[...sql.exec(`SELECT name,sql FROM sqlite_master
     WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'`)]
-  if(!objects.length && initialize && reader==='M2') return null
-  const names=new Set(objects.map(o=>o.name))
-  requireState(base.every(n=>names.has(n)))
+  if(!objects.length && initialize) return null
+  requireState(objects.length===schema.size)
   for(const o of objects) requireState(schema.has(o.name) && schema.get(o.name)===compact(o.sql))
   const flags=new Map([...sql.exec('SELECT id,value FROM flags')].map(r=>[r.id,r.value]))
-  for(const name of flags.keys()) requireState(['space','events_since','mac_web','closed','draining'].includes(name)
+  for(const name of flags.keys()) requireState(['space','mac_web','closed','draining'].includes(name)
     && (name!=='draining' || isID(flags.get(name))))
-  requireState(isID(flags.get('space')) && reader==='M2')
-  if(names.has('window_format')) {
-    const rows=[...sql.exec('SELECT version,until FROM window_format')]
-    requireState(rows.length===1 && rows[0].version===reader && names.size===schema.size &&
-      flags.has('events_since') && Number.isSafeInteger(rows[0].until) && rows[0].until>0)
-    flags.set('window_end',rows[0].until)
-  } else {
-    requireState(initialize && names.has('events')===flags.has('events_since') &&
-      legacy.some(shape=>shape.length===names.size && shape.every(n=>names.has(n))))
-  }
+  const rows=[...sql.exec('SELECT version,until FROM window_format')]
+  requireState(isID(flags.get('space')) && rows.length===1 && sameVersion(rows[0].version) &&
+    Number.isSafeInteger(rows[0].until) && rows[0].until>0)
+  flags.set('window_end',rows[0].until)
   // Structural compatibility alone does not establish that we understand
   // every stored state. 'unknown' is a valid terminal outcome.
   for(const [table,column,values] of [
@@ -154,7 +134,7 @@ export function inspectWindow(sql,reader='M2',initialize=false) {
     ['stopped','reason',"'expired','cancelled','policy','removed','archived','owner','reopened'"],
     ['events','kind',"'stored','push','sent','ack','claim','clear','submit','end','stop','status','rights','expired','cancelled','returned'"],
     ['journal','op',"'new','edit','member','actor','post','cancel','pin','notice','delegate'"]
-  ]) if(names.has(table)) check(![...sql.exec(
+  ]) check(![...sql.exec(
     `SELECT 1 FROM ${table} WHERE ${column} IS NULL OR ${column} NOT IN (${values}) LIMIT 1`
   )].length,409,'unknown_state')
   check(![...sql.exec("SELECT 1 FROM delivery WHERE acked IS NOT NULL AND (typeof(acked)<>'integer' OR acked<=0) LIMIT 1")].length,
@@ -167,34 +147,15 @@ export class Studio {
     this.sql = sql
     this.end = end
     check(isID(space) && Number.isSafeInteger(end) && end>0,409,'incompatible_state')
-    const flag=inspectWindow(sql,'M2',true)
+    const flag=inspectWindow(sql,true)
     if(flag) {
       this.draining=flag.get('draining')
       check(flag.get('space')===space,403)
-      check(!flag.has('window_end') || flag.get('window_end')===end,409,'incompatible_state')
-    }
-    this.sql.exec(tables)
-    if(!flag?.has('window_end')) sql.exec("INSERT INTO window_format VALUES('M2',?)",end)
-    // Earlier events of an existing window were never recorded. Remember where the record starts.
-    sql.exec("INSERT OR IGNORE INTO flags VALUES('events_since',?)",String(flag?Date.now():0))
-    if (flag) {
-      // Retire the old shared delegation room before any device can reconnect.
-      // Keep owner history and existing receipts, never replay its pending data.
-      const web=this.one("SELECT value FROM flags WHERE id='mac_web'")
-      const state=web && parse(web.value)
-      if(state?.delegateRoom) {
-        const room=this.room(state.delegateRoom)
-        const now=Date.now()
-        this.stopRoom(room,now,'archived')
-        room.archived=true
-        room.members={}
-        this.save(room,now)
-        delete state.delegateRoom
-        state.delegationDrafts={}
-        this.sql.exec("UPDATE flags SET value=? WHERE id='mac_web'",pack(state))
-      }
+      check(flag.get('window_end')===end,409,'incompatible_state')
       return
     }
+    this.sql.exec(tables)
+    sql.exec('INSERT INTO window_format VALUES(?,?)',VERSION,end)
     check(Array.isArray(people) && people.length >= 1 && people.length <= 12, 503)
     for (const p of people) {
       check(actorName.test(p.id) && !Object.hasOwn(Object.prototype,p.id) && p.id !== 'me' &&
@@ -269,33 +230,22 @@ export class Studio {
     }
     return out
   }
-  timeline(m,{events,rights,delivery,stopped,note,since,jobs}) {
+  timeline(m,{events,rights,delivery,stopped,jobs}) {
     const request=m.kind==='request'
-    const seen=(kind,bot)=>events.some(e=>e.kind===kind&&(!bot||e.bot===bot))
     const device=id=>this.one('SELECT device FROM people WHERE id=?',id)?.device??null
     const base=(at,kind,bot,rest={})=>({at,clock:'gateway',kind,who:bot,device:device(bot),...rest})
     const sent=events.find(e=>e.kind==='sent')
     const rows=[], unknown=[]
-    // Times kept by an older version. They carry no sequence, so they come first inside one instant.
-    if(!seen('stored')) rows.push([m.created,-2,base(m.created,'stored',m.who)])
-    for(const d of delivery) if(d.acked&&!seen('ack',d.bot)) rows.push([d.acked,-1,base(d.acked,'ack',d.bot)])
-    for(const d of stopped) if(!seen('stop',d.bot)) rows.push([d.at,-1,base(d.at,'stop',d.bot,{reason:d.reason})])
     for(const j of jobs) {
-      // The same for work, in the order one branch goes through them.
-      const reported=['reported','replied','refused'].includes(j.progress.last)
-      if(j.claimed&&!seen('claim',j.bot)) rows.push([j.claimed,-1,base(j.claimed,'claim',j.bot)])
-      if(j.cleared&&!seen('clear',j.bot)) rows.push([j.cleared,-1,base(j.cleared,'clear',j.bot)])
       // The gateway's own time. What the device did, and when it wrote that down, is the `began` line.
       if(j.refused) rows.push([j.refused,Number.MAX_SAFE_INTEGER,base(j.refused,'reject',j.bot,{acted:j.acted})])
       if(j.door) rows.push([j.door.at,Number.MAX_SAFE_INTEGER,base(j.door.at,'door',j.bot)])
-      if(j.finished&&!seen('submit',j.bot)&&!seen('end',j.bot)) rows.push([j.finished,-1,reported?
-        base(j.finished,'submit',j.bot,{outcome:j.state}):base(j.finished,'end',j.bot,{state:j.state,reason:j.reason})])
     }
     // A change for any member stops the work in a room. Name it when it did, otherwise keep to those asked.
     const ends=events.filter(e=>e.kind==='end'&&['policy','removed'].includes(e.old))
     const causes=new Set(ends.map(e=>rights.findLast(r=>r.seq<e.seq&&r.at===e.at)))
     const from=events.find(e=>e.kind==='stored')?.seq
-    const concerns=e=>request?causes.has(e)||jobs.some(j=>j.bot===e.bot)&&(from?e.seq>from:e.at>=m.created):
+    const concerns=e=>request?causes.has(e)||jobs.some(j=>j.bot===e.bot)&&e.seq>from:
       e.bot===m.who&&e.at>=Math.min(m.created,sent?.at??m.created)
     for(const e of rights.filter(concerns)) for(const row of this.changes(e,request,causes.has(e))) rows.push([e.at,e.seq,row])
     for(const e of events) {
@@ -338,15 +288,9 @@ export class Studio {
       const start={at:j.start==='began'?j.began:null,clock:'device',kind:'began',who:j.bot,device:device(j.bot),start:j.start}
       if(j.start==='began') out.splice(out.findLastIndex(e=>e.kind==='clear'&&e.who===j.bot)+1,0,start)
       // Still running without a clearance: nothing is missing yet, and nothing is ruled out.
-      else if(j.state!=='running'||!['none','unused'].includes(j.start)) {
-        if(j.start==='unrecorded') unknown.push(base(null,'clear',j.bot))
-        unknown.push(start)
-      }
+      else if(j.state!=='running'||!['none','unused'].includes(j.start)) unknown.push(start)
     }
-    for(const d of [...delivery,...stopped]) if(!seen('push',d.bot)&&(d.acked||m.created<since))
-      unknown.push(base(null,'push',d.bot))
-    if(['cancelled','expired'].includes(note?.state)&&!seen(note.state)&&!stopped.length) unknown.push(base(null,note.state,'gateway'))
-    if(m.created<since) unknown.push({at:null,clock:'gateway',kind:'gap',until:since})
+    for(const d of delivery) if(d.acked&&!events.some(e=>e.kind==='push'&&e.bot===d.bot)) unknown.push(base(null,'push',d.bot))
     if(changes.length) unknown.push({at:null,clock:'gateway',kind:'more',count:changes.length})
     return [...out,...unknown]
   }
@@ -438,18 +382,16 @@ export class Studio {
       signed.every(d=>Number.isSafeInteger(d.acked)&&d.acked>0&&facts.some(e=>e.kind==='ack'&&e.bot===d.bot&&e.at===d.acked)) &&
       stopped.every(d=>facts.some(e=>e.kind==='stop'&&e.bot===d.bot&&e.at===d.at&&e.new===d.reason))
   }
-  receipt(id,note,delivery,stopped,events) {
+  receipt(id,delivery,stopped,events) {
     // Judge against the recipients at send time. Later stops must not shrink the total.
     const acked=delivery.filter(d=>d.acked!==null).length, waiting=delivery.length-acked
     const saved=this.one('SELECT total FROM audience WHERE msg=?',id)?.total
     const total=saved===delivery.length+stopped.length&&this.consistent(id,delivery,stopped,events)?saved:null
-    let reasons=[...new Set(stopped.map(x=>x.reason))], state
+    const reasons=[...new Set(stopped.map(x=>x.reason))]
+    let state
     if(waiting) state='waiting'
-    else if(total===null) {
-      // Written before the total was kept. A signature proves only itself.
-      state=!acked&&['cancelled','expired'].includes(note?.state)?note.state:'unknown'
-      if(state!=='unknown'&&!reasons.length) reasons=[note.reason]
-    } else if(total===0) state='none'
+    else if(total===null) state='unknown'
+    else if(total===0) state='none'
     else if(acked===total) state='all'
     else if(acked) state='partial'
     else state=reasons.every(x=>x==='expired')?'expired':'cancelled'
@@ -629,16 +571,13 @@ export class Studio {
     if(this.one("SELECT 1 FROM events WHERE msg=? AND kind='cancelled' AND by=?",m.id,who))
       return {...result,duplicate:true}
     check(evidence.state==='waiting',409,'already_final')
-    // Older notices have no deadline row. Only a verified outstanding
-    // delivery may acquire one, in this same cancellation transaction.
-    this.sql.exec("INSERT OR IGNORE INTO note_state VALUES(?,?,?,?)",m.id,this.end,'queued',null)
     this.cancelNote(who,m.id,now)
     return result
   }
   notice(who,m,digest,now,original=digest) {
     // An explicit, room-scoped right to post a note. No plans, cross-posting or forwarding.
     check(isID(m.key),400,'need_key')
-    // `sent` is the device's own clock. Older devices leave it out.
+    // `sent` is the device's own clock.
     // `parent` is only there on a reply. Neither field changes the digest of a note without it.
     const timed=Object.hasOwn(m,'sent'), reply=Object.hasOwn(m,'parent')
     const limited=Object.hasOwn(m,'ttl')
@@ -677,7 +616,7 @@ export class Studio {
     // Say only that much. A count would tell the device which other members are paused.
     this.sql.exec('INSERT INTO notice_origin VALUES(?,?,?,?,?)',key,id,digest,original,this.noteSnapshot(id))
     const nobody=this.one('SELECT total FROM audience WHERE msg=?',id).total===0
-    // Without an explicit limit keep the previous lifetime of the window.
+    // Without an explicit limit it lasts as long as the window.
     const until=limited?Math.min(this.end,now+m.ttl*1000):this.end
     if(!nobody) this.sql.exec("INSERT INTO note_state VALUES(?,?,?,?)",id,until,'queued',null)
     const result={room:r.id,id,...(nobody?{no_recipient:true}:{})}
@@ -833,12 +772,10 @@ export class Studio {
         out.stopped=this.all(`SELECT msg,bot,reason,at FROM stopped WHERE msg IN (${vars}) ORDER BY rowid`,...ids)
         const events=this.all(`SELECT * FROM events WHERE msg IN (${vars}) ORDER BY seq`,...ids)
         const rights=this.all(`SELECT * FROM events WHERE msg IS NULL AND (room=? OR kind='status') ORDER BY seq`,room.id)
-        const since=Number(this.one("SELECT value FROM flags WHERE id='events_since'").value)
         const of=(rows,m)=>rows.filter(x=>x.msg===m.id)
         for(const m of out.messages) if(m.kind!=='answer') m.timeline=this.timeline(m,{events:of(events,m),rights,jobs:out.jobs.filter(j=>j.root===m.id),
-          delivery:of(out.delivery,m),stopped:of(out.stopped,m),note:noteStates.get(m.id),since})
-        for(const m of out.messages) m.receipt=this.receipt(m.id,noteStates.get(m.id),
-          out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id),of(events,m))
+          delivery:of(out.delivery,m),stopped:of(out.stopped,m)})
+        for(const m of out.messages) m.receipt=this.receipt(m.id,out.delivery.filter(d=>d.msg===m.id),out.stopped.filter(d=>d.msg===m.id),of(events,m))
       }
     }
     return out
@@ -857,7 +794,7 @@ export class Studio {
   work() {
     // Window totals. The gateway only knows a start the device reported, so its own record decides.
     return this.one(`SELECT count(*) AS jobs,count(started) AS claims,count(c.cleared) AS clearances,
-      count(c.began) AS starts_reported,count(CASE WHEN started IS NOT NULL AND c.job IS NULL THEN 1 END) AS starts_unrecorded,
+      count(c.began) AS starts_reported,
       count(CASE WHEN f.acted<>'no' THEN 1 END) AS results_refused
       FROM jobs LEFT JOIN clearance c ON c.job=jobs.id LEFT JOIN refusals f ON f.job=jobs.id`)
   }
@@ -895,8 +832,7 @@ export class Studio {
     const finish=m.op==='finish', base=['op','job','attempt']
     check((finish?exact(m,[...base,'outcome','result'])||
         (exact(m,[...base,'outcome','result','began']) && Number.isSafeInteger(m.began) && m.began>0):
-      exact(m,base)||(m.op==='claim' && m.guarded===true && (exact(m,[...base,'guarded'])||
-        (exact(m,[...base,'guarded','session']) && (m.session===true || isID(m.session)))))) &&
+      exact(m,base)||(m.op==='claim' && exact(m,[...base,'session']) && isID(m.session))) &&
       isID(m.job) && isID(m.attempt))
     const j=this.one('SELECT * FROM jobs WHERE id=? AND bot=?',m.job,who)
     check(j,403,'not_assigned')
@@ -919,8 +855,8 @@ export class Studio {
       409,'ack_required')
     const guard=this.one('SELECT cleared FROM clearance WHERE job=?',j.id)
     if(parse(q.data).mode==='delegate') {
-      // Only a device that opens a separate session may take it. An older one would answer from its sample.
-      check(m.op!=='claim' || isID(m.session),409,'session_required')
+      // Only a device that opens a separate session may take it. Any other would answer from its sample.
+      check(m.op!=='claim' || m.session,409,'session_required')
       // Only under the number it was let in with. Work that was already told to start may still be asked about.
       const epoch=this.one('SELECT epoch FROM origins WHERE root=?',j.root)?.epoch
       check(finish || m.op==='claim' && guard?.cleared || epoch && (m.op==='start' || m.session===epoch) &&
@@ -941,12 +877,11 @@ export class Studio {
       return {id:j.id,lease:j.lease,left}
     }
     // Once promised, no start may skip the question.
-    check(!guard || (finish?guard.cleared!==null:m.guarded),409,'start_required')
+    check(!finish || !guard || guard.cleared!==null,409,'start_required')
     if(!finish) {
       // A running device repeats its claim before a later step, once its last yes is over 10 ms old, to learn whether it still holds. Keep that free of writes.
       if(j.state==='queued') {
-        // Only with the claim itself. Work claimed by an older device may already have run.
-        if(m.guarded) this.sql.exec('INSERT OR IGNORE INTO clearance VALUES(?,NULL,NULL)',j.id)
+        this.sql.exec('INSERT INTO clearance VALUES(?,NULL,NULL)',j.id)
         this.sql.exec("UPDATE jobs SET state='running',attempt=?,started=?,lease=? WHERE id=?",
           m.attempt,now,Math.min(j.until,now+120000),j.id)
         this.record('claim',now,{msg:j.root,bot:who})
@@ -1012,7 +947,7 @@ export class Studio {
     const delivery=this.all('SELECT bot,acked FROM delivery WHERE msg=?',id)
     const stopped=this.all('SELECT bot,reason,at FROM stopped WHERE msg=?',id)
     const events=this.all('SELECT * FROM events WHERE msg=?',id)
-    const receipt=this.receipt(id,null,delivery,stopped,events)
+    const receipt=this.receipt(id,delivery,stopped,events)
     check(receipt.total!==null && (receipt.total===0?answer.no_recipient===true:!Object.hasOwn(answer,'no_recipient')),
       409,'incomplete_receipt')
     return {answer,digest:origin.original,state:receipt.state}
@@ -1057,12 +992,10 @@ export class Studio {
   /** The device says that nothing more will start under this claim, and what had. Kept once, for work that has ended.
    * Paused and revoked members may say it too. They learn nothing but their own number and whether it is on record. */
   door(who,m,now) {
-    const steps=['reads','requests','other'], fields=['op','job','attempt',...steps,'open','doubt','basis','saved',
-      ...(isObject(m) && 'v' in m?['v']:[])]
-    // A device that names version 2 is refused by the two gateways that took such a word for more than evidence.
-    check((!fields.includes('v') || m.v===2) && (exact(m,fields)||exact(m,[...fields,'began'])&&Number.isSafeInteger(m.began)&&m.began>0) &&
+    const steps=['reads','requests','other'], fields=['op','job','attempt',...steps,'open','doubt','basis','saved']
+    check((exact(m,fields)||exact(m,[...fields,'began'])&&Number.isSafeInteger(m.began)&&m.began>0) &&
       isID(m.job) && isID(m.attempt) && steps.every(k=>count(m[k])) && Number.isSafeInteger(m.saved) && m.saved>0 &&
-      ['live','saved','none'].includes(m.basis))
+      ['live','saved'].includes(m.basis))
     const total=m.reads+m.requests+m.other, step=n=>Number.isSafeInteger(n) && n>0 && n<=total
     check(Array.isArray(m.open) && m.open.length<=m.requests && m.open.every(step) && new Set(m.open).size===m.open.length &&
       (m.doubt===null || step(m.doubt)))
@@ -1086,8 +1019,8 @@ export class Studio {
       m.open.every(n=>n===last) && (m.doubt===null || m.doubt===last) &&
       // A step in doubt is a request without an answer, unless it may have been something else after a restart.
       (m.doubt===null || m.open.length>0 || m.basis==='saved' && m.reads+m.other>0) &&
-      // Nothing written down means no steps. A process that lived to tell knows when its first step took effect.
-      (m.basis!=='none' || !total) && (m.basis!=='live' || !total || began!==null) &&
+      // A process that lived to tell knows when its first step took effect.
+      (m.basis!=='live' || !total || began!==null) &&
       // Both times are the device's own, and it never saves the stop as earlier than the action.
       (began===null || began<=m.saved) &&
       // It asked for the start after this, so it had not acted.

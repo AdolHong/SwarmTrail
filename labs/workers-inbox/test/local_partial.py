@@ -291,7 +291,7 @@ class Partial(local_lease.Lab):
             for guess in (code,flat):
                 con=http.client.HTTPConnection("127.0.0.1",int(self.cfg["url"].rsplit(":")[-1]),timeout=10)
                 try:
-                    con.request("POST","/v1",json.dumps(view()),{"Content-Type":"application/json","Authorization":"Bearer "+guess})
+                    con.request("POST","/v1",json.dumps(view()),{"Content-Type":"application/json","Authorization":"Bearer "+guess,"X-SwarmTrail-Version":local_lease.link.VERSION})
                     self.assertEqual(con.getresponse().status,401)
                 finally: con.close()
         with self.gateway(): self.assertEqual((terminal(),page()),(code,code))
