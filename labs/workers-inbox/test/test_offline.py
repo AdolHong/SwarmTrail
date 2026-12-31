@@ -119,9 +119,8 @@ class Sender(Base):
 
 
 class Visible(unittest.TestCase):
-    def lines(self,receipt,**extra):
-        msg=dict(id=gen(),kind="note",state="cancelled",reason="policy",**extra)
-        if receipt: msg["receipt"]=receipt
+    def lines(self,receipt):
+        msg=dict(id=gen(),kind="note",state="cancelled",reason="policy",receipt=receipt)
         return cli.trace_lines(dict(room=gen(),message=msg,jobs=[],
             delivery=[dict(msg=msg["id"],bot="atlas",acked=1)],
             stopped=[dict(msg=msg["id"],bot="iris",reason="policy",at=2)]))
@@ -135,7 +134,6 @@ class Visible(unittest.TestCase):
     def test_missing_evidence_is_not_reported_as_complete_or_cancelled(self):
         self.assertEqual(self.lines(dict(state="unknown",acked=1,total=None,reasons=[]))[1],
                          "收件人记录不全 · 1 人已签收")
-        self.assertEqual(self.lines(None)[1],"收件人记录不全 · 1 人已签收")
 
     def test_minutes_count_the_original_recipients(self):
         rid,mid=gen(),gen()

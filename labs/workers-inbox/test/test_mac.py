@@ -49,7 +49,7 @@ class MacTrial(unittest.TestCase):
             brain.act(self.home,"iris",self.task)
 
     def test_only_mac_in_web_window(self):
-        cfg=dict(web=True,space=gen(),end=link.now()+120000,url="https://mac.test")
+        cfg=dict(version=link.VERSION,web=True,space=gen(),end=link.now()+120000,url="https://mac.test")
         proofs={name:link.proof(gen()) for name in ["me","iris"]}
         with patch.object(host.sys,"platform","darwin"):
             self.assertEqual(host.actors(cfg),["iris"])
@@ -61,7 +61,7 @@ class MacTrial(unittest.TestCase):
         with self.assertRaises(Error): provision.bindings({**cfg,"web":False},proofs)
 
     def test_repeated_start_does_not_replace_or_extend_active_window(self):
-        cfg=dict(web=True,space=gen(),end=link.now()+40000)
+        cfg=dict(version=link.VERSION,web=True,space=gen(),end=link.now()+40000)
         (self.home/"active").touch()
         with patch.object(mac,"HOME",self.home),patch.object(mac,"settings",return_value=cfg),\
              patch.object(mac,"folder",return_value=self.home),patch.object(provision,"exclusive"),\
@@ -96,7 +96,7 @@ class MacTrial(unittest.TestCase):
         lines=list(mac.checked(self.home,snapshot,events))
         self.assertEqual(len(lines),1)
         self.assertIn(result["data"]["receipt"],lines[0])
-        status=dict(requests=2,work=dict(jobs=2,claims=2,clearances=1,starts_reported=1,starts_unrecorded=0))
+        status=dict(requests=2,work=dict(jobs=2,claims=2,clearances=1,starts_reported=1))
         self.assertEqual(mac.tally(self.home,status),
                          "累计  请求 2 · 任务 2 · 网关领取 2 · 获准启动 1 · 设备实际启动 1")
         self.assertIn("任务 未记录",mac.tally(self.home,dict(requests=2)))

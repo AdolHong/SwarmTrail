@@ -22,7 +22,7 @@ def job(root,bot,state,last,next_,confirmed,reply=None,answer=None,start=None):
 
 def message(kind,root=None,**kw):
     mid=gen()
-    return dict(dict(id=mid,room=ROOM,root=root or mid,kind=kind,who="me",body="虚构",created=900_000),**kw)
+    return dict(dict(id=mid,room=ROOM,root=root or mid,kind=kind,who="me",body="虚构",created=900_000,receipt=dict(state="all",acked=1,total=1,reasons=[])),**kw)
 
 
 class Partial(unittest.TestCase):
@@ -52,8 +52,8 @@ class Partial(unittest.TestCase):
     def test_original_request_shows_every_branch_with_its_own_receipt_time_and_next_step(self):
         root=message("request")
         good=message("answer",root["id"],who="iris",body="标记 B\n第二行")
-        silent=job(root["id"],"atlas","unknown","claimed","check_device",False,start="unrecorded")
-        done=job(root["id"],"iris","done","replied",None,True,reply=good["id"],answer="facts",start="unrecorded")
+        silent=job(root["id"],"atlas","unknown","claimed","check_device",False,start="cleared")
+        done=job(root["id"],"iris","done","replied",None,True,reply=good["id"],answer="facts",start="began")
         # The reply sits on a newer page than the request.
         self.page([good],next_=1)
         self.page([root],[silent,done])
@@ -75,7 +75,7 @@ class Partial(unittest.TestCase):
             job(root["id"],"atlas","queued","delivered","await_start",False),
             job(root["id"],"iris","queued","stored","await_device",False),
             job(root["id"],"quill","running","claimed","await_clearance",False,start="none"),
-            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"missing",start="unrecorded")])
+            job(root["id"],"pico","done","replied","read_reason",True,refusal["id"],"missing",start="began")])
         text=self.show("trace",root["id"])
         self.assertIn("未全部完成",text)
         self.assertNotIn("已回复",text)
@@ -130,7 +130,7 @@ class Partial(unittest.TestCase):
     def test_history_names_the_request_each_state_belongs_to(self):
         a,b=message("request"),message("request")
         self.page([a,b],[job(a["id"],"atlas","done","replied",None,True,gen(),"facts","began"),
-                         job(b["id"],"atlas","unknown","claimed","check_device",False,start="unrecorded")])
+                         job(b["id"],"atlas","unknown","claimed","check_device",False,start="cleared")])
         with patch.object(Owner,"room",return_value=dict(id=ROOM)):
             lines=self.show("history","分支").splitlines()
         self.assertIn(a["id"][:8]+"  atlas 已回复",lines)

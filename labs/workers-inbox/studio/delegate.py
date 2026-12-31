@@ -17,7 +17,7 @@ import time
 
 from agents.agent import encoded
 from studio import again,target
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,grow,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
+from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
@@ -61,10 +61,9 @@ class Asker:
     def rows(self,sql,*args):
         with closing(sqlite3.connect(self.path)) as db, db:
             # Without the original number. No packet yet means that nothing was submitted. `first` is when the words were saved.
-            db.execute("CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,first INTEGER)")
-            grow(db,"asks","tried","packet IS NOT NULL")
-            # Set by the first complete receipt. An older version never noted one, so its rows stay open.
-            grow(db,"asks","closed","0")
+            db.execute("CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY,intent TEXT,packet TEXT,first INTEGER,"
+                       # `closed` is set by the first complete receipt.
+                       "tried INTEGER NOT NULL DEFAULT 0,closed INTEGER NOT NULL DEFAULT 0)")
             # The message that the first complete receipt named. Another one later is not the same request.
             db.execute("CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY,msg TEXT NOT NULL,room TEXT NOT NULL)")
             # Only a digest of each number, so that no other journal of this machine takes it for a new one.
@@ -246,11 +245,10 @@ HINTS={
     "pair_only":"委托只能在两人会话中发起。没有发出请求。",
     "delegation_large":"正文超过对方允许的单次用量。没有发出请求，请缩短后重试。",
     "delegation_limit":"本窗口的委托次数已用完。没有发出请求。",
-    "bad_delegation":"网关不接受这个请求。没有发出。网关版本可能较旧，请先更新网关。",
+    "bad_delegation":"网关不接受这个请求。没有发出。",
     "room_changed":"会话设置刚刚变化。没有发出请求，请重新发一条。",
     "choose_room":"有多个符合的会话，请用 --room 指定。",
     "key_conflict":"没有发出。这个编号只代表首次保存的那条委托，对象、正文、期限和会话有一项不同就不能再用。要按新内容发，请重新选择并核对，不带 --key 再发一次，由程序生成新编号。",
-    "owner_only":"网关版本较旧，不支持委托。请先更新网关。",
 }
 
 
@@ -288,7 +286,7 @@ def main():
             hint="没有得到网关的确认。原编号 "+number+" "+CLOSED+"。请勿重发，稍后在本对话里用原编号查询：./trail delegation "+a.bot+" "+number
         elif e.outside or e.status==503:
             hint=("没有得到网关的确认，"+("结果未知。" if looking or asker.submitted(number) else "委托还没有提交。原文已存在本机，编号见上一行。")+
-                  "可能是网关版本较旧，也可能是别的页面作答，请核对网关版本，先不要重发。在本对话里用原编号查询："+"./trail delegation "+a.bot+" "+number)
+                  "可能是别的页面作答，先不要重发。在本对话里用原编号查询："+"./trail delegation "+a.bot+" "+number)
         raise Error(hint+"（"+str(e)+"）" if hint else str(e),e.status) from None
     local=dict(local="stored" if mine[2] else {again.REFUSED:"busy",again.REJECTED:"refused"}.get(asker.standing(number),"unsure") if mine[0] else "draft",first=mine[1]) if mine and (data is None or data["status"]=="unknown") else {}
     print(encoded(dict(data or {"status":"unreachable"},key=number,**local)) if a.json else "\n".join(show(data,mine,asker.standing(number))))

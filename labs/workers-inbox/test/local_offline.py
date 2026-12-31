@@ -53,7 +53,7 @@ class Offline(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             url="http://127.0.0.1:"+str(sock.getsockname()[1])
-        cls.cfg=dict(local=True,url=url,space=link.gen(),end=link.now()+90000)
+        cls.cfg=dict(version=link.VERSION,local=True,url=url,space=link.gen(),end=link.now()+90000)
         proofs=link.prepare(cls.cfg,link.IDS)
         cls.home=link.folder(cls.cfg["space"])
         shared,core=provision.bindings(cls.cfg,proofs)

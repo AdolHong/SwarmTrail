@@ -64,7 +64,6 @@ def basis(link,key):
     row=pinned(link,key)
     try: members=json.loads(row[2]) if row and row[2] else None
     except ValueError: members=None
-    # An older version kept only names.
     if not (row and isinstance(row[0],str) and type(row[1]) is int and row[1]>0 and members and rights(members)==members): return None
     return dict(room=row[0],rev=row[1],members=members)
 

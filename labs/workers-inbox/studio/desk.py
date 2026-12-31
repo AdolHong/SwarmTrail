@@ -9,7 +9,7 @@ from threading import Condition,Event,Thread
 import webbrowser
 
 from agents.agent import encoded
-from studio.link import Error,PACKAGE,ended,need,now,folder
+from studio.link import Error,Mismatch,PACKAGE,ended,need,now,folder
 from studio.owner import Owner,WRITES
 from studio.minutes import minutes
 from studio import provision,timeline
@@ -49,7 +49,8 @@ class Hub:
                         self.change("ready")
             except Error as exc:
                 if ended(exc):
-                    self.change("closed")
+                    if isinstance(exc,Mismatch): print(exc,file=sys.stderr,flush=True)
+                    self.change(str(exc) if isinstance(exc,Mismatch) else "closed")
                     return
             self.change("offline")
             self.stopped.wait(delay)

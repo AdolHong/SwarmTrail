@@ -26,7 +26,6 @@ import local_lease
 from local_lease import BeforeStart,Error,Lab,Owner,append,gen,link,now
 import versions
 
-OLD="095b881"
 ASK="昨晚实验得分最高的是哪一项？"      # Two model requests, then the date record, then the rows.
 
 
@@ -133,7 +132,7 @@ class Gate(Lab):
     freeze,frozen,traced=BeforeStart.freeze,BeforeStart.frozen,BeforeStart.traced
     more={}
     program=HERE
-    def device(self,who,name=None,crash=None,hold=None,gate=False,legacy=False,code=None,**more):
+    def device(self,who,name=None,crash=None,hold=None,gate=False,legacy=False,**more):
         name=name or who
         d=self.base(name)/"studio"/self.cfg["space"]
         if not d.exists():
@@ -141,8 +140,7 @@ class Gate(Lab):
             for f in ("config",who+".token"): local_lease.shutil.copy2(self.home/f,d/f)
         o=dict(legacy=legacy,space=self.cfg["space"],who=who,name=name,crash=crash,gate=gate,deps=self.deps,
                hold=hold and str(self.tmp/hold),world=str(self.world),log=str(self.tmp/(name+".log")),**{**self.more,**more})
-        file=code/"test/local_lease.py" if code else self.program
-        p=subprocess.Popen([sys.executable,"-I","-B",str(file),"device",json.dumps(o)],stdin=subprocess.DEVNULL,
+        p=subprocess.Popen([sys.executable,"-I","-B",str(self.program),"device",json.dumps(o)],stdin=subprocess.DEVNULL,
                            env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name)})
         self.procs.append(p)
         return p
@@ -395,59 +393,6 @@ class Once(Real):
             self.assertEqual(self.finish(room,root)["state"],"unknown")
             self.assertEqual(self.count(jid,"unknown"),(1,1,0))
             self.answers(room,root,0)
-
-
-class Versions(Gate):
-    """The gate lives on the device alone, so either side may be the older one."""
-    def older(self):
-        root=self.tmp/"older"
-        root.mkdir()
-        got=subprocess.run(["git","-C",str(link.PACKAGE.parents[1]),"archive",OLD+":labs/workers-inbox"],capture_output=True)
-        self.assertEqual(got.returncode,0,"commit "+OLD+" is not in this repository")
-        subprocess.run(["tar","-x","-C",str(root)],input=got.stdout,check=True)
-        (root/"node_modules").symlink_to(link.PACKAGE/"node_modules")
-        return root
-    def round(self,room,**kw):
-        """One ordinary job, once, on whichever version is installed."""
-        p=self.start("iris",**kw)
-        self.settle(p)
-        root,ids=self.ask(room,["iris"])
-        self.until(lambda: self.jobs(room,root)["iris"]["state"]=="done")
-        self.end(p[0])
-        self.assertEqual(self.did(ids["iris"]),["iris"])
-    def pause(self,room,**kw):
-        self.freeze("check")
-        p=self.device("iris",**kw)
-        root,ids=self.ask(room,["iris"])
-        self.frozen(p)
-        self.withdraw("revoke",room,root)
-        time.sleep(.191)
-        p.send_signal(signal.SIGCONT)
-        self.until(lambda: self.journal("iris",ids["iris"])[0]=="stopped")
-        self.ended(root,ids["iris"])
-        self.end(p)
-        return ids["iris"]
-
-    def test_N9_new_device_with_the_older_gateway(self):
-        """Not the same as two versions of this checkout: the gateway program is taken from the older commit."""
-        old,package=self.older(),link.PACKAGE
-        link.PACKAGE=old
-        self.addCleanup(setattr,link,"PACKAGE",package)
-        with self.gateway():
-            self.round(self.dm("iris","review"))
-            self.assertEqual(self.did(self.pause(self.dm("iris","review"))),[])
-
-    def test_N9_upgrade_and_rollback_on_one_journal(self):
-        old=self.older()
-        with self.gateway():
-            jobs=[]
-            for code,acts in ((old,1),(None,0),(old,1),(None,0)):
-                with self.subTest(device="older" if code else "new",step=len(jobs)):
-                    self.round(self.dm("iris","review"),code=code)
-                    jobs.append((self.pause(self.dm("iris","review"),code=code),acts))
-                    print("older" if code else "new","device: acted",len(self.did(jobs[-1][0])),"times at the original point",flush=True)
-                    # Nothing withdrawn under one version comes back under the other. The defect returns with the old program.
-                    for jid,n in jobs: self.assertEqual(len(self.did(jid)),n)
 
 
 class Unit(unittest.TestCase):

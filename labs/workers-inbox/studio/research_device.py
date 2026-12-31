@@ -14,7 +14,7 @@ def main():
         need(len(sys.argv)==2 and sys.argv[1] in {"prepare","start","status","signal","letter","evidence","stop"},
              "usage_device_prepare_start_status_signal_letter_evidence_stop")
         cfg=read(root/"manifest.json")
-        need(set(cfg)=={"space","revision","end","url","local","ubuntu"} and cfg["ubuntu"] is True and
+        need(set(cfg)=={"space","version","revision","end","url","local","ubuntu"} and cfg["ubuntu"] is True and
              cfg["local"] is False,"manifest")
         cmd=sys.argv[1]
         if cmd=="prepare":

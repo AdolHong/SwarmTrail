@@ -53,6 +53,7 @@ class Pass(http.server.BaseHTTPRequestHandler):
             if genuine:
                 self.send_header(link.STAMP,link.proof(genuine))
                 self.send_header(link.REQUEST,link.proof(raw.decode()))
+                self.send_header(link.SPEAKS,link.VERSION)
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             return self.wfile.write(body)

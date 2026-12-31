@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 from agents.agent import WHEEL,encoded
 from studio import host
-from studio.link import (BASE, HOME, PACKAGE, Error, Link, closed, gen, ids, need, now, people, secure,
+from studio.link import (VERSION, BASE, HOME, PACKAGE, Error, Link, closed, gen, ids, need, now, people, secure,
                          folder,message,prepare,save,read,settings,remove_tokens,room_spec,view)
 
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
@@ -201,7 +201,7 @@ def preserve_research(cfg,shared,core):
     """Reopening the Mac must not disconnect a still active Ubuntu window."""
     active=HOME/"research-active"
     if not active.exists(): return False
-    peer=settings(read(active))
+    peer=settings(read(active),over=True)
     home=folder(peer["space"])
     if peer["end"]<=now() or (home/"retired").exists() or not (home/"enrolled").exists():
         return False
@@ -291,7 +291,7 @@ def resume_three(cfg,proofs,approve):
         build_project(cfg,shared,core,Path(temp)/"check","studio")
         build=gateway.digest(Path(temp)/"check")
     approve(rec,build)
-    need(not rec.get("adopted") and not gateway.unresolved(rec),"deploy_unknown")
+    need(not gateway.unresolved(rec),"deploy_unknown")
     need((cfg["name"],cfg["origin"],cfg["url"])==(rec["name"],rec["origin"],rec["pages"]),"wrong_project")
     for kind in gateway.KINDS:
         known=rec.get(kind)
@@ -354,13 +354,13 @@ def launch(local=False,minutes=120,service=False):
         need(5<=minutes<=1500,"duration")
         need(not(local and service),"service_local")
         if (HOME/"active").exists():
-            old=settings()
+            old=settings(over=True)
             if old["end"]>now() and not (folder(old["space"])/"retired").exists():
                 need(not old.get("web") and old["local"]==local,"another_window")
                 trace("正在使用已开启的试用窗口。")
                 return old
         rev,_=release()
-        cfg=dict(space=gen(),end=now()+minutes*60000,revision=rev,local=local)
+        cfg=dict(space=gen(),version=VERSION,end=now()+minutes*60000,revision=rev,local=local)
         if service: cfg["service"]=True
         if local:
             with socket.socket() as sock:

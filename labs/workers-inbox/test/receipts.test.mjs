@@ -96,25 +96,6 @@ test('complete, untouched, expired, cancelled and mixed outcomes stay apart',t=>
   assert.deepEqual(show(r,next),{state:'all',acked:1,total:1,reasons:[]})
 })
 
-test('a database without the original recipients never claims that all received',t=>{
-  const {db,open,room,note,ack,show,list,me}=setup(t)
-  const r=room('me')
-  const lost=note('me',r), waiting=note('me',r), cancelled=note('me',r)
-  // An older gateway deleted the paused copy and marked the rest delivered.
-  ack('iris',lost)
-  me({op:'cancel',key:uid(),...r,id:cancelled})
-  db.exec(`DELETE FROM delivery WHERE msg='${lost}' AND bot='quill'`)
-  db.exec(`UPDATE note_state SET state='delivered' WHERE msg='${lost}'`)
-  db.exec(`DROP TABLE window_format; DROP TABLE recipients; DROP TABLE notice_origin; DROP TABLE openings;
-    DROP TABLE origins; DROP TABLE refusals; DROP TABLE events; DELETE FROM flags WHERE id='events_since';
-    DROP TABLE clearance; DROP TABLE stopped; DROP TABLE audience`)
-  open()
-  assert.deepEqual(show(r,lost),{state:'unknown',acked:1,total:null,reasons:[]})
-  assert.equal(list(r,lost),'只留言 · 收件人记录不全 · 1 人已签收')
-  assert.deepEqual(show(r,waiting),{state:'waiting',acked:0,total:null,reasons:[]})
-  assert.deepEqual(show(r,cancelled),{state:'cancelled',acked:0,total:null,reasons:['cancelled']})
-})
-
 test('withdrawing publish leaves a stored note in transit; only the owner can look it up',t=>{
   const {call,me,room,ack,show}=setup(t)
   let r=room('atlas')
@@ -213,24 +194,4 @@ test('only the original sender stops outstanding copies, retaining the first sig
     for(const field of ['state','reason','receipt','timeline','until']) assert.ok(!Object.hasOwn(msg,field))
   }
   assert.deepEqual(call('atlas',{op:'receipt',key}),{status:'stored',id,delivery:'stopped'})
-})
-
-test('pre-deadline notices require original evidence and continuous membership for cancellation',t=>{
-  const {call,me,room,db,open,show}=setup(t)
-  let r=room('atlas')
-  const send=()=>{
-    const key=uid(),{id}=call('atlas',{op:'notice',...r,key,body:'虚构旧留言',data:null})
-    return {op:'cancel',key,id}
-  }
-  const first=send(),second=send(),third=send()
-  db.exec('DELETE FROM note_state')
-  db.prepare('DELETE FROM notice_origin WHERE msg=?').run(third.id)
-  open()
-  assert.throws(()=>call('atlas',third),/incomplete_receipt/)
-  assert.equal(call('atlas',first).state,'cancelled')
-  r=me({op:'member',...r,key:uid(),bot:'atlas',role:null,wake:false})
-  r=me({op:'member',...r,key:uid(),bot:'atlas',role:'research',wake:false,publish:true})
-  assert.throws(()=>call('atlas',second),/notice_unavailable/)
-  assert.equal(show(r,second.id).state,'waiting')
-  assert.equal(show(r,third.id).state,'waiting')
 })

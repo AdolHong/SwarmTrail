@@ -98,7 +98,7 @@ class Largest(Case):
 class Consent(Case):
     def setUp(self):
         super().setUp()
-        self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+60000)
+        self.cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+60000)
         link.prepare(self.cfg,["iris"])
         self.fake=stand_in.install(self.tmp/"a")
         self.asked,self.fault=[],None
@@ -265,7 +265,7 @@ class Consent(Case):
 class Limit(Case):
     def test_the_device_keeps_its_own_count(self):
         """Even a gateway that hands out a ninth review does not get a ninth session. Nothing is claimed."""
-        cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+60000)
+        cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+60000)
         link.prepare(cfg,["iris"])
         events,calls=[],[]
         class Ready(reviewer.Reviewer):
@@ -279,7 +279,7 @@ class Limit(Case):
             for n in range(8):
                 r.db.execute("INSERT INTO attempts VALUES(?,?,'done',NULL,?)",(gen(),gen(),0))
             ids=[x for x, in r.db.execute("SELECT id FROM attempts")]
-            r.db.executemany("INSERT INTO delegated VALUES(?)",[(x,) for x in ids])
+            r.db.executemany("INSERT INTO delegated VALUES(?,'e')",[(x,) for x in ids])
         r.process(dict(id=job,room=gen(),root=root))
         with r.db: r.db.execute("UPDATE attempts SET started=1")
         r.process(dict(id=job,room=gen(),root=root))
@@ -290,7 +290,7 @@ class Start(Case):
     """The runner judges the action that would really run, and takes its time only from a session that opened."""
     def setUp(self):
         super().setUp()
-        self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
+        self.cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
         link.prepare(self.cfg,["iris"])
     def visit(self,go,do=None,approved=False):
         """One delegated review, from the feed to the settled result. Returns the device's record and what it sent."""
@@ -402,7 +402,7 @@ class Asking(Case):
     A,B="11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"
     def setUp(self):
         super().setUp()
-        self.cfg=dict(local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
+        self.cfg=dict(version=link.VERSION,local=True,url="http://127.0.0.1:4000",space=gen(),end=now()+600000)
         link.prepare(self.cfg,["atlas"])
         self.asker=Asker(link.Link(self.cfg,"atlas"))
         self.within(CLAUDE_CODE_SESSION_ID=self.A)

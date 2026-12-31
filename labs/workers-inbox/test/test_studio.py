@@ -247,11 +247,13 @@ class Recovery(unittest.TestCase):
 class Trace(unittest.TestCase):
     def test_trace_late_reply_uses_original_branch_without_mixing_delivery(self):
         root,answer,room=gen(),gen(),gen()
-        job=dict(id=gen(),root=root,reply=answer,bot="atlas",state="done",started=2)
+        job=dict(id=gen(),root=root,reply=answer,bot="atlas",state="done",claimed=1,cleared=2,began=3,start="began",
+                 progress=dict(last="replied",at=4,confirmed=True,answered=True,next=None))
+        got=dict(state="all",acked=1,total=1,reasons=[])
         sent=dict(msg=answer,bot="iris",acked=None)
-        latest=dict(rooms=[dict(id=room)],messages=[dict(id=answer,root=root,kind="answer")],
+        latest=dict(rooms=[dict(id=room)],messages=[dict(id=answer,root=root,kind="answer",receipt=got)],
                     delivery=[sent],jobs=[],next=50)
-        older=dict(messages=[dict(id=root,root=root,kind="request")],jobs=[job],
+        older=dict(messages=[dict(id=root,root=root,kind="request",receipt=got)],jobs=[job],
                    delivery=[dict(msg=root,bot="atlas",acked=1)],next=None)
         with patch.object(Owner,"__init__",return_value=None),patch.object(
                 Owner,"snapshot",side_effect=[latest,latest,older]):
@@ -263,10 +265,11 @@ class Trace(unittest.TestCase):
         self.assertIn("不要重派"," ".join(cli.trace_lines(data)))
 
     def test_human_trace_shows_custody_policy_and_no_execution(self):
-        data=dict(room=gen(),message=dict(id=gen(),kind="note",state="cancelled",reason="policy"),
+        data=dict(room=gen(),message=dict(id=gen(),kind="note",state="cancelled",reason="policy",
+                  receipt=dict(state="cancelled",acked=0,total=1,reasons=["policy"])),
                   delivery=[],jobs=[])
         lines=cli.trace_lines(data)
-        self.assertIn("已取消 · 权限变化",lines)
+        self.assertIn("已取消 · 权限变化 · 0/1 已签收",lines)
         self.assertIn("仅留言 · 0 个任务",lines)
         self.assertIn(data["message"]["id"],lines[0])
 
@@ -274,10 +277,10 @@ class Trace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             transport=MockLink(Path(d))
             root=gen()
-            msg=dict(id=root,root=root,who="me",kind="note",body="离线留言",state="expired",reason="expired",created=1)
+            msg=dict(id=root,root=root,who="me",kind="note",body="离线留言",state="expired",reason="expired",created=1,receipt=dict(state="expired",acked=0,total=1,reasons=["expired"]))
             page=dict(rooms=[dict(id=transport.room,title="r",rev=1,archived=False,members={})],people=[],messages=[msg],
                       delivery=[dict(msg=root,bot="atlas",acked=None)],
-                      jobs=[dict(id=gen(),root=root,bot="atlas",state="queued")],next=None)
+                      jobs=[dict(id=gen(),root=root,bot="atlas",state="queued",claimed=None,start=None,progress=None)],next=None)
             transport.api=lambda body: page
             with patch("studio.owner.Link",return_value=transport):
                 owner=Owner({})

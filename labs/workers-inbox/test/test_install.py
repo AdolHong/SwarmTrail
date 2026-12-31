@@ -458,17 +458,15 @@ class Install(Case):
             self.do(lambda:install.recheck(bad),yes=0,code="install_receipt" if key=="deployment" else "install_damaged")
         self.sent()
 
-    def test_an_older_registration_has_no_receipt_and_asks_the_platform_nothing(self):
+    def test_a_registration_of_another_version_is_refused_unchanged_and_asks_the_platform_nothing(self):
         rec=dict(v=1,service=link.gen(),state="installed",url=HERE,local=True,pub="a"*43,kid="b"*43)
         link.secure(self.base)
         link.save(issued.record(),rec)
-        self.assertEqual(issued.service(),rec)
-        self.assertEqual(self.install(yes=0),0)
+        kept=issued.record().read_bytes()
         self.round=dict(self.round,now=link.now())
-        def stop(): raise link.Error("reached")
-        self.do(lambda:issued.approve(5,stop),code="reached")
-        self.discard(code="install_missing")
-        self.assertEqual((self.cloud.requests,link.read(issued.record())),([],rec))
+        for step in (issued.service,issued.install,lambda:issued.approve(5,lambda:self.fail("it went on"))):
+            with self.assertRaises(link.Mismatch): step()
+        self.assertEqual((self.cloud.requests,issued.record().read_bytes()),([],kept))
 
     # Cleaning up
 

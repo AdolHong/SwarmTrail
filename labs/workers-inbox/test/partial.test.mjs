@@ -34,9 +34,7 @@ function lab(t,plan=['atlas','iris'],{ttl=300,mode='parallel'}={}) {
   return Object.assign(x,{s,call,room,root,view,ids,
     tick:ms=>{x.now+=ms;s.expire(x.now)},
     ack:who=>call(who,{op:'ack',ids:[root]}),
-    // An older device claims without promising to ask again. Its start stays unrecorded.
-    old:who=>call(who,{op:'claim',job:ids[who],attempt:attempts[who]??=uid()}),
-    claim:who=>call(who,{op:'claim',job:ids[who],attempt:attempts[who]??=uid(),guarded:true}),
+    claim:who=>call(who,{op:'claim',job:ids[who],attempt:attempts[who]??=uid()}),
     clear:who=>call(who,{op:'start',job:ids[who],attempt:attempts[who]}),
     run:who=>{x.claim(who);return x.clear(who)},
     packet:(who,outcome='done',type='facts')=>({op:'finish',job:ids[who],attempt:attempts[who],outcome,
@@ -183,14 +181,6 @@ test('a claim that was never cleared ends confirmed as not run, however it ends'
     assert.match(state,/cancelled|expired/)
     assert.deepEqual(rest,['claimed',2000,true,'not_run'])
   }
-})
-
-test('a claim by an older device says its start was not recorded, and stays uncertain when it ends',t=>{
-  const x=lab(t)
-  x.now=2000;x.ack('atlas');x.old('atlas')
-  assert.deepEqual(x.seen('atlas'),['running','claimed',2000,false,'start_unrecorded'])
-  x.call('me',{op:'cancel',key:uid(),...x.room,id:x.root})
-  assert.deepEqual(x.seen('atlas'),['cancelled','claimed',2000,false,'check_device'])
 })
 
 test('steps behind a failed one point back to it instead of claiming their own failure',t=>{

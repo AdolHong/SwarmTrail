@@ -13,7 +13,7 @@ import time
 from agents.agent import encoded
 from studio.brain import act,permitted
 from studio import target
-from studio.link import DEFAULT,ID,Error,Link,clock,ended,folder,gen,log,need,now,settings,wants
+from studio.link import DEFAULT,ID,Error,Link,Mismatch,clock,ended,folder,gen,log,need,now,settings,wants
 
 
 # What a refused stop, or a claim behind a shut door, means to the person who reads this device's log.
@@ -59,7 +59,6 @@ def counts(path):
         ran,kept=acted(db)
         records,starts,unsure=db.execute(f"""SELECT count(*),count(CASE WHEN {ran} THEN 1 END),
             count(CASE WHEN started>0 AND NOT {ran} THEN 1 END) FROM attempts""").fetchone()
-        # Journals from before claims were kept cannot say how many there were.
         claims=db.execute("SELECT count(*) FROM moments").fetchone()[0] if kept else None
         return dict(records=records,claims=claims,starts=starts,starts_unsure=unsure)
     finally:
@@ -210,7 +209,6 @@ class Runner:
         # Opens a separate session for a delegated review. Its own local consent decides, never a message.
         self.reviewer=reviewer
         self.report=report
-        self.outdated=False
         self.steps=None
         self.db=sqlite3.connect(link.home/(link.who+".sqlite3"))
         self.db.executescript("""
@@ -223,18 +221,12 @@ class Runner:
         CREATE TABLE IF NOT EXISTS settlements (job TEXT PRIMARY KEY, state TEXT NOT NULL, reply TEXT);
         CREATE TABLE IF NOT EXISTS moments (job TEXT PRIMARY KEY, claimed INTEGER NOT NULL, lease INTEGER,
           began INTEGER, submitted INTEGER);
-        CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS admitted (job TEXT PRIMARY KEY, epoch TEXT);
+        CREATE TABLE IF NOT EXISTS delegated (job TEXT PRIMARY KEY, epoch TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS steps (job TEXT, n INTEGER, kind TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(job,n));
         CREATE TABLE IF NOT EXISTS doors (job TEXT PRIMARY KEY, shut INTEGER, basis TEXT, first INTEGER,
           tries INTEGER NOT NULL DEFAULT 0, noted INTEGER, reason TEXT);
         CREATE TABLE IF NOT EXISTS rejected (digest TEXT PRIMARY KEY, id TEXT, reason TEXT NOT NULL, at INTEGER);
         """)
-        # An earlier version left a stop that is still owed as NULL. See `shut`.
-        if not any(x[1]=="reason" for x in self.db.execute("PRAGMA table_info(doors)")):
-            with self.db: self.db.execute("ALTER TABLE doors ADD COLUMN reason TEXT")
-        with self.db: self.db.execute("UPDATE doors SET noted=-1 WHERE shut IS NOT NULL AND noted IS NULL")
-        self.settled=set()          # Refused for what it says. Not worth a second try before the next start.
 
     def note(self,event,**fields):
         said=HINTS.get(fields.get("reason"))
@@ -281,24 +273,15 @@ class Runner:
                 for item in ids:
                     self.acknowledge([item])
 
-    def gate(self):
-        """Does the connected gateway keep such a word? None without a connection that has said so."""
-        return getattr(self.link,"door",None)
-
     def shut(self,jid):
-        """Inside the caller's transaction: this claim never starts a step again, here or after a restart. Said once.
-        A review runs in another process, so the order of steps here proves nothing about it."""
+        """Inside the caller's transaction: a claim that got as far as its first question never starts a step again, here or
+        after a restart. Said once. A review runs in another process, so the order of steps here proves nothing about it."""
         if self.delegated(jid): return
         live=self.steps if self.steps and self.steps.job==jid else None
         if live: live.end()
-        # A record from before steps were written down says nothing about what was done.
-        known=self.db.execute("SELECT 1 FROM doors WHERE job=?",(jid,)).fetchone()
-        self.db.execute("INSERT OR IGNORE INTO doors(job) VALUES(?)",(jid,))
-        # Never earlier than the action, even if somebody set this clock back meanwhile. -1 is a stop that is still owed. The two
-        # older programs that would send it in a form their own gateways misread only look for NULL.
+        # Never earlier than the action, even if somebody set this clock back meanwhile.
         began=(self.db.execute("SELECT began FROM moments WHERE job=?",(jid,)).fetchone() or (None,))[0] or 0
-        self.db.execute("UPDATE doors SET shut=?,basis=?,noted=-1 WHERE job=? AND shut IS NULL",
-                        (max(now(),began),"live" if live else "saved" if known else "none",jid))
+        self.db.execute("UPDATE doors SET shut=?,basis=? WHERE job=? AND shut IS NULL",(max(now(),began),"live" if live else "saved",jid))
 
     def word(self,jid):
         """What the gateway is told, built from the saved record alone, so every repetition is the same."""
@@ -306,28 +289,23 @@ class Runner:
             JOIN moments ON moments.job=id WHERE id=?""",(jid,)).fetchone()
         steps=self.db.execute("SELECT n,kind,state FROM steps WHERE job=? ORDER BY n",(jid,)).fetchall()
         many=lambda kind: sum(k==kind for _,k,_ in steps)
-        return dict(op="door",v=2,job=jid,attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
+        return dict(op="door",job=jid,attempt=attempt,reads=many("read"),requests=many("request"),other=many("other"),
             open=[n for n,k,s in steps if k=="request" and s!="answered"],
             # Only the last step can be saved without having been taken.
             doubt=next((n for n,_,s in steps if s=="planned"),None),basis=basis,saved=saved,**({"began":began} if began else {}))
 
-    def hand_over(self,unseen=False):
-        """Tell the gateway that the door is shut. Only what is already saved is told, and the lock of this member is held.
-        `unseen`: this member gets no connection, so nobody has said whether the gateway keeps such a word. Its answer to
-        the word itself decides. An older one refuses it before it looks at anything, and the word waits here."""
-        if not (unseen or self.gate()): return
+    def hand_over(self):
+        """Tell the gateway that the door is shut. Only what is already saved is told, and the lock of this member is held."""
         for jid, in self.db.execute("""SELECT doors.job FROM doors JOIN attempts ON id=doors.job JOIN moments ON moments.job=id
-                WHERE phase='stopped' AND noted=-1""").fetchall():
-            if jid in self.settled: continue
+                WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchall():
             with self.db: self.db.execute("UPDATE doors SET first=coalesce(first,?),tries=tries+1 WHERE job=?",(now(),jid))
             try:
                 got=wants(self.link.api(self.word(jid)),id=jid)
                 if type(got.get("noted")) is not bool: raise Error("incomplete_receipt",200)
             except Error as e:
                 if e.outside or e.status not in (400,403,404,409,410): raise
-                # Kept as owed, with the reason. What the gateway will not take from this word it will not take a moment later.
-                with self.db: self.db.execute("UPDATE doors SET reason=? WHERE job=?",(str(e),jid))
-                if str(e) in ("invalid_request","door_mismatch"): self.settled.add(jid)
+                # A contradiction is final, because the word never changes. After any other reason it is still owed.
+                with self.db: self.db.execute("UPDATE doors SET reason=?,noted=? WHERE job=?",(str(e),0 if str(e)=="door_mismatch" else None,jid))
                 self.note("door_refused",job=jid,reason=str(e))
                 continue
             # 0 is a final no: the gateway has another word, or never let this claim start.
@@ -342,16 +320,8 @@ class Runner:
             if shut: self.shut(jid)
 
     def claim(self,jid,attempt,timing=None):
-        try:
-            task=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True,
-                                    **({"session":self.delegated(jid)} if self.delegated(jid) else {})),timing=timing)
-        except Error as e:
-            if e.status!=400: raise
-            # A gateway that cannot check again before the start does not know this field.
-            if not self.outdated:
-                self.note("gateway_outdated",hint="网关不支持启动前核对，任务没有启动。请先更新网关，再重新连接设备。")
-            self.outdated=True
-            raise Error("gateway_outdated",400) from None
+        session=self.delegated(jid)
+        task=self.link.api(dict(op="claim",job=jid,attempt=attempt,**({"session":session} if session else {})),timing=timing)
         # Checked before the claim is noted as held. A cut-down answer settles nothing and is asked for again.
         wants(task,"room",id=jid)
         wants(task.get("question"),"id")
@@ -362,9 +332,7 @@ class Runner:
 
     def delegated(self,jid):
         """The number under which a review was let in, or None for any other work."""
-        row=self.db.execute("SELECT epoch FROM delegated LEFT JOIN admitted USING(job) WHERE job=?",(jid,)).fetchone()
-        # Taken by a version without such numbers. The gateway refuses this one.
-        return row and (row[0] or "0"*32)
+        return (self.db.execute("SELECT epoch FROM delegated WHERE job=?",(jid,)).fetchone() or (None,))[0]
 
     def reviews(self):
         """Sessions this device may have opened in this window, the uncertain ones included."""
@@ -427,7 +395,7 @@ class Runner:
             Sent directly: Runner.claim would write to the journal, and ask() would take the start back."""
             nonlocal limit
             timing={}
-            got=self.link.api(dict(op="claim",job=jid,attempt=attempt,guarded=True),timing=timing)
+            got=self.link.api(dict(op="claim",job=jid,attempt=attempt),timing=timing)
             wants(got,id=jid,room=task["room"])
             wants(got.get("question"),id=task["question"]["id"])
             if got.get("lease")!=task["lease"] or type(got.get("cleared")) is not int: raise Error("incomplete_receipt",200)
@@ -495,16 +463,16 @@ class Runner:
     def owing(self):
         """How many stops are saved here and not yet on record at the gateway."""
         return self.db.execute("""SELECT count(*) FROM doors JOIN attempts ON id=job
-            WHERE phase='stopped' AND noted=-1""").fetchone()[0]
+            WHERE phase='stopped' AND shut IS NOT NULL AND noted IS NULL""").fetchone()[0]
 
-    def recover(self,unseen=False):
+    def recover(self):
         # Finished and expired work is absent from the pending feed, so ask about every open attempt.
         # This replays a saved result or closes the record. It never starts anything.
         for jid, in self.db.execute("SELECT id FROM attempts WHERE phase NOT IN ('done','stopped')").fetchall():
             self.process({"id":jid})
-        # An older process that still holds the lock may be about to act. Until it lets go, nothing is confirmed.
+        # Another process that still holds the lock may be about to act. Until it lets go, nothing is confirmed.
         if self.owing():
-            with self.alone(): self.hand_over(unseen)
+            with self.alone(): self.hand_over()
 
     def _process(self,job):
         jid=job["id"]
@@ -523,9 +491,7 @@ class Runner:
                     if plan: plan.close()
                     self.note("job_skipped",reason=str(e) if isinstance(e,Error) else "review_place")
                     return
-            with self.db:
-                self.db.execute("INSERT OR IGNORE INTO delegated VALUES(?)",(jid,))
-                self.db.execute("INSERT OR IGNORE INTO admitted VALUES(?,?)",(jid,question["data"].get("epoch")))
+            with self.db: self.db.execute("INSERT OR IGNORE INTO delegated VALUES(?,?)",(jid,str(question["data"].get("epoch"))))
         try: self._attempt(job,plan)
         finally:
             if plan: plan.close()
@@ -643,8 +609,9 @@ class Runner:
                                 delay=backoff
                                 raise
             except Error as e:
+                if isinstance(e,Mismatch): return self.note("version_mismatch",hint=str(e))
                 self.note("link",reason=str(e)[:48],status=e.status,**(
-                    {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是网关版本较旧，也可能是别的页面或窗口作答。若一直如此，请核对网关版本。"}
+                    {"hint":"答复不能确认完整并来自本窗口的网关，不能据此结案。原号和结果已保留，会自动重试。可能是别的页面或窗口作答。"}
                     if e.status in (101,200) else {}))
                 # A second paired installation must not wait in line to take over.
                 # A previously established stream can still recover from a transient outage.
@@ -657,7 +624,7 @@ class Runner:
                     if str(e)!="inactive":
                         if self.owing(): self.note("door_kept",reason=str(e),count=self.owing())
                         return
-                    try: return self.recover(unseen=True)
+                    try: return self.recover()
                     except Error as x:
                         self.note("link",reason=str(x)[:48],status=x.status)
                         if ended(x): return

@@ -26,17 +26,10 @@ KINDS=("worker","ingress")
 def path(): return link.BASE/"gateway.json"
 
 
-def legacy():
-    """Projects registered before gateway.json existed. The three files name them but do not identify them."""
-    try: name,origin,pages=[(link.BASE/x).read_text().strip() for x in ("name","origin","pages")]
-    except (OSError,ValueError): return None
-    good=(re.fullmatch(NAME,name) and re.fullmatch(re.escape("https://"+name)+r"\.[a-z0-9-]+\.workers\.dev",origin) and
-          re.fullmatch(re.escape("https://"+name)+r"(-[a-z0-9]+)?\.pages\.dev",pages))
-    return (name,origin,pages) if good else None
-
-
 def load():
-    if not path().exists(): raise Error("record_missing" if legacy() else "project_missing")
+    if not path().exists():
+        # These files named a project before gateway.json existed.
+        link.matching(None) if (link.BASE/"name").exists() else need(False,"project_missing")
     try: rec=read(path())
     except (ValueError,RecursionError): rec=None
     need(isinstance(rec,dict) and isinstance(rec.get("name"),str) and re.fullmatch(NAME,rec["name"]) and
@@ -44,18 +37,7 @@ def load():
          isinstance(rec.get("runs"),list) and all(isinstance(r,dict) and {"kind","run","space","digest"}<=set(r) for r in rec["runs"]) and
          all(rec.get(k) is None or isinstance(rec[k],dict) and isinstance(rec[k].get("version"),str) for k in KINDS) and
          (rec["step"]!="ready" or all(isinstance(rec.get(k),str) for k in ("pages","origin"))),"record_damaged")
-    return migrate(rec)
-
-
-def migrate(rec):
-    """Runs from before results were tracked. The one that matches what is recorded as live settled those before it."""
-    for kind in KINDS:
-        runs=[r for r in rec["runs"] if r["kind"]==kind]
-        landed=max((i for i,r in enumerate(runs) if rec.get(kind) and matches(rec[kind],r["space"],r["digest"])),default=-1)
-        for i,r in enumerate(runs):
-            if "state" in r: continue
-            r["state"]="failed" if r.get("ended") else "done" if i<=landed else "open"
-            r["version"]=rec[kind]["version"] if i==landed else None
+    link.matching(rec.get("version"))
     return rec
 
 
@@ -265,7 +247,7 @@ def over(space,end,clock):
     if clock and end+60000<=clock: return True
     try:
         if not (link.HOME/space/"config").is_file(): return False
-        cfg=link.settings(space)
+        cfg=link.settings(space,over=True)
         return cfg["space"]==space and cfg["end"]==end and not cfg["local"] and bool(provision.stopped(cfg))
     except (Error,KeyError,ValueError,OSError,TypeError): return False
 
@@ -274,7 +256,7 @@ def open_window(clock=None):
     for key in ("active","research-active"):
         file=link.HOME/key
         if not file.exists(): continue
-        cfg=link.settings(read(file))
+        cfg=link.settings(read(file),over=True)
         if not cfg["local"] and (clock or cfg["end"]>link.now()) and not over(cfg["space"],cfg["end"],clock): return True
     return False
 
@@ -291,7 +273,6 @@ def cleanup():
     wrangler's delete goes ahead when its dependency check is refused, and also removes other stores by name."""
     rec=load()
     need(not open_window(),"window_open")
-    need(not rec.get("adopted"),"cleanup_adopted")
     if rec["step"]=="creating" and rec.get("requested") and not rec.get("pages"):
         # A conflicting creator won the name before we received any identity.
         use(rec["account"])

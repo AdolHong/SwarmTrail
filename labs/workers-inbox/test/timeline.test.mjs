@@ -120,26 +120,6 @@ test('events in the same instant keep the order in which they happened, also aft
   assert.deepEqual(x.brief(id),seen)
 })
 
-test('an upgraded database shows kept times and marks the rest as not recorded',t=>{
-  const x=lab(t)
-  x.now=2000;const id=x.note()
-  x.push('iris',id);x.now=3000;x.ack('iris',id);x.member('atlas',false)
-  x.db.exec(`DROP TABLE window_format; DROP TABLE recipients; DROP TABLE notice_origin; DROP TABLE openings;
-    DROP TABLE origins; DROP TABLE refusals; DROP TABLE clearance;
-    DROP TABLE events; DELETE FROM flags WHERE id='events_since'`)
-  const before=Date.now()
-  x.open()
-  const line=x.line(id)
-  assert.deepEqual(line.map(e=>[e.at,e.kind,e.who]),[[2000,'stored','atlas'],[3000,'ack','iris'],
-    [null,'sent','atlas'],[null,'push','iris'],[null,'push','quill'],[null,'gap',undefined]])
-  assert.ok(line.at(-1).until>=before)
-  // A second start must not move the line between unrecorded and recorded.
-  x.open()
-  assert.deepEqual(x.line(id),line)
-  x.now=line.at(-1).until+10;x.ack('quill',id)
-  assert.equal(x.brief(id)[2],x.now+' ack quill')
-})
-
 test('only the owner sees rights changes, attempts and other recipients',t=>{
   const x=lab(t)
   x.now=2000;const id=x.note()

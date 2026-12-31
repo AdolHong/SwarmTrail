@@ -93,7 +93,6 @@ export class AgentMailbox extends Mac {
   prune(s,now,replaced=false){
     if(!this.peer) return
     // Preserve the spent slot across reauthorization, but never the old message.
-    // Older windows may already hold a note without the marker.
     if(s.note)s.signalUsed=true
     s.reads??=0
     s.duplicates??=0

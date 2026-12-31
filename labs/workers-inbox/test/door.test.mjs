@@ -22,7 +22,7 @@ function lab(t,ttl=300,plan=['atlas']){
   const view=()=>call('me',{op:'view',room:room.room,before:null})
   const job=view().jobs[0].id, attempt=uid()
   call('atlas',{op:'ack',ids:[root]})
-  call('atlas',{op:'claim',job,attempt,guarded:true})
+  call('atlas',{op:'claim',job,attempt})
   const word=(more={})=>({op:'door',job,attempt,reads:1,requests:2,other:0,open:[],doubt:null,basis:'live',saved:1500,began:1200,...more})
   const rows=()=>Object.fromEntries(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()
     .map(({name})=>[name,db.prepare(`SELECT * FROM ${name}`).all()]))
@@ -62,7 +62,7 @@ test('the word of the claiming device is kept once, beside the refusal, and chan
 test('paused and revoked members can say it, and nothing else',t=>{
   for(const to of ['paused','revoked']){
     const x=lab(t);x.start();x.now=2000;x.status(to)
-    for(const m of [{op:'view',room:null,before:null},{op:'claim',job:x.job,attempt:x.attempt,guarded:true},{op:'ack',ids:[x.root]}])
+    for(const m of [{op:'view',room:null,before:null},{op:'claim',job:x.job,attempt:x.attempt},{op:'ack',ids:[x.root]}])
       assert.throws(()=>x.call('atlas',m),{message:'inactive'})
     assert.equal(x.s.door('atlas',(({began,...w})=>({...w,reads:0,requests:0}))(x.word()),x.now),'new')
     const j=x.branch()
@@ -78,7 +78,7 @@ test('a wrong claim, another member, running or finished work and a review confi
   same(()=>x.s.door('atlas',x.word({attempt:uid()}),x.now),false)
   same(()=>x.s.door('atlas',x.word({job:uid()}),x.now),false)
   same(()=>x.s.door('iris',x.word(),x.now),false)
-  for(const bad of [{reads:-1},{reads:1.5},{reads:'1'},{open:[9]},{open:[1,1]},{open:[1,2,3]},{doubt:7},{basis:'sure'},{saved:0},{began:0},{extra:1},{v:1},{v:3},{v:'2'}])
+  for(const bad of [{reads:-1},{reads:1.5},{reads:'1'},{open:[9]},{open:[1,1]},{open:[1,2,3]},{doubt:7},{basis:'sure'},{saved:0},{began:0},{extra:1},{v:2},{basis:'none'}])
     same(()=>x.s.door('atlas',x.word(bad),x.now),{message:'invalid_request'})
   // It asked for the start again and was refused, so it had done nothing. A later count of steps contradicts that.
   assert.equal(x.refuse('atlas',{op:'start',job:x.job,attempt:x.attempt}),'unavailable')
@@ -119,7 +119,7 @@ test('no word, valid, repeated or made up, writes anything but its own row',t=>{
     paused:x=>x.status('paused'),revoked:x=>x.status('revoked')}
   const {began,...zero}=lab(t).word({reads:0,requests:0})
   let kept=0
-  for(const [name,end] of Object.entries(ways)) for(const said of [zero,{...zero,basis:'saved'},{...zero,basis:'none'},{},{open:[3]},{open:[3],doubt:3},{open:[3],doubt:3,basis:'saved',v:2},{open:[1]},{began:1}]){
+  for(const [name,end] of Object.entries(ways)) for(const said of [zero,{...zero,basis:'saved'},{},{open:[3]},{open:[3],doubt:3},{open:[3],doubt:3,basis:'saved'},{open:[1]},{began:1}]){
     const x=lab(t,10,['atlas','iris'])
     x.start();x.now=2000;end(x);x.now+=1000
     const before=x.rows(),was=x.view().jobs,own=r=>r.job==='door:'+x.job
@@ -134,7 +134,7 @@ test('no word, valid, repeated or made up, writes anything but its own row',t=>{
       }
     kept+=x.rows().refusals.filter(own).length
   }
-  assert.ok(kept>40,String(kept))
+  assert.ok(kept>30,String(kept))
 })
 
 test('a first word that contradicts itself or an earlier one is no evidence, and leaves no trace',t=>{
@@ -149,7 +149,6 @@ test('a first word that contradicts itself or an earlier one is no evidence, and
     'a step in doubt before the last':[cancelled,{...plain,began,basis:'saved',doubt:2}],
     'only requests, one in doubt and all answered':[cancelled,{...plain,began,basis:'saved',reads:0,doubt:2}],
     'a living process in doubt about a finished step':[cancelled,{...plain,began,doubt:3}],
-    'steps without any record of steps':[cancelled,{...plain,began,basis:'none'}],
     'steps of a living process without a time':[cancelled,plain],
     'stopped before it acted':[cancelled,{...plain,began,saved:began-1}],
     'steps after the permit was given back unused':[unused,{...plain,began}],
@@ -161,25 +160,21 @@ test('a first word that contradicts itself or an earlier one is no evidence, and
     ordinary:[late,{...plain,began}],'nothing done':[cancelled,zero],'unused, nothing done':[unused,zero],
     'last request unanswered':[late,{...plain,began,open:[3]}],'last request perhaps not sent':[late,{...plain,began,open:[3],doubt:3}],
     'killed at a read':[unsure,{...plain,basis:'saved',doubt:3}],'killed, last answer not saved':[late,{...plain,began,basis:'saved',open:[3]}],
-    'answered without a step':[late,{...zero,began}],'left by an older program':[late,{...zero,began,basis:'none'}],
+    'answered without a step':[late,{...zero,began}],
     'its clock runs far ahead':[late,{...plain,began,saved:9e12}],'its clock runs behind the gateway':[cancelled,{...plain,began:3,saved:4}]}
-  for(const v of [{},{v:2}]) {
-    for(const [name,[end,m]] of Object.entries(wrong)){
-      const x=lab(t);x.start();x.now=2000;end(x)
-      const before=x.rows(),was=x.branch()
-      for(let i=0;i<2;i++) assert.throws(()=>x.s.door('atlas',{...m,...v,job:x.job,attempt:x.attempt},x.now),{message:'door_mismatch',status:409},name)
-      assert.deepEqual([x.rows(),x.branch()],[before,was],name)
-    }
-    for(const [name,[end,m]] of Object.entries(right)){
-      const x=lab(t);x.start();x.now=2000;end(x)
-      const said={...m,...v,job:x.job,attempt:x.attempt}
-      assert.equal(x.s.door('atlas',said,x.now),'new',name)
-      const kept=x.rows()
-      // Repeated in either form, by a device that was upgraded meanwhile or not. One record, without the version.
-      for(const w of [{},{v:2}]) assert.equal(x.s.door('atlas',{...m,...w,job:x.job,attempt:x.attempt},x.now+9),true,name)
-      assert.deepEqual(x.rows(),kept)
-      assert.ok(!('v' in x.branch().door))
-    }
+  for(const [name,[end,m]] of Object.entries(wrong)){
+    const x=lab(t);x.start();x.now=2000;end(x)
+    const before=x.rows(),was=x.branch()
+    for(let i=0;i<2;i++) assert.throws(()=>x.s.door('atlas',{...m,job:x.job,attempt:x.attempt},x.now),{message:'door_mismatch',status:409},name)
+    assert.deepEqual([x.rows(),x.branch()],[before,was],name)
+  }
+  for(const [name,[end,m]] of Object.entries(right)){
+    const x=lab(t);x.start();x.now=2000;end(x)
+    const said={...m,job:x.job,attempt:x.attempt}
+    assert.equal(x.s.door('atlas',said,x.now),'new',name)
+    const kept=x.rows()
+    assert.equal(x.s.door('atlas',said,x.now+9),true,name)
+    assert.deepEqual(x.rows(),kept)
   }
 })
 

@@ -68,7 +68,7 @@ class Exercise(unittest.TestCase):
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1",0))
                     url="http://127.0.0.1:"+str(sock.getsockname()[1])
-                cfg=dict(local=True,url=url,space=link.gen(),end=link.now()+180000)
+                cfg=dict(version=link.VERSION,local=True,url=url,space=link.gen(),end=link.now()+180000)
                 proofs=link.prepare(cfg,link.IDS)
                 home=link.folder(cfg["space"])
                 shared,core=provision.bindings(cfg,proofs)

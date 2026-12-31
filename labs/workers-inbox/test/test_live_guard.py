@@ -8,11 +8,12 @@ from unittest.mock import patch
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent),str(HERE)]
 import live_pair,live_recovery
+from studio import link
 from studio.link import gen,now
 
 
 class Restore(unittest.TestCase):
-    cfg=dict(local=False,paired=True,space=gen(),end=now()+600000)
+    cfg=dict(version=link.VERSION,local=False,paired=True,space=gen(),end=now()+600000)
 
     def owner(self,module):
         o=self.enterContext(patch.object(module,"Owner")).return_value

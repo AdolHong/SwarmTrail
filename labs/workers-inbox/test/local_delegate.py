@@ -91,7 +91,7 @@ def device(o):
     def report(event,**kw):
         append(o["log"],json.dumps(dict(kw,event=event)))
         if event=="session_opened" and crash=="opened": die()
-    runner=Runner(client,None,report,**({} if o["old"] else dict(reviewer=Reviewer(cfg,o["who"]))))
+    runner=Runner(client,None,report,reviewer=Reviewer(cfg,o["who"]))
     if o["old"]: runner.asks_review,runner.do=lambda job: False,declare(READS)(lambda *a: dict(body="没有实验数据",data={"type":"missing"}))
     if o["backwards"]:
         batch=runner.batch
@@ -134,11 +134,11 @@ class Pair(Lab):
     def enable(self,who,name=None,*more):
         self.place(who,name)
         return self.trail(name or who,"reviewer","on",who,"--claude",str(self.fake),"--yes",*more)
-    def receiver(self,who="iris",name=None,crash=None,old=False,shipped=False,**more):
+    def receiver(self,who="iris",name=None,crash=None,shipped=False,**more):
         name=name or who
         self.place(who,name)
         before=len(self.log(name,"connected"))
-        o=dict(space=self.cfg["space"],who=who,deps=self.deps,crash=crash,old=old,shipped=shipped,log=str(self.tmp/(name+".log")),**{**dict(skew=0,stall=0,backwards=False),**more})
+        o=dict(space=self.cfg["space"],who=who,deps=self.deps,crash=crash,shipped=shipped,log=str(self.tmp/(name+".log")),**{**dict(skew=0,stall=0,backwards=False),**more})
         with (self.tmp/(name+(".log" if shipped else ".out"))).open("ab") as out:
             p=subprocess.Popen([sys.executable,"-I","-B",str(HERE),"device",json.dumps(o)],stdin=subprocess.DEVNULL,stdout=out,
                 env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/name),"FOREIGN_SECRET":"ENV-CANARY"})
@@ -490,17 +490,6 @@ class Delegation(Pair):
             self.assertEqual([json.loads(s["stdin"])["request"] for s in self.starts("read")],["第二个问题","上限是 30 吗？"])
             iris=next(p for p in owner.snapshot()["people"] if p["id"]=="iris")
             with self.assertRaisesRegex(Error,"name_in_use"): owner.actor(iris,"active","Quill")
-
-    def test_8_an_older_device_starts_nothing(self):
-        with self.gateway():
-            room=self.pair()
-            self.enable("iris")
-            self.receiver(old=True)
-            asked=self.ask(wait=0)
-            self.until(lambda: self.log("iris","not_started_or_stale"))
-            self.assertEqual(self.log("iris","not_started_or_stale")[0]["reason"],"session_required")
-            job=self.job(room,asked["id"])
-            self.assertEqual((job["state"],job["claimed"],self.starts()),("queued",None,[]))
 
     def test_8_only_requests_after_turning_it_on_are_taken(self): self.turned(0)
     def test_8_the_same_with_a_device_clock_a_minute_behind(self): self.turned(-60000)

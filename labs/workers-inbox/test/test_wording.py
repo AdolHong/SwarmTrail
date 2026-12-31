@@ -15,8 +15,10 @@ AGAIN="./trail trace "
 class Wording(unittest.TestCase):
     def shown(self,*jobs,**message):
         root=gen()
-        return root,cli.trace_lines(dict(room=gen(),message=dict(dict(id=root,root=root,kind="request"),**message),delivery=[],
-            jobs=[dict(dict(id=gen(),root=root,bot="iris",role="review",reply=None),**j) for j in jobs]))
+        return root,cli.trace_lines(dict(room=gen(),message=dict(dict(id=root,root=root,kind="request",
+            receipt=dict(state="all",acked=1,total=1,reasons=[])),**message),delivery=[],
+            jobs=[dict(dict(id=gen(),root=root,bot="iris",role="review",reply=None,
+                progress=dict(last="claimed",at=5,confirmed=False,next=None)),**j) for j in jobs]))
 
     def test_waiting_and_caution_are_the_same_in_both_places(self):
         self.assertIn("await_reply:'"+cli.NEXT["await_reply"]+"'",DESK)

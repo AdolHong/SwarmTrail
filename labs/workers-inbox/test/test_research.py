@@ -22,7 +22,7 @@ class ResearchTrial(unittest.TestCase):
         work=tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.home=Path(work.name)
-        self.cfg=dict(ubuntu=True,space=gen(),end=link.now()+300000,local=False)
+        self.cfg=dict(version=link.VERSION,ubuntu=True,space=gen(),end=link.now()+300000,local=False)
         self.task=dict(id=gen(),role="research",quote=None,previous=[],
                        question={"id":gen(),"body":"WEB-456789 查虚构实验的最高得分。"})
 
@@ -188,7 +188,7 @@ class ResearchTrial(unittest.TestCase):
         with patch.object(ubuntu_device,"folder",return_value=self.home):
             device=ubuntu_device.evidence(self.cfg)
         self.assertEqual((device["counts"],device["attempts"]),(want,[]))
-        work=dict(jobs=4,claims=3,clearances=2,starts_reported=1,starts_unrecorded=1)
+        work=dict(jobs=4,claims=3,clearances=2,starts_reported=1)
         self.assertEqual(research.tally(dict(requests=3,delegations=1,work=work),device),
                          dict(requests=3,delegations=1,gateway=work,device=want))
         self.assertEqual(research.tally(dict(requests=3,delegations=1),{}),
@@ -204,8 +204,8 @@ class ResearchTrial(unittest.TestCase):
             db.commit()
         (self.home/"atlas.log").write_text(json.dumps(dict(event="connected",proxy=False))+"\n")
         with closing(sqlite3.connect(self.home/"letters.sqlite3")) as db:
-            db.execute("CREATE TABLE letters (id TEXT PRIMARY KEY, body TEXT, created INTEGER, sent INTEGER)")
-            db.execute("INSERT INTO letters VALUES (?,?,?,1)",(gen(),"虚构来信 AB-12345",1))
+            db.execute("CREATE TABLE letters (id TEXT PRIMARY KEY, body TEXT, created INTEGER, sent INTEGER, tried INTEGER)")
+            db.execute("INSERT INTO letters VALUES (?,?,?,1,1)",(gen(),"虚构来信 AB-12345",1))
             db.commit()
         with patch.object(ubuntu_device,"folder",return_value=self.home):
             data=ubuntu_device.evidence(self.cfg)
@@ -221,7 +221,7 @@ class ResearchTrial(unittest.TestCase):
         self.assertNotIn("studio/research.py",research.FILES)
         self.assertIn("studio/ubuntu_device.py",research.FILES)
         cfg=dict(self.cfg,revision=version,url="https://research.test",name="test",origin="private")
-        self.assertEqual(set(research.manifest(cfg)),{"revision","space","end","local","ubuntu","url"})
+        self.assertEqual(set(research.manifest(cfg)),{"version","revision","space","end","local","ubuntu","url"})
 
     def test_export_is_private_and_does_not_include_runtime_data(self):
         cfg=dict(self.cfg,revision=research.bundle()[0],url="https://research.test",

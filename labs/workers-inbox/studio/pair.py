@@ -21,13 +21,13 @@ from studio.notice import publish
 
 FILES=[*provision.ARTIFACTS,"studio/provision.py","studio/pair.py","studio/issued.py"]
 PENDING=HOME/"pair-pending"
-FIELDS=("space","url","revision","end","local","paired","letters")
+FIELDS=("space","version","url","revision","end","local","paired","letters")
 WHEEL="websockets.whl"
 
 
 def available(own=None):
     if (HOME/"active").exists():
-        old=settings()
+        old=settings(over=True)
         need(old["space"]==own or old["end"]<=now() or (folder(old["space"])/"retired").exists(),"another_window")
 
 
@@ -48,7 +48,7 @@ def export(minutes,letters=False,three=False):
     if not letters: host.model_command(link.BASE)
     revision,files=provision.release(FILES)
     name,origin,url=provision.existing_project()
-    cfg=dict(space=gen(),name=name,origin=origin,url=url,revision=revision,
+    cfg=dict(space=gen(),version=link.VERSION,name=name,origin=origin,url=url,revision=revision,
              end=now()+minutes*60000,local=False,paired=True,letters=letters)
     if three: cfg["self"]="bot-a"
     directory=folder(cfg["space"])
@@ -93,6 +93,7 @@ def manifest():
     need(sys.platform=="linux" or path.exists(),"linux_required")
     need(path.is_file() and not path.is_symlink(),"missing_manifest")
     cfg=json.loads(path.read_text())
+    link.matching(cfg.get("version"))
     three="self" in cfg
     need(three or sys.platform=="linux","linux_required")
     need(set(cfg)=={*FIELDS,*(["self"] if three else [])} and cfg["local"] is False and cfg["paired"] is True and
@@ -791,7 +792,6 @@ RECOVERY_HINTS={
     "closed":"原窗口已有停用记录或网关已拒绝恢复。请在 A 用 ./trail stop 核对停用结果。",
     "gateway_changed":"项目、线上版本或存储与原记录不符。请核对原网关，勿按同名项目恢复。",
     "project_missing":"缺少网关归属记录。请在原管理设备上核对记录，不要新建或替换项目。",
-    "record_missing":"缺少原网关的归属证明。请保留旧记录并核对原管理设备，不要按名称重建。",
     "not_logged_in":"无法核实原管理授权。请检查原管理设备的授权状态，勿换用其他账户。",
     "wrong_account":"当前管理授权不属于原账户。请核对原账户和网关归属。",
     "live_unknown":"无法确认当前服务版本。请先核对线上版本，保留原记录，勿重发。",
@@ -837,7 +837,6 @@ HINTS={
     "project_missing":"缺少原网关登记。"+BLOCKED,
     "wrong_project":"登记的网关与当前 Cloudflare 账户对不上，未做改动。请核对登录账户。",
     "missing_worker":"没有找到登记的 Worker，未做改动。请在 Cloudflare 控制台核对。",
-    "record_missing":"本机只登记过旧网关的名称，不能证明它属于你。执行 ./trail pair setup 核对并确认一次。",
     "record_damaged":"网关记录已损坏。请保留原件并核对原登记，不要重建或降级。",
     "setup_unfinished":"上次建立网关没有完成。保留原登记，请所有者核对原操作，勿重新安装或重发。",
     "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
@@ -848,13 +847,12 @@ HINTS={
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
     "deploy_unknown":PENDING_RELEASE,
     "create_unknown":"新建 Pages 项目的结果未知，没有重复发送。稍后重新执行 ./trail pair setup，会先查询。",
-    "identity_missing":"网关登记缺少归属证据，没有写入。执行 ./trail pair setup，核对后由你确认补全。",
+    "identity_missing":"网关登记缺少归属证据，没有写入。请保留登记，在 Cloudflare 控制台核对，不要手工补写。",
     "unexpected_write":"部署工具要发送一个计划之外的写请求，已在本机拦下。请反馈这个代号。",
     "approval_changed":"原批准缺失或与当前材料不符。请保留记录并核对原设备和批准范围，不要重发。",
     "cleanup_unknown":"清单未确认。保留登记和剩余资源，请所有者核对原始移除凭据。暂时查不到不能证明已移除，不要删除下一项或换旧版继续。",
     "record_changed":"操作期间网关记录被改动或丢失，已停止，没有写入云端。请核对后重新执行。",
     "window_open":"没有证实窗口已关闭，所以不提供核对清单。先执行 ./trail stop，看到「窗口已关闭」再试。已过到期时间的窗口，会按 Cloudflare 的时间核对，不看本机时钟。",
-    "cleanup_adopted":"这个网关早于归属记录，里面可能有其他数据，不会自动删除。请在 Cloudflare 控制台逐项核对。",
     "dependency_unknown":"依赖检查被拒绝或不完整，已停止。没有删除任何内容，请在 Cloudflare 控制台核对。",
     "dependency_found":"还有其他项目在使用这个 Worker，或它有不止一个数据存储。没有删除任何内容，请在 Cloudflare 控制台核对。",
     "live_unknown":"不能确认哪个版本正在线上运行，已停止，未做改动。请在 Cloudflare 控制台核对。",

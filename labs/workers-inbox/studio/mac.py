@@ -75,7 +75,7 @@ def launch(minutes):
     need(5<=minutes<=120,"duration")
     with provision.exclusive():
         if (HOME/"active").exists():
-            old=settings()
+            old=settings(over=True)
             if old["end"]>now() and not (folder(old["space"])/"retired").exists():
                 need(old.get("web"),"another_window")
                 if not control(old,"status")["online"]:

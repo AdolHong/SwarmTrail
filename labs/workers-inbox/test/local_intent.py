@@ -6,14 +6,12 @@ Run: python3 -I -B test/local_intent.py -v
 """
 from contextlib import closing
 import http.client
-import io
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import threading
 import time
 import unittest
@@ -30,7 +28,6 @@ from studio.link import gen
 ASK=("ask","虚构提问","-r","事项","--to","iris,quill","--ttl","300","--wait","0")
 SAY=("say","虚构留言","-r","事项")
 # Both kept a draft by its words alone. The second one also kept its room.
-OLDER=("9f63c3a","c85ceda")
 
 
 def swap(command,old,new): return tuple(new if x==old else x for x in command)
@@ -54,9 +51,8 @@ class Case(local_lease.Lab):
         self.far={**self.cfg,"url":"http://127.0.0.1:"+str(self.relay.server_port)}
         (self.home/"config").write_text(json.dumps(self.far))
 
-    def run_(self,*args,code=link.PACKAGE,**options):
-        # An older program takes any number and never asks.
-        return person.trail(str(code/"trail"),args,self.home,typed=options.pop("typed",code!=link.PACKAGE),**options,
+    def run_(self,*args,**options):
+        return person.trail(str(link.PACKAGE/"trail"),args,self.home,**options,
             env={"PATH":os.environ["PATH"],"HOME":str(self.tmp/"client"),"PYTHONUTF8":"1","CLAUDE_CODE_SESSION_ID":"0"*8+"-0000-0000-0000-"+"0"*12})
 
     def stored(self):
@@ -181,39 +177,6 @@ class Own(Case):
         self.assertEqual(unknown.returncode,1)
         for word in ("本机没有","没有向网关查询"): self.assertIn(word,unknown.stderr)
 
-    def test_a_draft_of_an_older_program_stays_what_it_was(self):
-        repo=["git","-C",str(link.PACKAGE)]
-        for version in OLDER:
-            for first in (ASK,SAY):
-                with self.subTest(version=version,first=first[0]):
-                    code=self.tmp/version
-                    if not code.exists():
-                        code.mkdir()
-                        got=subprocess.run([*repo,"archive",version,"."],capture_output=True)
-                        self.assertEqual(got.returncode,0,"commit "+version+" is not in this repository")
-                        with tarfile.open(fileobj=io.BytesIO(got.stdout)) as t: t.extractall(code,filter="data")
-                    key,before,sent=gen(),self.stored(),len(self.relay.posts)
-                    self.lose(False,"view",*first,"--key",key,code=code)
-                    def row():
-                        with closing(sqlite3.connect(self.home/"outbox.sqlite3")) as db: return db.execute("SELECT * FROM drafts WHERE id=?",(key,)).fetchall()
-                    old=row()
-                    self.assertEqual(len(old),1)
-                    for command in (first,*self.changes(first).values()):
-                        self.refused(*command,"--key",key,before=before,words=("新编号",))
-                    self.assertEqual((row(),len(self.relay.posts)),(old,sent))
-                    self.assertEqual(self.kept(key)["at"],old[0][2])
-                    self.assertIn("网关没有收到",self.run_("receipt",key).stdout)
-                    # Chosen again, under a number of its own. The old number and its time stay beside it.
-                    self.assertEqual(self.run_(*first).returncode,0)
-                    fresh=self.relay.posts[-1]
-                    self.assertNotEqual(fresh,key)
-                    self.assertEqual((self.stored()[0],len(self.relay.posts)),(before[0]+1,sent+1))
-                    self.assertEqual(row(),old)
-                    done=self.run_("receipt",key).stdout
-                    for word in (notice.stamp(old[0][2]),"草稿","网关没有收到"): self.assertIn(word,done)
-                    self.refused(*first,"--key",key,before=self.stored())
-                    # Going back to the older program finds the draft as it was.
-                    self.assertIn(key,self.run_("pending",code=code).stdout)
 
 
 class Bots(Case):

@@ -1,12 +1,11 @@
 import {DurableObject} from 'cloudflare:workers'
-import {isID,check,bearer,isSecret,equal,json,input,digest,stamped,Denied} from './shared.mjs'
+import {isID,check,bearer,isSecret,equal,json,input,digest,stamped,Denied,VERSION} from './shared.mjs'
 import {Studio,inspectWindow} from './studio-store.mjs'
 
-const HEARTBEAT_MS=8000
-const QUIET_MS=3*HEARTBEAT_MS
+// Three missed heartbeats, see Link.stream.
+const QUIET_MS=24000
 
 export function livePeer(meta,space,now) {
-  // Pre-upgrade attachments have no deadline field. Retire them once.
   return meta?.space===space && (meta.deadline===null || meta.deadline>now)
 }
 
@@ -152,12 +151,9 @@ export class AgentMailbox extends DurableObject {
         check(peers.length<(who==='me'?6:1),409,'already_connected')
         const [client,ws]=Object.values(new WebSocketPair())
         this.ctx.acceptWebSocket(ws,[who])
-        const pulse=who!=='me' && req.headers.get('X-SwarmTrail-Pulse')==='1'
-        ws.serializeAttachment({who,space:this.env.SPACE,deadline:pulse?now+QUIET_MS:null,
+        ws.serializeAttachment({who,space:this.env.SPACE,deadline:who==='me'?null:now+QUIET_MS,
           ...(who!=='me' && req.headers.get('X-SwarmTrail-Rooms')==='1'?{rooms:true}:{})})
-        send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),
-          ...(pulse?{heartbeat:HEARTBEAT_MS}:{}),
-          ...(who!=='me'?{1:{door:true},2:{door:2}}[req.headers.get('X-SwarmTrail-Door')]??{}:{})})
+        send(ws,{event:'ready',who,space:this.env.SPACE,until:Number(this.env.END),version:VERSION})
         if(who!=='me') this.notify([who,'me'])
         return new Response(null,{status:101,webSocket:client})
       }
@@ -176,7 +172,7 @@ export class AgentMailbox extends DurableObject {
       return error(e)
     }
   }
-  // Only a negotiated heartbeat may refresh presence. It cannot renew a job or grant.
+  // Only a device's heartbeat may refresh presence. It cannot renew a job or grant.
   webSocketMessage(ws,body) {
     const meta=ws.deserializeAttachment(),now=Date.now()
     if(body!=='pulse' || meta?.deadline==null || now>=Number(this.env.END) ||

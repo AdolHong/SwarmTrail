@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from studio import provision
 from studio.ubuntu_device import QUESTION
-from studio.link import (HOME, PACKAGE, Link, Error, closed, encoded, folder, gen, need, now,
+from studio.link import (VERSION, HOME, PACKAGE, Link, Error, closed, encoded, folder, gen, need, now,
                          prepare, proof, read, save, settings, view)
 
 ACTIVE=HOME/"research-active"
@@ -22,15 +22,15 @@ def bundle():
     return provision.release(FILES)
 
 
-def current():
+def current(over=False):
     need(ACTIVE.exists(),"not_started")
-    cfg=settings(read(ACTIVE))
+    cfg=settings(read(ACTIVE),over)
     need(cfg.get("ubuntu") and not cfg.get("web") and not cfg["local"],"wrong_window")
     return cfg
 
 
 def manifest(cfg):
-    return {k:cfg[k] for k in ("space","url","end","local","ubuntu","revision")}
+    return {k:cfg[k] for k in ("space","version","url","end","local","ubuntu","revision")}
 
 
 def export(cfg):
@@ -58,12 +58,12 @@ def export(cfg):
 
 def create():
     if ACTIVE.exists():
-        cfg=current()
+        cfg=current(over=True)
         if now()<cfg["end"] and not (folder(cfg["space"])/"retired").exists():
             need(bundle()[0]==cfg["revision"],"revision_changed")
             return cfg
     name,origin,url=provision.existing_project()
-    cfg=dict(space=gen(),end=now()+7200000,local=False,ubuntu=True,name=name,
+    cfg=dict(space=gen(),version=VERSION,end=now()+7200000,local=False,ubuntu=True,name=name,
              origin=origin,url=url,revision=bundle()[0])
     prepare(cfg,["me"])
     save(ACTIVE,cfg["space"])
@@ -75,7 +75,7 @@ def base_bindings(cfg):
     # the same project, preserve its exact previous expiry and identities.
     disabled=dict(PAGES=cfg["url"],SPACE=gen(),END="0"),dict(ACCESS="{}",PEOPLE="[]")
     if not (HOME/"active").exists(): return disabled
-    old=settings()
+    old=settings(over=True)
     if old["local"] or old["end"]<=now() or (folder(old["space"])/"retired").exists():
         return disabled
     need(old["space"]!=cfg["space"] and all(old[k]==cfg[k] for k in ("name","origin","url")),

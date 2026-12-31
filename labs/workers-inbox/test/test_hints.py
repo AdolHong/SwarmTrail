@@ -50,7 +50,7 @@ def answers(*methods):
 INSIDE={
     "log of the device: the program records it and goes on, nobody typed anything":{
         "brain":"action_kind bad_evidence model_output",
-        "runner":"action_not_allowed answer_late corrupt_result gateway_outdated lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
+        "runner":"action_not_allowed answer_late corrupt_result lease_ended review_limit review_off runner_busy stale_lease unexpected_event",
         "reviewer":"lease_ending review_cut review_failed review_large review_off review_older review_output review_place review_session review_supervisor review_timeout",
         "host":"model_failed model_timeout unknown_control unknownpc_required","provision":"unknown_control","link":"who"},
     "between device and gateway: a claim, a start, a result or a receipt":{
@@ -108,7 +108,7 @@ class Hints(unittest.TestCase):
     def test_the_new_refusals_are_among_them(self):
         """The scan itself must see them, or it would pass by finding nothing."""
         self.assertLessEqual({"target_changed","target_unverified"},refusals("target"))
-        self.assertLessEqual({"key_conflict","intent_unverified","draft_only","was_refused","no_local_record","no_record"},refusals("owner"))
+        self.assertLessEqual({"key_conflict","draft_only","was_refused","no_local_record","no_record"},refusals("owner"))
         self.assertLessEqual({"key_conflict","target_changed","target_unverified"},refusals("notice"))
         self.assertLessEqual({"maybe_sent","still_sending","unproven","no_record","was_refused","page_stale","not_shown","not_typed","not_sent"},refusals("again"))
         self.assertLessEqual({"key_conflict","notice_limit","reply_unavailable"},answers("notice"))

@@ -11,7 +11,7 @@ import time
 from agents.agent import encoded
 from studio import again,original,target
 from studio.original import LABEL
-from studio.link import (CLOSED,DEFAULT,Error,Link,gen,grow,message,need,now,proof,room_spec,view,wants,whole)
+from studio.link import (CLOSED,DEFAULT,Error,Link,gen,message,need,now,proof,room_spec,view,wants,whole)
 
 STATES={"waiting":"等上一步","queued":"已入队","done":"已回复","failed":"失败",
         "skipped":"已跳过","expired":"已过期","cancelled":"已取消","unknown":"结果未知"}
@@ -31,7 +31,7 @@ def settled(m,answer):
 
 
 def kept(body,answer):
-    """The saved answer, if it is one. An older version also saved answers with fields missing."""
+    """The saved answer, if it is a complete one."""
     try: return answer and settled(json.loads(body),json.loads(answer))
     except (Error,ValueError,KeyError,TypeError): return None
 
@@ -91,11 +91,11 @@ def outcome(job):
     if empty: return "已答复，没有结论"
     if job["state"]!="running": return STATES[job["state"]]
     # A claim is not a start, so work is never called in progress on a claim alone.
-    return {"none":"已领取，启动未确认","unused":"已领取，启动未确认","cleared":"已获准启动"}.get(job.get("start"),"已领取，启动未记录")
+    return {"none":"已领取，启动未确认","unused":"已领取，启动未确认","cleared":"已获准启动"}[job["start"]]
 
 
 def may_have_run(job):
-    return bool(job.get("claimed") or job.get("started")) and job.get("start") not in ("none","unused")
+    return bool(job["claimed"]) and job["start"] not in ("none","unused")
 
 
 # What the records prove, and no more. "没有执行" needs the gateway's record that nothing was ever allowed, or the device's
@@ -116,7 +116,7 @@ def door(job):
     number=lambda v: type(v) is int and v>=0
     if not (isinstance(d,dict) and all(number(d.get(k)) for k in ("reads","requests","other","at","saved")) and
             isinstance(d.get("open"),list) and all(map(number,d["open"])) and "doubt" in d and
-            (d["doubt"] is None or number(d["doubt"])) and d.get("basis") in ("live","saved","none")): return None
+            (d["doubt"] is None or number(d["doubt"])) and d.get("basis") in ("live","saved")): return None
     return d
 
 
@@ -131,8 +131,8 @@ def fact(job,review):
 
 def word(job,review):
     """The device's word that counts here, or None. A review runs in another process, so none counts for it."""
-    if job["state"] not in ("cancelled","expired","unknown") or not job.get("claimed"): return None
-    if job.get("start") not in ("unused","began","cleared"): return None
+    if job["state"] not in ("cancelled","expired","unknown"): return None
+    if job["start"] not in ("unused","began","cleared"): return None
     return None if review or review is None and job.get("role")=="review" else door(job)
 
 
@@ -141,8 +141,7 @@ def evidence(job,review):
     d=word(job,review)
     if not d: return None
     parts=[f"读取 {d['reads']} 次",f"模型请求 {d['requests']} 次",*([f"其他动作 {d['other']} 次"] if d["other"] else [])]
-    done=("此前做过什么没有记录" if d["basis"]=="none" else
-          "停止前"+"，".join(parts) if d["reads"]+d["requests"]+d["other"] else "停止前没有读取，也没有模型请求")
+    done="停止前"+"，".join(parts) if d["reads"]+d["requests"]+d["other"] else "停止前没有读取，也没有模型请求"
     # The end of a lease is nobody's word. Shut only afterwards, the time in between stays open.
     late=job["state"]=="unknown"
     return "。".join(["已确认停止"+("，在到期之后才交回，不能说明到期后没有动作" if late else ""),"设备报告："+done,
@@ -165,10 +164,9 @@ def delegated(request):
 def halt(job,review):
     """What the gateway's own record says about work that ended without a result, or None. The device's word is not in it."""
     if job["state"] not in ("cancelled","expired","unknown"): return None
-    if "claimed" not in job or "start" not in job: return "unclear"
     start,refused=job["start"],job.get("refused")
-    if job["claimed"] is None and start is None or start=="none": return "idle"
-    if start not in ("unused","began","cleared"): return "unclear"
+    if start=="none" or start is None and job["claimed"] is None: return "idle"
+    if start is None: return "unclear"
     # A supervisor that stopped answering is killed, and the program it had opened may live on.
     if review is None and job.get("role")=="review": return "begun" if start=="began" else "unclear"
     if review: return {"unused":"review_unused","began":"review_acted"}.get(start,"review")
@@ -187,14 +185,13 @@ def unconfirmed(job,review):
 
 def execution(job,fmt=lambda t:datetime.fromtimestamp(t/1000).strftime("%m-%d %H:%M")):
     """A claim is not a start. Say which one is on record, and when nothing is."""
-    if not (job.get("claimed") or job.get("started")): return "未领取"
-    start=job.get("start")
+    if not job["claimed"]: return "未领取"
+    start=job["start"]
     if start=="none": return "已领取，"+("启动未确认" if job.get("state")=="running" else "未启动")
     refused=" · 结果被拒 "+fmt(job["refused"]) if job.get("refused") else ""
     if start=="unused": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，设备没有执行"
     if start=="began": return "已领取 · 动作已发生，设备记录于 "+fmt(job["began"])+"（设备时间，动作不晚于此刻）"+refused
-    if start=="cleared": return "已领取 · 获准启动 "+fmt(job["cleared"])+"，"+("设备也不能确定是否执行" if refused else "实际启动未上报")+refused
-    return "已领取 · 启动未记录"
+    return "已领取 · 获准启动 "+fmt(job["cleared"])+"，"+("设备也不能确定是否执行" if refused else "实际启动未上报")+refused
 
 
 def meant(m):
@@ -216,13 +213,13 @@ class Owner:
         self.link=Link(cfg,"me")
         self.db=self.link.home/"outbox.sqlite3"
         with closing(sqlite3.connect(self.db)) as s, s:
-            s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER)")
+            s.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, body TEXT, answer TEXT, at INTEGER,"
+                      "sent INTEGER NOT NULL DEFAULT 0)")
             # Open and sent=0: only saved here. Open and sent=1: it may have reached the gateway, the outcome is not known.
-            grow(s,"outbox","sent","1")
             # Words and a number kept before the first read. No operation exists until the room is known.
             s.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, body TEXT, at INTEGER)")
             # What a number stands for: the whole request of a command, saved together with its draft, and the exact
-            # operation once the gateway refused it. A table of its own, so an older program still reads its drafts.
+            # operation once the gateway refused it.
             s.execute("CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, intent TEXT, body TEXT, at INTEGER)")
         self.fresh=set()        # Numbers made here that have not been used yet. Nothing else counts as a new number.
         self.texts={}           # Words of messages by number. A message never changes.
@@ -256,15 +253,10 @@ class Owner:
         if self.local(key):
             with closing(sqlite3.connect(self.db)) as s, s:
                 sent=s.execute("SELECT body FROM outbox WHERE id=?",(key,)).fetchone()
-                words=s.execute("SELECT body FROM drafts WHERE id=?",(key,)).fetchone()
                 intent,refused=s.execute("SELECT intent,body FROM intents WHERE id=?",(key,)).fetchone() or (None,None)
             exact=sent or refused and (refused,)
             if exact and again.sound(parsed(exact[0]),key): need(same(said,parsed(exact[0])),"key_conflict")
             if intent: need(parsed(intent)==said,"key_conflict")
-            elif words:
-                # An older program kept the words alone. Nobody can tell who was asked, or whether anyone was.
-                need(words==(said["body"],),"key_conflict")
-                raise Error("intent_unverified")
             return False
         if key not in self.fresh: self.absent(key)
         first=now()
@@ -341,8 +333,7 @@ class Owner:
 
     def drafts(self):
         with closing(sqlite3.connect(self.db)) as s, s:
-            # `intent` is missing on a draft of an older version. Such a number can only be looked up.
-            return [dict(key=k,text=b,at=at,intent=parsed(i) if i else None) for k,b,at,i in s.execute(
+            return [dict(key=k,text=b,at=at,intent=parsed(i)) for k,b,at,i in s.execute(
                 "SELECT drafts.id,drafts.body,drafts.at,intent FROM drafts LEFT JOIN intents USING(id) ORDER BY drafts.at")]
 
     def window_check(self):
@@ -435,7 +426,7 @@ class Owner:
             elif fits and m["op"]=="post": fits=not any((parsed(a) or {}).get("id")==answer["id"] and (parsed(b) or {}).get("op")=="post"
                 for b,a in s.execute("SELECT body,answer FROM outbox WHERE id<>? AND answer IS NOT NULL",(key,)))
             if not fits: raise Error("incomplete_receipt",200)
-            # Also over an answer that an older version saved with fields missing.
+            # Also over an answer that was saved with fields missing.
             s.execute("UPDATE outbox SET answer=?,sent=1 WHERE id=?",(encoded(answer),key))
         return answer
 
@@ -586,7 +577,7 @@ class Owner:
                 for j in data["jobs"]:
                     review=delegated(asked.get(j["root"]))
                     kind=halt(j,review)
-                    if j["state"]=="running" and j.get("start") in ("cleared","unrecorded"): text="仍在进行，关闭窗口后可能还会动作，不会再有确认"
+                    if j["state"]=="running" and j["start"]=="cleared": text="仍在进行，关闭窗口后可能还会动作，不会再有确认"
                     elif kind and kind not in NOT_RUN and not word(j,review): text=STOPS[kind]
                     else: continue
                     out.append(dict(id=j["id"],root=j["root"],room=r["title"],bot=j["bot"],state=j["state"],text=text))
@@ -669,7 +660,7 @@ class Owner:
         return self.write(dict(room_spec(title,bots,dm),key=self.number()))
 
     def member(self,r,bot,role,wake,publish=False,delegate=False):
-        # Left out means withdrawn. A gateway from before this right refuses the field instead of ignoring it.
+        # Left out means withdrawn.
         return self.write(dict(op="member",key=self.number(),room=r["id"],rev=r["rev"],
                                bot=bot,role=role,wake=wake,publish=publish,**({"delegate":True} if delegate else {})))
 

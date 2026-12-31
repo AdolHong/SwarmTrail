@@ -15,7 +15,7 @@ from . import link, host, provision
 HELP=("仅离线复核本地模拟窗口。须使用同版可信程序，由持有人独占，窗口未到期，保留可证最新的完整停写原件与登记。"
       "第一步 window-state freeze 全新副本，停收并等待收尾。第二步 window-state check 副本，核对停写原件。"
       "第三步 window-state restore 副本 全新目标，恢复离线副本。第四步 window-state check 全新目标，复核新目标。"
-      "不重新上线，不激活授权。旧版仅配迁移前原数据。")
+      "不重新上线，不激活授权。只处理同一版本的窗口。")
 HOLD=("保持封存。无法核验授权、材料或一致性时，请持有人找回能证明最新的完整停写原件与登记，"
       "保留全部伴随日志，用原写入版本核对。仅有备份或证据不足时勿重建或重发。")
 
@@ -37,6 +37,7 @@ def current():
         private_dir(folder)
     cfg=link.read(home/"config")
     require(cfg["space"]==space)
+    link.matching(cfg.get("version"))
     require(cfg["local"] is True and not any(cfg.get(k) for k in ("paired","service","ubuntu","web")))
     require(not any(os.path.lexists(home/name) for name in ("closed","closing","retired")))
     sandbox=link.read(home/"sandbox.json")

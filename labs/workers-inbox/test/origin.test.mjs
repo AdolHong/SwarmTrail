@@ -1,3 +1,4 @@
+import {VERSION} from '../src/shared.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
@@ -23,8 +24,8 @@ test('every answer by a window names that window, and pages answered elsewhere n
   t.after(()=>mf.dispose())
   await mf.ready
   const send=async(path,token,body)=>mf.dispatchFetch(site+path,{method:'POST',body:JSON.stringify(body),
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token}})
-  const connect=async(path,token)=>mf.dispatchFetch(site+path,{headers:{Upgrade:'websocket',Authorization:'Bearer '+token}})
+    headers:{'X-SwarmTrail-Version':VERSION,'Content-Type':'application/json',Authorization:'Bearer '+token}})
+  const connect=async(path,token)=>mf.dispatchFetch(site+path,{headers:{'X-SwarmTrail-Version':VERSION,Upgrade:'websocket',Authorization:'Bearer '+token}})
   const view={op:'view',room:null,before:null}
   const seen=async(res,status,error,space)=>{
     assert.equal(res.status,status)

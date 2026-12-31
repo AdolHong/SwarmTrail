@@ -19,8 +19,8 @@ import unittest
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import versions
-from local_order import HINT,Order,Owner,gen,link,now
-from studio import cli,owner as rules
+from local_order import HINT,Order,Owner,link,now
+from studio import owner as rules
 from studio.minutes import minutes
 
 READER=os.environ.get("DESK_PLAYWRIGHT")
@@ -36,8 +36,8 @@ class Rule(unittest.TestCase):
         gone="absent"
         cases=[]
         for state,claimed,start,refused,reason,role,review in itertools.product(
-                ("queued","waiting","running","done","failed","skipped","cancelled","expired","unknown"),(gone,None,5),
-                (gone,None,"none","cleared","unused","began","unrecorded","later"),(gone,None,9),(gone,None,"timeout","policy"),
+                ("queued","waiting","running","done","failed","skipped","cancelled","expired","unknown"),(None,5),
+                (None,"none","cleared","unused","began"),(gone,None,9),(gone,None,"timeout","policy"),
                 ("review","research"),(None,True,False)):
             job=dict(state=state,claimed=claimed,start=start,refused=refused,reason=reason,role=role,door=gone)
             if claimed==5: cases+=[({k:v for k,v in dict(job,door=d).items() if v!=gone},review) for d in (None,DOOR,{**DOOR,"reads":"1"},{**DOOR,"basis":"sure"})]
@@ -52,7 +52,6 @@ class Rule(unittest.TestCase):
         for (job,review),kind in zip(cases,got):
             # "Did not run" needs the gateway's proof that nothing was allowed, or the device's own word. Anything missing is no proof.
             if kind in rules.NOT_RUN:
-                self.assertTrue("claimed" in job and "start" in job)
                 self.assertTrue(kind=="idle" or review is False or job["role"]!="review" and review is None)
                 self.assertTrue(job["start"] in ("none","unused") or job["claimed"] is None and job["start"] is None)
             if kind=="acted": self.assertTrue(job["start"]=="began" and job.get("refused"))
@@ -65,27 +64,17 @@ class Rule(unittest.TestCase):
             if kind and rules.fact(job,review).startswith("没有执行"): self.assertIn(kind,rules.NOT_RUN)
             if word and job["state"]=="unknown" and kind not in rules.NOT_RUN: self.assertTrue(rules.fact(job,review).startswith("已到期，结果未知"))
             if kind and job["state"]=="cancelled": self.assertEqual(rules.unconfirmed(job,review),kind not in rules.NOT_RUN and not word)
-            if job.get("start")=="began" and kind and "claimed" in job: self.assertIn("动作已发生",rules.fact(job,review))
+            if job["start"]=="began" and kind: self.assertIn("动作已发生",rules.fact(job,review))
             if job["state"] in ("cancelled","expired","unknown"): self.assertTrue(kind)
             else: self.assertIsNone(kind)
         self.assertEqual({k for k in words if words[k].startswith("没有执行")},rules.NOT_RUN)
-        for word in (dict(DOOR,open=[],doubt=None),dict(DOOR,reads=0,requests=0,open=[],doubt=None),dict(DOOR,basis="none"),dict(DOOR,other=1)):
+        for word in (dict(DOOR,open=[],doubt=None),dict(DOOR,reads=0,requests=0,open=[],doubt=None),dict(DOOR,other=1)):
             job=dict(state="cancelled",claimed=5,start="cleared",role="research",door=word)
             js=subprocess.run(["node","-e",rule+"console.log(evidenceOf("+json.dumps(job)+",false))"],text=True,capture_output=True,check=True).stdout.strip()
             self.assertEqual(js,rules.evidence(job,False))
         # Not one of them says that the device, or everything, has stopped.
         for text in words.values(): self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
         print(len(cases),"combinations",flush=True)
-
-    def test_an_older_gateway_or_device_is_never_called_stopped(self):
-        root=dict(id=gen(),kind="request",data=dict(mode="sequence"))
-        root["root"]=root["id"]
-        for job in (dict(started=5),dict(claimed=5),dict(claimed=5,start="unrecorded"),dict(claimed=5,start=None)):
-            for state in ("cancelled","unknown","expired"):
-                text="\n".join(cli.trace_lines(dict(room=gen(),message=root,delivery=[],
-                    jobs=[dict(id=gen(),root=root["id"],bot="iris",role="review",state=state,reply=None,**job)])))
-                self.assertIn("停止情况 "+rules.STOPS["unclear"],text)
-                self.assertNotRegex(text,"(?<!网关)(?<!是否)已停止")
 
     def test_a_review_by_another_bot_is_not_called_stopped(self):
         for start,refused in (("cleared",None),("cleared",9),("unused",None),("began",9)):

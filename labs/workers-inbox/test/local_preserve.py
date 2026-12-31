@@ -34,7 +34,7 @@ class Preserve(Lab):
         for cmd in (("--help",),("window-state","--help")):
             with self.subTest(cmd=cmd):
                 help_text="".join(self.cli(*cmd).split())
-                for word in ("window-state","freeze","check","restore","仅离线","旧版仅配迁移前原数据","不重新上线",
+                for word in ("window-state","freeze","check","restore","仅离线","只处理同一版本的窗口","不重新上线",
                              "同版可信","持有人独占","未到期","保留可证最新的完整停写原件与登记","不激活授权"):
                     self.assertIn(word,help_text)
                 self.assertRegex(help_text,r"window-statefreeze全新副本.*window-statecheck副本.*window-staterestore副本全新目标.*window-statecheck全新目标")
@@ -86,7 +86,7 @@ class Preserve(Lab):
                     ack=dict(op="ack",ids=[root])
                     bot.api(ack)
                     claim=dict(job=job,attempt=link.gen())
-                    bot.api(dict(op="claim",guarded=True,**claim))
+                    bot.api(dict(op="claim",**claim))
                     bot.api(dict(op="start",**claim))
                     result=dict(body="虚构答复",data={}) if who=="iris" else None
                     finish=dict(op="finish",outcome="done" if result else "unknown",result=result,**claim)
@@ -120,7 +120,7 @@ class Preserve(Lab):
             root,ids=self.ask(room,["iris"])
             bot.api(dict(op="ack",ids=[root]))
             claim=dict(job=ids["iris"],attempt=link.gen())
-            bot.api(dict(op="claim",guarded=True,**claim))
+            bot.api(dict(op="claim",**claim))
             bot.api(dict(op="start",**claim))
             self.reject("freeze",self.target)
             with self.assertRaisesRegex(link.Error,"draining"):
