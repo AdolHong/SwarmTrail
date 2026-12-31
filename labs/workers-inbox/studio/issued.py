@@ -2,7 +2,7 @@
 
 The Mac holds the signing key; it is only ever read by issue.mjs. Every computer makes its own key and keeps it. The code
 that revokes is shown once and is in no file of any computer. Nothing here deploys, reconfigures or deletes anything. install.py does the one installation, and refuses
-every address except a loopback stand-in.
+every address except a loopback stand-in and the one that real.py lets through.
 """
 import base64
 import json

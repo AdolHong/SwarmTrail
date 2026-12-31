@@ -20,7 +20,7 @@ sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolv
 from cloud_api import ACCOUNT,uuid
 from newcomer_case import Case
 from platform_api import Platform
-from studio import cloud,gateway,install,issued,link,pair,provision,setup
+from studio import cloud,gateway,install,issued,link,pair,provision,real,setup
 
 CREATE="POST /workers/workers"
 DEPLOY="POST /workers/workers/NUMBER/versions?deploy=true"
@@ -32,8 +32,12 @@ allowed,strays,watching=set(),[],False
 def watch(event,args):
     """A hook stays for the life of the process, and other tests run in it too. It counts only while one of these does."""
     if not watching: return
-    if event=="socket.connect" and isinstance(args[1],tuple) and args[1][:2] not in allowed: strays.append(args[1])
-    if event=="socket.getaddrinfo" and args[0] not in ("127.0.0.1",None): strays.append(args[0])
+    if event=="socket.connect" and isinstance(args[1],tuple) and args[1][:2] not in allowed:
+        strays.append(args[1])
+        if args[1][0]!="127.0.0.1": raise OSError("outside")       # Never leaves this machine, also when a test is wrong.
+    if event=="socket.getaddrinfo" and args[0] not in ("127.0.0.1",None):
+        strays.append(args[0])
+        raise OSError("outside")
 
 
 sys.addaudithook(watch)
@@ -138,10 +142,11 @@ class Install(Case):
         self.install()
         self.finished()
 
-    def test_every_other_address_is_refused_before_a_single_request(self):
-        real="https://api.cloudflare.com/client/v4"
-        for isolated,stand_in,api in ((True,None,self.cloud.url),(False,self.cloud.url,self.cloud.url),(True,self.cloud.url,real),
-                (True,real,real),(True,real,self.cloud.url),(True,*["http://127.0.0.1:80.example.invalid/client/v4"]*2)):
+    def test_with_the_switch_closed_every_other_address_is_refused_before_a_single_request(self):
+        self.enterContext(patch.object(real,"OPEN",False))
+        official=real.API
+        for isolated,stand_in,api in ((True,None,self.cloud.url),(False,self.cloud.url,self.cloud.url),(True,self.cloud.url,official),
+                (True,official,official),(True,official,self.cloud.url),(False,None,official),(True,*["http://127.0.0.1:80.example.invalid/client/v4"]*2)):
             with self.subTest(isolated=isolated,stand_in=stand_in,api=api),patch.object(link,"ISOLATED",isolated), \
                     patch.object(install,"STAND_IN",stand_in),patch.object(provision,"API",api):
                 self.install(code="unbound_write")
@@ -158,11 +163,12 @@ class Install(Case):
             with self.assertRaisesRegex(link.Error,"unbound_write"): install.create(j)
         self.assertEqual(self.cloud.requests,[])
         with patch.object(link,"ISOLATED",False):
-            for op,text in (("install","真实首装未开放.*unbound_write"),("discard","不提供删除.*discard_closed")):
+            for op,text in (("install","真实首装只在总开关打开时可用.*unbound_write"),("discard","不提供删除.*discard_closed")):
                 with patch.object(sys,"argv",["pair",op]),self.assertRaisesRegex(link.Error,text): pair.main()
 
     def test_opening_the_installation_does_not_open_the_deletion(self):
-        real="https://api.cloudflare.com/client/v4"
+        self.assertIs(real.OPEN,True)
+        official=real.API
         def lost(): self.cloud.fault("POST","versions$","lost"); self.install(code="install_unknown")
         def deleted(): self.unfinished(); self.cloud.fault("DELETE","workers","lost"); self.discard(code="discard_unknown")
         def confirmed():
@@ -177,7 +183,7 @@ class Install(Case):
             self.cloud.requests.clear()
             self.asked.clear()
             before=copy.deepcopy((self.cloud.services,self.cloud.stores))
-            for isolated,api in ((True,real),(False,real),(False,self.cloud.url),(True,self.cloud.url)):
+            for isolated,api in ((True,official),(False,official),(False,self.cloud.url),(True,self.cloud.url)):
                 with self.subTest(prepare=prepare.__name__,isolated=isolated,api=api),patch.object(install,"permit",lambda:None), \
                         patch.object(install,"STAND_IN",None),patch.object(provision,"API",api),patch.object(link,"ISOLATED",isolated):
                     install.permit()

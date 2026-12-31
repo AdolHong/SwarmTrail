@@ -273,7 +273,7 @@ PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发
 BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保留原登记。两台电脑互发留言请用 ./trail pair install。"
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
-DRILL="真实首装未开放。仅限虚构样例，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
+DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
 ISSUED={
     "incomplete_receipt":"网关的答复和这次请求或本机记录对不上，无法核实，没有采用，本机记录没有改动。没有重发，请稍后按原编号只读查询。",
     "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",

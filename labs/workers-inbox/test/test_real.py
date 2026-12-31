@@ -1,6 +1,7 @@
 """The real installation, against the loopback platform. One switch, one service, and every other one refused unread.
 
-The switch is thrown inside single tests only, together with the platform's address. In the repository it is off.
+In the repository the switch is on. Every test here puts the stand-in in place of the platform's address and the login, and the
+one about the closed switch closes it itself.
 """
 import json
 import sys
@@ -18,10 +19,10 @@ from test_install import CREATE,DEPLOY,Killed
 ENTRY="PATCH /workers/workers/NUMBER"
 
 class Switch(unittest.TestCase):
-    def test_it_is_off_in_the_repository(self):
-        """Only the owner changes this line, after deciding to install for real."""
-        self.assertIs(real.OPEN,False)
-        self.assertEqual((real.__file__ and Path(real.__file__).read_text().count("\nOPEN=False\n"),real.API),(1,"https://api.cloudflare.com/client/v4"))
+    def test_it_is_on_in_the_repository(self):
+        """Only the owner decides about this line. The trial was approved on 2026-12-31."""
+        self.assertIs(real.OPEN,True)
+        self.assertEqual((real.__file__ and Path(real.__file__).read_text().count("\nOPEN=True\n"),real.API),(1,"https://api.cloudflare.com/client/v4"))
         self.assertIs(link.ISOLATED,False)
 
     def test_an_address_has_one_spelling(self):
@@ -85,6 +86,16 @@ class Real(test_install.Install):
         # Which account is logged in: twice for the plan, once to go on from the journal, once for the recheck. Never by a
         # finished installation that is only shown.
         self.assertEqual(len(self.asked),4)
+
+    def test_nothing_is_written_beyond_what_was_confirmed(self):
+        """The first yes makes the key, the second covers the two writes it names, the third only the entry."""
+        for yes,want in ((0,()),(1,()),(2,(CREATE,DEPLOY)),(3,(CREATE,DEPLOY,ENTRY))):
+            with self.subTest(yes=yes):
+                self.fresh()
+                self.assertEqual(self.install(yes=yes,code=None if yes==3 else "not_confirmed"),yes)
+                self.sent(*want)
+                shown=self.seen.getvalue()
+                self.assertEqual(["只在本机生成签发密钥，不写账户" in shown,"确认后依次发出两次管理写入" in shown,"将发出  第 3 次写入" in shown],[True,yes>0,yes>1])
 
     def test_an_account_without_a_name_is_told_and_nothing_is_registered(self):
         self.cloud.subdomain=None

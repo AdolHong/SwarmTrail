@@ -10,7 +10,7 @@ one. Its record is the program package it was given. Deleting is not decided her
 import json
 import re
 
-OPEN=False
+OPEN=True
 API="https://api.cloudflare.com/client/v4"
 NAME="swarmtrail-[0-9a-f]{20}"
 FACTS=("service","name","account","url")
