@@ -218,6 +218,9 @@ def submit(link,packet,mark,**kw):
 
 # A complete receipt was kept here before. A lost answer now takes nothing back, and proves nothing new either.
 CLOSED="本机已结案，这次无法核实最新状态"
+# The rights ended after the text had been handed over, or nobody can tell that it had not.
+READ="对方可能已读到，回答不采用"
+
 
 @contextmanager
 def receipt_errors(key,known="仍待核对"):

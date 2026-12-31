@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from person import asks,first,number
-from studio import cli,link
+from studio import cli,link,timeline
 from studio.link import gen
 from studio.notice import publish
 from studio.owner import Owner
@@ -227,6 +227,11 @@ class Timeline(unittest.TestCase):
             self.assertEqual([p["key"] for p in notice.pending(transport)],[calls[0][2],calls[2][2]])
             self.assertEqual(calls[0],calls[1])
             self.assertNotEqual(calls[1][2],calls[2][2])
+
+    def test_a_review_withdrawn_after_it_may_have_been_read_says_so(self):
+        for mode,start,said in (("delegate","cleared",True),("delegate","began",True),("delegate","unused",False),("sequence","cleared",False)):
+            row=dict(kind="end",state="cancelled",at=1,clock="gateway",bot="iris",during=dict(start=start))
+            self.assertEqual("回答不采用" in timeline.lines(dict(data=dict(mode=mode),timeline=[row]))[0],said)
 
 
 if __name__=="__main__": unittest.main()

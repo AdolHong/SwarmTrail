@@ -1,7 +1,7 @@
 """One message's history as text. The desk and ./trail trace print the same lines."""
 from datetime import datetime
 
-from studio import owner
+from studio import link,owner
 
 CLOCK={"gateway":"网关时间","device":"设备时间","owner":"本机时间"}
 REASON={"policy":"权限变化","removed":"成员移出","archived":"会话归档","cancelled":"发起人取消",
@@ -101,4 +101,7 @@ def line(e):
 
 def lines(message):
     rows=message.get("timeline")
-    return [line(e) for e in rows] if isinstance(rows,list) else []
+    review=owner.delegated(message)
+    # Withdrawn once the words of a review were, or may have been, with the other Bot.
+    read=lambda e: review and isinstance(e,dict) and (e.get("kind"),e.get("state"))==("end","cancelled") and (e.get("during") or {}).get("start") in ("cleared","began")
+    return [line(e)+("，"+link.READ if read(e) else "") for e in rows] if isinstance(rows,list) else []

@@ -21,6 +21,7 @@ sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolv
 import versions
 from local_order import HINT,Order,Owner,link,now
 from studio import owner as rules
+from studio.link import READ
 from studio.minutes import minutes
 
 READER=os.environ.get("DESK_PLAYWRIGHT")
@@ -64,7 +65,7 @@ class Rule(unittest.TestCase):
             if kind and rules.fact(job,review).startswith("没有执行"): self.assertIn(kind,rules.NOT_RUN)
             if word and job["state"]=="unknown" and kind not in rules.NOT_RUN: self.assertTrue(rules.fact(job,review).startswith("已到期，结果未知"))
             if kind and job["state"]=="cancelled": self.assertEqual(rules.unconfirmed(job,review),kind not in rules.NOT_RUN and not word)
-            if job["start"]=="began" and kind: self.assertIn("动作已发生",rules.fact(job,review))
+            if job["start"]=="began" and kind: self.assertIn(READ if kind=="review_read" else "动作已发生",rules.fact(job,review))
             if job["state"] in ("cancelled","expired","unknown"): self.assertTrue(kind)
             else: self.assertIsNone(kind)
         self.assertEqual({k for k in words if words[k].startswith("没有执行")},rules.NOT_RUN)
@@ -80,7 +81,9 @@ class Rule(unittest.TestCase):
         for start,refused in (("cleared",None),("cleared",9),("unused",None),("began",9)):
             kind=rules.halt(dict(state="cancelled",claimed=5,start=start,refused=refused,role="review"),True)
             self.assertIn("不能确定复核进程是否已退出",rules.STOPS[kind])
-            self.assertEqual("动作已发生" in rules.STOPS[kind],start=="began")
+            # Withdrawn after the text may have been handed over. That is said, and only "unused" proves that it was not.
+            self.assertEqual((READ in rules.STOPS[kind],"正文没有交出" in rules.STOPS[kind]),(start!="unused",start=="unused"))
+        self.assertIn("动作已发生",rules.STOPS[rules.halt(dict(state="unknown",claimed=5,start="began",refused=9,role="review"),True)])
 
 
 class Shown(Order):

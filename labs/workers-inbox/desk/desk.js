@@ -69,8 +69,9 @@ const execution=j=>!j.claimed?'':' · '+short(j.claimed)+' 领取'+({none:j.stat
 const stops={idle:'没有执行，网关从未准许',unused:'没有执行，设备确认许可没有用上',acted:'动作已发生，结果未采用；没有证据证明已全部停止',
   waiting:'网关已停止放行，设备未确认，可能还有一次在途动作',lapsed:'网关已停止放行，设备未确认，结果未知',
   unsure:'网关已停止放行，设备不能确定是否执行',begun:'网关已停止放行，动作已发生，不能确定是否已停止',
-  review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，不能确定复核进程是否已退出',
-  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止'}
+  review:'网关已停止放行，不能确定复核进程是否已退出',review_unused:'网关已停止放行，没有执行，正文没有交出，不能确定复核进程是否已退出',
+  review_acted:'网关已停止放行，动作已发生，不能确定复核进程是否已退出',unclear:'网关已停止放行，记录不足，不能确定是否已停止',
+  review_read:'对方可能已读到，回答不采用；不能确定复核进程是否已退出'}
 const delegated=m=>m?.data&&typeof m.data==='object'&&!Array.isArray(m.data)?m.data.mode==='delegate':null
 const notRun=['idle','unused']
 function door(j){
@@ -83,7 +84,7 @@ function halt(j,review){
   if(j.start==='none'||j.start===null&&j.claimed===null) return 'idle'
   if(j.start===null) return 'unclear'
   if(review===null&&j.role==='review') return j.start==='began'?'begun':'unclear'
-  if(review) return {unused:'review_unused',began:'review_acted'}[j.start]??'review'
+  if(review) return j.start==='unused'?'review_unused':j.state==='cancelled'?'review_read':j.start==='began'?'review_acted':'review'
   if(j.start==='unused') return 'unused'
   if(j.start==='began') return j.refused?'acted':'begun'
   if(j.refused||j.state==='unknown'&&j.reason!=='timeout') return 'unsure'
@@ -96,6 +97,7 @@ function word(j,review){
 }
 function fact(j,review){
   const kind=halt(j,review)
+  if(kind==='idle'&&review) return stops[kind]+'，正文没有交出'
   if(!kind||notRun.includes(kind)||!word(j,review)) return kind&&stops[kind]
   const acted=['acted','begun'].includes(kind)?'动作已发生，结果未采用':''
   if(j.state==='unknown') return '已到期，结果未知'+(acted?'。'+acted:'')

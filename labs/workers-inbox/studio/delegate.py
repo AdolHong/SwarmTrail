@@ -17,13 +17,14 @@ import time
 
 from agents.agent import encoded
 from studio import again,target
-from studio.link import DEFAULT,ID,PACKAGE,Error,Link,gen,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
+from studio.link import DEFAULT,ID,PACKAGE,READ,Error,Link,gen,need,now,proof,settings,view,wants,whole,WORDS,CLOSED
 
 OPEN=("queued","running")
 STATE={"queued":"等待对方领取。对方一次只处理一条","running":"对方已领取，正在处理","done":"已回复","failed":"对方没有完成，没有结果。不会自动重跑",
        "unknown":"结果未知，可能已经用过一次额度。不要另发一条，先请对方核对执行记录"}
-NEVER="已{}，没有执行。对方以后重新启用也不会补跑，仍需要时请新发一条"
+NEVER="已{}，没有执行，正文没有交出。对方以后重新启用也不会补跑，仍需要时请新发一条"
 MAYBE="已{}，对方可能已经开始，结果不会送回。不会自动重跑"
+WITHDRAWN="已{}，"+READ+"。不会自动重跑"
 # Set by the assistant program for the commands it runs. See DELEGATE.md for what they prove.
 ASSISTANTS=("CLAUDE_CODE_SESSION_ID","CODEX_THREAD_ID")
 UUID=r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -223,7 +224,7 @@ def show(data,mine=None,state=None):
     if data is None: return ["暂时连不上网关。没有重发，请稍后在本对话里用原编号查询。"]
     if data["status"]=="unknown": return ["本对话没有这个编号的委托。没有重发。只有发起它的那个对话能查到。"]
     state,word=data["state"],{"expired":"过期","cancelled":"取消"}.get(data["state"])
-    text=STATE.get(state) or (NEVER if data.get("ran")=="no" else MAYBE).format(word or "结束")
+    text=STATE.get(state) or (NEVER if data.get("ran")=="no" else WITHDRAWN if state=="cancelled" else MAYBE).format(word or "结束")
     lines=[text+"  ·  委托 "+data["id"]+"  ·  "+data["to"]]
     a=data.get("answer")
     if a:

@@ -5,7 +5,7 @@ import json
 import sqlite3
 import sys
 
-from studio.link import CLOSED,DEFAULT,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
+from studio.link import CLOSED,DEFAULT,READ,Error,Unsure,folder,message,need,now,read,save,settings,receipt_errors,WORDS
 from studio.notice import stamp
 from studio.owner import Owner,LABEL,STOPS,delegated,ending,execution,halt,may_have_run,roles,select,unconfirmed
 from studio import again,provision,target as targets,timeline
@@ -221,7 +221,7 @@ def run():
         lines=[f"{m['id'][:8]}  {m['who']}  "+(f"回复 {m['parent'][:8]}  " if m.get("parent") and m["kind"]=="note" else "")+m["body"] for m in data["messages"]]
         for root in dict.fromkeys(j["root"] for j in data["jobs"]):
             review=delegated(next((m for m in data["messages"] if m["id"]==root),None))
-            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j)+("（未确认停止）" if unconfirmed(j,review) else "")
+            lines.append(root[:8]+"  "+" · ".join(j["bot"]+" "+outcome(j)+("（"+READ+"）" if halt(j,review)=="review_read" else "（未确认停止）" if unconfirmed(j,review) else "")
                                                   for j in data["jobs"] if j["root"]==root))
         if data.get("next"): lines.append(f"更早记录可加 --before {data['next']}")
         show(data,*(lines or ["这件事还没有消息。"]))

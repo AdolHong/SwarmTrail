@@ -105,8 +105,10 @@ def may_have_run(job):
 STOPS={"idle":"没有执行，网关从未准许","unused":"没有执行，设备确认许可没有用上","acted":"动作已发生，结果未采用；没有证据证明已全部停止",
        "waiting":"网关已停止放行，设备未确认，可能还有一次在途动作","lapsed":"网关已停止放行，设备未确认，结果未知",
        "unsure":"网关已停止放行，设备不能确定是否执行","begun":"网关已停止放行，动作已发生，不能确定是否已停止",
-       "review":"网关已停止放行，不能确定复核进程是否已退出","review_unused":"网关已停止放行，没有执行，不能确定复核进程是否已退出",
-       "review_acted":"网关已停止放行，动作已发生，不能确定复核进程是否已退出","unclear":"网关已停止放行，记录不足，不能确定是否已停止"}
+       "review":"网关已停止放行，不能确定复核进程是否已退出","review_unused":"网关已停止放行，没有执行，正文没有交出，不能确定复核进程是否已退出",
+       "review_acted":"网关已停止放行，动作已发生，不能确定复核进程是否已退出","unclear":"网关已停止放行，记录不足，不能确定是否已停止",
+       # Withdrawn after the words had gone out, or possibly so. The owner accepted this on 2026-12-30, see DELEGATE.md.
+       "review_read":"对方可能已读到，回答不采用；不能确定复核进程是否已退出"}
 NOT_RUN={"idle","unused"}
 
 
@@ -123,6 +125,7 @@ def door(job):
 def fact(job,review):
     """How the gateway ended it. With the device's word beside it, nothing here is about the device being silent."""
     kind=halt(job,review)
+    if kind=="idle" and review: return STOPS[kind]+"，正文没有交出"
     if kind is None or kind in NOT_RUN or not word(job,review): return kind and STOPS[kind]
     acted=kind in ("acted","begun") and "动作已发生，结果未采用"
     if job["state"]=="unknown": return "已到期，结果未知"+("。"+acted if acted else "")
@@ -169,7 +172,8 @@ def halt(job,review):
     if start is None: return "unclear"
     # A supervisor that stopped answering is killed, and the program it had opened may live on.
     if review is None and job.get("role")=="review": return "begun" if start=="began" else "unclear"
-    if review: return {"unused":"review_unused","began":"review_acted"}.get(start,"review")
+    if review: return ("review_unused" if start=="unused" else "review_read" if job["state"]=="cancelled" else
+                       "review_acted" if start=="began" else "review")
     if start=="unused": return "unused"
     # A time and a refusal say that the action was reported, perhaps later by another process. Not that anything has ended.
     if start=="began": return "acted" if refused else "begun"
