@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from agents.agent import encoded
 from studio import cloud,gateway,issued,link,provision,real,route
+from studio.original import when
 from studio.link import ID,PACKAGE,Error,gen,need,now,read
 
 MODULES=("issued-worker","mailbox","shared")
@@ -30,8 +31,13 @@ DATE="2026-08-01"
 WAITS,PAUSE=10,3
 # A plain no: this request changed nothing. Any other failure leaves the result open.
 NO={400,401,403,404,409,413,415,422}
+# What was read after the yes is not what was shown. Any other failure of that reading means it could not be read.
+MOVED={"install_mismatch","install_name_taken","install_entry","install_gone","install_binding","install_store","install_changed","update_changed","update_store","wrong_account","no_subdomain"}
 LATER={"install_unsettled","install_store","cloudflare_read","cloudflare_answer"}
 FACTS=("account","name","mark","worker","version","tag","created")
+NAMED=dict(create="第 1 次写入（建空服务）",deploy="第 2 次写入（部署程序）",entry="第 3 次写入（打开公开入口）",update="换程序的写入",delete="删除空服务的写入")
+# What of our service was read last, and when. Shown when a command stops, never taken for how things are now.
+SEEN={}
 # The address of the loopback stand-in. Set only inside a rehearsal child, never by config or environment.
 STAND_IN=None
 
@@ -180,13 +186,33 @@ def mine(j,w,number):
     return w
 
 
+def note(j,**state):
+    SEEN.clear()
+    SEEN.update(mark=j["mark"],at=now(),**state)
+
+
+def glimpse(s):
+    """The last observation in words, with its time. Only what was read, so a part that was not is left out."""
+    if s.get("taken"): what="账户里已有同名的服务，不能证明是这次建立的"
+    elif not s["found"]: what="账户的清单里没有这次安装的服务"
+    else:
+        door=lambda x:"打开" if x is True else "关闭" if x is False else "没有读清"
+        what="有编号 "+s["number"]+" 的服务，公开入口"+door(s["entry"])+"，预览入口"+door(s["previews"])
+        if type(s.get("versions")) is int: what+="，程序版本 "+str(s["versions"])+" 个"
+        if type(s.get("stores")) is int: what+="，存储 "+str(s["stores"])+" 个"
+        if not s["same"]: what+="，名称或标记已和本机记录不同"
+    return when(s["at"])+"，"+what
+
+
 def find(j):
     """Our service, or None if nothing carries its number, name or mark. Anything in between stops."""
     listed=cloud.rows(base(j)+"/workers/workers")
     named={w["id"] for w in listed if w.get("name")==j["name"]}
     marked={w["id"] for w in listed if j["mark"] in (w.get("tags") or [])}
     number=j["worker"]
+    if not named and not marked and not any(w["id"]==number for w in listed): note(j,found=False)
     if not number:
+        if named and not marked: note(j,found=False,taken=True)
         if not named and not marked: return None
         need(marked,"install_name_taken")
         need(named==marked and len(marked)==1,"install_mismatch")
@@ -199,6 +225,10 @@ def find(j):
     except cloud.Missing:
         need(not named and not marked and not any(w["id"]==number for w in listed),"install_unsettled")
         return None
+    if isinstance(w,dict):
+        entry=w.get("subdomain") if isinstance(w.get("subdomain"),dict) else {}
+        note(j,found=True,number=number,entry=entry.get("enabled"),previews=entry.get("previews_enabled"),
+             same=w.get("name")==j["name"] and w.get("tags")==[j["mark"]])
     mine(j,w,number)
     need(named==marked=={number},"install_unsettled")
     return w
@@ -206,12 +236,14 @@ def find(j):
 
 def versions(j):
     found=cloud.rows(base(j)+at(j)+"/versions")
+    if SEEN.get("found"): SEEN["versions"]=len(found)
     return {v["id"]:(v.get("annotations") or {}).get("workers/tag") for v in found}
 
 
 def stores(j):
     """Class and number of every store that belongs to this name."""
     found=[(n.get("class"),n["id"]) for n in cloud.rows(base(j)+"/workers/durable_objects/namespaces") if n.get("script")==j["name"]]
+    if SEEN.get("found"): SEEN["stores"]=len(found)
     need(len({c for c,_ in found})==len(found) and {c for c,_ in found}<=set(CLASSES),"install_mismatch")
     return dict(found)
 
@@ -238,7 +270,10 @@ def bindings(j):
             *(dict(type="durable_object_namespace",name=k,class_name=v) for k,v in STORES.items())]
 
 
-def verify(j):
+def verify(j): return examine(j)["facts"]
+
+
+def examine(j):
     """Number, name, mark, version, deployment, bindings and new stores, read back. The answer to a write is not enough."""
     w=find(j)
     need(w,"install_unsettled")
@@ -260,7 +295,7 @@ def verify(j):
         have=stores(j)
         need(j["created"] in (None,CLASSES) and sorted(have)==CLASSES,"install_store")
         need(all(bound[k]["namespace_id"]==have[c] for k,c in STORES.items()),"install_binding")
-        return dict(deployment=live[0]["id"],stores=have)
+        return dict(service=w,versions=seen,version=v,live=live,facts=dict(deployment=live[0]["id"],stores=have))
     except (KeyError,TypeError,AttributeError): raise Error("cloudflare_answer") from None
 
 
@@ -280,43 +315,114 @@ def digest(j): return hashlib.sha256(encoded(content(j)).encode()).hexdigest()
 def named(j): return "  账户  "+j["account"]+"\n  名称  "+j["name"]+"，随机生成\n  标记  "+j["mark"]
 
 
-def ask(text,j=None):
-    """One yes. Without it nothing leaves, and the owner is told what is in the account now and both ways on."""
+def ask(text):
     try: issued.yes(text)
-    except Error as e:
-        if str(e)!="not_confirmed": raise
-        provision.trace(standing(j))
-        raise Error("install_stopped") from None
+    except Error as e: raise Error("install_stopped") if str(e)=="not_confirmed" else e
 
 
-def standing(j):
-    """What the platform has of this installation, by what was read back just before the question."""
-    again="继续  再执行一次 ./trail pair install，会先只读核对，再重新询问还没有发出的那一次。\n退出  "
-    if not j or not j["worker"]:
-        return "已停下。云端现在没有这次安装建立的任何东西。\n"+again+"不再执行就行，云端没有要清理的。"
-    return ("已停下。云端现在"+("已有这个服务，程序已经部署，两个存储已经建立，公开入口没有打开，外面访问不到。" if j["version"] else
-            "已有一个空服务，里面没有程序和存储，外面访问不到。")+"\n"+named(j)+"\n  编号  "+j["worker"]+"\n"+again+
-            ("演练里的空服务可以用 ./trail pair discard 另行确认清理。" if j["local"] else
-             "真实服务程序不提供删除，它会一直留在账户里。不想要，请你自己到 Cloudflare 控制台按上面的名称删除"+("，并确认两个存储也已删除" if j["version"] else "")+
-             "。删除以后本机的安装记录还在，再执行 pair install 会停下，不会另建一个。"))
+def once(j,look,text,program,write):
+    """The only way to a write in the account: read and show, one yes, read again, write once. `write` reads back itself.
+
+    Somebody can take minutes to answer. So the same reads are made again after the yes, and everything they return, the login
+    and what it may do included, has to be equal to what was shown. Otherwise nothing leaves, and that yes is used up. The
+    platform has no conditional write: what changes between the second look and the write is only seen by reading back."""
+    def glance(): return gateway.use(j["account"]),look()
+    shown=glance()
+    ask(text()+"\n  刚才核对  "+glimpse(SEEN)+"\n输入 yes 以后会再只读核对一次，和上面一样才写，只发这一次。直接回车停在这里。")
+    if not os.path.lexists(path()): keep(j)     # A plan somebody said yes to keeps its name, whatever comes next.
+    try: again=glance()
+    except (Error,LookupError,TypeError,ValueError,AttributeError) as e:
+        code=str(e) if isinstance(e,Error) else "cloudflare_answer"
+        provision.trace("确认之后的核对没有通过（"+code+"）。")
+        raise Error("install_moved" if code in MOVED else "install_unread") from None
+    need(again==shown,"install_moved")
+    need(digest(j)==program,"install_changed")      # What was shown is what leaves.
+    write()
 
 
-def confirm(j,kind):
-    """Shows one write and asks for it. This yes is for no other write, in this command or a later one."""
+def attempts():
+    """The writes on record here, by the number of their attempt. None if the record cannot be read."""
+    try: j=load()
+    except (Error,OSError): return None
+    return {s["run"]:s for s in j["log"]} if j else {}
+
+
+@contextmanager
+def telling(command):
+    """However a command stops short, the owner is told two things apart: what this command wrote, and what was seen last."""
+    SEEN.clear()
+    before=attempts()
+    try: yield
+    except (Exception,KeyboardInterrupt):
+        provision.trace(standing(command,before))
+        raise
+    finally:
+        # For a later command that stops before it could read anything.
+        if SEEN and path().exists(): link.save(glimpsed(),SEEN)
+
+
+def glimpsed(): return link.BASE/"install-seen.json"
+
+
+def last_seen(j):
+    try: s=dict(SEEN) or read(glimpsed())
+    except (OSError,ValueError,RecursionError): return None
+    try: return glimpse(s) if not j or s["mark"]==j["mark"] else None
+    except (KeyError,TypeError,AttributeError): return None
+
+
+def standing(command,before):
+    now_=attempts()
+    try: j=load()
+    except (Error,OSError): j=None
+    how=dict(done="已经写入，写后也读到了",open="可能已经写入，结果没有核实",refused="已发出，平台明确拒绝，没有生效",unsent="没有连上平台，没有发出")
+    if now_ is None or before is None: wrote="说不清，本机的安装记录读不出来。请保留原件"
+    else:
+        mine_=[NAMED[s["kind"]]+how[s["state"]] for run,s in now_.items() if run not in before]
+        # One of an earlier command that this one may have settled, or not.
+        mine_+=["以前的"+NAMED[s["kind"]]+how[s["state"]] for run,s in now_.items() if run in before and before[run]["state"]=="open"]
+        wrote="；".join(mine_) if mine_ else "没有写入云端"
+    seen=last_seen(j)
+    text=("已停下。\n这次有没有写  "+wrote+"。\n上次看到  "+(seen or "没有读到过这次安装在云端的状态")+
+          "。这不代表现在，请你自己到 Cloudflare 控制台核对。\n")
+    if j: text+=named(j)+("\n  编号  "+j["worker"] if j["worker"] else "")+"\n"
+    text+="继续  再执行一次 ./trail pair "+command+"，会先只读核对，再重新询问还没有发出的那一次。这次的确认不会留用。\n退出  "
+    if command=="update": return text+"不再执行就行。原来的登记和配对都没有动。"
+    if j is None and now_ is None: return text+"先不要重装，也不要删除本机记录。"
+    if not j or not any(s["state"] in ("open","done") for s in j["log"]): return text+"不再执行就行。按本机记录，程序没有在云端建立过东西。"
+    if j["local"]: return text+"演练里的空服务可以用 ./trail pair discard 另行确认清理。"
+    return (text+"真实服务程序不提供删除，已经建立的会一直留在账户里。不想要，请你自己到 Cloudflare 控制台按上面的名称删除，并确认它的存储也已删除。"
+            "删除以后本机的安装记录还在，再执行 pair install 会停下，不会另建一个。")
+
+
+def question(j,kind):
+    """One write in words. The yes to it is for no other write, in this command or a later one."""
     number="\n  编号  "+str(j["worker"])
     closed="\n  公开入口和预览入口  保持关闭"
     n,what,more=dict(
-        create=(1,"新建空服务",closed+"\n这次只建一个空服务，不部署程序。"),
+        create=(1,"新建空服务",closed+"\n  这次只建一个空服务，不部署程序"),
         deploy=(2,"按编号部署程序",number+"\n  程序  "+"、".join(m+".mjs" for m in MODULES)+"，摘要 "+j["digest"][:12]+
                 "\n  设置  "+"、".join(b["name"] for b in bindings(j) if b["type"]=="plain_text")+"，都不是秘密\n  新建存储类  "+"、".join(CLASSES)+closed),
         entry=(3,"按编号打开公开入口",number+"\n  公开入口  打开，之后外面能访问这个地址\n  预览入口  保持关闭"))[kind]
-    ask(("已核实上次没有生效，需要你重新确认。\n" if latest(j,kind) else "")+"第 "+str(n)+" 次写入，共 "+("2" if j["local"] else "3")+" 次，只发 1 次，不自动重发："+what+"\n"+
-        named(j)+"\n  地址  "+j["url"]+more+"\n输入 yes 只发这一次，直接回车停在这里。",j)
-    need(digest(j)==j["digest"],"install_changed")      # What was shown is what leaves.
+    return (("已核实上次没有生效，需要你重新确认。\n" if latest(j,kind) else "")+"第 "+str(n)+" 次写入，共 "+("2" if j["local"] else "3")+
+            " 次，只发 1 次，不自动重发："+what+"\n"+named(j)+"\n  地址  "+j["url"]+more)
+
+
+def before(j,kind):
+    """What has to be so for this write, read now. Everything it depends on is in the answer."""
+    need(place(j["account"],j["name"])==j["url"],"install_changed")
+    if kind=="entry": return examine(j)
+    w=find(j)
+    if kind=="create":
+        need(w is None,"install_mismatch")
+        need(not stores(j),"install_name_taken")
+        return None
+    need(w,"install_gone")
+    return blank(j,w)
 
 
 def propose(rec):
-    """A new plan and the yes for its first write. Nothing is written or saved before that."""
+    """A new plan. Nothing is asked, written or saved yet."""
     from studio.setup import account
     chosen=account()
     gateway.use(chosen)
@@ -324,14 +430,11 @@ def propose(rec):
     j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=chosen,name=name,
            mark="swarmtrail-install-"+gen(),url=place(chosen,name),local=link.ISOLATED,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
     j["digest"]=digest(j)
-    need(not find(j) and not stores(j),"install_name_taken")
-    confirm(j,"create")
-    keep(j)
     return j
 
 
 def created(j):
-    """True if the empty service exists, False if it provably was never made. Everything else stops."""
+    """True if the empty service is seen to exist, False if no request for it can have taken effect. Everything else stops."""
     step=latest(j,"create")
     if step and step["state"] in ("open","done"):
         def there():
@@ -342,7 +445,6 @@ def created(j):
         step["state"]="done"
         keep(j)
         return True
-    need(find(j) is None,"install_mismatch")
     return False
 
 
@@ -370,9 +472,6 @@ def deployed(j):
         step["state"]="done"
         keep(j)
         return True
-    w=find(j)
-    need(w,"install_gone")
-    blank(j,w)
     return False
 
 
@@ -410,7 +509,6 @@ def run(rec):
     """From wherever the journal stands to a verified service. Returns what the registration adds."""
     permit()
     j=load()
-    asked=j is None     # A new plan was confirmed together with its first write, and with no other.
     if j is None: j=propose(rec)
     else:
         need(all(j[k]==rec[k] for k in ("service","pub","kid")),"install_mismatch")
@@ -420,13 +518,11 @@ def run(rec):
         need(j["url"]==place(j["account"],j["name"]) and j["digest"]==digest(j),"install_changed")
     for kind,done,write in (("create",created,create),("deploy",deployed,deploy)):
         if kind=="create" and j["worker"] or kind=="deploy" and j["version"] or done(j): continue
-        if not (asked and kind=="create"): confirm(j,kind)
-        write(j)
+        once(j,lambda:before(j,kind),lambda:question(j,kind),j["digest"],lambda:write(j))
     facts=patiently(lambda:verify(j))
     if not j["local"] and not public(j):
         # From here on the service can be reached from outside.
-        confirm(j,"entry")
-        reveal(j)
+        once(j,lambda:before(j,"entry"),lambda:question(j,"entry"),j["digest"],lambda:reveal(j))
         facts=patiently(lambda:verify(j))
     provision.trace("已只读核对编号、名称、标记、版本、部署、绑定和两个新存储类。编号 "+j["worker"]+"，累计管理写入 "+
                     str(sum(s["state"] in ("open","done","refused") for s in j["log"]))+" 次。")
@@ -493,6 +589,7 @@ def as_update():
     except Error as e:
         code=str(e)
         raise Error({"install_unknown":"update_unknown","install_refused":"update_refused","install_not_sent":"update_not_sent","install_store":"update_store",
+                     "install_stopped":"update_stopped","install_moved":"update_moved","install_unread":"update_unread",
                      **dict.fromkeys(("install_mismatch","install_gone","install_binding","install_entry","install_unsettled"),"update_changed")}.get(code,code),e.status) from None
 
 
@@ -534,7 +631,10 @@ def replace():
     address, entry and stores stay, and with them the pairing and every letter that is still waiting."""
     need(sys.platform=="darwin","mac_required")
     permit()
-    rec=registration()
+    with telling("update"): return replaced(registration())
+
+
+def replaced(rec):
     j=load()
     need(j and rec.get("receipt") and j["stage"]=="approved" and all(j[k]==rec[k] for k in ("service","pub","kid","url","local")) and
          all(j[k]==rec["receipt"].get(k) for k in ("account","name","mark","worker","created")),"update_changed")
@@ -542,9 +642,12 @@ def replace():
     gateway.use(j["account"])
     ahead=(j["version"],j["tag"])!=(rec["receipt"]["version"],rec["receipt"]["tag"])
     if not updated(j,rec) and not ahead:
-        # Everything as it was registered, read back before anything else is said or asked.
-        facts=verify(dict(j,public=not j["local"]))
-        need(all(facts[k]==rec["receipt"].get(k) for k in facts),"update_changed")
+        def look():
+            """Everything as it was registered."""
+            found=examine(dict(j,public=not j["local"]))
+            need(all(found["facts"][k]==rec["receipt"].get(k) for k in found["facts"]),"update_changed")
+            return found
+        look()
         new=digest(j)
         another=renumbered(rec)
         if new==j["digest"] and not another: return dict(updated=False,version=j["version"])
@@ -553,21 +656,22 @@ def replace():
             need(over,"update_open")
             if left: provision.trace(left)
         last=latest(j,"update")
-        issued.yes(("上次没有生效，需要你重新确认。\n" if last and last["state"] in ("unsent","refused") else "")+"将给已安装的服务换上这份程序，只发 1 次写入，不自动重发：\n"+named(j)+
+        def text(): return (("上次没有生效，需要你重新确认。\n" if last and last["state"] in ("unsent","refused") else "")+"将给已安装的服务换上这份程序，只发 1 次写入，不自动重发：\n"+named(j)+
             "\n  编号  "+j["worker"]+"\n  地址  "+j["url"]+"，不变\n  程序  "+j["digest"][:12]+" 换成 "+new[:12]+"\n  版本号  "+
             (rec["version"]+" 换成 "+link.VERSION+"。原来的配对已经撤销，换好后要重新配对" if another else link.VERSION+"，不变。配对和还没送达的留言保留")+
-            "\n  存储类  不新建，不删除\n换的时候连接会断开片刻，然后自动重连。输入 yes 继续，直接回车返回。")
-        need(digest(j)==new,"install_changed")
+            "\n  存储类  不新建，不删除\n  换的时候连接会断开片刻，然后自动重连")
         def program(step):
             step["digest"]=new
             return content(j,step["run"][:24],"update")
-        made=deliver(j,"update","POST",at(j)+"/versions?deploy=true",program)
-        step=latest(j,"update")
-        if isinstance(made.get("id"),str) and re.fullmatch(cloud.UUID,made["id"]): step["answer"]=made["id"]
-        try: step["made"]=sorted(made["exports_reconciliation"]["created"])
-        except (KeyError,TypeError): step["made"]=[]
-        keep(j)
-        need(updated(j,rec),"update_unknown")
+        def write():
+            made=deliver(j,"update","POST",at(j)+"/versions?deploy=true",program)
+            step=latest(j,"update")
+            if isinstance(made.get("id"),str) and re.fullmatch(cloud.UUID,made["id"]): step["answer"]=made["id"]
+            try: step["made"]=sorted(made["exports_reconciliation"]["created"])
+            except (KeyError,TypeError): step["made"]=[]
+            keep(j)
+            need(updated(j,rec),"update_unknown")
+        once(j,look,text,new,write)
     register(j,rec)
     provision.trace("已只读核对：同一个服务、同一个地址，新程序在运行，两个存储类都是原来的。")
     return dict(updated=True,version=j["version"])

@@ -4,6 +4,7 @@ In the repository the switch is on. Every test here puts the stand-in in place o
 one about the closed switch closes it itself.
 """
 import contextlib
+import copy
 import http.client
 import io
 import json
@@ -89,9 +90,9 @@ class Real(test_install.Install):
         self.assertEqual(self.install(yes=0),0)
         self.do(lambda:install.recheck(rec),yes=0)
         self.sent(CREATE,DEPLOY,ENTRY)
-        # Which account is logged in: twice for the plan, once to go on from the journal, once for the recheck. Never by a
-        # finished installation that is only shown.
-        self.assertEqual(len(self.asked),4)
+        # Which account is logged in, and what it may do: twice for the plan, before and after each yes and before the one that
+        # did not come, once to go on from the journal, once for the recheck. Never by a finished one that is only shown.
+        self.assertEqual(len(self.asked),2+2+2+1+1+2+1)
 
     def test_each_yes_covers_one_write(self):
         """The first yes makes the key. Each one after it sends exactly the write that was just shown, and no other."""
@@ -117,19 +118,164 @@ class Real(test_install.Install):
                 for _ in range(2):
                     said=self.seen.getvalue().split("已停下。")[1]
                     self.assertIn("再执行一次 ./trail pair install",said)
-                    self.assertIn(("没有这次安装建立的任何东西","已有一个空服务，里面没有程序和存储","程序已经部署，两个存储已经建立，公开入口没有打开")[done],said)
-                    self.assertEqual(["真实服务程序不提供删除" in said,"控制台" in said,"pair discard" in said],[done>0,done>0,False])
+                    self.assertIn("没有读到过" if not given else ("账户的清单里没有这次安装的服务","公开入口关闭，预览入口关闭，程序版本 0 个，存储 0 个","公开入口关闭，预览入口关闭，程序版本 1 个，存储 2 个")[done],said)
+                    self.assertEqual(["真实服务程序不提供删除" in said,"pair discard" in said],[done>0,False])
+                    self.told(said)
                     if done:
                         for x in (self.only()["name"],self.only()["id"]): self.assertIn(x,said)
                     # Asked again without a yes: only reads.
                     self.assertEqual(self.install(yes=0,code="install_stopped"),0)
                     self.sent(*every[:done])
+                    self.assertIn("这次有没有写  没有写入云端。",self.seen.getvalue())
                 if not given: self.install(yes=1,code="install_stopped")
                 while done<3:
                     done+=1
                     self.assertEqual(self.install(yes=1,code=None if done==3 else "install_stopped"),1)
                     self.sent(*every[:done])
                 self.assertEqual(link.read(issued.record())["state"],"installed")
+
+    def told(self,said):
+        """Nothing that was read earlier is put as the way things are now."""
+        self.assertIn("这次有没有写  ",said)
+        self.assertRegex(said,"上次看到  (没有读到过|20..-..-.. ..:..:.. [+-]....，)")
+        self.assertIn("这不代表现在，请你自己到 Cloudflare 控制台核对",said)
+        self.assertNotRegex(said,"云端现在|入口没有打开|访问不到")
+
+    def during(self,number,change,answer="yes\n",call=issued.install):
+        """`change` happens while question `number` stands. Returns the code, what was written after it, and the last words."""
+        count=[]
+        class Person(io.StringIO):
+            def readline(this,*a):
+                count.append(1)
+                if len(count)<=number: return "yes\n"
+                count.append(len(self.cloud.writes()))
+                change()
+                return answer
+        with patch.object(sys,"stdin",Person()),contextlib.redirect_stderr(io.StringIO()) as seen:
+            try: call()
+            except link.Error as e: code=str(e)
+            else: code=None
+        self.assertEqual(len(count),number+2,"asked again after the change")
+        return code,self.cloud.writes()[count[-1]:],seen.getvalue().split("直接回车停在这里。")[-1]
+
+    def meddling(self):
+        """What somebody else, or another program, can do to the service while the owner reads."""
+        w=self.only
+        def replaced():
+            old=w()
+            del self.cloud.services[old["id"]]
+            self.cloud.service(old["name"],old["tags"])
+        return dict(tag=lambda:w()["tags"].append("admin"),name=lambda:w().update(name="other"),entry=lambda:w()["subdomain"].update(enabled=not w()["subdomain"]["enabled"]),
+            previews=lambda:w()["subdomain"].update(previews_enabled=True),another=lambda:w().update(created_on="x"),setting=lambda:w().update(logpush=True),
+            version=lambda:w()["versions"].append(dict(id="1"*8+"-1111-1111-1111-"+"1"*12)),dependent=lambda:w()["references"]["workers"].append(dict(id="x")),
+            store=lambda:self.cloud.stores.append(dict(id="x",script=w()["name"],**{"class":"Other"})),replaced=replaced,gone=lambda:self.cloud.services.clear())
+
+    def rights(self):
+        """The login while the question stands: other permissions, another person, another account, or none at all."""
+        def none(): raise link.Error("not_logged_in")
+        def who(**change): return lambda:setattr(self,"whoami_",lambda:dict(dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may)),**change))
+        return dict(may=(who(tokenPermissions=["account:read"]),"moved"),person=(who(email="other@example.invalid"),"moved"),
+                    account=(who(accounts=[dict(id="f"*32)]),"moved"),out=(lambda:setattr(self,"whoami_",none),"unread"))
+
+    def unreadable(self):
+        """Each read after the yes fails once, in every way it can."""
+        return {path+" "+kind:(lambda path=path,kind=kind:self.cloud.fault("GET",path,kind)) for path in ("workers/workers$","workers/workers/[0-9a-f]+$","durable_objects/namespaces$")
+                for kind in ("refuse","garbage","lost")}
+
+    def switchable(self):
+        self.whoami_=None
+        plain=gateway.whoami
+        self.enterContext(patch.object(gateway,"whoami",lambda:self.whoami_() if self.whoami_ else plain()))
+
+    def test_a_change_after_the_yes_stops_each_write(self):
+        self.switchable()
+        every=(CREATE,DEPLOY,ENTRY)
+        for number in (1,2,3):
+            def taken(): self.cloud.service(self.planned(),["theirs"])
+            def moved(): self.cloud.subdomain="elsewhere"
+            changes=dict(self.meddling() if number>1 else dict(taken=taken),address=moved)
+            # With a program in it, a service that is missing from the lists may just as well be lists that lag.
+            cases=[*((k,f,"unread" if k=="gone" and number==3 else "moved") for k,f in changes.items()),*((k,*x) for k,x in self.rights().items()),*((k,f,"unread") for k,f in self.unreadable().items() if number>1 or "[" not in k)]
+            for name,change,kind in cases:
+                with self.subTest(write=number,change=name):
+                    self.fresh()
+                    self.cloud.subdomain="someone"
+                    self.whoami_=None
+                    kept={}
+                    def now():
+                        kept.update(copy.deepcopy(dict(services=self.cloud.services,stores=self.cloud.stores)))
+                        change()
+                    code,extra,said=self.during(number,now)
+                    self.assertEqual((code,extra),("install_"+kind,[]))
+                    self.told(said)
+                    self.sent(*every[:number-1])
+                    # The plan is kept under its name, and that yes is gone.
+                    j=self.journal()
+                    self.assertEqual([s["kind"] for s in j["log"]],["create","deploy"][:number-1])
+                    if kind=="moved": self.install(yes=0,code=self.result_of(lambda:issued.install()))
+                    self.sent(*every[:number-1])
+                    # Put back as it was, the same object is asked about again, once for each write.
+                    self.cloud.services,self.cloud.stores=kept["services"],kept["stores"]
+                    self.cloud.subdomain,self.whoami_="someone",None
+                    self.assertEqual(self.install(yes=0,code="install_stopped"),0)
+                    self.sent(*every[:number-1])
+                    self.assertEqual(self.install(),4-number)
+                    self.sent(*every)
+                    self.assertEqual((self.journal()["name"],self.only()["name"],len(self.cloud.services)),(j["name"],j["name"],1))
+
+    def planned(self):
+        """The name on the screen. Nothing has it yet, not even the journal."""
+        return re.findall("名称  (swarmtrail-[0-9a-f]{20})",sys.stderr.getvalue())[-1]
+
+    def result_of(self,call):
+        """Whatever a command says without a yes. It has to be a refusal."""
+        with patch.object(sys,"stdin",io.StringIO("")),contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(link.Error) as e: call()
+        return str(e.exception)
+
+    def test_the_two_findings_of_the_review(self):
+        for number in (2,3):
+            self.fresh()
+            code,extra,_=self.during(number,lambda:self.only()["tags"].append("admin"))
+            self.assertEqual((code,extra),("install_moved",[]))
+        self.fresh()
+        code,extra,said=self.during(3,lambda:self.only()["subdomain"].update(enabled=True),"\n")
+        self.assertEqual((code,extra),("install_stopped",[]))
+        self.told(said)
+
+    def test_however_it_stops_it_says_what_was_written_and_what_was_seen_when(self):
+        def interrupt(): raise KeyboardInterrupt()
+        def broken(): raise RuntimeError("anything")
+        for number in (0,1,2,3):
+            for stop,kind in ((interrupt,KeyboardInterrupt),(broken,RuntimeError)):
+                with self.subTest(question=number,stop=kind.__name__):
+                    self.fresh()
+                    with self.assertRaises(kind): self.during(number,stop)
+                    # `during` keeps the words to itself, so it is stopped at the same question once more.
+                    class Person(io.StringIO):
+                        def readline(this,*a): stop()
+                    with patch.object(sys,"stdin",Person()),contextlib.redirect_stderr(io.StringIO()) as seen,self.assertRaises(kind): issued.install()
+                    self.told(seen.getvalue().split("已停下。")[1])
+                    self.sent(*(CREATE,DEPLOY)[:max(0,number-1)])
+        # A lost and a refused answer are told apart from a write that is known to have worked.
+        for kind,words in (("lost","第 1 次写入（建空服务）可能已经写入，结果没有核实"),("refuse","第 1 次写入（建空服务）已发出，平台明确拒绝，没有生效")):
+            self.fresh()
+            self.cloud.fault("POST","workers/workers$",kind,status=403)
+            self.install(code="install_unknown" if kind=="lost" else "install_refused")
+            self.assertIn("这次有没有写  "+words,self.seen.getvalue())
+            self.told(self.seen.getvalue().split("已停下。")[1])
+
+    def test_a_command_that_reads_nothing_shows_the_older_observation_with_its_own_time(self):
+        self.install(yes=3,code="install_stopped")
+        at=link.read(install.glimpsed())["at"]
+        self.only()["subdomain"]["enabled"]=True
+        with patch.object(install,"now",lambda:at+3600_000):
+            self.cloud.fault("GET","workers/","refuse",times=99)
+            self.install(yes=9,code="cloudflare_read")
+            self.cloud.faults.clear()
+        said=self.seen.getvalue()
+        self.assertIn("这次有没有写  没有写入云端。\n上次看到  "+install.when(at)+"，有编号 "+self.only()["id"]+" 的服务，公开入口关闭",said)
+        self.told(said)
 
     def test_killed_anywhere_no_write_leaves_without_a_yes_of_its_own(self):
         """`told` has every yes and every write in the order they happened. Each write uses up the yes right before it."""

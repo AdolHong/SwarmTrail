@@ -88,6 +88,11 @@ def install():
     else:
         rec=None
     permitted()
+    from studio.install import telling
+    with telling("install"): return installed(rec)
+
+
+def installed(rec):
     if not rec:
         # A journal without its registration belongs to an earlier attempt. It is looked at, not replaced.
         need(not os.path.lexists(link.BASE/"install.json"),"install_left")

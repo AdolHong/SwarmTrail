@@ -58,8 +58,8 @@ class Update(test_real.Real):
         self.assertEqual({k:v for k,v in rec["receipt"].items() if k not in ("version","tag","deployment","past")},
                          {k:v for k,v in before["receipt"].items() if k not in ("version","tag","deployment")})
         self.assertEqual((j["version"],j["digest"]),(self.running(),install.digest(j)))
-        # Once for the account that is logged in. Asked again there is nothing to do, and nobody is asked.
-        self.assertEqual(len(self.asked),1)
+        # The account that is logged in: at the start, before the question and after the yes.
+        self.assertEqual(len(self.asked),3)
         self.assertEqual(self.update(yes=0),0)
         self.assertEqual(self.result,dict(updated=False,version=self.running()))
         self.do(lambda:install.recheck(rec),yes=0)
@@ -70,7 +70,9 @@ class Update(test_real.Real):
         self.sent(*FIRST,DEPLOY,DEPLOY)
 
     def test_without_a_yes_nothing_is_written(self):
-        self.update(yes=0,code="not_confirmed")
+        self.update(yes=0,code="update_stopped")
+        self.assertIn("没有写入云端",self.seen.getvalue())
+        self.told(self.seen.getvalue().split("已停下。")[1])
         self.sent(*FIRST)
         self.assertEqual(self.running(),self.first)
 
@@ -107,6 +109,23 @@ class Update(test_real.Real):
             self.cloud.services,self.cloud.stores=copy.deepcopy(kept)
         self.sent(*FIRST)
 
+    def test_a_change_after_the_yes_stops_the_update(self):
+        self.switchable()
+        kept=copy.deepcopy((self.cloud.services,self.cloud.stores))
+        cases=[*((k,f,"unread" if k=="gone" else "moved") for k,f in self.meddling().items()),*((k,*x) for k,x in self.rights().items()),*((k,f,"unread") for k,f in self.unreadable().items())]
+        for name,change,kind in cases:
+            with self.subTest(change=name):
+                code,extra,said=self.during(0,change,call=install.update)
+                self.assertEqual((code,extra),("update_"+kind,[]))
+                self.told(said)
+                self.assertIn("没有写入云端",said)
+                self.whoami_=None
+                self.cloud.services,self.cloud.stores=copy.deepcopy(kept)
+                self.sent(*FIRST)
+        self.assertEqual((self.running(),self.registered()["receipt"]["version"]),(self.first,self.first))
+        self.assertEqual(self.update(yes=1),1)
+        self.sent(*FIRST,DEPLOY)
+
     # Interruptions
 
     def test_a_lost_answer_is_only_read_and_never_sent_again(self):
@@ -131,7 +150,7 @@ class Update(test_real.Real):
     def test_a_refused_or_unsent_update_leaves_the_old_program_and_needs_a_new_yes(self):
         self.cloud.fault("POST","versions$","refuse",status=400,code=10021)
         self.update(yes=1,code="update_refused")
-        self.update(yes=0,code="not_confirmed")
+        self.update(yes=0,code="update_stopped")
         self.assertIn("上次没有生效",self.seen.getvalue())
         deliver=install.deliver
         def cut(*a):

@@ -35,7 +35,7 @@ if Path.home()==root/'a':
     def accounts():
         with (root/'identity').open('a') as f: print('read',file=f)
         return ['"""+ACCOUNT+"""']
-    gateway.accounts=accounts
+    gateway.whoami=lambda:dict(loggedIn=True,authType='OAuth Token',accounts=[dict(id=x) for x in accounts()],tokenPermissions=['workers_scripts:write'])
     cloud.credential=lambda:{'Authorization':'Bearer fake-token-for-loopback-only'}
     setup.fetch_wheel=lambda:link.install_wheel(link.PACKAGE/'node_modules/websockets.whl')
     if (root/'newer').exists():

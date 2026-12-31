@@ -61,11 +61,17 @@ class Install(Case):
         # Asking which account is logged in goes to the platform too. The stand-in would not see it.
         self.asked=[]
         for obj,key,value in ((link,"ISOLATED",True),(install,"STAND_IN",self.cloud.url),(provision,"API",self.cloud.url),
-                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"accounts",lambda:self.asked.append(1) or [ACCOUNT]),
+                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"whoami",self.whoami),
                 (cloud,"credential",lambda:{"Authorization":"Bearer fake-token-for-loopback-only"}),
                 (setup,"fetch_wheel",lambda:None),(issued,"node",lambda *a:dict(pub="a"*43,kid="b"*43)),(issued,"look",lambda rec:self.round)):
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.dict("os.environ",{}))
+
+    may=("account:read","workers_scripts:write")
+
+    def whoami(self):
+        self.asked.append(1)
+        return dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may))
 
     def unwatched(self):
         global watching
@@ -136,7 +142,7 @@ class Install(Case):
 
     def test_preparing_shows_everything_and_writes_nothing(self):
         self.install(yes=1,code="install_stopped")
-        for x in (ACCOUNT,"swarmtrail-","保持关闭","第 1 次写入，共 2 次，只发 1 次","云端现在没有这次安装建立的任何东西"): self.assertIn(x,self.seen.getvalue())
+        for x in (ACCOUNT,"swarmtrail-","保持关闭","第 1 次写入，共 2 次，只发 1 次","这次有没有写  没有写入云端","账户的清单里没有这次安装的服务","程序没有在云端建立过东西"): self.assertIn(x,self.seen.getvalue())
         self.assertNotIn("第 2 次写入",self.seen.getvalue())
         self.sent()
         self.assertFalse(install.path().exists())
@@ -586,7 +592,7 @@ class Install(Case):
                 ("deployment",lambda w:w["deployments"].append(dict(id="x")),"discard_refused"),("deployed",lambda w:w.update(deployed_on="x"),"discard_refused"),
                 ("store",store,"discard_refused"),("dependent",lambda w:w["references"]["workers"].append(dict(id="x")),"discard_refused"),
                 ("entry",lambda w:w["subdomain"].update(previews_enabled=True),"install_entry"),("other",lambda w:w.update(created_on="x"),"discard_refused"),
-                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"accounts",lambda:[])),"wrong_account")):
+                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"whoami",lambda:dict(accounts=[]))),"wrong_account")):
             with self.subTest(change=name):
                 self.unfinished()
                 kept=install.path().read_bytes()

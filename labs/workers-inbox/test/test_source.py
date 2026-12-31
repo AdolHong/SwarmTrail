@@ -80,6 +80,19 @@ class Source(unittest.TestCase):
         subprocess.run(["rm","-rf",str(self.folder)],check=True)
         self.assertEqual(self.check(block.replace(str(self.root/"repo"),str(self.root/"nowhere"))),(False,False))
 
+    def test_the_owners_page_checks_the_commit_and_both_trees(self):
+        block,=[b for b in re.findall(r"```sh\n(.*?)```",(LAB/"LETTERS.md").read_text(),re.S) if "git clone" in b]
+        block=block.replace("https://github.com/AdolHong/SwarmTrail.git",str(self.root/"repo"))
+        self.assertIn(str(self.root/"repo"),block)
+        letters=subprocess.run(["git","rev-parse","HEAD:labs/workers-inbox"],cwd=self.root/"repo",check=True,capture_output=True,text=True).stdout.strip()
+        self.assertNotEqual(letters,self.tree)
+        for commit,root,lab,good in ((self.commit,self.tree,letters,True),(self.commit,letters,self.tree,False),(self.commit,"0"*40,letters,False),(self.commit,self.tree,"0"*40,False),("main",self.tree,letters,False)):
+            with self.subTest(commit=commit,root=root,letters=lab):
+                subprocess.run(["rm","-rf",str(self.folder),str(self.root/"SwarmTrail-main")],check=True)
+                text=block.replace("换成提交号",commit).replace("换成根目录树",root).replace("换成留言目录树",lab)
+                done=subprocess.run(["bash","-c",text+"echo RESULT $? ${PWD##*/}\n"],cwd=self.root,env=dict(PATH=os.environ["PATH"],HOME=str(self.root),GIT_CONFIG_GLOBAL="/dev/null"),capture_output=True,text=True).stdout
+                self.assertEqual(("三个值都相符" in done,"请停下，不要安装" in done,"RESULT 0 workers-inbox" in done),(good,not good,good))
+
     def test_the_download_names_the_commit_and_not_a_branch(self):
         self.assertIn('curl -fL -o source.tar.gz "https://github.com/AdolHong/SwarmTrail/archive/$COMMIT.tar.gz" &&\n',DOWNLOAD)
 

@@ -47,7 +47,7 @@ def matches(done,space,build): return bool(done) and (done["space"],done["digest
 def unresolved(rec): return [r for r in rec["runs"] if r["state"]=="open"]
 
 
-def accounts():
+def whoami():
     try: who=json.loads(provision.worker(["whoami","--json"],quiet=False))
     except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
     except Error: raise Error("not_logged_in") from None
@@ -55,13 +55,21 @@ def accounts():
     need(who.get("loggedIn") is True,"not_logged_in")
     rows=who.get("accounts")
     need(isinstance(rows,list) and all(isinstance(x,dict) and isinstance(x.get("id"),str) for x in rows),"cloudflare_answer")
-    return [x["id"] for x in rows]
+    return who
+
+
+def accounts(): return [x["id"] for x in whoami()["accounts"]]
 
 
 def use(account):
-    need(account in accounts(),"wrong_account")
+    """From here on every read and write is for this account. Returns who is logged in and what the login may do. A login
+    by an API token does not say what it may do, so that is None."""
+    who=whoami()
+    need(account in [x["id"] for x in who["accounts"]],"wrong_account")
     os.environ["CLOUDFLARE_ACCOUNT_ID"]=account
     cloud.held.clear()
+    may=who.get("tokenPermissions")
+    return dict(kind=who.get("authType"),email=who.get("email"),may=sorted(map(str,may)) if isinstance(may,list) else None)
 
 
 def base(rec): return "/accounts/"+rec["account"]
