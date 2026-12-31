@@ -113,6 +113,14 @@ class Platform(Cloud):
                 w["deployed_on"]=self.now()
                 self.live(json.loads(raw))
             return self.ok(self.spoil("deploy",dict(v,exports_reconciliation=dict(created=made,updated=[],deleted=[],renamed=[]))))
+        if method=="PATCH" and kind=="workers" and len(part)==1:
+            m=json.loads(raw)
+            if query or set(m)!={"subdomain"} or set(m["subdomain"])!={"enabled","previews_enabled"}: raise Refuse(400,10001)
+            self.meanwhile("entry")
+            w=self.named(part[0])
+            w["subdomain"]=dict(m["subdomain"])
+            self.effects.append(("entry",w["id"]))
+            return self.ok(self.spoil("entry",self.shown(w)))
         if method=="DELETE" and kind=="workers" and len(part)==1:
             self.meanwhile("delete")
             w=self.named(part[0])

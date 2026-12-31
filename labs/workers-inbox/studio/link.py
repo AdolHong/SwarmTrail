@@ -18,7 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 from agents.agent import WHEEL, encoded
-from studio import route
+from studio import real,route
 
 BASE = Path.home()/".local/share/swarmtrail/workers-lab"
 HOME = BASE/"studio"
@@ -51,7 +51,9 @@ MAX_WINDOW_MS = MAX_MINUTES * 60000
 
 def site(cfg):
     """Loopback for the simulator, otherwise the address this kind of window may have."""
-    if cfg.get("issued") and cfg.get("local") is not True: return False
+    if cfg.get("issued") and cfg.get("local") is not True:
+        real.check(service=cfg["issued"]["service"],url=cfg["url"])
+        return True
     return bool(re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}" if cfg.get("local") else PAGES,cfg["url"]))
 
 
@@ -336,7 +338,7 @@ class Link:
         self.url=self.cfg["url"]
         self.local=bool(self.cfg.get("local"))
         need(site(self.cfg),"wrong_site")
-        need(not self.cfg.get("issued") or self.who!="me" or ISOLATED,"unbound_write")
+        need(not self.cfg.get("issued") or self.who!="me" or ISOLATED or not self.local,"unbound_write")
         self.parts=urlsplit(self.url)
         self.port=self.parts.port or 443
         try: self.route=route.of(self.cfg,getattr(self,"home",None))

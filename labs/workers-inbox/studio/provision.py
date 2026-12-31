@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 
 from agents.agent import WHEEL,encoded
@@ -22,7 +23,7 @@ from studio.link import (VERSION, BASE, HOME, PACKAGE, Error, Link, closed, gen,
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=7",
      "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","unknownpc"]
 WRANGLER=PACKAGE/"node_modules/.bin/wrangler"
-ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/route.py","studio/host.py",
+ARTIFACTS=["trail","agents/agent.py","studio/__init__.py","studio/link.py","studio/real.py","studio/route.py","studio/host.py",
            "studio/brain.py","studio/runner.py","studio/notice.py","studio/original.py",
            "studio/delegate.py","studio/reviewer.py"]
 STAGE=PACKAGE/".local/studio/cloud"
@@ -110,6 +111,12 @@ def environment(api):
     of an AI agent it turns a new Pages project into a Worker and registers a workers.dev address by itself."""
     keep={k:v for k,v in os.environ.items() if k in PASS or k.upper() in PROXIES}
     around=",".join(filter(None,[keep.pop("no_proxy",""),keep.pop("NO_PROXY",""),"127.0.0.1"]))
+    if not any(k.upper()=="HTTPS_PROXY" for k in keep):
+        # A Mac may only have it in its network settings, which this program does not look at.
+        from studio import route
+        try: way=route.detect(urlsplit(api).hostname)
+        except route.Refused as e: raise Error(e.code) from None
+        if way.proxy: keep["HTTPS_PROXY"]=way.proxy
     return dict(keep,CI="true",NO_COLOR="1",WRANGLER_SEND_METRICS="false",WRANGLER_HIDE_BANNER="true",
                 CLOUDFLARE_API_BASE_URL=api,NO_PROXY=around)
 
