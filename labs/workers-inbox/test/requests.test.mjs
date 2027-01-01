@@ -52,7 +52,8 @@ test('a computer revoked while its code is being checked gets no right',async t=
     return (await ask(s,p,A,{op:'rights'})).rights.length
   }
   assert.equal(await run(410),0)
-  assert.equal(await run(200,["check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked')",'']),1,'without the second look a right is left over')
+  // Without the second look the grants themselves still know that this computer is out, and say so in another word.
+  assert.equal(await run(409,['      this.still(me)\n      check(m.sender!==me.id','      check(m.sender!==me.id']),0)
 })
 
 test('at the same moment: one comes first and everybody reads the same',async t=>{
@@ -98,7 +99,7 @@ test('what was asked for cannot be changed, and an old number is only looked up'
   assert.deepEqual(await look(s,p,plain.key),{key:plain.key,id:plain.id,wants:'note',to:[]})
   assert.equal((await permit(s,p,plain.id,uid(),{status:404})).error,'request_unavailable')
   for(const wants of ['note','run','',null]) await request(s,p,{wants,status:400})
-  const other=await service(t,changed([' && this.wants(before.seq)===wants','']))
+  const other=await service(t,changed([' && this.wants(before)===wants','']))
   const q=await other.aside(); await request(other,q,{key})
   assert.equal((await request(other,q,{key,wants:'new'})).request.wants,'session','the control lets the change through unnoticed')
 })
@@ -129,15 +130,16 @@ test('a request ends with its deadline, its cancellation and the revocation of e
     await ask(s,p,'bot-c',{op:'revoke',endpoint:p.ends[A].id,code:p.code})
     out.push((await permit(s,p,three.note.id,uid(),{by:'bot-c'})).state,(await ask(s,p,'bot-c',{op:'rights'})).rights.length)
     await s.go(60_000)
+    out.push((await look(s,late,one.note.key)).to[0].state)
     const r=await permit(s,late,one.note.id); out.push(r.state)
     if(r.state==='expired') assert.equal(r.at,one.note.until)
     return out
   }
-  const good=['cancelled','stopped','waiting','stopped',0,'expired']
+  const good=['cancelled','stopped','waiting','stopped',0,'expired','expired']
   assert.deepEqual(await check(),good)
-  for(const pair of [["if(state!=='acked') this.run(\"UPDATE requests","if(false) this.run(\"UPDATE requests"],
-    ["this.run(\"UPDATE requests SET state='expired',at=until WHERE state='waiting' AND until<=?\",now)",''],
-    ["this.run(\"UPDATE requests SET state='stopped',at=? WHERE state='waiting' AND (endpoint=? OR seq IN (SELECT seq FROM notes WHERE endpoint=?))\",now,e.id,e.id)",'']])
+  for(const pair of [["if(state==='cancelled') for(const what of ['note','wake'])","if(state==='cancelled') for(const what of ['note'])"],
+    ["this.grants.sweep(now)\n",'\n'],
+    ["this.grants.take({do:'remove',at:now,by:OWNER,who:e.id})",'']])
     assert.notDeepEqual(await check(changed(pair)),good,pair[0])
 })
 
@@ -164,9 +166,10 @@ test('another version is refused before a request or a right is written, and the
   for(const version of ['0.2','0.3','']) for(const m of [{op:'request',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'x',ttl:60,auto:null,wants:'session'},
     {op:'allow',sender:p.ends[A].id,kind:'session',code:p.code},{op:'permit',id:uid(),claim:uid()}])
     assert.equal((await s.ask(p.ends[B],m,426,{headers:{'X-SwarmTrail-Version':version}})).error,'version_mismatch')
-  assert.deepEqual([await count('rights'),await count('requests'),await count('notes')],[0,0,0])
+  const wakes="grant_uses WHERE action<>'contact'"
+  assert.deepEqual([await count("grant_requests WHERE action<>'contact'"),await count(wakes),await count('notes')],[0,0,0])
   await allow(s,p); const {note}=await request(s,p); await s.ack(p,B,note); await permit(s,p,note.id)
   await s.go(364*DAY); assert.equal((await look(s,p,note.key)).to[0].state,'permitted')
   await s.go(2*DAY); assert.deepEqual(await look(s,p,note.key),{key:note.key,state:'unknown'})
-  assert.equal(await count('requests'),0)
+  assert.equal(await count('grant_uses'),0)
 })

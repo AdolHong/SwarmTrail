@@ -13,11 +13,14 @@ export const disallow=(s,p,x={},status)=>allow(s,p,{...x,op:'disallow'},status)
 export const permit=(s,p,id,claim=uid(),{by=B,status=200}={})=>ask(s,p,by,{op:'permit',id,claim},status)
 export const look=async(s,p,key,who=A)=>(await ask(s,p,who,{op:'requests',keys:[key]})).requests[0]
 
-/** The gateway with one line changed. */
+/** The gateway with one line changed, in the mailbox or in the module that is named third. */
 export function changed(...pairs) {
-  let text=readFileSync(new URL('../src/mailbox.mjs',import.meta.url),'utf8')
-  for(const [a,b] of pairs) { assert.equal(text.split(a).length,2,a); text=text.replace(a,b) }
-  return MODULES.map(m=>m.path==='src/mailbox.mjs'?{...m,contents:text}:m)
+  const text={}
+  for(const [a,b,name='mailbox'] of pairs) {
+    text[name]??=readFileSync(new URL('../src/'+name+'.mjs',import.meta.url),'utf8')
+    assert.equal(text[name].split(a).length,2,a); text[name]=text[name].replace(a,()=>b)
+  }
+  return MODULES.map(m=>{ const name=m.path.slice(4,-4); return text[name]?{...m,contents:text[name]}:m })
 }
 
 /** What has to come out, from the rules alone. One letter, one right at a time, two programs that ask with their own numbers. */

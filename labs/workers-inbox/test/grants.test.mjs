@@ -273,7 +273,7 @@ const broken={
   'the count is not kept':['const used=r.used+1','const used=r.used'],
   'the count is taken by what is handed over, not by what is let in':["uses!==null && used>=uses?'spent'","uses!==null && used>uses?'spent'"],
   'a removed computer keeps its grants':["status IN ${OPEN} AND (subject=? OR object=?)`","status IN ${OPEN} AND subject=? AND object=?`"],
-  'a removed computer still gets its notes':["why='removed' WHERE status='waiting' AND (subject","why='removed' WHERE status='waiting' AND action<>'contact' AND (subject"],
+  'a removed computer still gets its notes':["why='removed',ended=? WHERE status='waiting' AND (subject","why='removed',ended=? WHERE status='waiting' AND action<>'contact' AND (subject"],
   'a removed computer goes on asking':["this.one('SELECT 1 FROM grant_removed WHERE who=?',e.by)","false"],
   'a letter brings the right to wake':["return {allowed:false,reason:'never_asked',request:null}","return q.action==='contact'?{allowed:false,reason:'never_asked',request:null}:this.answer({...q,action:'contact'})"],
   'one right to wake brings the other':["const of=PLACE.map(k=>q[k])\n    for(const r of this.all(`SELECT id,version","const of=PLACE.map(k=>k==='action' && q[k]==='wake.new'?'wake.session':q[k])\n    for(const r of this.all(`SELECT id,version"],
