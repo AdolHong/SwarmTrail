@@ -126,21 +126,33 @@ class Loopback(unittest.TestCase):
         self.assertTrue(line, "child closed without receipt")
         return json.loads(line)
 
+    def listening(self):
+        """Whether anybody takes connections yet. Binding comes first, so the file alone does not say it."""
+        path = self.home / "m0.sock"
+        if not path.exists():
+            return False
+        self.assertTrue(path.is_socket(), "m0.sock is not a socket")
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(5)
+            try:
+                probe.connect(str(path))
+            except (FileNotFoundError, ConnectionRefusedError):
+                return False
+        return True
+
     def ready(self, limit=10):
-        # Binding the socket precedes listening, so a first health check can find nobody (exit 7).
-        # Only that answer of a living process is asked again. Everything else fails at once.
+        # Only a living process that does not listen yet is waited for. The health check then runs
+        # once, and whatever is wrong with it fails: exit 7 also stands for a bad answer.
         deadline = time.monotonic() + limit
-        while (left := deadline - time.monotonic()) > 0:
+        while True:
             self.assertIsNone(self.server.poll(), "M0 exited before it was ready")
-            if (self.home / "m0.sock").is_socket():
-                status = subprocess.run([*self.m0, "gateway", "status"], cwd=self.root, env=self.env,
-                                        capture_output=True, timeout=left)
-                if status.returncode != 7:
-                    self.assertEqual(status.returncode, 0, status.stderr.decode())
-                    self.assertEqual(json.loads(status.stdout), {"status": "ready"})
-                    return
+            if self.listening():
+                break
+            self.assertLess(time.monotonic(), deadline, "M0 never listened")
             time.sleep(0.02)
-        self.fail("M0 unavailable")
+        answer = self.execute(*self.m0, "gateway", "status")
+        self.assertEqual(answer, {"status": "ready"}, "M0 gave another answer")
+        self.assertIsNone(self.server.poll(), "M0 exited while it was asked")
 
     def serve(self, cert="server", *flags):
         self.server = self.spawn(*self.admin, "serve", "--enable-loopback", "--ca", "lab.pem",
