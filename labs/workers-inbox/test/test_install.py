@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import socket
 import sys
+import threading
 import time
 import types
 import unittest
@@ -222,7 +223,7 @@ class Install(Case):
         self.cloud.stores.clear()
         self.cloud.effects.clear()
         self.cloud.requests.clear()
-        count=0
+        count=left=0
         def around(f):
             def step(*a,**kw):
                 nonlocal count
@@ -235,7 +236,11 @@ class Install(Case):
             return step
         class Wire(http.client.HTTPConnection):
             connect=around(http.client.HTTPConnection.connect)
-            request=around(http.client.HTTPConnection.request)
+            @around
+            def request(self,*a,**kw):
+                nonlocal left
+                http.client.HTTPConnection.request(self,*a,**kw)
+                left+=1
             getresponse=around(http.client.HTTPConnection.getresponse)
         wire=types.SimpleNamespace(client=types.SimpleNamespace(HTTPConnection=Wire,HTTPException=http.client.HTTPException))
         try:
@@ -243,8 +248,14 @@ class Install(Case):
             return False
         except Killed: pass
         # A request that left completely is answered, whether or not anybody still listens.
-        time.sleep(.05)
-        with self.cloud.lock: before=self.cloud.writes()
+        # Only writes go this way, and the stand-in notes a request and acts on it under one lock.
+        end=time.monotonic()+60
+        while True:
+            with self.cloud.lock: before=self.cloud.writes()
+            if len(before)>=left: break
+            self.assertLess(time.monotonic(),end,f"{len(before)} of {left} writes arrived")
+            threading.Event().wait(.005)
+        self.assertEqual(len(before),left)
         arrived=[k for k,_ in self.cloud.effects]
         open_=[s["kind"] for s in (self.journal()["log"] if install.path().exists() else []) if s["state"]=="open"]
         # Without a yes the next command only reads, wherever this one stopped.

@@ -9,11 +9,13 @@ HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent),str(HERE)]
 import live_recovery
 from studio import link
-from studio.link import gen,now
+from studio.link import gen
 
 
 class Restore(unittest.TestCase):
-    cfg=dict(version=link.VERSION,local=False,space=gen(),end=now()+600000)
+    # The window has ten minutes left whenever this runs, however long the tests before it took.
+    NOW=1_800_000_000_000
+    cfg=dict(version=link.VERSION,local=False,space=gen(),end=NOW+600000)
 
     def owner(self,module):
         o=self.enterContext(patch.object(module,"Owner")).return_value
@@ -25,6 +27,7 @@ class Restore(unittest.TestCase):
 
     def test_recovery_restores_the_member_when_the_first_wait_fails(self):
         self.owner(live_recovery)
+        self.enterContext(patch.object(live_recovery,"now",return_value=self.NOW))
         with patch.object(live_recovery.provision,"control") as control:
             with self.assertRaises(AssertionError): live_recovery.exercise(self.cfg)
         self.assertEqual([c.args[2:] for c in control.call_args_list],[("offline","pico"),("online","pico")])
