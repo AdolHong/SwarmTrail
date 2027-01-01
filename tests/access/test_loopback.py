@@ -126,13 +126,39 @@ class Loopback(unittest.TestCase):
         self.assertTrue(line, "child closed without receipt")
         return json.loads(line)
 
-    def ready(self):
-        for _ in range(100):
-            if (self.home / "m0.sock").is_socket():
-                self.execute(*self.m0, "gateway", "status")
-                return
+    def listening(self):
+        """A connection once somebody takes them, else None. Binding comes first, so the file alone does not
+        say it. The caller closes it, and only after the gateway has answered something later: on macOS a
+        connection that is gone before the gateway accepts it makes the gateway report an error."""
+        path = self.home / "m0.sock"
+        if not path.exists():
+            return None
+        self.assertTrue(path.is_socket(), "m0.sock is not a socket")
+        probe = socket.socket(socket.AF_UNIX)
+        try:
+            probe.settimeout(5)
+            probe.connect(str(path))
+        except BaseException as exc:
+            probe.close()
+            if isinstance(exc, (FileNotFoundError, ConnectionRefusedError)):
+                return None
+            raise
+        return probe
+
+    def ready(self, limit=10):
+        # Only a living process that does not listen yet is waited for. The health check then runs
+        # once, and whatever is wrong with it fails: exit 7 also stands for a bad answer.
+        deadline = time.monotonic() + limit
+        while True:
+            self.assertIsNone(self.server.poll(), "M0 exited before it was ready")
+            if probe := self.listening():
+                break
+            self.assertLess(time.monotonic(), deadline, "M0 never listened")
             time.sleep(0.02)
-        self.fail("M0 unavailable")
+        with probe:
+            answer = self.execute(*self.m0, "gateway", "status")
+            self.assertEqual(answer, {"status": "ready"}, "M0 gave another answer")
+            self.assertIsNone(self.server.poll(), "M0 exited while it was asked")
 
     def serve(self, cert="server", *flags):
         self.server = self.spawn(*self.admin, "serve", "--enable-loopback", "--ca", "lab.pem",

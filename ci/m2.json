@@ -1,0 +1,1385 @@
+{
+ "groups": {
+  "gateway": [
+   {
+    "file": "agents.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "offline DT persistence, redelivery until ACK, duplicates, direct reply, bounded access",
+     "expired window rejects both public addresses"
+    ]
+   },
+   {
+    "file": "claim-repeat.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "a repeated claim of running work returns the same lease and changes no row",
+     "a refused repeat changes no row either, whatever took the right away"
+    ]
+   },
+   {
+    "file": "delegate.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "delegate, publish and wake are three separate rights, and only the owner changes them",
+     "one request, one job, one answer; the same number never creates a second",
+     "only the asker finds its delegation, and it is told no reason",
+     "a target that is unknown, elsewhere, closed for work or paused is refused in the same way",
+     "no broadcast, no extra fields and no more than eight in a window",
+     "only a device that names the opening can take a delegated review, and no other work accepts that number",
+     "rights are asked again at the claim and at the start, and restoring them revives nothing",
+     "two conversations of one member are in flight together, and answers in reverse order each go back once",
+     "turning reviews on counts from then on, whatever any clock says",
+     "only a member that can review may turn it on, and a longer text than it allows is not let in",
+     "the owner sees who asked, and which withdrawn right ended the work",
+     "the desk keeps the right to delegate when another setting is changed"
+    ]
+   },
+   {
+    "file": "desk-partial.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "the original request names each branch, its last evidence and next step",
+     "a claim without a confirmed start is its own state, before and after it ends",
+     "a refused branch reads as refused everywhere, never as an answer or a conclusion",
+     "an answer without a result and a delivered branch do not count as answered",
+     "a late reply updates an original request that sits on an older loaded page, and appears once",
+     "a finished branch counts only once its answer is on this page",
+     "allowed but not executed, and an action whose result was turned away, are told apart",
+     "the banner separates what never left this machine from what may have arrived",
+     "the banner shows the original as text and offers only the lookup and a copy of its words",
+     "an open detail follows the list when the late answer arrives, and only reads",
+     "an older state that arrives late changes neither the list nor the open detail, and is read again",
+     "new records do not push the message of an open detail off the only page",
+     "a refresh leaves a dialog with input alone",
+     "the detail lists the timeline as inert text in the given order",
+     "receipts and answers of one group request are counted separately",
+     "losing access clears hidden detail and invalidates a late page 401",
+     "losing access clears hidden detail and invalidates a late page 403",
+     "losing access clears hidden detail and invalidates a late page 410",
+     "an uncertain branch names the query for its request once, a settled one does not",
+     "a letter whose number could not even be fetched was neither sent nor saved, and its words stay"
+    ]
+   },
+   {
+    "file": "door.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "the word of the claiming device is kept once, beside the refusal, and changes no result",
+     "paused and revoked members can say it, and nothing else",
+     "a wrong claim, another member, running or finished work and a review confirm nothing",
+     "after the end of a lease the word is kept, and the outcome stays unknown, also when nothing was done",
+     "no word, valid, repeated or made up, writes anything but its own row",
+     "a first word that contradicts itself or an earlier one is no evidence, and leaves no trace",
+     "the kept word survives a reopened store and leaves the tables as they were"
+    ]
+   },
+   {
+    "file": "issued.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "every defect of a grant is refused, and before the signature holds nobody learns which",
+     "no public way in besides the two known paths, and each kind of grant opens its own operations only",
+     "an opening is all or nothing and once, and a second pairing waits until the first one is over",
+     "with every file of the Mac but without the code nobody is put out and the code stays",
+     "revoking the Mac ends its sending, reading, signing and new codes, also across restarts and the last clean-up",
+     "what is left after the last clean-up is the list in LOCAL-ISSUER.md, field by field, and no word, number or name of a note"
+    ]
+   },
+   {
+    "file": "job-timeline.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "wake right revoked 2 s after the claim: the entry says so, and that it never started",
+     "claim, clearance, the device start and submission are four entries, each on its own clock",
+     "a repeated claim, clearance or submission keeps the first time and adds no entry",
+     "cleared, then revoked: the start may have happened and stays open, never guessed",
+     "role change and removal between claim and start are told apart",
+     "another member's change that stopped this work is shown as the cause; one that did not is left out",
+     "the end says what ended it: lease, waiting time, cancellation or an earlier step",
+     "events in one instant keep their order, also after a restart",
+     "a refused submission is marked as refused",
+     "no member sees the timeline, the rights changes or the steps of other branches"
+    ]
+   },
+   {
+    "file": "mac.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "Mac profile binds consent to the browser, PKCE, resource and exact return URL",
+     "real MCP call queues a fixed request, independent Mac greeting and correlated receipt survive retries",
+     "online Mac receives a push and completes the original MCP request without another read",
+     "revoking a grant cancels offline work and the admin path never accepts browser credentials",
+     "a replacement login drops old work and a general local note cannot escape the trial"
+    ]
+   },
+   {
+    "file": "mailbox.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "a note waits for the other end, is handed over once, and its text goes with the signature",
+     "stopped between the signature and the clearing, the text is cleared by whatever comes next",
+     "replies in reverse order stay with their notes, and only a signed note can be answered",
+     "thirty days count from storing, a shorter wish ends sooner, and nothing renews them",
+     "cancelling stops only what is unsigned, and says whether it had been handed over",
+     "revoking stops both directions of that computer, counts them apart, and leaves the others alone",
+     "records go a year after their note was settled, or thirty days after the revocation, whichever is first",
+     "a full day stops new notes only, and a place comes back 24 hours after its own note",
+     "one connection for each end, a silent one makes room, and the heartbeat is answered without the mailbox",
+     "what a note may be",
+     "a full year of records is removed in parts, and nobody reads them meanwhile",
+     "a program of another version is refused before anything is read or written, whatever it asks"
+    ]
+   },
+   {
+    "file": "offline.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "owner submit, before",
+     "receiver ACK, before",
+     "device submit, before",
+     "claim and finish, before",
+     "cancel, before",
+     "owner submit, after",
+     "receiver ACK, after",
+     "device submit, after",
+     "claim and finish, after",
+     "cancel, after",
+     "gateway crash on either side of every commit: original id decides, retry adds nothing",
+     "a device can recover a lost receipt after the room changed, without posting again",
+     "each bad submission has its own reason and the next valid one is stored",
+     "a stopped recipient keeps its own reason, in both directions, while the others still receive"
+    ]
+   },
+   {
+    "file": "origin.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "every answer by a window names that window, and pages answered elsewhere never do"
+    ]
+   },
+   {
+    "file": "pair-page.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "two quick clicks send one note, and the words leave the box only when this machine has them",
+     "the words of an unknown outcome go out again only after a warning, and going back sends nothing",
+     "looking up and cancelling never send a note, and markup stays text",
+     "an action is drawn as it answers, and a look that began before it cannot bring the old state back",
+     "with the other computer out, sending and every reply are shut, also on a page that was open before, and the history stays"
+    ]
+   },
+   {
+    "file": "pairing-access.test.mjs",
+    "seconds": 180,
+    "cases": [
+     "pairing alone grants no room, wake, publish or readable content",
+     "unauthenticated, impersonated and over-scope requests are refused without any message or task",
+     "devices sharing one credential are refused instead of merged",
+     "management is not callable with any device credential or from a public address",
+     "the display name of an approved member gives an unapproved entry nothing",
+     "closing an entry and opening it again never restores old credentials, grants or queued work",
+     "revoking one device leaves no task behind and the others keep working",
+     "an expired window refuses every credential and delivers nothing further",
+     "a stored note says when nobody will get it, on replay too, and never how many are paused",
+     "a sender learns the fate of its own notes only, never why one stopped or that others exist",
+     "a device may reply only to a message it was sent, and every other reference looks the same",
+     "withdrawing or revoking a sender keeps stored messages and references, and stops only new ones",
+     "live push and catch-up name an original only to a member that has it"
+    ]
+   },
+   {
+    "file": "partial.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "stored, delivered and claimed are separate evidence, and none of them is an outcome",
+     "a silent branch ends unknown at its last evidence while the other stays complete, and a late reply changes nothing",
+     "expired work says whether it was ever delivered and that no device was allowed to start",
+     "a refusal, a reported failure and a reported unknown are not shown as a usable answer",
+     "missing or conflicting evidence stays an answer without a result, unlike a refusal",
+     "cancelling separates a branch that may have run from one that never started",
+     "three branches past the lease: allowed but not executed, acted and turned away, turned away without a word",
+     "allowed, not executed and then cancelled is not reported as never allowed",
+     "what ChatGPT reads tells the action and the refusal apart, and dates the note and not the action",
+     "a claim that was never cleared ends confirmed as not run, however it ends",
+     "steps behind a failed one point back to it instead of claiming their own failure",
+     "a member whose access was narrowed reads no other result, not even by replaying its accepted claim",
+     "members never see the delivery evidence of other branches",
+     "a group request partly received and partly answered keeps both counts, each from its own total",
+     "R2 controlled clock records the first late effect separately from its rejected reply"
+    ]
+   },
+   {
+    "file": "real-address.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "only the bound address is served, and without a grant even that says nothing"
+    ]
+   },
+   {
+    "file": "receipts.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "note from me: one received, one paused, received first",
+     "note from me: one received, one paused, paused first",
+     "note from me: one received, one revoked, received first",
+     "note from me: one received, one revoked, revoked first",
+     "note from me: one received, one removed, received first",
+     "note from me: one received, one removed, removed first",
+     "note from atlas: one received, one paused, received first",
+     "note from atlas: one received, one paused, paused first",
+     "note from atlas: one received, one revoked, received first",
+     "note from atlas: one received, one revoked, revoked first",
+     "note from atlas: one received, one removed, received first",
+     "note from atlas: one received, one removed, removed first",
+     "complete, untouched, expired, cancelled and mixed outcomes stay apart",
+     "withdrawing publish leaves a stored note in transit; only the owner can look it up",
+     "a note lookup and replay require independent evidence: missing message",
+     "a note lookup and replay require independent evidence: wrong number",
+     "a note lookup and replay require independent evidence: wrong operation",
+     "a note lookup and replay require independent evidence: other recipient",
+     "a note lookup and replay require independent evidence: other event",
+     "a note lookup and replay require independent evidence: old audience",
+     "a note lookup and replay require independent evidence: old origin",
+     "only the original sender stops outstanding copies, retaining the first signature and desk history"
+    ]
+   },
+   {
+    "file": "reply-access.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "without a device receipt a reference is refused exactly like an unknown one, and stores nothing",
+     "a lost receipt is signed again by the original number, then the reply goes through once",
+     "push, catch-up, history and queries hide a reference from a member without the original",
+     "an answer names neither the request nor another answer to a member that got neither",
+     "a quote that the worker was never sent is left out of its task together with its number",
+     "the owner sees every reference and quotes as before; plain notes and withdrawn senders are untouched",
+     "a window and devices from before this rule: references without a receipt are hidden, notes without the field work",
+     "a job cannot disclose the next page of unreceived mail"
+    ]
+   },
+   {
+    "file": "research.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "Mac and Ubuntu use distinct discovery, grants, rooms and device identities on one origin",
+     "dated research binds follow-ups to completed answers, protects replay and separates missing evidence",
+     "queued request reaches a reconnecting unknownpc once and returns by original ID",
+     "only an approved callback receives one signed event with no body; reading needs exact ID and current grant",
+     "active inbox stores two letters while ChatGPT is offline, then confirms reverse-order replies by original id",
+     "active inbox rejects wrong identities, stale grants and unconfirmed or invalid reply tokens",
+     "members expose only granted capabilities and directed delegation keeps reverse replies by original id",
+     "revoke cancels both undelivered and acknowledged delegations before pickup",
+     "relogin cancels both undelivered and acknowledged delegations before pickup",
+     "two live grants on separate entries finish in reverse order and keep requests, answers and parents apart",
+     "revoke ends every read and submission of the old grant and hides its work from the next login",
+     "relogin ends every read and submission of the old grant and hides its work from the next login",
+     "expiry ends every read and submission of the old grant and hides its work from the next login",
+     "status counts requests, jobs, claims, clearances and reported starts apart",
+     "a reply stored before grants were marked is neither sent again nor readable after a new login",
+     "an unknown outcome tells ChatGPT to check first, only under the grant that asked",
+     "the original request shows its last evidence, time and next step without calling delivery or a wait a result"
+    ]
+   },
+   {
+    "file": "studio.test.mjs",
+    "seconds": 180,
+    "cases": [
+     "a silent device expires while another heartbeat stays live, then the same inbox resumes",
+     "offline note survives eviction, no automatic work, receipt and idempotent owner send",
+     "receipt is owner-only and survives a lost response and gateway restart without resubmission",
+     "one task moves through three independent identities in order and survives replay",
+     "parallel replies can finish in reverse order without sharing previous answers",
+     "DM privacy, no retroactive access on late join or rejoin, stale audience is rejected",
+     "wake, sender, capability, duplicate steps, management and origin checks",
+     "cancel, archive and role changes stop pending and reject stale completions",
+     "pausing or revoking one identity blocks its credentials, unrelated rooms still run",
+     "lease expiry and offline TTL are final, no late wake or double execution",
+     "an expired reviewer cannot renew, take over or invalidate the other reviewer",
+     "offline note status separates queued, delivered, cancelled, expired and revoked outcomes",
+     "history remains addressable when inbox batches and history pages differ",
+     "panel joins both independently answered branches in the declared order",
+     "do not start other models to restate missing evidence",
+     "a separate grant allows a bot to post in just one room without creating more work",
+     "paused or cancelled recipients cannot acquire skipped content by quoting it later",
+     "a missing result is retained as evidence but cannot become an adopted conclusion",
+     "one request fans out to two reviewers and joins only after both, including after eviction",
+     "offline batch with expiry, cancellation, revoked contact, lost first ACK and malformed replay",
+     "a claim cannot be finished unless its start was cleared, and an expired one never started",
+     "every answer names its window and request, and a refused result keeps what the device reported"
+    ]
+   },
+   {
+    "file": "timeline.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "stored, revoked, then delivered: the delay after the revocation is explicit",
+     "delivered, then revoked: nothing claims a late delivery",
+     "revoked and restored twice: each change stays, and only a right missing at delivery is counted",
+     "very many rights changes are cut with an explicit count, without losing the delivery",
+     "a paused sender is told apart from a withdrawn right, and the earlier loss counts",
+     "two recipients: one receives, one is stopped with its own reason; repeated attempts keep first and last",
+     "cancelled and expired notes keep the time of the decision and of each stop",
+     "events in the same instant keep the order in which they happened, also after a restart",
+     "only the owner sees rights changes, attempts and other recipients",
+     "a device clock is optional, checked, and never ordered against the gateway clock"
+    ]
+   },
+   {
+    "file": "window-state.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "reject future state before even the first write",
+     "reject older state before even the first write",
+     "reject missing state before even the first write",
+     "reject unrecognized state before even the first write",
+     "reject incomplete state before even the first write",
+     "reject unfamiliar state before even the first write",
+     "reject altered state before even the first write",
+     "wrong window, extended grant, sidecar or existing target cannot change the copy",
+     "an expired or closed window cannot be restored",
+     "cold restore retains four original requests, grants, two receipts and one answer across replay",
+     "unknown row stops initialization, check and restore: job",
+     "unknown row stops initialization, check and restore: absent",
+     "unknown row stops initialization, check and restore: note",
+     "unknown row stops initialization, check and restore: member",
+     "unknown row stops initialization, check and restore: room",
+     "unknown row stops initialization, check and restore: message",
+     "unknown row stops initialization, check and restore: event",
+     "unknown row stops initialization, check and restore: stop",
+     "unknown row stops initialization, check and restore: receipt",
+     "unknown row stops initialization, check and restore: journal",
+     "unknown row stops initialization, check and restore: refusal"
+    ]
+   },
+   {
+    "file": "worker.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "OAuth, discovery, get-only scope, Pages boundary, revoke",
+     "offline retention through process restart, one signature-verified retry and one read",
+     "unverified echo cannot subscribe, 3xx cannot redirect and no new messages are sent",
+     "revocation during callback verification blocks late activation"
+    ]
+   }
+  ],
+  "program": [
+   {
+    "file": "test_agent.py",
+    "seconds": 90,
+    "cases": [
+     "ClientChecks.test_disconnect_and_conflicting_replay",
+     "ClientChecks.test_identical_duplicate_sends",
+     "ClientChecks.test_score_beats_larger_identifier_and_ungrounded_text",
+     "ClientChecks.test_wrong_thread_not_acknowledged"
+    ]
+   },
+   {
+    "file": "test_answers.py",
+    "seconds": 90,
+    "cases": [
+     "Answers.test_a_final_state_is_never_exchanged_for_another_and_the_clash_is_kept_for_a_person",
+     "Answers.test_a_first_receipt_must_fit_too_and_two_notes_never_share_a_number",
+     "Answers.test_a_letter_counts_only_from_the_other_computer_of_this_conversation_and_once",
+     "Answers.test_a_number_from_elsewhere_is_reported_only_from_its_own_record",
+     "Answers.test_a_revocation_is_confirmed_only_by_the_answer_about_that_computer",
+     "Answers.test_a_view_of_anything_else_is_not_taken",
+     "Answers.test_news_without_a_question_counts_only_for_notes_of_this_machine",
+     "Answers.test_older_news_changes_neither_the_record_nor_the_time_it_was_seen",
+     "Answers.test_records_from_before_the_rule_that_share_a_number_are_open_again",
+     "Answers.test_the_answer_to_a_lookup_is_taken_as_a_whole_or_not_at_all",
+     "Answers.test_the_answer_to_a_signature_changes_the_signed_rows_alone",
+     "Answers.test_the_fixed_facts_of_a_note_never_change",
+     "Answers.test_the_whole_receipt_of_another_note_settles_neither"
+    ]
+   },
+   {
+    "file": "test_desk.py",
+    "seconds": 90,
+    "cases": [
+     "TestLocalGate.test_assets_have_no_secret",
+     "TestLocalGate.test_malformed_actions_and_download",
+     "TestLocalGate.test_origin_host_and_auth",
+     "TestLocalGate.test_receipt_query_only_looks",
+     "TestLocalGate.test_shutdown_waits_for_cleanup_and_can_retry",
+     "TestMinutes.test_all_pages_inert_messages_and_single_topic",
+     "TestMinutes.test_no_cross_room_records",
+     "TestMinutes.test_stop_on_roster_change",
+     "TestNotice.test_a_generated_note_goes_out_once_and_is_only_looked_up",
+     "TestNotice.test_read_grant_before_generating"
+    ]
+   },
+   {
+    "file": "test_hints.py",
+    "seconds": 90,
+    "cases": [
+     "Hints.test_a_refused_stop_is_explained_in_the_log_of_the_device",
+     "Hints.test_each_command_prints_them",
+     "Hints.test_every_code_of_the_candidate_has_words_or_a_stated_place",
+     "Hints.test_every_way_to_send_explains_every_refusal",
+     "Hints.test_the_desk_explains_what_its_own_buttons_can_meet",
+     "Hints.test_the_new_refusals_are_among_them",
+     "Hints.test_the_words_of_the_local_review_command"
+    ]
+   },
+   {
+    "file": "test_install.py",
+    "seconds": 180,
+    "cases": [
+     "Install.test_a_changed_program_or_a_damaged_journal_goes_no_further",
+     "Install.test_a_confirmed_cleanup_waits_for_lists_that_lag_and_sends_nothing_more",
+     "Install.test_a_journal_replaced_while_waiting_for_the_yes_stops_the_write",
+     "Install.test_a_known_name_stops_the_preparation",
+     "Install.test_a_plain_refusal_is_not_repeated_without_a_new_yes",
+     "Install.test_a_registration_of_another_version_is_refused_unchanged_and_asks_the_platform_nothing",
+     "Install.test_a_service_that_changed_after_the_first_write_never_gets_the_second",
+     "Install.test_a_taken_name_is_left_alone_and_a_new_plan_needs_a_new_name",
+     "Install.test_a_wrong_result_of_the_second_write_is_not_registered",
+     "Install.test_an_answer_about_something_else_stops_before_the_next_write",
+     "Install.test_an_install_with_a_lost_answer_never_takes_an_old_list_for_no_effect",
+     "Install.test_an_unreachable_platform_received_nothing_and_a_new_yes_is_needed",
+     "Install.test_cleanup_after_an_unknown_create_deletes_only_what_reading_proves",
+     "Install.test_cleanup_deletes_one_number_after_its_own_yes",
+     "Install.test_cleanup_never_deletes_a_known_deployment_that_was_not_registered",
+     "Install.test_cleanup_never_deletes_what_may_have_been_deployed",
+     "Install.test_cleanup_of_an_empty_service_stops_at_any_change_while_the_owner_reads",
+     "Install.test_cleanup_refuses_everything_that_is_not_exactly_ours",
+     "Install.test_cleanup_stopped_between_its_last_two_steps_is_finished_by_the_same_command",
+     "Install.test_cleanup_with_a_lost_answer_is_never_sent_again_nor_taken_for_done",
+     "Install.test_every_refusal_is_explained",
+     "Install.test_killed_anywhere_nothing_is_written_twice_and_only_a_proven_miss_is_asked_for_again",
+     "Install.test_lost_answers_are_settled_by_reading_and_never_sent_again",
+     "Install.test_opening_the_installation_does_not_open_the_deletion",
+     "Install.test_preparing_shows_everything_and_writes_nothing",
+     "Install.test_reads_that_lag_behind_are_waited_for_and_a_long_delay_stops",
+     "Install.test_server_errors_and_redirects_are_unknown_and_followed_nowhere",
+     "Install.test_the_number_is_on_disk_before_the_second_write_can_leave",
+     "Install.test_the_receipt_is_checked_by_reading_and_any_change_refuses_the_window",
+     "Install.test_the_watch_sees_every_other_address_and_ends_with_the_test",
+     "Install.test_two_writes_by_number_and_nothing_when_asked_again",
+     "Install.test_with_the_switch_closed_every_other_address_is_refused_before_a_single_request"
+    ]
+   },
+   {
+    "file": "test_lease.py",
+    "seconds": 90,
+    "cases": [
+     "Refusals.test_a_gateway_of_another_version_settles_nothing_and_starts_nothing",
+     "Refusals.test_a_lookup_after_the_window_ended_keeps_the_unresolved_number",
+     "Refusals.test_gateway_refusal_is_still_final_and_keeps_the_local_result",
+     "Refusals.test_outbox_keeps_every_unresolved_number_and_drops_every_settled_one",
+     "Refusals.test_page_from_outside_the_gateway_does_not_settle_or_drop_a_task",
+     "Refusals.test_the_owner_keeps_a_number_that_a_gateway_of_another_version_answered",
+     "Refusals.test_uncertain_request_keeps_its_number_when_the_reply_is_not_from_the_gateway",
+     "Uncertain.test_a_claim_is_never_shown_as_a_start",
+     "Uncertain.test_cancelled_after_claim_warns_that_the_action_may_have_happened"
+    ]
+   },
+   {
+    "file": "test_live_guard.py",
+    "seconds": 90,
+    "cases": [
+     "Restore.test_isolated_flag_says_it_opens_nothing",
+     "Restore.test_recovery_restores_the_member_when_the_first_wait_fails"
+    ]
+   },
+   {
+    "file": "test_mac.py",
+    "seconds": 90,
+    "cases": [
+     "MacTrial.test_mac_research_uses_only_the_generated_rows",
+     "MacTrial.test_no_arbitrary_input_or_other_principal",
+     "MacTrial.test_only_approved_format_is_forwarded",
+     "MacTrial.test_only_mac_in_web_window",
+     "MacTrial.test_receipt_checks_device_and_gateway",
+     "MacTrial.test_repeated_start_does_not_replace_or_extend_active_window"
+    ]
+   },
+   {
+    "file": "test_model_choice.py",
+    "seconds": 90,
+    "cases": [
+     "ModelChoice.test_fallback_is_credited_to_the_rule_and_fails_the_model_check",
+     "ModelChoice.test_missing_record_fails_the_model_check",
+     "ModelChoice.test_model_answer_is_credited_to_the_model"
+    ]
+   },
+   {
+    "file": "test_newcomer.py",
+    "seconds": 90,
+    "cases": [
+     "Device.test_a_state_that_can_not_be_confirmed_again_closes_and_submits_nothing",
+     "Device.test_a_state_that_changes_between_the_two_reads_is_read_and_confirmed_again",
+     "Device.test_bot_notice_never_asks_for_input",
+     "Device.test_letters_device_keeps_each_refusal_and_never_claims_a_job",
+     "EmptyHome.test_device_bundle_explains_owner_only_commands",
+     "EmptyHome.test_each_first_command_explains_itself_without_a_traceback",
+     "Guide.test_commands_in_the_guide_exist"
+    ]
+   },
+   {
+    "file": "test_offline.py",
+    "seconds": 90,
+    "cases": [
+     "Receiver.test_a_redelivery_that_no_longer_names_the_original_is_the_same_message",
+     "Receiver.test_bad_items_do_not_block_later_valid_ones",
+     "Receiver.test_work_behind_a_rejected_original_never_starts",
+     "Sender.test_a_failed_lookup_does_not_erase_an_uncertain_submission",
+     "Sender.test_the_verdict_on_the_one_submission_settles_it",
+     "Visible.test_minutes_count_the_original_recipients",
+     "Visible.test_missing_evidence_is_not_reported_as_complete_or_cancelled",
+     "Visible.test_trace_names_each_recipient_that_was_stopped"
+    ]
+   },
+   {
+    "file": "test_once.py",
+    "seconds": 90,
+    "cases": [
+     "OnlyWay.test_direct_requests_only_read",
+     "OnlyWay.test_each_kind_has_one_place_that_submits"
+    ]
+   },
+   {
+    "file": "test_origin.py",
+    "seconds": 180,
+    "cases": [
+     "Origin.test_a_device_note_keeps_the_same_three_states_and_needs_its_number",
+     "Origin.test_a_device_settles_no_step_of_a_task_on_a_cut_down_answer",
+     "Origin.test_a_letter_or_signal_that_may_have_left_is_never_sent_again",
+     "Origin.test_a_lookup_for_another_device_and_a_delegation_need_their_fields",
+     "Origin.test_ack_claim_and_submit_survive_and_run_once",
+     "Origin.test_an_answer_without_its_own_fields_settles_no_write_and_a_complete_one_repairs_it",
+     "Origin.test_complete_chunked_answers_still_settle",
+     "Origin.test_desk_reconnects_and_reports_an_unknown_origin_as_temporary",
+     "Origin.test_device_keeps_connecting_with_backoff",
+     "Origin.test_lost_receipt_then_json_403_keeps_the_stored_item_findable",
+     "Origin.test_owner_keeps_the_number_on_first_send_retry_and_lookup",
+     "Origin.test_saved_here_sent_and_kept_are_three_states_for_every_write",
+     "Origin.test_stamped_refusal_settles_a_task",
+     "Origin.test_stamped_refusal_settles_an_owner_write",
+     "Origin.test_stop_before_any_deployment_needs_no_confirmation",
+     "Origin.test_stop_needs_the_gateway_to_confirm_the_window_is_closed",
+     "Origin.test_stream_from_another_window_is_retried_and_ends_nothing",
+     "Origin.test_success_from_elsewhere_settles_nothing",
+     "Origin.test_the_lists_name_the_state_in_words",
+     "Origin.test_unrecognised_success_page_does_not_settle_an_owner_write"
+    ]
+   },
+   {
+    "file": "test_outside.py",
+    "seconds": 90,
+    "cases": [
+     "Outside.test_a_failure_leaves_what_is_needed_to_explain_it_and_nothing_private",
+     "Outside.test_a_sampler_that_sees_nothing_or_stops_is_never_a_pass",
+     "Outside.test_an_ended_process_is_recognised_without_ps",
+     "Outside.test_cleaning_up_runs_every_step_and_keeps_the_first_error",
+     "Outside.test_the_answer_of_lsof_is_read_and_ps_is_not_needed",
+     "Outside.test_the_kernel_notation_is_read",
+     "Outside.test_the_local_gateway_is_stopped_and_proven_gone_without_ps",
+     "Outside.test_without_pgrep_nothing_is_said_about_a_process",
+     "Outside.test_without_ps_a_running_process_is_not_taken_for_an_ended_one",
+     "Outside.test_without_the_sampling_tool_nothing_is_said_about_connections"
+    ]
+   },
+   {
+    "file": "test_pairing.py",
+    "seconds": 180,
+    "cases": [
+     "Pairing.test_a_late_view_from_before_does_not_come_back",
+     "Pairing.test_a_missing_original_is_said_and_never_left_blank",
+     "Pairing.test_a_note_of_an_earlier_pairing_is_found_here_and_nobody_is_asked",
+     "Pairing.test_a_reply_without_a_good_number_is_refused_before_the_question_and_never_becomes_a_new_letter",
+     "Pairing.test_a_revocation_is_seen_at_a_glance_and_outlives_the_connection",
+     "Pairing.test_a_stop_before_and_after_a_note_left_are_two_things_and_neither_is_sent_again",
+     "Pairing.test_a_stop_between_saving_and_signing_loses_nothing_and_keeps_one_copy",
+     "Pairing.test_after_a_connection_an_unanswered_signature_is_given_again_and_open_notes_are_looked_up",
+     "Pairing.test_an_answer_that_was_lost_does_not_matter_once_the_news_is_here",
+     "Pairing.test_at_the_daily_limit_a_note_was_plainly_not_sent_and_everything_else_goes_on",
+     "Pairing.test_every_action_on_the_page_answers_with_what_is_true_after_it",
+     "Pairing.test_every_place_says_the_same_about_what_is_over_and_what_to_do_next",
+     "Pairing.test_online_after_a_start_needs_an_answer_about_this_very_connection",
+     "Pairing.test_online_is_said_only_after_the_gateway_was_heard_and_never_after_its_last_word",
+     "Pairing.test_only_the_very_text_that_was_handed_over_is_signed",
+     "Pairing.test_start_tells_what_is_on_record_at_the_end_and_not_what_the_answer_said",
+     "Pairing.test_the_code_is_typed_as_it_was_written_down_and_a_slip_is_not_sent",
+     "Pairing.test_the_desk_lets_go_of_a_text_only_when_this_machine_has_it",
+     "Pairing.test_the_file_for_the_login_starts_only_the_receiver_again_after_a_crash",
+     "Pairing.test_the_first_no_of_the_gateway_is_kept_and_a_stranger_or_another_version_proves_nothing",
+     "Pairing.test_the_later_fact_stays_whichever_program_writes_last_and_an_empty_answer_takes_nothing_back",
+     "Pairing.test_the_words_come_back_however_early_the_command_stops",
+     "Pairing.test_the_words_never_call_a_note_undelivered_once_it_was_handed_over",
+     "Pairing.test_what_came_last_does_not_hang_on_the_clock",
+     "Pairing.test_what_never_left_or_was_refused_comes_back_word_for_word_and_is_not_kept",
+     "Pairing.test_whatever_is_shown_from_memory_carries_its_time_and_grows_doubtful",
+     "Pairing.test_whether_anything_can_be_written_is_one_answer_for_the_command_and_the_page"
+    ]
+   },
+   {
+    "file": "test_partial.py",
+    "seconds": 90,
+    "cases": [
+     "Partial.test_a_refused_branch_is_never_an_answer_or_a_conclusion",
+     "Partial.test_all_branches_answered_is_the_only_complete_summary",
+     "Partial.test_allowed_without_executing_and_an_action_with_a_refused_result",
+     "Partial.test_delivery_a_wait_and_a_refusal_are_not_called_success",
+     "Partial.test_expired_without_a_start_may_be_asked_again",
+     "Partial.test_history_names_the_request_each_state_belongs_to",
+     "Partial.test_original_request_shows_every_branch_with_its_own_receipt_time_and_next_step",
+     "Partial.test_wait_timeout_points_to_the_branches_and_is_not_a_failure"
+    ]
+   },
+   {
+    "file": "test_research.py",
+    "seconds": 90,
+    "cases": [
+     "ResearchTrial.test_a_signal_or_letter_goes_out_once",
+     "ResearchTrial.test_bundle_only_has_the_finite_device_program",
+     "ResearchTrial.test_check_requires_the_right_request_reply_and_execution",
+     "ResearchTrial.test_counts_keep_claims_apart_from_starts",
+     "ResearchTrial.test_dated_evidence_reconciles_actual_device_read_and_rejects_changed_result",
+     "ResearchTrial.test_dated_read_reopens_fixture_and_requires_the_same_conversation",
+     "ResearchTrial.test_day_is_resolved_at_submission_in_shanghai_and_missing_is_not_a_guess",
+     "ResearchTrial.test_evidence_reports_letters_and_received_replies",
+     "ResearchTrial.test_export_and_deploy_without_mac_and_preserve_active_ubuntu",
+     "ResearchTrial.test_export_is_private_and_does_not_include_runtime_data",
+     "ResearchTrial.test_model_and_receipt_are_only_from_the_requested_device",
+     "ResearchTrial.test_ubuntu_only_outbound_and_only_atlas"
+    ]
+   },
+   {
+    "file": "test_reviewer.py",
+    "seconds": 180,
+    "cases": [
+     "Answer.test_control_characters_do_not_reach_the_gateway",
+     "Answer.test_half_an_answer_or_an_error_is_none",
+     "Answer.test_mixed_tool_output_or_a_second_answer_is_refused",
+     "Answer.test_the_answer_always_fits_and_always_says_what_it_rests_on",
+     "Answer.test_too_little_lease_opens_nothing",
+     "Asking.test_a_lost_first_read_saves_nothing_and_a_refusal_leaves_nothing_to_send",
+     "Asking.test_a_number_belongs_to_the_conversation_that_got_it",
+     "Asking.test_no_reliable_conversation_means_no_request",
+     "Consent.test_a_program_without_every_restriction_is_refused",
+     "Consent.test_a_saved_setting_cannot_raise_the_limits",
+     "Consent.test_an_uncertain_delivery_is_not_a_confirmed_read_or_a_new_approval",
+     "Consent.test_another_member_or_device_cannot_turn_it_on",
+     "Consent.test_direct_switch_warning_follows_handoff_and_precedes_consent",
+     "Consent.test_every_time_it_is_turned_on_only_later_requests_count",
+     "Consent.test_off_until_a_person_says_yes",
+     "Consent.test_only_a_complete_matching_confirmation_enables_this_device",
+     "Consent.test_prepared_work_is_not_launched_after_a_local_stop_or_reopening",
+     "Consent.test_the_receiver_can_only_lower_the_largest_use",
+     "Consent.test_without_the_gateways_word_it_stays_off",
+     "Largest.test_the_largest_use_is_known_and_refused_before_anything_exists",
+     "Largest.test_the_session_gets_an_empty_place_and_no_way_to_name_another",
+     "Limit.test_the_device_keeps_its_own_count",
+     "Shipping.test_devices_receive_both_new_files_and_the_words_for_the_right",
+     "Start.test_a_lost_first_claim_is_not_repeated_after_the_review_was_switched_off",
+     "Start.test_only_the_approved_review_may_start_whatever_else_the_device_does",
+     "Start.test_the_time_is_taken_when_the_session_has_opened_and_never_without_one",
+     "Timer.test_a_trial_that_is_cut_off_leaves_no_stopped_process",
+     "Timer.test_this_system_ends_a_stopped_program_by_its_timer",
+     "Timer.test_without_a_working_timer_nothing_starts"
+    ]
+   },
+   {
+    "file": "test_sequences.py",
+    "seconds": 180,
+    "cases": [
+     "Named.test_a_gateway_that_stays_wrong_is_asked_a_few_times_and_ever_more_rarely",
+     "Named.test_a_letter_takes_the_number_of_a_note_whose_answer_was_lost",
+     "Named.test_a_letter_that_comes_again_with_another_term_is_not_signed_again",
+     "Named.test_a_new_key_that_a_letter_already_has_is_never_sent",
+     "Named.test_a_receipt_with_only_its_number_wrong_leaves_a_mark_until_a_true_one",
+     "Named.test_a_reply_is_here_and_then_its_note_is_said_to_have_ended_unsigned",
+     "Named.test_a_strange_key_with_a_number_of_ours_is_not_reported_as_known",
+     "Named.test_blank_and_overlong_letters_are_not_kept",
+     "Named.test_records_from_before_get_the_new_columns_and_keep_everything",
+     "Stories.test_random_stories_with_one_contradiction"
+    ]
+   },
+   {
+    "file": "test_service.py",
+    "seconds": 90,
+    "cases": [
+     "ServiceFiles.test_duration_and_local_service_limits",
+     "ServiceFiles.test_expired_at_boot_removes_only_this_window_even_without_service_manager",
+     "ServiceFiles.test_linux_systemd_install_start_stop",
+     "ServiceFiles.test_mac_launchd_install_start_stop",
+     "ServiceFiles.test_service_start_is_used_instead_of_detached_spawn"
+    ]
+   },
+   {
+    "file": "test_source.py",
+    "seconds": 90,
+    "cases": [
+     "Source.test_the_download_names_the_commit_and_not_a_branch",
+     "Source.test_the_owners_page_checks_the_commit_and_both_trees",
+     "Source.test_the_unpacked_files_are_checked_without_git_and_a_mismatch_goes_no_further",
+     "Source.test_with_git_the_commit_and_its_tree_have_to_be_the_given_ones"
+    ]
+   },
+   {
+    "file": "test_stop.py",
+    "seconds": 90,
+    "cases": [
+     "ExitRace.test_late_group_permission_error_reaps_an_exited_launcher",
+     "Stop.test_a_fast_clock_asks_the_gateway_and_never_concludes_by_itself",
+     "Stop.test_a_stamped_answer_that_does_not_say_closed_proves_nothing",
+     "Stop.test_keys_that_are_already_gone_leave_the_question_open",
+     "Stop.test_the_local_program_does_not_drop_the_owners_keys_when_this_clock_says_it_is_over",
+     "Stop.test_the_owner_cannot_leave_like_a_device"
+    ]
+   },
+   {
+    "file": "test_studio.py",
+    "seconds": 90,
+    "cases": [
+     "Recovery.test_committed_finish_missing_from_feed_reconciles_on_connect",
+     "Recovery.test_interruption_during_inference_never_restarts",
+     "Recovery.test_mismatched_replay_not_acknowledged",
+     "Recovery.test_no_start_on_delayed_claim",
+     "Recovery.test_overlapping_runner_cannot_report_unknown_or_start_again",
+     "Recovery.test_reconcile_after_restart_queries_only_key_and_digest",
+     "Recovery.test_recovery_each_boundary",
+     "Recovery.test_uncertain_post_is_only_looked_up",
+     "Sample.test_conflict_and_missing",
+     "Sample.test_conflicting_metrics_and_multiple_reviewers",
+     "Sample.test_metric_selection_and_discussion",
+     "Sample.test_no_file_reads_or_unassigned_execution",
+     "Sample.test_numbers_and_digest",
+     "Trace.test_human_trace_shows_custody_policy_and_no_execution",
+     "Trace.test_trace_late_reply_uses_original_branch_without_mixing_delivery",
+     "Trace.test_trace_reports_original_message_delivery_and_jobs"
+    ]
+   },
+   {
+    "file": "test_timeline.py",
+    "seconds": 90,
+    "cases": [
+     "Timeline.test_a_400_is_tried_once_and_the_number_is_never_sent_again",
+     "Timeline.test_a_connection_never_made_has_sent_nothing",
+     "Timeline.test_a_packet_without_its_journal_may_have_been_sent",
+     "Timeline.test_a_review_withdrawn_after_it_may_have_been_read_says_so",
+     "Timeline.test_any_other_refusal_is_passed_on_unchanged",
+     "Timeline.test_delegated_job_reads_claim_revocation_and_no_start",
+     "Timeline.test_device_saves_its_time_once",
+     "Timeline.test_each_web_greeting_is_a_note_of_its_own",
+     "Timeline.test_every_entry_has_date_zone_device_and_clock_and_late_delivery_stands_out",
+     "Timeline.test_missing_times_are_named_and_never_filled_in",
+     "Timeline.test_no_verdict_after_sending_is_an_unknown_outcome",
+     "Timeline.test_owner_note_uses_the_time_kept_on_this_machine",
+     "Timeline.test_start_is_a_device_time_or_openly_missing",
+     "Timeline.test_the_other_events_read_as_facts"
+    ]
+   },
+   {
+    "file": "test_update.py",
+    "seconds": 180,
+    "cases": [
+     "Update.test_a_change_after_the_yes_stops_the_update",
+     "Update.test_a_deployment_that_makes_or_loses_a_store_is_not_registered",
+     "Update.test_a_login_with_other_rights_is_never_asked_about_an_update",
+     "Update.test_a_lost_answer_is_only_read_and_never_sent_again",
+     "Update.test_a_refused_or_unsent_update_leaves_the_old_program_and_needs_a_new_yes",
+     "Update.test_an_update_that_left_and_never_shows_is_not_repeated",
+     "Update.test_another_version_number_waits_for_the_word_that_the_pairing_was_revoked",
+     "Update.test_killed_at_every_save_it_is_sent_at_most_once",
+     "Update.test_no_other_way_to_log_in_is_used_by_the_update_or_before_a_pairing",
+     "Update.test_one_write_by_number_and_everything_else_stays",
+     "Update.test_the_switch_and_the_four_facts",
+     "Update.test_what_is_sent_is_the_letters_program_alone",
+     "Update.test_whatever_differs_from_the_record_stops_before_the_question",
+     "Update.test_without_a_yes_nothing_is_written"
+    ]
+   },
+   {
+    "file": "test_wording.py",
+    "seconds": 90,
+    "cases": [
+     "Wording.test_a_confirmed_stop_or_a_result_asks_for_nothing",
+     "Wording.test_an_uncertain_branch_names_the_query_once",
+     "Wording.test_no_change_of_rights_claims_a_stopped_device",
+     "Wording.test_waiting_and_caution_are_the_same_in_both_places"
+    ]
+   },
+   {
+    "file": "test_real.py",
+    "seconds": 240,
+    "cases": [
+     "Real.test_a_change_after_the_yes_stops_each_write",
+     "Real.test_a_changed_entry_refuses_the_next_window",
+     "Real.test_a_command_that_reads_nothing_shows_the_older_observation_with_its_own_time",
+     "Real.test_a_login_with_other_rights_is_never_asked_anything",
+     "Real.test_a_lost_answer_to_the_third_write_is_read_and_never_sent_again",
+     "Real.test_a_program_changed_while_the_question_stands_is_not_sent",
+     "Real.test_a_refused_or_unsent_third_write_needs_a_new_yes",
+     "Real.test_a_third_write_without_effect_stays_open_and_is_not_repeated",
+     "Real.test_an_account_without_a_name_is_told_and_nothing_is_registered",
+     "Real.test_an_entry_opened_or_closed_by_somebody_else_stops",
+     "Real.test_another_end_knows_its_service_from_its_package_only",
+     "Real.test_another_login_is_not_used_when_ours_is_not_bound_here",
+     "Real.test_deleting_stays_closed_with_the_switch_on",
+     "Real.test_each_of_the_four_facts_decides_in_every_place",
+     "Real.test_each_yes_covers_one_write",
+     "Real.test_however_it_stops_it_says_what_was_written_and_what_was_seen_when",
+     "Real.test_killed_anywhere_no_write_leaves_without_a_yes_of_its_own",
+     "Real.test_killed_around_the_third_write_it_is_not_sent_twice",
+     "Real.test_naming_one_of_several_accounts_is_not_enough",
+     "Real.test_no_other_way_to_log_in_is_used_by_the_install_or_the_old_setup",
+     "Real.test_reads_and_writes_take_the_proxy_of_this_computer_or_stop",
+     "Real.test_stopping_at_any_question_says_what_is_there_and_goes_on_from_there",
+     "Real.test_the_binding_is_read_from_the_table_of_wrangler",
+     "Real.test_the_check_in_the_guide_looks_for_the_same_and_shows_no_value",
+     "Real.test_the_files_are_only_looked_for_where_the_command_runs",
+     "Real.test_the_list_is_written_once_and_the_guide_asks_for_exactly_that",
+     "Real.test_the_owner_sees_who_is_logged_in_and_it_stays_on_the_screen",
+     "Real.test_the_switch_alone_stops_everything_first",
+     "Real.test_the_three_rights_are_enough_and_the_renewal_is_only_told",
+     "Real.test_the_two_findings_of_the_review",
+     "Real.test_three_writes_and_each_one_has_its_own_yes",
+     "Real.test_without_a_whole_record_no_address_is_real",
+     "Switch.test_an_address_has_one_spelling",
+     "Switch.test_it_is_on_in_the_repository"
+    ]
+   }
+  ],
+  "states-say": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 420,
+    "cases": [
+     "Exhaustive.test_say"
+    ]
+   }
+  ],
+  "states-cancel": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_cancel",
+     "Exhaustive.test_revoke",
+     "Exhaustive.test_recode"
+    ]
+   }
+  ],
+  "states-notes": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_notes",
+     "Exhaustive.test_ack",
+     "Exhaustive.test_open"
+    ]
+   }
+  ],
+  "states-settled": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_settled"
+    ]
+   }
+  ],
+  "states-status": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_status"
+    ]
+   }
+  ],
+  "states-view": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_view"
+    ]
+   }
+  ],
+  "rehearsal": [
+   {
+    "file": "local_issued.py",
+    "seconds": 180,
+    "cases": [
+     "two computers from a blank start to the last revocation"
+    ],
+    "marks": {
+     "两端配对、双向收发、逆序回复、离线补收、重启、撤销、重新配对和撤销 Mac 全部通过": 1,
+     "撤销后不能恢复，本机记录仍可查。": 1
+    }
+   },
+   {
+    "file": "local_issued.py",
+    "seconds": 180,
+    "flags": [
+     "--faults"
+    ],
+    "cases": [
+     "the same with lost answers"
+    ],
+    "marks": {
+     "两端配对、双向收发、逆序回复、离线补收、重启、撤销、重新配对和撤销 Mac 全部通过": 1,
+     "撤销后不能恢复，本机记录仍可查。": 1
+    }
+   },
+   {
+    "file": "local_install.py",
+    "seconds": 180,
+    "cases": [
+     "installation by number, letters, update and revocation"
+    ],
+    "marks": {
+     "两端配对、双向收发、逆序回复、离线补收、重启、撤销、重新配对和撤销 Mac 全部通过": 1,
+     "撤销后不能恢复，本机记录仍可查。": 1,
+     "替身之外的网络请求 0。": 1,
+     "按编号更新程序 1 次，管理写入 1 次。没有重新配对，更新前没送达的那条只收到 1 份": 1,
+     "按编号首装完成，公开和预览入口仍关闭": 1
+    }
+   },
+   {
+    "file": "local_install.py",
+    "seconds": 240,
+    "flags": [
+     "--faults"
+    ],
+    "cases": [
+     "the same with lost and refused platform answers"
+    ],
+    "marks": {
+     "两端配对、双向收发、逆序回复、离线补收、重启、撤销、重新配对和撤销 Mac 全部通过": 1,
+     "撤销后不能恢复，本机记录仍可查。": 1,
+     "替身之外的网络请求 0。": 1,
+     "按编号更新程序 1 次，管理写入 1 次。没有重新配对，更新前没送达的那条只收到 1 份": 1,
+     "按编号首装完成，公开和预览入口仍关闭": 1,
+     "都已核实确实注入。没有重发。": 1
+    }
+   },
+   {
+    "file": "local_reconnect.py",
+    "seconds": 240,
+    "cases": [
+     "both computers come back after a power cut"
+    ],
+    "marks": {
+     "旧连接占着时两台都自动恢复，没有人工操作": 1,
+     "断电时写的只收到 1 份。": 1
+    }
+   },
+   {
+    "file": "local_revoked.py",
+    "seconds": 240,
+    "cases": [
+     "a revoked computer never says it is online"
+    ],
+    "marks": {
+     "撤销后立即上线 4 场：没有误报已上线": 1
+    }
+   },
+   {
+    "file": "local_twice.py",
+    "seconds": 120,
+    "cases": [
+     "one letter with a lost signature is recorded once"
+    ],
+    "marks": {
+     "两种丢失都只入账一次、只显示一次。": 1
+    }
+   },
+   {
+    "file": "local_start.py",
+    "seconds": 120,
+    "cases": [
+     "start on a revoked computer that cannot ask"
+    ],
+    "marks": {
+     "问到以后：已被撤销": 2
+    }
+   },
+   {
+    "file": "local_entry.py",
+    "seconds": 120,
+    "cases": [
+     "the three writes, pairing, letters and revocation over one https address"
+    ],
+    "marks": {
+     "三次写入都由各自的 yes 发出，打开入口之前从外面连不上。": 1,
+     "三次写入、配对、双向收发和撤销连成一场，走的是同一个 https 网址": 1,
+     "替身之外的网络请求 0。": 1
+    }
+   }
+  ],
+  "link": [
+   {
+    "file": "local_route.py",
+    "seconds": 90,
+    "cases": [
+     "Through.test_a_lost_connection_comes_back_the_same_way_and_each_letter_arrives_once",
+     "Through.test_a_proxy_that_opens_the_encryption_gets_nothing",
+     "Through.test_a_refusing_or_broken_proxy_is_named_and_never_bypassed",
+     "Through.test_an_account_in_the_address_reaches_the_proxy_and_nobody_else",
+     "Through.test_direct_by_choice_and_direct_without_a_way_out",
+     "Through.test_loopback_never_uses_a_proxy_and_an_unusable_address_stops_the_start",
+     "Through.test_requests_and_stream_go_through_one_tunnel_each_and_the_proxy_sees_no_secret",
+     "Through.test_system_settings_of_a_mac_come_after_the_environment",
+     "Through.test_the_choice_of_the_start_holds_in_a_bare_environment_and_other_terminals"
+    ]
+   },
+   {
+    "file": "local_version.py",
+    "seconds": 150,
+    "cases": [
+     "Constants.test_both_sides_carry_the_same_number_and_compare_it_in_one_place",
+     "Device.test_a_connected_device_stops_at_once_when_the_gateway_is_another_one",
+     "Device.test_work_at_every_step_waits_unchanged_and_ends_once_under_its_own_version",
+     "Gateway.test_every_request_of_another_version_is_refused_before_anything_is_read",
+     "Person.test_commands_and_desk_are_refused_and_leave_everything_as_it_was",
+     "Person.test_what_another_version_left_is_refused_and_no_byte_of_it_changes",
+     "Same.test_one_ordinary_course_and_a_stop_that_survives_every_restart"
+    ]
+   },
+   {
+    "file": "local_offline.py",
+    "seconds": 180,
+    "cases": [
+     "Offline.test_1_outbox_to_gateway",
+     "Offline.test_2_gateway_to_inbox",
+     "Offline.test_3_inbox_to_execution",
+     "Offline.test_4_device_note_survives_lost_receipt_and_a_changed_room",
+     "Offline.test_5_mixed_batch_in_one_round",
+     "Offline.test_6_received_not_started_then_revoked",
+     "Offline.test_7_receive_only_while_wake_is_off",
+     "Offline.test_8_stored_device_note_after_publish_is_withdrawn"
+    ]
+   },
+   {
+    "file": "local_handoff.py",
+    "seconds": 60,
+    "cases": [
+     "Handoff.test_lost_commit_response_and_ack_across_restarts",
+     "Handoff.test_parallel_results_and_uncertain_action_survive_restarts"
+    ]
+   },
+   {
+    "file": "local_preserve.py",
+    "seconds": 90,
+    "cases": [
+     "Preserve.test_authorized_target_and_expiry_hints",
+     "Preserve.test_busy_waits_for_finish_then_freezes",
+     "Preserve.test_default_four_states",
+     "Preserve.test_help_is_offline_only",
+     "Preserve.test_unproven_or_incomplete_never_publish"
+    ]
+   }
+  ],
+  "once": [
+   {
+    "file": "local_once.py",
+    "part": "commands",
+    "seconds": 360,
+    "cases": [
+     "Own.test_the_first_read_is_lost",
+     "Own.test_the_answer_to_the_submission_is_lost",
+     "Own.test_anew_is_another_message_and_the_original_stays",
+     "Own.test_a_closed_number_stays_closed",
+     "Own.test_a_receipt_that_does_not_fit_closes_nothing",
+     "Own.test_a_refusal_is_final_for_its_number",
+     "Own.test_nothing_takes_an_old_number"
+    ]
+   },
+   {
+    "file": "local_once.py",
+    "part": "programs",
+    "seconds": 300,
+    "cases": [
+     "Bots.test_a_program_note",
+     "Bots.test_the_owner_looks_for_a_device_note",
+     "Bots.test_a_delegation",
+     "Bots.test_another_delegation_needs_the_right_again",
+     "Bots.test_a_record_with_a_missing_field_is_never_taken_as_closed"
+    ]
+   },
+   {
+    "file": "local_once.py",
+    "part": "page server",
+    "seconds": 120,
+    "cases": [
+     "Server.test_a_number_goes_out_once_whatever_a_page_sends",
+     "Server.test_ten_at_once",
+     "Server.test_what_the_page_is_told",
+     "Server.test_a_closed_number",
+     "Server.test_a_crowded_gateway_writes_nothing_and_a_new_message_goes_through_later"
+    ]
+   }
+  ]
+ },
+ "cases_not_run": {
+  "local_once.py": {
+   "reason": "needs an installed browser",
+   "cases": [
+    "Browser.test_written_anew",
+    "Browser.test_without_its_recipients_a_question_does_not_become_a_note",
+    "Browser.test_other_words_are_not_overwritten",
+    "Browser.test_several_and_other_operations",
+    "Browser.test_double_click_and_two_tabs"
+   ]
+  }
+ },
+ "not_run": {
+  "local_action.py": "needs an installed browser",
+  "local_page.py": "needs an installed browser",
+  "local_peer.py": "needs an installed browser",
+  "local_desk.mjs": "needs an installed browser",
+  "local_candidate.py": "needs an installed browser for every case",
+  "local_stop.py": "retired task window: what is said about ended tasks; also needs a browser",
+  "local_action_gate.py": "retired task window: permit for an action",
+  "local_lease.py": "retired task window: task claims, used here only as a helper",
+  "local_order.py": "retired task window: end of a task right against its action",
+  "local_recheck.py": "retired task window: permit checks before each task step",
+  "local_delegate.py": "retired task window: delegated opinions",
+  "local_delivery.py": "retired task window: text handed to an assistant program",
+  "local_door.py": "retired task window: model requests under a claim",
+  "local_partial.py": "retired task window: tasks with separate branches",
+  "local_consent.py": "retired task window: local consent for a model run",
+  "local_ownership.py": "retired task window: its Cloudflare resources and the closed write path; letters use local_install.py",
+  "local_research.py": "needs the installed local model",
+  "local_claude.py": "needs the installed Claude Code program",
+  "local_conversations.py": "needs installed Claude Code and Codex programs",
+  "live_concurrency.py": "real devices and a real window",
+  "live_notice.py": "real devices and a real window",
+  "live_recovery.py": "real devices and a real window",
+  "live_studio.py": "real devices and a real window"
+ },
+ "helpers": {
+  "cloud_api.py": "imported or started by other files",
+  "desk_once.mjs": "imported or started by other files",
+  "desk_reader.mjs": "imported or started by other files",
+  "issued-local.mjs": "imported or started by other files",
+  "issued-service.mjs": "imported or started by other files",
+  "letters_case.py": "imported or started by other files",
+  "newcomer_case.py": "imported or started by other files",
+  "outside.py": "imported or started by other files",
+  "page_action.mjs": "imported or started by other files",
+  "page_browser.mjs": "imported or started by other files",
+  "page_peer.mjs": "imported or started by other files",
+  "person.py": "imported or started by other files",
+  "platform-local.mjs": "imported or started by other files",
+  "platform_api.py": "imported or started by other files",
+  "replay-bundle.mjs": "imported or started by other files",
+  "stand_in.py": "imported or started by other files",
+  "versions.py": "imported or started by other files"
+ },
+ "covers": {
+  "delivery and receipt": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "a note waits for the other end, is handed over once, and its text goes with the signature",
+     "stopped between the signature and the clearing, the text is cleared by whatever comes next"
+    ],
+    "test_pairing.py": [
+     "Pairing.test_only_the_very_text_that_was_handed_over_is_signed",
+     "Pairing.test_a_stop_between_saving_and_signing_loses_nothing_and_keeps_one_copy"
+    ],
+    "test_exhaustive.py": [
+     "Exhaustive.test_ack",
+     "Exhaustive.test_notes"
+    ],
+    "local_issued.py": [
+     "two computers from a blank start to the last revocation"
+    ],
+    "local_twice.py": [
+     "one letter with a lost signature is recorded once"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
+    ]
+   }
+  },
+  "lookup by number, repeats and conflicts": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "a note waits for the other end, is handed over once, and its text goes with the signature",
+     "what a note may be"
+    ],
+    "reply-access.test.mjs": [
+     "a lost receipt is signed again by the original number, then the reply goes through once"
+    ],
+    "receipts.test.mjs": [
+     "a note lookup and replay require independent evidence: wrong number"
+    ],
+    "test_answers.py": [
+     "Answers.test_a_first_receipt_must_fit_too_and_two_notes_never_share_a_number",
+     "Answers.test_the_fixed_facts_of_a_note_never_change"
+    ],
+    "test_sequences.py": [
+     "Named.test_a_new_key_that_a_letter_already_has_is_never_sent"
+    ],
+    "test_pairing.py": [
+     "Pairing.test_after_a_connection_an_unanswered_signature_is_given_again_and_open_notes_are_looked_up"
+    ],
+    "local_once.py": [
+     "Server.test_a_number_goes_out_once_whatever_a_page_sends",
+     "Own.test_the_answer_to_the_submission_is_lost",
+     "Own.test_nothing_takes_an_old_number"
+    ],
+    "local_offline.py": [
+     "Offline.test_1_outbox_to_gateway"
+    ]
+   }
+  },
+  "replies stay with their letter": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "replies in reverse order stay with their notes, and only a signed note can be answered"
+    ],
+    "reply-access.test.mjs": [
+     "without a device receipt a reference is refused exactly like an unknown one, and stores nothing"
+    ],
+    "pairing-access.test.mjs": [
+     "a device may reply only to a message it was sent, and every other reference looks the same"
+    ],
+    "test_pairing.py": [
+     "Pairing.test_a_reply_without_a_good_number_is_refused_before_the_question_and_never_becomes_a_new_letter",
+     "Pairing.test_a_missing_original_is_said_and_never_left_blank"
+    ],
+    "local_issued.py": [
+     "two computers from a blank start to the last revocation"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
+    ]
+   }
+  },
+  "letters kept while a computer is offline": {
+   "cases": {
+    "offline.test.mjs": [
+     "gateway crash on either side of every commit: original id decides, retry adds nothing"
+    ],
+    "local_offline.py": [
+     "Offline.test_2_gateway_to_inbox",
+     "Offline.test_7_receive_only_while_wake_is_off"
+    ],
+    "local_route.py": [
+     "Through.test_a_lost_connection_comes_back_the_same_way_and_each_letter_arrives_once"
+    ],
+    "local_reconnect.py": [
+     "both computers come back after a power cut"
+    ],
+    "local_issued.py": [
+     "two computers from a blank start to the last revocation"
+    ]
+   }
+  },
+  "refused rights and revocation": {
+   "cases": {
+    "issued.test.mjs": [
+     "every defect of a grant is refused, and before the signature holds nobody learns which",
+     "with every file of the Mac but without the code nobody is put out and the code stays",
+     "revoking the Mac ends its sending, reading, signing and new codes, also across restarts and the last clean-up"
+    ],
+    "mailbox.test.mjs": [
+     "revoking stops both directions of that computer, counts them apart, and leaves the others alone"
+    ],
+    "pairing-access.test.mjs": [
+     "unauthenticated, impersonated and over-scope requests are refused without any message or task",
+     "revoking one device leaves no task behind and the others keep working"
+    ],
+    "test_pairing.py": [
+     "Pairing.test_a_revocation_is_seen_at_a_glance_and_outlives_the_connection"
+    ],
+    "test_exhaustive.py": [
+     "Exhaustive.test_revoke"
+    ],
+    "local_revoked.py": [
+     "a revoked computer never says it is online"
+    ],
+    "local_start.py": [
+     "start on a revoked computer that cannot ask"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
+    ]
+   }
+  },
+  "time limits": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "thirty days count from storing, a shorter wish ends sooner, and nothing renews them",
+     "records go a year after their note was settled, or thirty days after the revocation, whichever is first",
+     "a full day stops new notes only, and a place comes back 24 hours after its own note"
+    ],
+    "pairing-access.test.mjs": [
+     "an expired window refuses every credential and delivers nothing further"
+    ],
+    "window-state.test.mjs": [
+     "an expired or closed window cannot be restored"
+    ],
+    "test_sequences.py": [
+     "Named.test_a_letter_that_comes_again_with_another_term_is_not_signed_again"
+    ]
+   }
+  },
+  "recovery after an interruption": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "stopped between the signature and the clearing, the text is cleared by whatever comes next"
+    ],
+    "offline.test.mjs": [
+     "gateway crash on either side of every commit: original id decides, retry adds nothing"
+    ],
+    "test_pairing.py": [
+     "Pairing.test_a_stop_before_and_after_a_note_left_are_two_things_and_neither_is_sent_again",
+     "Pairing.test_the_words_come_back_however_early_the_command_stops"
+    ],
+    "test_install.py": [
+     "Install.test_killed_anywhere_nothing_is_written_twice_and_only_a_proven_miss_is_asked_for_again"
+    ],
+    "test_update.py": [
+     "Update.test_killed_at_every_save_it_is_sent_at_most_once"
+    ],
+    "local_handoff.py": [
+     "Handoff.test_lost_commit_response_and_ack_across_restarts"
+    ],
+    "local_issued.py": [
+     "the same with lost answers"
+    ],
+    "local_install.py": [
+     "the same with lost and refused platform answers"
+    ]
+   }
+  },
+  "different versions": {
+   "cases": {
+    "mailbox.test.mjs": [
+     "a program of another version is refused before anything is read or written, whatever it asks"
+    ],
+    "test_install.py": [
+     "Install.test_a_registration_of_another_version_is_refused_unchanged_and_asks_the_platform_nothing"
+    ],
+    "test_update.py": [
+     "Update.test_another_version_number_waits_for_the_word_that_the_pairing_was_revoked"
+    ],
+    "local_version.py": [
+     "Gateway.test_every_request_of_another_version_is_refused_before_anything_is_read",
+     "Device.test_a_connected_device_stops_at_once_when_the_gateway_is_another_one",
+     "Device.test_work_at_every_step_waits_unchanged_and_ends_once_under_its_own_version",
+     "Person.test_commands_and_desk_are_refused_and_leave_everything_as_it_was",
+     "Person.test_what_another_version_left_is_refused_and_no_byte_of_it_changes",
+     "Constants.test_both_sides_carry_the_same_number_and_compare_it_in_one_place"
+    ]
+   }
+  }
+ },
+ "not_covered": [
+  "real sleep and wake",
+  "a real restart of a computer and its login service",
+  "two real computers and macOS itself (Mac is a stand-in)",
+  "the real Cloudflare platform, its limits and a real account",
+  "pages in a real browser",
+  "real models and assistant programs"
+ ]
+}

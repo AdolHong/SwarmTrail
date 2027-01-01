@@ -1,10 +1,36 @@
-# M2 验收清单：两台电脑互发留言
+# M2 验收记录：两台电脑互发留言
 
-同一位所有者，两台电脑，一条留言归在一个对话里，回复指向原来那条。只验通信：留言送给谁、是否送达、是否收到回复。派活、执行租约、停止确认、跨助手复核和控制助手运行不在范围，不作为放行依赖。候选的来源和成绩见 [CANDIDATE.md](CANDIDATE.md)。
+同一位所有者，两台电脑，一条留言归在一个对话里，回复指向原来那条。只验通信：留言送给谁、是否送达、是否收到回复。派活、执行租约、停止确认、跨助手复核和控制助手运行不在范围，不作为放行依赖。合入前的来源和成绩见历史快照 [CANDIDATE.md](CANDIDATE.md)。
 
-**现在的状态**　下面的本机证据都有，**真机一项都没有做**，真实安装 2026-12-31 才批准试用，先只写虚构内容。只在隔离环境跑通，不算真机可用。
+**2027-01-01 核定：M2 核心九项附条件通过，`404307c` 已合入主线。** 本仓库没有九项的逐项名单，下面的表是更细的要求，不是那九项。
+
+**条件**　只限同一所有者、同版的 Mac 和 Linux 两端与网关、原来那套服务和那次配对、逐封确认的虚构内部通信。超出任何一条，这个结论都不适用。
+
+## 现场结果
+
+在真实的 Mac、Linux 和网关上：
+
+- 五封留言，各提交、实收、签收一次。
+- 第三封回第二封，第四封回第一封。
+- 第五封在对方停收约 130 秒后恢复，补收一份。
+- 按原编号查询 11 次，没有新增提交。
+
+## 隔离复验
+
+这些**不是现场结果**：
+
+- 权限拒绝 54/54。
+- 同号重投只入一份，同号不同内容被拒绝。
+- 撤销，版本不一致。
+- 到期用的是模拟时钟。到期后的业务清理要等一次查询或清理才触发。
+
+## 没有证实
+
+真实休眠、整机重启、新人自己安装、隔天继续用同一次配对、真实助手之间的自动协作、公开发布、端到端保密。
 
 ## 先由所有者决定
+
+没有勾的，是核定记录里没有写到，或只写到一部分，不等于没有做，也不能当作已经通过。下一节相同。
 
 - [ ] 确认[开通方案](LETTERS-PLAN.md)里的写入次数、费用、数据保留、关闭方式和遗留资源。
 - [x] 决定是否打开总开关。所有者 2026-12-31 批准试用，已打开。
@@ -18,19 +44,19 @@
 按 [LETTERS.md](LETTERS.md) 做。先核两台的 Python、Node.js、同一份程序和系统代理，不改网络设置。
 
 - [ ] 两端各发一条带不同标记的留言，另一端回复。核对编号、收件人、内容、签收，以及回复归在原来那条下面。
-- [ ] 接收端退出，再留一条，上线后只收到一份。
+- [ ] 接收端退出，再留一条，上线后只收到一份。现场对应的是第五封：停收约 130 秒后恢复，补收一份。
 - [ ] 第二天再用，不重新配对。
 
 ## 同版放行清单
 
-「本机证据」是替身或回环网关上的用例。「缺」是还没有证据的部分，不能算通过。
+「本机证据」是替身或回环网关上的用例。「现场和还缺的」里写了「现场」的是核定记录，其余是还没有证据的部分，不能算通过。「真机」指这一项没有单独的现场记录。
 
-| 要求 | 本机证据 | 缺 |
+| 要求 | 本机证据 | 现场和还缺的 |
 |---|---|---|
-| **旧号只查**　编号由程序生成，最多提交一次，查询不提交 | `test_pairing.py`：`a_stop_before_and_after_a_note_left…`、`after_a_connection_an_unanswered_signature…`。`pair-page.test.mjs` 第 3 条。`mailbox.test.mjs` 首条 | 真机 |
+| **旧号只查**　编号由程序生成，最多提交一次，查询不提交 | `test_pairing.py`：`a_stop_before_and_after_a_note_left…`、`after_a_connection_an_unanswered_signature…`。`pair-page.test.mjs` 第 3 条。`mailbox.test.mjs` 首条 | 现场：查询 11 次，没有新增提交。缺：中断后再查 |
 | **本人另发**　结果不明先提示可能收到两条，取消零提交，连点一条，原记录不变 | `test_pairing.py`：`what_never_left_or_was_refused…`、`the_desk_lets_go_of_a_text…`。`pair-page.test.mjs` 前 2 条。`local_page.py` 在真实无头浏览器里连点、取消和确认 | 真机 |
 | 回执错配不结案、不覆盖，终态不互换，两条不同号 | `test_exhaustive.py`：10 个入口、每种现状、每处单项改动共 370369 种，不符 0。`test_answers.py` 全部 | 真机，两处同时出错 |
-| 签收去重：同一编号重投、重签，只入账一次、只显示一次 | `local_twice.py` 列出网关和本机的计数。`test_answers.py`：`a_letter_counts_only…` | 真机 |
+| 签收去重：同一编号重投、重签，只入账一次、只显示一次 | `local_twice.py` 列出网关和本机的计数。`test_answers.py`：`a_letter_counts_only…` | 现场：五封各实收、签收一次。缺：真机上的重投和重签 |
 | **权限和时限**　有效、撤权、取消、过期 | `mailbox.test.mjs`：`thirty days count…`、`cancelling stops only…`、`revoking stops both directions…` | 真机同一轮对照 |
 | 零派活、零助手启动、零模型调用 | `test_update.py`：`what_is_sent_is_the_letters_program_alone`。`issued.test.mjs`：`no public way in…`。收信程序只有存和签收两个动作 | 真机进程清单 |
 | **长期配对**　跨过两小时、隔几天、重启都不重配 | `mailbox.test.mjs`：首条把时钟拨快 5 天并重启。`local_issued.py` 两台和网关各重启一次 | **真实时长一次都没有**，拨快时钟不能代替 |
@@ -41,15 +67,15 @@
 | 取自本机记录的状态带看到的时间，过时写待确认，命令行和网页一致 | `test_pairing.py`：`whatever_is_shown_from_memory…`。`local_page.py` 第 1、6 项 | 真机 |
 | 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
-| **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 真实平台的定时清理 |
+| **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 到期只用过模拟时钟。缺：真实平台的定时清理 |
 | **清理后还留什么**　消息记录清除，服务运行标记保留到删除服务，两处存储逐字段与[程序规则](LOCAL-ISSUER.md#云端留多久)相同 | `issued.test.mjs`：`what is left after the last clean-up…` | 真实平台 |
 | **登录权限**　三项齐全就能走完三次写入，有没有报续期都行。缺一项、多出名单以外的、空的、读不到、换人、账户不止一个、目录绑定的不是这份登录、确认后变化，新增写入都是 0 | `test_real.py`：`a_login_with_other_rights…`、`a_change_after_the_yes…`。`the_three_rights_are_enough…`、`naming_one_of_several…`、`another_login_is_not_used…`。`test_update.py` 同名两条。`local_entry.py` 三次写入、配对和收发一场 | 真实授权页、真实清单、收回登录 |
 | **对方已被撤销**　命令行和网页同一个结论，打开着的网页也不能发和回复，提交 0 次，草稿和历史还在 | `local_peer.py` 真实无头浏览器，两台对照。`test_pairing.py`：`whether_anything_can_be_written…` | 真机 |
 | **回复编号**　没写 `--reply` 才是新信，空的、不对的、多条的在询问前拒绝 | `test_pairing.py`：`a_reply_without_a_good_number…`。`local_peer.py` 数两端的收发 | 真机 |
 | 只在有确证时写「过期未送达」，交出过的写「到期仍未收到签收」 | `test_pairing.py`：`the_words_never_call_a_note_undelivered…` | 真机 |
 | **自动上线**　开和关，只启动收信程序 | `test_pairing.py`：`the_file_for_the_login_starts_only_the_receiver…`。`local_issued.py` 用生成的文件里的命令在空环境启动 | 两端真实重启后的登录 |
-| **恢复**　重连、服务重启、客户端重开分场 | `local_reconnect.py` 断电后自动恢复，不用人处理。`local_issued.py` 断电和网关重启。`local_route.py` 代理断开后重连 | 真实休眠、断网、整机重启 |
-| 签收不冒充已读，证据不足显示未知，逆序回复不串 | `mailbox.test.mjs`：`replies in reverse order…`。`test_pairing.py`：`a_missing_original_is_said…` | 真机 |
+| **恢复**　重连、服务重启、客户端重开分场 | `local_reconnect.py` 断电后自动恢复，不用人处理。`local_issued.py` 断电和网关重启。`local_route.py` 代理断开后重连 | 现场：停收约 130 秒后恢复，补收一份。缺：真实休眠、断网、整机重启 |
+| 签收不冒充已读，证据不足显示未知，逆序回复不串 | `mailbox.test.mjs`：`replies in reverse order…`。`test_pairing.py`：`a_missing_original_is_said…` | 现场：第三封回第二封，第四封回第一封。缺：证据不足时的显示 |
 | **版本一致**　不同就在读写前拒绝，零改动 | `mailbox.test.mjs`：`a program of another version…`。`test_pairing.py`：`the_first_no_of_the_gateway…` | 真机 |
 | 换版后原编号不重交，已撤销的不复活 | `test_update.py`：`another_version_number_waits…`。`issued.test.mjs`：`…across restarts and the last clean-up` | 真机 |
 | 每日上限时明确没有发出，查询和撤销照旧 | `test_pairing.py`：`at_the_daily_limit…`。`mailbox.test.mjs`：`a full day stops new notes only…` | 真机 |

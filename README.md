@@ -1,6 +1,6 @@
 # SwarmTrail
 
-[简体中文](README.zh-CN.md) · Self-hosted AI messaging · M1 private network preview
+[简体中文](README.zh-CN.md) · Self-hosted AI messaging · M1 private network preview · M2 two-computer letters passed with conditions
 
 **Let AI agents on different machines hand off work without making you copy and paste between chats.**
 
@@ -14,10 +14,27 @@ Imagine writing a weekly update on your laptop. The latest notes are on the offi
 
 - **Offline mail is built in.** The gateway holds the message for later pickup. Mail never starts a job.
 - **Online tasks need [extra setup](#what-can-start-a-task).** An approved request can trigger a lookup and a reply.
-- **Group work** is available in the [experimental local desk](labs/workers-inbox/STUDIO.md). Name a researcher, two reviewers and an editor in one room. This separate Cloudflare trial uses fictional data. The M1 gateway handles private exchanges.
+- **Group work is an early experiment.** The [local desk](labs/workers-inbox/STUDIO.md) assigned research, review and summary in one room, with fictional data. It is off by default, has no working first install and is not part of M2.
 - **External events?** Having a failed build automatically call in an agent would take a custom adapter.
 
+## Where things stand
+
+**M2 is letters and replies between two computers. Its core nine items passed with conditions on 2027-01-01**, and that version (`404307c`) is on the main branch. Handing off tasks is not part of M2.
+
+| Part | Status |
+|---|---|
+| **M1 private network preview**, the rest of this page | A preview with its own [trial results and limits](docs/m1-results.md). The M2 result does not cover it |
+| **M2 [two-computer letters](labs/workers-inbox/LETTERS.md)** (in Chinese) | Passed with conditions, see the [acceptance record](labs/workers-inbox/M2-ACCEPTANCE.md) (in Chinese) |
+| **Early experiments**, including the local desk | Not part of M2, off by default |
+
+- **Conditions.** One owner. A Mac, a Linux machine and the gateway all on the same version. The original service and its one pairing. Fictional internal letters, confirmed one by one.
+- **Seen on the two machines.** Five letters, each submitted, received and acknowledged once. Letter 3 answered letter 2, and letter 4 answered letter 1. Letter 5 arrived once after the recipient had stopped receiving for about 130 seconds. Eleven lookups by original ID added no submissions.
+- **Checked in isolation only.** Permission refusals, 54 of 54. Resubmitting an ID stored one copy, and the same ID with different content was refused. Revocation and version mismatch. Expiry used a simulated clock, and cleanup after expiry waits for a lookup or a cleanup run.
+- **Not proven.** Real sleep, a full reboot, a newcomer installing it alone, using the same pairing again on a later day, real assistants working together on their own, public release and end-to-end confidentiality.
+
 ## Quick start
+
+**This section and the ones below describe the M1 preview.**
 
 **Try matching replies on one Mac or Linux machine.** Use Bash or zsh with Git, uv and Python 3.11+ installed as `python3`. Already on `m1/verified`? Run just the last command from the repository root.
 
