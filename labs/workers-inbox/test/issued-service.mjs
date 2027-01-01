@@ -3,7 +3,7 @@ import {VERSION} from '../src/shared.mjs'
 import assert from 'node:assert/strict'
 import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
-import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -41,12 +41,9 @@ export function issuer() {
   return {pub,kid,make}
 }
 
-/** `change`: another text of src/mailbox.mjs, for a control that has to fail. */
-export async function service(t,change) {
+export async function service(t,modules=MODULES) {
   const dir=await mkdtemp(join(tmpdir(),'si-')), key=issuer(), aud=uid(), open=[]
   let mf, ahead=0
-  const modules=MODULES.map(m=>({...m}))
-  if(change) { const m=modules.find(m=>m.path==='src/mailbox.mjs'); m.contents=change(await readFile(m.path,'utf8')) }
   const start=async()=>{
     await mf?.dispose()
     mf=new Miniflare(convertV4MiniflareOptions({resourcePersistencePath:dir,cf:false,logRequests:false,workers:[{name:'service',compatibilityDate:'2026-08-01',
