@@ -393,18 +393,19 @@ def main(options):
             failed += [f"{group} / {label}" for label in bad]
             cases, skips = cases + count, skips + missed
     print("\nCoverage of the cases run here")
-    ran = {unit["file"] for name in chosen for unit in groups[name]}
+    selected = {(unit["file"], case) for name in chosen for unit in groups[name] for case in unit["cases"]}
     for topic, entry in plan["covers"].items():
-        here = {name: names for name, names in entry["cases"].items() if name in ran}
+        named = [(name, case) for name, names in entry["cases"].items() for case in names]
+        here = [pair for pair in named if pair in selected]
         if not here:
             print(f"  {topic}: in other groups")
             continue
-        total = sum(map(len, here.values()))
-        good = sum(case in passed.get(name, ()) for name, names in here.items() for case in names)
-        print(f"  {topic}: {good} of {total} passed")
-        for name, names in here.items():
-            for case in names:
-                print(f"    {'pass' if case in passed.get(name, ()) else 'NOT PASSED'}  {name}: {case}")
+        good = {(name, case) for name, case in here if case in passed.get(name, ())}
+        others = len(named) - len(here)
+        print(f"  {topic}: {len(good)} of {len(here)} passed" + (f", {others} in other groups" if others else ""))
+        for name, case in named:
+            state = "pass" if (name, case) in good else "NOT PASSED" if (name, case) in selected else "other group"
+            print(f"    {state}  {name}: {case}")
     print("Not covered: " + "; ".join(plan["not_covered"]))
     print(f"Files not run: {len(plan['not_run'])}, with reasons in ci/m2.json")
     took = time.monotonic() - begun
