@@ -279,9 +279,11 @@ def load():
     """Groups and coverage, after checking that no file, case or group can be left out unnoticed."""
     plan = json.loads((ROOT / "ci/m2.json").read_text(encoding="utf-8"))
     groups, listed = plan["groups"], {}
-    for units in groups.values():
+    require(groups, "no groups listed in ci/m2.json")
+    for group, units in groups.items():
+        require(units, f"no files listed for group {group}")
         for unit in units:
-            require(unit["cases"], f"no cases listed for {unit['file']}")
+            require(unit["cases"], f"no cases listed for {group} / {unit['file']}")
             listed.setdefault(unit["file"], []).append(unit)
     home = {unit["file"]: group for group, units in groups.items() for unit in units}
 
