@@ -1,5 +1,6 @@
 """Writes the cases in plain Chinese, from the same files the checks run.   python3 -IB readable.py   -> CASES.md, PREVIEW-GROUPS.md"""
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -9,16 +10,17 @@ from model import TEXT
 HERE = Path(__file__).resolve().parent
 NAMES = dict(zip("abcdefg", "甲乙丙丁戊己庚"), nobody="一个查无此人的地址", z="一个不存在的人")
 STATES = {"signed": "签收", "refused": "拒绝", "unknown": "未知"}
-PARTS = {"to", "why", "wake", "trace", "count", "all_signed", "members", "ok", "error"}
+PARTS = {"to", "why", "wake", "trace", "count", "all_signed", "members", "ok", "error", "source"}
 LEGEND = """**怎么读**
 
 - 人用甲、乙、丙……代表。每一步写谁做了什么，箭头后面是他得到的答复。
 - **签收**：对方设备收下了。**拒绝**：没有送达，或对方拒收。**未知**：没有签收记录，不猜收没收到。
 - **成功**：判例只要求这一步没有被拒，没有另外核对答复的细节。写出来的状态和次数都逐项核对。
-- **（回复）**：看得出是在回复哪一封。**（转发）**：标明是转发。**（可再转）**：还能转给别人。**（自己转发的）**：只有转发的人自己看到。
+- **（回复）**：看得出是在回复哪一封。**（转发；……）**：网关写明的来源，转发人不能改。**（还发给……）**：这封信同时送给了谁。**（可再转几手）**：还能往下转几次。
+- 没有来源的信，只表示网关没有转发记录，**不表示内容没有转述过**。
 - **（还没签收）**：信还在网关等他，他有权看，但设备还没收下。失联的人就是这样，人不一定真的读到。**（已拒收）**：他自己拒收了。
 - 「最后每个人看到什么」列出全部参与者和全部消息。「什么都看不到」也是核对过的结果。
-- **对照**：同样的事再来一遍，只改掉括号里说的部分。这个人得到的全部内容必须逐字节相同，也就是他看不出差别。
+- **对照**：同样的事再来一遍，只改掉括号里说的部分。这个人得到的全部内容必须逐字节相同，也就是他看不出差别。只用来检查没参与的人，以及网关不该分给他的回复和签收情况。
 """
 
 
@@ -30,12 +32,20 @@ def names(xs):
     return "、".join(map(name, xs))
 
 
-def line(text):
+def came(text, steps):
+    """The source, 'a:q 经过 b,c', in words."""
+    first, _, path = text.partition(" 经过 ")
+    return f"原作者{name(first[0])}，原信是{letter(first, steps)}，依次经过{names(path.split(','))}"
+
+
+def line(text, steps):
     who, _, body = text.partition(": ")
+    body = re.sub(r"（转发 (.*?)）", lambda m: f"（转发；{came(m[1], steps)}）", body)
+    body = re.sub(r"（还发给 (.*?)）", lambda m: f"（还发给{names(m[1].split(','))}）", body)
     return f"{name(who)}：{body}"
 
 
-def outcome(e):
+def outcome(e, steps):
     """What is expected, in words. Fails on a word it does not know instead of leaving it out."""
     assert set(e) <= PARTS, e
     if not e or e == {"ok": True}:
@@ -57,17 +67,16 @@ def outcome(e):
     if "members" in e:
         out.append("名单是" + names(e["members"]))
     if "trace" in e:
-        out.append("查到：" + " ／ ".join(map(line, e["trace"])))
+        out.append("查到：" + " ／ ".join(line(x, steps) for x in e["trace"]))
+    if "source" in e:
+        out.append("转发会带上来源：" + came(e["source"], steps))
     return "；".join(out)
 
 
 def letter(ref, steps):
-    op, _, to = ref.partition(">")
-    by, _, id = op.partition(":")
+    by, _, id = ref.partition(":")
     at = next((n for n, s in enumerate(steps, 1) if s.get("by") == by and s.get("id") == id), None)
-    if at is None:
-        return "一个不存在的编号" if id == "none" else f"{name(by)}的那封信"
-    return f"第 {at} 步的信" + (f"（{name(to)}手里那份）" if to else "（发件人的总编号）")
+    return f"第 {at} 步的信" if at else "一个不存在的编号"
 
 
 def duration(minutes):
@@ -80,7 +89,7 @@ def approval(what, steps):
     kind, *x = what
     group = lambda g: name(g[0]) + "的群"
     return {"send": lambda: f"{name(x[0])}可以给{name(x[1])}发信",
-            "forward": lambda: f"{name(x[0])}可以把{letter(x[1], steps)}转给{name(x[2])}看",
+            "forward": lambda: f"{name(x[0])}可以把{letter(x[1], steps)}转给{name(x[2])}看（连同来源）",
             "wake": lambda: f"{name(x[0])}可以唤醒{name(x[1])}的助手",
             "join": lambda: f"{name(x[1])}可以加入{group(x[0])}",
             "speak": lambda: f"{name(x[1])}可以在{group(x[0])}里发言"}[kind]()
@@ -92,8 +101,13 @@ def action(s, steps):
     group = name(s["room"][0]) + "的群" if "room" in s else ""
     wake = f"，并要求唤醒{names(s['wake'])}" if s.get("wake") else ""
     more = f"，写明可以转 {s['onward']} 手" if s.get("onward") else ""
-    return {"send": lambda: f"{by}发信给{names(s['to'])}：「{s['body']}」{more}{wake}",
-            "forward": lambda: f"{by}把{of}转给{names(s['to']) if 'to' in s else group}" + ("，允许再转" if s.get("pass_on") else ""),
+    own = f"，自己填来源是{name(s['source'])}" if "source" in s else ""
+    if do == "forward":
+        own += f"，并把正文改成「{s['body']}」" if "body" in s else ""
+        own += "" if s.get("confirmed") else "，没有确认来源提示"
+    return {"send": lambda: f"{by}发信给{names(s['to'])}：「{s['body']}」{more}{wake}{own}",
+            "preview": lambda: f"{by}想转发{of}，先看提示",
+            "forward": lambda: f"{by}把{of}转给{names(s['to']) if 'to' in s else group}{more}{own}",
             "reply": lambda: f"{by}回复{of}：「{s['body']}」",
             "sign": lambda: f"{by}签收{of}",
             "decline": lambda: f"{by}拒收{of}",
@@ -129,18 +143,16 @@ def page(book):
     for c in book["cases"]:
         steps = c["steps"]
         out += [f"## {c['no']:02} {c['title']}", ""]
-        if c.get("mark_forwards"):
-            out += ["**这个判例打开了开关：标明转发。** 默认是不标明。", ""]
         if c.get("limits"):
             words = {"replies": "一段往来回复 {} 次", "quota": "24 小时内发给同一个人 {} 条"}
             out += ["为了写得短，这个判例把限额改小：" + "，".join(words[k].format(n) for k, n in c["limits"].items()) + "。", ""]
         out += [f"参与者：{names(c['people'])}。规则第 {c['rule']} 节。", "",
                 "事先批准：" + ("；".join(approval(a, steps) for a in c["approved"]) or "没有") + "。", ""]
         for n, s in enumerate(steps, 1):
-            result = "" if s["do"] in ("wait", "approve", "withdraw") else " → " + outcome(s.get("expect", {}))
+            result = "" if s["do"] in ("wait", "approve", "withdraw") else " → " + outcome(s.get("expect", {}), steps)
             out.append(f"{n}. {action(s, steps)}{result}".rstrip("。") + "。" + (f"*{s['note']}。*" if "note" in s else ""))
         out += ["", "| 最后每个人看到什么 | |", "|---|---|"]
-        out += [f"| {name(p)} | {'<br>'.join(map(line, c['see'][p])) or '什么都看不到'} |" for p in c["people"]]
+        out += [f"| {name(p)} | {'<br>'.join(line(x, steps) for x in c['see'][p]) or '什么都看不到'} |" for p in c["people"]]
         if c.get("twins"):
             out += ["", "对照：", ""] + ["- " + compared(t, steps) + "。" for t in c["twins"]]
         out.append("")

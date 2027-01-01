@@ -3,17 +3,16 @@
 Input: people, what is approved, and steps in order. Output: every person's own view, the route of every message and the
 reason of every refusal. Whether something is approved is only looked up here, never decided.
 
-One sentence carries the model: an answer to a person may depend only on that person's own steps, on messages that person
-sent or got, and on the rooms that person is in now. Nothing else, not even as a number or as another error.
+Two sentences carry the model. Whoever took no part in a conversation gets nothing of it, not even as a number or as another
+error. Whoever gets a forwarded letter is told where it comes from, by the gateway and from its own record.
+
+It promises what a gateway can do and no more: it cannot know what a person or an assistant retells in a letter of its own.
 """
 from functools import lru_cache
 import hashlib
 import json
 
 LIMITS = dict(targets=4, onward=2, replies=8, quota=32, members=8)
-# With forwarded messages marked, two hands are not enough: whoever could still pass a marked message on would know that it
-# had been passed exactly once. See RULES.md.
-LIMITS_MARKED = {**LIMITS, "onward": 3}
 DAY = 24 * 60       # minutes
 
 # The whole text of every refusal. No names, no numbers, nothing filled in.
@@ -25,18 +24,25 @@ TEXT = {
     "closed": "这段往来已经关闭，不能再回复。",
     "not_allowed": "你没有这项权限，没有保存。",
     "scope_denied": "不是每个人都获准看到，整条没有发出。",
-    "loop": "不能转回给发来的人，也不能重复转给同一个人，整条没有发出。",
-    "onward_limit": "这一条不能转，或者给的转发次数超过上限，整条没有发出。",
+    "loop": "这封信已经经过他，整条没有发出。",
+    "repeated": "你已经把这封信转给过他，整条没有发出。",
+    "source_notice": "还没有确认：转发会把来源一起给出去。整条没有发出。",
+    "onward_limit": "这封信不能再转这么多手，整条没有发出。",
     "target_limit": "收件人超过上限，整条没有发出。",
     "reply_limit": "这段往来的回复次数已用完，没有保存。",
     "quota_limit": "你在 24 小时内发给对方的条数已用完，整条没有发出。",
     "member_limit": "成员已到上限，没有加入。",
 }
+# Shown before a forward, together with the source itself.
+NOTICE = "转发会带上来源：原作者、原信编号、依次经过谁。收件人都看得到，你不能改，也不能去掉。"
+# What the gateway knows about a letter it has no forwarding record of. It is not a word about its content.
+NO_RECORD = "no_record"
 FIELDS = {
     "approve": ({"what"}, set()), "withdraw": ({"what"}, set()),
     "send": ({"id", "to", "body"}, {"onward", "wake"}),
-    "forward": ({"id", "of"}, {"to", "room", "pass_on"}),
-    "reply": ({"id", "of", "body"}, set()),
+    "forward": ({"id", "of"}, {"to", "room", "onward", "confirmed"}),
+    "preview": ({"of"}, set()),
+    "reply": ({"id", "of", "body"}, {"onward"}),
     "sign": ({"of"}, set()), "decline": ({"of"}, set()), "trace": ({"of"}, set()),
     "room": ({"id", "members"}, set()), "join": ({"room", "who"}, set()),
     "leave": ({"room"}, set()), "remove": ({"room", "who"}, set()),
@@ -47,7 +53,7 @@ FIELDS = {
 
 @lru_cache(maxsize=None)
 def handle(name):
-    """The number a person gets to see. Two copies of one message have numbers that do not match each other."""
+    """The number of a letter as people see it. Knowing it gives no right to anything."""
     return hashlib.sha256(name.encode()).hexdigest()[:12]
 
 
@@ -69,7 +75,6 @@ class Leg:
 
     def __init__(self, op, to, state="unknown", why=None, approval=None, thread=None):
         self.op, self.to, self.state, self.why, self.approval = op, to, state, why, approval
-        self.name = op.name + ">" + to
         self.thread = thread if thread is not None else {"replies": 0}
         self.passed = set()   # Whom this recipient has asked to forward it to.
 
@@ -81,18 +86,18 @@ class Leg:
 class Op:
     def __init__(self, seq, by, id, body, onward, room=None, re=None, via=None):
         self.seq, self.by, self.body, self.onward, self.room, self.re, self.via = seq, by, body, onward, room, re, via
-        self.name, self.legs, self.wake, self.pass_on = by + ":" + id, {}, {}, False
+        self.name, self.legs, self.wake = by + ":" + id, {}, {}
 
 
 class Model:
-    def __init__(self, people, approved=(), rooms=False, limits=None, mark_forwards=False):
+    fields = FIELDS
+
+    def __init__(self, people, approved=(), rooms=False, limits=None):
         self.people, self.allow_rooms = list(people), rooms
-        # The one switch: does a recipient see that a message was forwarded? Never by whom before, nor how often.
-        self.mark_forwards = mark_forwards
-        self.limits = {**(LIMITS_MARKED if mark_forwards else LIMITS), **(limits or {})}
+        self.limits = {**LIMITS, **(limits or {})}
         self.now = 0                                      # minutes, only moved by a "wait" step and never shown
         self.seq, self.ops, self.rooms, self.done = 0, [], {}, {}
-        self.names = {}                                   # handle -> Op or Leg
+        self.names = {}                                   # handle -> Op
         self.sent = {}                                    # (by, to) or (by, room) -> times of own messages
         self.answers = {p: [] for p in self.people}       # what each person was told, in order
         self.approvals, self.approval_count = {}, 0
@@ -121,7 +126,7 @@ class Model:
             return {"ok": True}
         need(by in self.people, "bad_request")
         try:
-            need(do in FIELDS, "unsupported")
+            need(do in self.fields, "unsupported")
             self.check(step)
             answer = self.once(step) if "id" in step else getattr(self, "do_" + do)(**self.args(step))
         except Refused as e:
@@ -137,14 +142,14 @@ class Model:
         return {k: v for k, v in step.items() if k not in ("do", "expect", "note")}
 
     def check(self, step):
-        given, (must, may) = self.args(step), FIELDS[step["do"]]
+        given, (must, may) = self.args(step), self.fields[step["do"]]
         need(must <= set(given) <= must | may | {"by"}, "bad_request")
         for k, v in given.items():
             if k in ("to", "wake", "members"):
                 need(type(v) is list and all(type(x) is str for x in v) and len(set(v)) == len(v) and (v or k == "wake"), "bad_request")
             elif k == "onward":
                 need(type(v) is int and v >= 0, "bad_request")
-            elif k == "pass_on":
+            elif k == "confirmed":
                 need(type(v) is bool, "bad_request")
             else:
                 need(type(v) is str and v, "bad_request")
@@ -188,10 +193,10 @@ class Model:
         return "unavailable"
 
     def leg(self, who, name, signed=True):
-        x = self.names.get(handle(name))
-        need(isinstance(x, Leg) and x.to == who and self.sees(who, x.op), self.hidden(name))
-        need(not signed or x.state == "signed", self.hidden(name))
-        return x
+        op = self.names.get(handle(name))
+        need(op is not None and who in op.legs and self.sees(who, op), self.hidden(name))
+        need(not signed or op.legs[who].state == "signed", self.hidden(name))
+        return op.legs[who]
 
     def member(self, who, room):
         need(room in self.rooms and who in self.rooms[room]["members"], self.hidden(room))
@@ -204,8 +209,7 @@ class Model:
 
     def keep(self, op):
         self.ops.append(op)
-        for x in (op, *op.legs.values()):
-            self.names[handle(x.name)] = x
+        self.names[handle(op.name)] = op
         return op
 
     def spend(self, by, targets):
@@ -257,22 +261,26 @@ class Model:
         need(onward <= self.limits["onward"], "onward_limit")
         return self.into_room(self.new(by, id, body, onward, room=room), wake)
 
-    def do_forward(self, by, id, of, to=None, room=None, pass_on=False):
+    def do_preview(self, by, of):
+        """Before passing something on, a person sees what will go with it."""
+        return {"source": self.source(self.leg(by, of).op, by), "notice": NOTICE}
+
+    def do_forward(self, by, id, of, to=None, room=None, onward=0, confirmed=False):
         need((to is None) != (room is None) and (to is None or by not in to), "bad_request")
         leg = self.leg(by, of)
-        # The one who passes knew before whether it can be passed on. Nobody is told how often.
-        need(leg.op.onward > 0, "onward_limit")
+        need(confirmed, "source_notice")
+        # Every pass leaves fewer passes.
+        need(onward <= self.left(leg), "onward_limit")
+        targets = to if room is None else ["room " + room]
         if room is not None:
             self.member(by, room)
-            targets = ["room " + room]
-        else:
-            targets = to
-        need(not (set(targets) & leg.passed) and leg.op.by not in targets and room != (leg.op.room or 0), "loop")
-        need(len(leg.passed | set(targets)) <= self.limits["targets"], "target_limit")
-        self.passing(by, leg, targets)
-        op = self.new(by, id, leg.op.body, self.left(leg, pass_on), room=room, via=leg)
-        op.pass_on = pass_on
-        fit = lambda t: self.approved("forward", by, leg.name, t)
+            need(room != leg.op.room, "repeated")
+        need(not self.passed_through(leg.op) & set(targets), "loop")
+        need(not leg.passed & set(targets), "repeated")
+        self.room_left(leg, targets)
+        op = self.new(by, id, leg.op.body, onward, room=room, via=leg)
+        # The approval is for this one letter and includes that its author and its way become known.
+        fit = lambda t: self.approved("forward", by, leg.op.name, t)
         if room is None:
             self.private(op, to, fit)
         else:
@@ -282,23 +290,35 @@ class Model:
         leg.passed |= {t for t in targets if room is not None or op.legs[t].delivered}
         return op
 
-    def left(self, leg, pass_on):
-        """Every pass leaves one pass less. That alone ends every circle. If none is left, the wish to let the next one pass
-        it on has no effect. The one who passes is not told, because that would tell how far the message had come."""
-        return leg.op.onward - 1 if pass_on else 0
+    def left(self, leg):
+        return leg.op.onward - 1
 
-    def passing(self, by, leg, targets):
-        """Deliberately empty: whatever is known here beyond the leg itself must not decide."""
+    def room_left(self, leg, targets):
+        """Counts the one copy in hand, not what others do with theirs."""
+        need(len(leg.passed | set(targets)) <= self.limits["targets"], "target_limit")
 
-    def do_reply(self, by, id, of, body):
-        # An answer cannot be forwarded. If it could, its reader would learn how many passes the question had left.
+    def source(self, op, to_be_passed_by=None):
+        """Author, number of the first letter and everybody who passed it on, in order. From the record, never from a request."""
+        path = [to_be_passed_by] if to_be_passed_by else []
+        while op.via:
+            path.insert(0, op.by)
+            op = op.via.op
+        return {"author": op.by, "id": handle(op.name), "path": path}
+
+    def passed_through(self, op):
+        source = self.source(op)
+        return {source["author"], *source["path"]}
+
+    def do_reply(self, by, id, of, body, onward=0):
         leg = self.leg(by, of)
+        # An answer may not go further than its question, or a circle of answers would never end.
+        need(onward <= leg.op.onward, "onward_limit")
         if leg.op.room is not None:
-            return self.into_room(self.new(by, id, body, 0, room=leg.op.room, re=leg))
+            return self.into_room(self.new(by, id, body, onward, room=leg.op.room, re=leg))
         need(self.open(leg), "closed")
         need(self.replies(leg.thread) < self.limits["replies"], "reply_limit")
         leg.thread["replies"] += 1
-        op = self.new(by, id, body, 0, re=leg)
+        op = self.new(by, id, body, onward, re=leg)
         to = self.back(leg)
         op.legs[to] = Leg(op, to, approval=leg.approval, thread=leg.thread)
         return self.keep(op)
@@ -382,28 +402,30 @@ class Model:
     def number(self, who, op, mine):
         return mine
 
-    def seen_as(self, who, op):
-        return handle(op.name if op.by == who else op.legs[who].name)
+    def origin(self, op):
+        """A letter written after reading another one is a new letter. The gateway has no record then, and says just that."""
+        return self.source(op) if op.via else NO_RECORD
 
     def item(self, who, op, n):
-        out = {"n": n, "id": self.seen_as(who, op), "from": op.by, "body": op.body}
+        out = {"n": n, "id": handle(op.name), "from": op.by, "body": op.body, "onward": op.onward, "origin": self.origin(op)}
         if op.room is not None:
             out["room"] = op.room
         # A reference to something this person does not hold is left out, and the row looks like one that never had any.
         if op.re and self.refers(who, op):
-            out["re"] = self.seen_as(who, op.re.op)
+            out["re"] = handle(op.re.op.name)
         if op.by == who:
             out.update(self.receipt(op))
-            if op.via and self.sees(who, op.via.op):
-                out["forward_of"] = handle(op.via.name)
-            # What this person chose, never what came of it further on.
-            out.update({"pass_on": op.pass_on} if op.via else {"onward": op.onward})
         else:
-            out["can_forward"] = op.onward > 0
-            if op.via and self.mark_forwards:
-                out["forwarded"] = True
             out["state"] = op.legs[who].state
+            others = self.others(who, op)
+            if others and op.room is None:
+                out["also_to"] = others
         return out
+
+    def others(self, who, op):
+        """Who else this was sent to. Without those the gateway turned away: they got nothing, and it is not for the rest to know.
+        What became of each copy is told to the sender alone."""
+        return [t for t, x in op.legs.items() if t != who and x.delivered]
 
     def refers(self, who, op):
         return self.holds(who, op.re.op)
@@ -418,11 +440,10 @@ class Model:
         return {"me": who, "messages": [x for _, x in self.items(who)], "rooms": rooms, "answers": self.answers[who]}
 
     def do_trace(self, by, of):
-        x = self.names.get(handle(of))
-        op = x.op if isinstance(x, Leg) else x
-        need(x is not None and self.sees(by, op) and handle(of) == self.seen_as(by, op), self.hidden(of))
+        op = self.names.get(handle(of))
+        need(op is not None and self.sees(by, op), self.hidden(of))
         shown, found, grew = self.items(by), {op}, True
-        links = [(o, o.re.op) for o, i in shown if "re" in i] + [(o, o.via.op) for o, i in shown if "forward_of" in i]
+        links = [(o, o.re.op) for o, i in shown if "re" in i] + [(o, o.via.op) for o, _ in shown if o.via and self.sees(by, o.via.op)]
         while grew:
             more = {b for a, b in links if a in found} | {a for a, b in links if b in found}
             grew = not more <= found
