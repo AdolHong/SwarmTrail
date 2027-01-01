@@ -193,3 +193,17 @@ export function restrict(db,by,{other=null,way,action,most},now) {
 }
 /** Every change that `by` has made, in order. Nobody else's. */
 export const history=(db,by)=>db.all('SELECT * FROM rules WHERE by=? ORDER BY id',by)
+export const shown=({other,way,action,most,before,since})=>({other,way,action,most,before,since})
+/** For one end: what it has set and is still good, the last changes, and what the last 24 hours have used up in each direction.
+    `next` is when the general limit has a place again, null while it has one. What the other end has set is not in it. */
+export function overview(db,by,others,now) {
+  const all=history(db,by), last=new Map(all.map(r=>[JSON.stringify([r.other,r.way,r.action]),r]))
+  const used=others.flatMap(other=>['in','out'].map(way=>{
+    const pair=way==='in'?[other,by]:[by,other], ats=q=>db.all(q,...pair,now-DAY).map(x=>x.at)
+    const letters=ats('SELECT at FROM counted WHERE sender=? AND receiver=? AND reply=0 AND at>? ORDER BY at')
+    const wakes=ats('SELECT at FROM wakes WHERE sender=? AND receiver=? AND at>? ORDER BY at')
+    return {other,way,letters:{used:letters.length,next:full(letters,LIMITS.letters,DAY,now)?.next??null},
+      wakes:{used:wakes.length,next:later(full(wakes,LIMITS.wakes,DAY,now),full(wakes,LIMITS.burst,LIMITS.pause,now))?.next??null}}
+  }))
+  return {rules:[...last.values()].filter(r=>r.most!==null).map(shown),changes:all.slice(-50).map(shown),used}
+}

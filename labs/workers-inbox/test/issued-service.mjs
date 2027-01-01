@@ -10,7 +10,7 @@ import {join} from 'node:path'
 export const ORIGIN='http://127.0.0.1:9080', DAY=86400_000
 export const uid=()=>randomBytes(16).toString('hex'), secret=()=>randomBytes(32).toString('base64url')
 export const sha=x=>createHash('sha256').update(x).digest('base64url'), b64=x=>Buffer.from(x).toString('base64url')
-export const MODULES=['issued-worker','mailbox','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
+export const MODULES=['issued-worker','mailbox','limits','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
 const LEVERS=`import service,{IssuedMailbox as Real,RoundBook} from './issued-worker.mjs'
 const real=Date.now.bind(Date); let ahead=0, hold=false
 Date.now=()=>real()+ahead
@@ -83,7 +83,7 @@ export async function service(t,modules=MODULES) {
       endpoints:Object.entries(p.ends).map(([identity,e])=>({id:e.id,identity,sys:'Linux',key:sha(e.k)}))}}))
     return p
   }
-  const say=(p,who,body='虚构留言',{status=200,...x}={})=>ask(p.ends[who],{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body,ttl:30*86400,...x},status)
+  const say=(p,who,body='虚构留言',{status=200,...x}={})=>ask(p.ends[who],{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body,ttl:30*86400,auto:null,...x},status)
   const line=async(p,who,status=101)=>{
     const {k,grant}=p.ends[who]
     const r=await mf.dispatchFetch(ORIGIN+'/stream',{headers:{Upgrade:'websocket',Authorization:'Bearer '+k,'X-SwarmTrail-Grant':grant,'X-SwarmTrail-Version':VERSION}})

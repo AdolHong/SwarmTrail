@@ -94,13 +94,15 @@ class Gate:
             self.write(lose=None)
             raise Unsure
 
-    def ask(self,kind,text):
+    def ask(self,kind,text,reply=None,ttl=None,auto="unknown"):
         """The side that writes, in the same records."""
         self.online()
+        self.write(said=dict(reply=reply,auto=auto))
         return "key-"+self.letter("asked-"+str(len(self.read()["letters"])),kind,body=text)
     def requests(self,keys):
         found={x["key"]:x for x in self.online()["letters"]}
-        return [dict(key=k,id=x["id"],wants=x["wants"],to=[] if x["wants"]=="note" else [dict(endpoint="me",state=x["state"],right=x["right"],at=x["at"])])
+        return [dict(key=k,id=x["id"],wants=x["wants"],to=[] if x["wants"]=="note" else [dict(endpoint="me",state=x["state"],right=x["right"],at=x["at"],
+                    reason="no_right" if x["state"]=="refused" else None,next=None,whose="receiver" if x["state"]=="refused" else None)])
                 if (x:=found.get(k)) else dict(key=k,state="unknown") for k in keys]
 
     # For tests: the clock moves with everything that happens.

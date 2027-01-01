@@ -147,6 +147,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 | 回复 | `./trail pair say "收到了" --reply 编号` |
 | 看是否送达 | `./trail pair receipt 编号`，「对方已签收」就是送达 |
 | 看两台的情况 | `./trail pair status` |
+| 看限额，或暂停对方唤醒助手 | `./trail limits`，见[收发限额](LIMITS.md) |
 
 两台各写一条、各回一条，都送到，就是装好了。
 

@@ -6,7 +6,7 @@ import sys
 from threading import Lock
 import webbrowser
 
-from studio import page
+from studio import limits,page
 from studio.endpoint import Endpoint,LONGEST
 from studio.shown import Letters,called
 from studio.link import Error,need
@@ -17,7 +17,7 @@ from studio.original import when
 def state(end):
     """Made after whatever was done. An action answers with this, and the page draws it as it is."""
     shown=Letters(end)
-    return dict(me=called(end.who),standing=shown.standing,barred=bool(shown.barred),lines=shown.lines(),longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
+    return dict(me=called(end.who),standing=shown.standing,barred=bool(shown.barred),lines=shown.lines(),longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条，其中新信最多 32 封"),
                 peers=[dict(name=name,standing=text) for name,text in shown.peers],
                 notes=[dict(m,at=when(m["at"])[:16],who=called(m["who"])) for m in shown.all()[-500:]])
 
@@ -34,14 +34,14 @@ class Handler(page.Page):
             if m["op"]=="view": return self.output(state(end))
             said=""
             with self.server.turn:
-                if m["op"]=="say": Endpoint(self.server.cfg).say(m["body"],m["reply"])
+                if m["op"]=="say": Endpoint(self.server.cfg).say(m["body"],m["reply"],auto=None)
                 elif m["op"] in ("receipt","cancel"): said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])
                 else: raise Error("invalid_request")
             self.output(dict(state(end),said=said))
         except Error as e:
             # `kept`: the note is on this machine under its number, so the page may let go of the text. Otherwise it holds on to it.
             key=getattr(e,"key",None)
-            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+twice(end) if key else Letters(end).why(str(e)) or ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
+            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+twice(end) if key else limits.told(e) or Letters(end).why(str(e)) or ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
             self.output(dict(state(end),error=text,kept=bool(key)),200)
         except (KeyError,TypeError,ValueError,RecursionError): self.output({"error":"invalid_request"},400)
 

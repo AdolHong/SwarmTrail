@@ -138,9 +138,10 @@ class Endpoint(Link):
             raise
 
     # Sending
-    def say(self,body,reply=None,ttl=MOST,key=None,wants=None):
+    def say(self,body,reply=None,ttl=MOST,key=None,wants=None,auto="unknown"):
         """Saved here first, then submitted once. A note that provably never left is taken back: the caller still has its text.
-        `key` is a number that the caller can work out again, `wants` a handling to ask for, see ../connector/PROTOCOL.md."""
+        `key` is a number that the caller can work out again, `wants` a handling to ask for, `auto` None only if a person has just
+        written and sent this, otherwise the number of the letter that set a program to it, or "unknown". See ../connector/PROTOCOL.md."""
         need(isinstance(body,str) and body.strip() and len(body)<=LONGEST,"bad_body")
         need(type(ttl) is int and 5<=ttl<=MOST,"bad_ttl")
         # As it is on record at this moment, whatever the caller was looking at.
@@ -156,7 +157,7 @@ class Endpoint(Link):
         self.run("INSERT INTO sent(key,conversation,in_reply_to,body,ttl,made) VALUES(?,?,?,?,?,?)",key,conversation,reply,body,ttl,now())
         try:
             asked=dict(op="say",key=key,conversation=conversation,in_reply_to=reply,body=body,ttl=ttl)
-            sent=asked if wants is None else dict(asked,op="request",wants=wants)
+            sent=dict(asked,auto=auto) if wants is None else dict(asked,op="request",wants=wants,auto=auto)
             said=submit(self,sent,lambda: self.run("UPDATE sent SET tried=1 WHERE key=?",key))
             self.adopt(asked,said if wants is None else said.get("note"))
         except Error as e:

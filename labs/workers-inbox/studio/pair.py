@@ -11,13 +11,13 @@ import sys
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,link,provision,real
+from studio import host,issued,limits,link,provision,real
 from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
 from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk")),
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","limits","pair","page","pairdesk")),
        "desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
@@ -55,12 +55,13 @@ def twice(end):
     return "" if Letters(end).barred else TWICE
 
 
-def say(end,text,reply=None,ttl=None,yes=False):
+def say(end,text,reply=None,ttl=None,yes=False,auto=None):
     """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
     asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter."""
     try:
         need(text.strip() and len(text)<=LONGEST,"bad_body")
         need(ttl is None or 5<=ttl<=MOST,"bad_ttl")
+        need(auto in (None,"unknown") or re.fullmatch(ID,auto),"bad_cause")
         shown=Letters(end)
         need(not shown.barred,shown.barred)
         original=None
@@ -79,7 +80,9 @@ def say(end,text,reply=None,ttl=None,yes=False):
                             ("\n回复  "+original[:8]+"  "+" ".join(shown.body(original).split())[:40] if original else "")+"\n内容  "+text+
                             "\n期限  网关存下后 "+("30 天" if ttl is None else str(ttl)+" 秒")+"\n输入 yes 发送，直接回车返回。")
             need(line().strip()=="yes","not_sent")
-        key=end.say(text,original,MOST if ttl is None else ttl)
+        # Only a yes typed at a terminal is the word of a person. Anything else may be a program, and is never taken for one.
+        if auto is None and (yes or not sys.stdin.isatty()): auto="unknown"
+        key=end.say(text,original,MOST if ttl is None else ttl,auto=auto)
     except Error as e:
         if getattr(e,"key",None):
             held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+twice(end)+"（"+str(e)+"）",e.status)
@@ -158,7 +161,7 @@ def status():
     return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+shown.standing,
         "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.ended else "，用 pair start")),
         *("对方  "+name+"，"+text for name,text in shown.peers),
-        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),shown.room("今天还能写  {left} / {max} 条")]))
+        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),shown.room("今天还能写  {left} / {max} 条"),"" if shown.barred else "限额  用 ./trail limits 查看和收紧"]))
 
 
 def autostart(on):
@@ -226,6 +229,7 @@ def run():
     note.add_argument("--reply",nargs="?",const="",help="回复收件箱里的一条，填编号开头至少 4 位")
     note.add_argument("--ttl",type=int,help="网关存下后保留的秒数，5 到 2592000，默认 30 天")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
+    note.add_argument("--auto",help="供程序使用：触发这条留言的来信编号，32 位")
     args=parser.parse_args()
     if not link.ISOLATED and (args.op=="discard" or args.op in ("install","update","bundle","join","approve","accept","inspect") and not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
@@ -267,7 +271,7 @@ def run():
         elif args.op=="pending": result=pending()
         elif args.op=="receipt": result=receipt(args.key)
         elif args.op=="cancel": result=cancel(args.key)
-        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes)
+        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes,args.auto)
     print(result if isinstance(result,str) else encoded(result))
 
 
@@ -384,7 +388,8 @@ ISSUED={
 
 
 HINTS={
-    **link.WORDS,
+    **link.WORDS,**limits.WORDS,
+    "bad_cause":"--auto 后面要填触发它的来信编号，32 位小写十六进制。没有保存，也没有发出，请核对。",
     "mac_required":"这一步在 Mac 上执行。",
     "reply_unavailable":"不能回复这个编号。请先核对收件箱，只能回复这台电脑已经签收的消息。没有保存，也没有发出。",
     "socket_path":"主目录的路径太长，本机程序无法启动，没有写入云端。请换一个名称较短的系统用户。",
@@ -455,7 +460,7 @@ def main():
     except Error as exc:
         code=str(exc)
         # A grant belongs to a pairing that is not the one on record here yet.
-        hint=(concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
+        hint=limits.told(exc) or (concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
         if code=="unbound_write" and sys.argv[1:2]!=["setup"]: hint=DRILL
         hint=real.differs(exc)+hint if hint else hint
         if code in ("daily_limit","code_locked") and type(exc.more.get("next")) is int: hint+="　可再试的时间  "+when(exc.more["next"])

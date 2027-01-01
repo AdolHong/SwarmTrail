@@ -166,15 +166,18 @@ test('records go a year after their note was settled, or thirty days after the r
 test('a full day stops new notes only, and a place comes back 24 hours after its own note',async t=>{
   const s=await service(t), p=await s.paired(), first=await s.say(p,'bot-a','0')
   await s.go(3600_000)
-  await Promise.all(Array.from({length:199},(_,i)=>s.say(p,'bot-a',String(i))))
+  // Letters to one other end have a lower limit of their own, see limits.mjs. Replies and letters to others fill up the day as well.
+  await Promise.all(Array.from({length:31},(_,i)=>s.say(p,'bot-a',String(i))))
+  await s.lever({pairing:p.id,sql:`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<168) INSERT INTO notes(id,op,conversation,endpoint,digest,stored,until,settled)
+    SELECT i,i,'${p.conversation.id}','${p.ends['bot-a'].id}','x',${s.now()},${s.now()+DAY},${s.now()} FROM c`})
   const full=await s.say(p,'bot-a','满',{status:429})
   assert.deepEqual(full,{error:'daily_limit',next:first.stored+DAY})
   assert.equal((await s.ask(p.ends['bot-a'],view)).room.left,0)
   const b=await s.line(p,'bot-b'), some=await b.notes(20)
   assert.equal((await s.ack(p,'bot-b',...some)).notes.length,20)
-  await b.notes(40)
+  await b.notes(32)
   await s.say(p,'bot-b','对方照写',{in_reply_to:some[0].id})
-  await s.ask(p.ends['bot-a'],{op:'cancel',key:(await b.notes(40))[30].key})
+  await s.ask(p.ends['bot-a'],{op:'cancel',key:(await b.notes(32))[30].key})
   await s.start()
   assert.equal((await s.say(p,'bot-a','满',{status:429})).error,'daily_limit')
   await s.go(23*3600_000)
@@ -221,7 +224,7 @@ test('a program of another version is refused before anything is read or written
   const s=await service(t), p=await s.paired(), note=await s.say(p,'bot-a','同版写的'), tables=['pairing','endpoints','notes','deliveries','conversations']
   const dump=async()=>JSON.stringify(await Promise.all(tables.map(x=>s.lever({pairing:p.id,sql:'SELECT * FROM '+x}))))
   const before=await dump()
-  for(const version of ['0.1','9.9','']) for(const m of [view,{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'异版',ttl:60},{op:'cancel',key:note.key},
+  for(const version of ['0.1','9.9','']) for(const m of [view,{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'异版',ttl:60,auto:null},{op:'cancel',key:note.key},
     {op:'status',keys:[note.key]},{op:'revoke',endpoint:p.ends['bot-b'].id,code:p.code}])
     assert.equal((await s.ask(p.ends['bot-a'],m,426,{headers:{'X-SwarmTrail-Version':version}})).error,'version_mismatch',version+' '+m.op)
   assert.equal(await dump(),before)

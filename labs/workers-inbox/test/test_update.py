@@ -268,7 +268,7 @@ class Update(test_real.Real):
     def test_what_is_sent_is_the_letters_program_alone(self):
         """No part of the older desk, of tasks or of delegation goes to the platform, and every file that goes is checked."""
         sent={m["name"]:install.base64.b64decode(m["content_base64"]).decode() for m in install.content(self.journal())["modules"]}
-        self.assertEqual(set(sent),{"issued-worker.mjs","mailbox.mjs","shared.mjs"})
+        self.assertEqual(set(sent),{"issued-worker.mjs","mailbox.mjs","limits.mjs","shared.mjs"})
         for name,text in sent.items():
             for found in re.findall(r"""(?:from|import)\s*\(?['"]([^'"]+)""",text): self.assertIn(found.removeprefix("./"),{*sent,"cloudflare:workers"},name)
             self.assertNotRegex(text,r"delegat|claim\(|reviewer|AgentMailbox")

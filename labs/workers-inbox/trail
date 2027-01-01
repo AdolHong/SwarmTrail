@@ -27,6 +27,10 @@ def dispatch():
         from studio.pair import main
         sys.argv.pop(1)
         main()
+    elif cmd=="limits":
+        from studio.limits import main
+        sys.argv.pop(1)
+        main()
     elif cmd=="research":
         from studio.research import main
         sys.argv.pop(1)

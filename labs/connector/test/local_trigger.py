@@ -31,6 +31,9 @@ class Trial(local_issued.Trial):
 
     def ask(self,text,kind="session"):
         """Returns the number, what the sender was told, and the letter's number there."""
+        # Three in ten minutes is all that the gateway allows. Later ones come after its clock went on.
+        self.wakes=getattr(self,"wakes",0)+1
+        if self.wakes%3==0: self.again(11*60_000)
         said=self.connect("a","ask","mac",kind,text)
         key=re.search("编号 ([0-9a-f]{32})",said)[1]
         self.until(lambda:text in self.got("b"))
@@ -41,8 +44,9 @@ class Trial(local_issued.Trial):
     def given(self): return [r["body"] for r in self.helper.runs()]
     def replies(self): return self.rows("a","SELECT in_reply_to,body FROM received ORDER BY rowid")
     def enable(self): self.connect("b","enable","linux","session","--assistant","standin","--target","work")
-    def again(self):
-        self.tell("again\n")
+    def again(self,later=0):
+        """Stopped hard and started again, with its clock further on by so many milliseconds."""
+        self.tell("again"+(" "+str(later) if later else "")+"\n")
         self.until(lambda:self.online("a") and self.online("b"))
 
     def story(self):

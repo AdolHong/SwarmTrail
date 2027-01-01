@@ -14,13 +14,14 @@ STATE={"kept":"只收下，没有触发","handing":"可能已交出","handed":"�
 # The same sentence in README.md and DESIGN.md. A test compares them.
 POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前在本机撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
 REPLY={"sending":"答复正在发回","sent":"答复已发回","unsure":"答复可能已发出，只查询，不重发","held":"答复没有发回"}
-HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过"}
+HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过",
+ "reply_limit":"这段往来的 8 次回复已经用完","auto_reply_limit":"这段往来里自动回复的 4 次已经用完，人仍可以回复","letter_paused":"发给对方的信已暂停，恢复后也不补发"}
 THERE={"refused":"没有请求触发的权限，只按普通留言送给对方","waiting":"等对方电脑放行","permitted":"已放行（对方网关已准许交出，不说明办成）",
        "stopped":"对方撤销了权限，没有放行，留言照常送达","expired":"到期仍未放行","cancelled":"留言已取消"}
 SEEN={"queued":"助手已收下（只说明入队）","answered":"同一次处理里有最终答复","visible":"在指定的会话里看得到","exited":"程序已退出（不说明办成或没办成）"}
 WHY={
  "note":"普通留言","kind_unknown":"不认识的处理方式","off_here":"本机没有允许","before_allowed_here":"本机允许之前的旧信",
- "refused_there":"对方写信时没有请求触发的权限","stopped_there":"放行前已在网关撤销","cancelled_there":"对方已取消","expired_there":"请求已过期",
+ "refused_there":"对方写信时没有请求触发的权限，或唤醒已到上限、已暂停","stopped_there":"放行前已在网关撤销或暂停","cancelled_there":"对方已取消","expired_there":"请求已过期",
  "expired":"「将要交出」写进磁盘前请求已过期","withdrawn_here":"「将要交出」写进磁盘前已在本机撤销","forgotten":"网关已没有这封信的记录",
  "let_go_before":"网关以前已放行过，本机没有当时的记录",
  "no_assistant":"没有可用的助手","late":"网关放行后耽搁太久，没有交出","target_gone":"指定的会话已失效，没有改投别处",
@@ -50,7 +51,7 @@ SAY={
  "bad_limits":"启动新会话必须给出秒数和用量上限，都要大于 0。","pull_off":"没有允许主动查收。","letter_unknown":"没有这封信的记录。",
  "not_open":"只有「结果不明」的信需要你决定。","not_confirmed":"没有确认，没有改动。","pairing_unreadable":"读不到这个配对的本机记录，或程序版本不同。",
  "which_sender":"这个配对不止一个对方，请用 --from 写明是哪一个，也可能写的编号不在配对里。没有改动。","request_open":"不知道网关有没有收到。请用 asked 加编号查询，不要重写。",
- "bad_kind":"没有这种处理方式。","bad_word":"只能填 done 或 not-done。",
+ "bad_cause":"--auto 后面要填触发它的来信编号，32 位小写十六进制。没有寄出，请核对。","bad_kind":"没有这种处理方式。","bad_word":"只能填 done 或 not-done。",
 }
 
 
@@ -143,20 +144,32 @@ def remove(args,make):
     show("已移除 "+args.name+"。配对、收信和信件都还在。处理记录也留着，免得重新注册后把旧信再交一次。")
 
 
+def limits():
+    """The words of the letters program for a limit, see ../workers-inbox/studio/limits.py."""
+    from connector.m2 import limits
+    return limits
+
+
 def told(r):
     if r.get("state")=="unknown": return "网关没有这个编号的记录。"
     if r["wants"]==core.NOTE: return "这是普通留言，没有请求触发。"
-    return KIND[r["wants"]]+"："+"；".join(THERE[x["state"]] for x in r["to"])
+    return KIND[r["wants"]]+"："+"；".join((limits().woke(x) if x["state"]=="refused" else "唤醒已暂停，没有放行，留言照常送达" if x["reason"]=="wake_paused" else "") or THERE[x["state"]] for x in r["to"])
 
 
-def request(args,make):
-    """For the one who writes. The text arrives in any case."""
+def request(args,make,ask):
+    """For the one who writes. Only a person who confirms it at a terminal writes as a person. Otherwise it may be a program, and is never
+    taken for a person: then it wakes only as long as `--auto` names the letter that set it to work, and not too far from a person."""
     box=make(open_bot(args.name).bot()["space"])
-    try: key=box.ask(args.kind,args.text)
+    auto=args.auto
+    if auto is None and ask is confirm and not sys.stdin.isatty(): auto="unknown"
+    need(auto in (None,"unknown") or store.re.fullmatch("[0-9a-f]{32}",auto),"bad_cause")
+    if auto is None: ask(KIND[args.kind]+"\n内容  "+args.text)
+    try: key=box.ask(args.kind,args.text,args.reply,auto=auto)
     except Exception as e:
         if getattr(e,"key",None):
             show("编号 "+e.key)
             raise Stop("request_open") from None
+        if hasattr(e,"more") and (said:=limits().told(e)): show(said)
         raise Stop("request_failed:"+str(e)) from None
     show("网关已收下，编号 "+key)
     asked(args,make,key)
@@ -272,6 +285,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
     add("disable","停用一种或全部处理").add_argument("kind",nargs="?",choices=core.KINDS)
     q=add("ask","写一封信，请求对方交给助手")
     q.add_argument("kind",choices=core.TRIGGERS); q.add_argument("text")
+    q.add_argument("--reply",help="回复哪封来信，完整编号"); q.add_argument("--auto",help="供程序使用：触发它的来信编号。不写又不在终端里运行，就不会唤醒对方")
     add("asked","按编号查询请求有没有放行").add_argument("key")
     add("limit","改每日最多交出的封数，默认 20").add_argument("number",type=int)
     add("status","查看状态",False).add_argument("name",nargs="?")
@@ -288,7 +302,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
         elif args.do=="enable": enable(args,make,assistants,ask)
         elif args.do=="disable": disable(args,make)
         elif args.do=="limit": limit(args,ask)
-        elif args.do=="ask": request(args,make)
+        elif args.do=="ask": request(args,make,ask)
         elif args.do=="asked": asked(args,make)
         elif args.do=="status": status(args,make)
         elif args.do=="diagnose": diagnose(args,make,assistants)

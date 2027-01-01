@@ -7,8 +7,8 @@ import {DAY,MODULES,service,uid} from './issued-service.mjs'
 
 const A='bot-a', B='bot-b'
 const ask=(s,p,who,body,status)=>s.ask(p.ends[who],body,status)
-const request=(s,p,{from=A,wants='session',key=uid(),body='虚构请求',ttl=3600,status=200,reply=null}={})=>
-  ask(s,p,from,{op:'request',key,conversation:p.conversation.id,in_reply_to:reply,body,ttl,wants},status)
+const request=(s,p,{from=A,wants='session',key=uid(),body='虚构请求',ttl=3600,status=200,reply=null,auto=null}={})=>
+  ask(s,p,from,{op:'request',key,conversation:p.conversation.id,in_reply_to:reply,body,ttl,auto,wants},status)
 const allow=(s,p,{by=B,sender=A,kind='session',op='allow'}={},status)=>ask(s,p,by,{op,sender:p.ends[sender].id,kind},status)
 const disallow=(s,p,x={},status)=>allow(s,p,{...x,op:'disallow'},status)
 const permit=(s,p,id,claim=uid(),{by=B,status=200}={})=>ask(s,p,by,{op:'permit',id,claim},status)
@@ -95,7 +95,7 @@ test('failure controls: each rule gone is noticed by the same orders',async t=>{
     ['a withdrawal leaves waiting requests',["this.run(\"UPDATE requests SET state='stopped',at=? WHERE right=? AND state='waiting'\",now,right.id)",'']],
     ['a second number takes over',["if(r.state==='waiting') {","if(r.state==='waiting' || r.state==='permitted') {"]],
     ['let go without a signature',["check(this.one(\"SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'\",n.seq,me.id),409,'not_signed')",'']],
-    ['a missing right is not looked at',["right?'waiting':'refused'","'waiting'"]],
+    ['a missing right is not looked at',["may:to.filter(id=>right[id])","may:to"]],
     ['given twice makes two rights',["if(!this.right(m.sender,me.id,m.kind)) {","this.run('UPDATE rights SET ended=? WHERE ended IS NULL',now); {"]]])
     await t.test(name,async t=>assert.ok((await all(await service(t,changed(...pairs)),orders(SMALL).filter((_,i)=>i%5===0).concat([['allow','request','allow','sign','disallow','one']]))).length>0))
 })
@@ -134,7 +134,7 @@ test('without the right the letter arrives as a plain one, the sender is told, a
 
 test('what was asked for cannot be changed, and an old number is only looked up',async t=>{
   const s=await service(t), p=await s.aside(); await allow(s,p); await allow(s,p,{kind:'new'})
-  const key=uid(), one=await request(s,p,{key}), say={op:'say',key,conversation:p.conversation.id,in_reply_to:null,body:'虚构请求',ttl:3600}
+  const key=uid(), one=await request(s,p,{key}), say={op:'say',key,conversation:p.conversation.id,in_reply_to:null,body:'虚构请求',ttl:3600,auto:null}
   assert.deepEqual(await request(s,p,{key}),one)
   assert.equal((await request(s,p,{key,wants:'new',status:409})).error,'key_conflict')
   assert.equal((await ask(s,p,A,say,409)).error,'key_conflict')
@@ -206,7 +206,7 @@ test('only the receiving side gives and withdraws, and others learn nothing abou
 
 test('another version is refused before a request or a right is written, and the records go with the letter',async t=>{
   const s=await service(t), p=await s.aside(), count=async x=>(await s.lever({pairing:p.id,sql:'SELECT count(*) AS n FROM '+x}))[0].n
-  for(const version of ['0.2','0.3','']) for(const m of [{op:'request',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'x',ttl:60,wants:'session'},
+  for(const version of ['0.2','0.3','']) for(const m of [{op:'request',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'x',ttl:60,auto:null,wants:'session'},
     {op:'allow',sender:p.ends[A].id,kind:'session'},{op:'permit',id:uid(),claim:uid()}])
     assert.equal((await s.ask(p.ends[B],m,426,{headers:{'X-SwarmTrail-Version':version}})).error,'version_mismatch')
   assert.deepEqual([await count('rights'),await count('requests'),await count('notes')],[0,0,0])

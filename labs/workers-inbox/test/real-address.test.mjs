@@ -5,7 +5,7 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 
 const GOOD='https://swarmtrail-'+'0a'.repeat(10)+'.someone.workers.dev'
 async function status(t,bindings,url) {
-  const modules=['issued-worker','mailbox','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
+  const modules=['issued-worker','mailbox','limits','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
   const mf=new Miniflare(convertV4MiniflareOptions({cf:false,logRequests:false,workers:[{name:'service',compatibilityDate:'2026-08-01',modules,
     bindings:{SERVICE:'0'.repeat(32),ISSUER:'a'.repeat(43),KID:'b'.repeat(43),...bindings},
     durableObjects:{MAIL:{className:'IssuedMailbox',useSQLite:true},BOOK:{className:'RoundBook',useSQLite:true}}}]}))

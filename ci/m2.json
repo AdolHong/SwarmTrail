@@ -75,6 +75,23 @@
     ]
    },
    {
+    "file": "gateway-limits.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "letters: the 33rd is refused with its time, nothing of it is kept, and the other direction goes on",
+     "replies: eight, and the ninth says that it will not get better",
+     "waking: the fourth in ten minutes arrives as a letter, and both see why it wakes nobody",
+     "two programs that answer each other stop after four, through restarts, and a person starts it again",
+     "who wrote it has to be said, is fixed for good, and a cause that was not signed here wakes nobody",
+     "a pause stops what waits, letters go on, the other direction too, and nothing is made up for",
+     "each end sees what it has set itself, what is used, and every change",
+     "at the same moment no more get in than there are places",
+     "a clock set back locks nobody out for more than a day, also if only refusals came in between",
+     "the counts go with the letters, and the rules with the pairing",
+     "failure controls: each place where the mailbox asks the limits is missed when it is gone"
+    ]
+   },
+   {
     "file": "issued.test.mjs",
     "seconds": 90,
     "cases": [
@@ -543,6 +560,18 @@
      "Refusals.test_uncertain_request_keeps_its_number_when_the_reply_is_not_from_the_gateway",
      "Uncertain.test_a_claim_is_never_shown_as_a_start",
      "Uncertain.test_cancelled_after_claim_warns_that_the_action_may_have_happened"
+    ]
+   },
+   {
+    "file": "test_limits.py",
+    "seconds": 90,
+    "cases": [
+     "Limits.test_every_reason_of_the_gateway_has_words_and_a_next_step",
+     "Limits.test_a_refused_letter_comes_back_with_the_time_and_is_not_kept",
+     "Limits.test_only_a_yes_typed_at_a_terminal_and_the_page_count_as_a_person",
+     "Limits.test_looking_shows_the_numbers_of_the_gateway_what_is_used_and_what_was_set",
+     "Limits.test_tightening_pausing_and_taking_back_say_what_they_do_not_reach",
+     "Limits.test_a_lost_answer_is_not_called_done_and_a_refused_rule_has_its_time"
     ]
    },
    {
@@ -1476,6 +1505,26 @@
      "workerd: a stop between the letter and its count leaves neither",
      "workerd: at the same moment, as many get in as there are places",
      "workerd: control: an ordinary week of two people and their assistants is never refused"
+    ],
+    "gateway-limits.test.mjs": [
+     "letters: the 33rd is refused with its time, nothing of it is kept, and the other direction goes on",
+     "replies: eight, and the ninth says that it will not get better",
+     "waking: the fourth in ten minutes arrives as a letter, and both see why it wakes nobody",
+     "two programs that answer each other stop after four, through restarts, and a person starts it again",
+     "who wrote it has to be said, is fixed for good, and a cause that was not signed here wakes nobody",
+     "a pause stops what waits, letters go on, the other direction too, and nothing is made up for",
+     "each end sees what it has set itself, what is used, and every change",
+     "at the same moment no more get in than there are places",
+     "a clock set back locks nobody out for more than a day, also if only refusals came in between",
+     "the counts go with the letters, and the rules with the pairing"
+    ],
+    "test_limits.py": [
+     "Limits.test_every_reason_of_the_gateway_has_words_and_a_next_step",
+     "Limits.test_a_refused_letter_comes_back_with_the_time_and_is_not_kept",
+     "Limits.test_only_a_yes_typed_at_a_terminal_and_the_page_count_as_a_person",
+     "Limits.test_looking_shows_the_numbers_of_the_gateway_what_is_used_and_what_was_set",
+     "Limits.test_tightening_pausing_and_taking_back_say_what_they_do_not_reach",
+     "Limits.test_a_lost_answer_is_not_called_done_and_a_refused_rule_has_its_time"
     ]
    }
   }

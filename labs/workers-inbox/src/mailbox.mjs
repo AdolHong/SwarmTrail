@@ -1,6 +1,7 @@
 // The mailbox of one long-lived pairing. LOCAL-ISSUER.md has the contract and the names.
 // Who may do what follows from the endpoints that the pairing was opened with, never from their number.
 import {DurableObject} from 'cloudflare:workers'
+import * as limits from './limits.mjs'
 import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,sameVersion,stamped} from './shared.mjs'
 
 const HOUR=3600_000, DAY=24*HOUR
@@ -30,7 +31,7 @@ export class Mailbox extends DurableObject {
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS notes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, op TEXT NOT NULL UNIQUE,
         conversation TEXT NOT NULL, endpoint TEXT NOT NULL, in_reply_to TEXT, digest TEXT NOT NULL, stored INTEGER NOT NULL,
-        until INTEGER NOT NULL, settled INTEGER, body TEXT);
+        until INTEGER NOT NULL, settled INTEGER, body TEXT, auto TEXT);
       CREATE INDEX IF NOT EXISTS sent ON notes(endpoint,stored);
       CREATE INDEX IF NOT EXISTS due ON notes(until) WHERE settled IS NULL;
       CREATE INDEX IF NOT EXISTS done ON notes(settled) WHERE settled IS NOT NULL;
@@ -43,8 +44,9 @@ export class Mailbox extends DurableObject {
         since INTEGER NOT NULL, ended INTEGER);
       CREATE UNIQUE INDEX IF NOT EXISTS live ON rights(sender,receiver,kind) WHERE ended IS NULL;
       CREATE TABLE IF NOT EXISTS requests (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, wants TEXT NOT NULL, state TEXT NOT NULL,
-        right TEXT, until INTEGER NOT NULL, at INTEGER, claim TEXT, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
+        right TEXT, until INTEGER NOT NULL, at INTEGER, claim TEXT, reason TEXT, next INTEGER, whose TEXT, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS asking ON requests(until) WHERE state='waiting';`)
+    limits.prepare(this)
   }
   all(q,...args) { return [...this.ctx.storage.sql.exec(q,...args)] }
   one(q,...args) { return this.all(q,...args)[0]??null }
@@ -88,7 +90,7 @@ export class Mailbox extends DurableObject {
     if(p.over && now>=p.over+KEEP) {
       // From here on nobody is let in any more, also while the rest of a very long record is still being removed.
       if(!p.purged) {
-        for(const t of ['conversations','endpoints','tries','rights']) this.run('DELETE FROM '+t)
+        for(const t of ['conversations','endpoints','tries','rights','rules']) this.run('DELETE FROM '+t)
         this.run('UPDATE pairing SET digest=NULL,code=NULL,purged=1')
       }
       this.drop('ORDER BY seq')
@@ -103,6 +105,7 @@ export class Mailbox extends DurableObject {
   }
   drop(which,...args) {
     const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')'
+    limits.forget(this,seqs,...args)
     for(const t of ['deliveries','requests']) this.run('DELETE FROM '+t+' WHERE seq IN '+seqs,...args)
     this.run('DELETE FROM notes WHERE seq IN '+seqs,...args)
   }
@@ -160,7 +163,7 @@ export class Mailbox extends DurableObject {
       if(!rows.length) continue
       this.whole(()=>{ for(const n of rows) this.run('UPDATE deliveries SET pushed=? WHERE seq=? AND endpoint=? AND pushed IS NULL',Date.now(),n.seq,meta.endpoint) })
       ws.serializeAttachment({...meta,last:rows.at(-1).seq})
-      send(ws,{event:'notes',notes:rows.map(({seq,op,settled,...n})=>({...n,key:op}))})
+      send(ws,{event:'notes',notes:rows.map(({seq,op,settled,auto,...n})=>({...n,key:op}))})
     }
   }
   webSocketMessage(ws) { close(ws,1008,'closed') }
@@ -176,40 +179,71 @@ export class Mailbox extends DurableObject {
       to:this.all('SELECT endpoint,state,pushed,at FROM deliveries WHERE seq=?',n.seq).map(d=>({...d,pushed:d.pushed!==null}))}
   }
   say(me,m,now) {
-    check(exact(m,['op','key','conversation','in_reply_to','body','ttl']))
+    check(exact(m,['op','key','conversation','in_reply_to','body','ttl','auto']))
     return this.store(me,m,now,'note')
   }
   async store(me,m,now,wants) {
     check(isID(m.key) && isID(m.conversation) &&
       (m.in_reply_to===null || isID(m.in_reply_to)) && typeof m.body==='string' && m.body.trim() && [...m.body].length<=LONGEST &&
-      Number.isSafeInteger(m.ttl) && m.ttl>=5 && m.ttl*1000<=KEEP)
+      Number.isSafeInteger(m.ttl) && m.ttl>=5 && m.ttl*1000<=KEEP && (m.auto===null || m.auto==='unknown' || isID(m.auto)))
     const mark=await digest([m.key,m.conversation,m.in_reply_to??'',m.body].join('\n'))
     return this.whole(()=>{
       const before=this.one('SELECT * FROM notes WHERE op=?',m.key)
       if(before) {
-        check(before.endpoint===me.id && before.digest===mark && this.wants(before.seq)===wants,409,'key_conflict')
+        check(before.endpoint===me.id && before.digest===mark && before.auto===m.auto && this.wants(before.seq)===wants,409,'key_conflict')
         return this.record(before)
       }
       check(this.one('SELECT 1 FROM conversations WHERE id=?',m.conversation),404,'conversation_unavailable')
-      const to=this.endpoints().filter(e=>e.id!==me.id && !e.revoked)
+      let to=this.endpoints().filter(e=>e.id!==me.id && !e.revoked).map(e=>e.id), reply=null
       check(to.length,409,'no_recipient')
       if(m.in_reply_to) {
-        const n=this.one('SELECT seq,conversation FROM notes WHERE id=?',m.in_reply_to)
+        const n=this.one('SELECT seq,conversation,endpoint FROM notes WHERE id=?',m.in_reply_to)
         check(n,404,'reply_gone')
         check(n.conversation===m.conversation && this.one("SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'",n.seq,me.id),404,'reply_unavailable')
+        // Back to the one who wrote it, and to nobody else.
+        reply=n.seq; to=to.filter(id=>id===n.endpoint)
+        check(to.length,409,'no_recipient')
       }
       const room=this.room(me,now)
       if(room.left<1) refuse(429,'daily_limit',{next:room.next})
-      const seq=this.one(`INSERT INTO notes(id,op,conversation,endpoint,in_reply_to,digest,stored,until,body) VALUES(?,?,?,?,?,?,?,?,?) RETURNING seq`,
-        crypto.randomUUID().replaceAll('-',''),m.key,m.conversation,me.id,m.in_reply_to,mark,now,now+m.ttl*1000,m.body).seq
-      for(const e of to) this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,e.id)
-      // Settled here for good. Without the right the letter is a plain one for that receiver, and the sender is told so.
-      if(wants!=='note') for(const e of to) {
-        const right=this.right(me.id,e.id,wants)?.id??null
-        this.run('INSERT INTO requests VALUES(?,?,?,?,?,?,?,NULL)',seq,e.id,wants,right?'waiting':'refused',right,now+m.ttl*1000,right?null:now)
-      }
+      // Judged, stored and counted in this one step, without an await in between. See LIMITS.md.
+      const right=Object.fromEntries(wants==='note'?[]:to.map(id=>[id,this.right(me.id,id,wants)?.id]))
+      const said=limits.judge(this,{from:me.id,to,reply,wants,may:to.filter(id=>right[id]),auto:m.auto===null?null:{after:this.signed(m.auto,me)}},now)
+      if(!said.ok) refuse(429,said.reason,{next:said.next,whose:said.whose??'gateway'})
+      const seq=this.one(`INSERT INTO notes(id,op,conversation,endpoint,in_reply_to,digest,stored,until,body,auto) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING seq`,
+        crypto.randomUUID().replaceAll('-',''),m.key,m.conversation,me.id,m.in_reply_to,mark,now,now+m.ttl*1000,m.body,m.auto).seq
+      for(const id of said.to) this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,id)
+      // Settled here for good. Without the right, or over a limit, the letter is a plain one for that receiver, and the sender is told.
+      for(const w of said.wakes) this.run('INSERT INTO requests VALUES(?,?,?,?,?,?,?,NULL,?,?,?)',seq,w.receiver,wants,w.ok?'waiting':'refused',
+        w.ok?right[w.receiver]:null,now+m.ttl*1000,w.ok?null:now,w.reason??null,w.next??null,w.whose??null)
+      limits.enter(this,seq,said,now)
       return this.record(this.one('SELECT * FROM notes WHERE seq=?',seq))
     })
+  }
+
+  /** The number here of a letter that `me` has signed, or null, whatever the reason. */
+  signed(id,me) { return this.one("SELECT n.seq FROM notes n JOIN deliveries d ON d.seq=n.seq WHERE n.id=? AND d.endpoint=? AND d.state='acked'",id,me.id)?.seq??null }
+  /** What one end sets for what it sends and gets itself. A pause stops what is still waiting in the same step. See LIMITS.md. */
+  limit(me,m,now) {
+    check(exact(m,['op','other','way','action','most']) && (m.other===null || isID(m.other)))
+    return this.whole(()=>{
+      check(m.other===null || (m.other!==me.id && this.one('SELECT 1 FROM endpoints WHERE id=?',m.other)),404,'endpoint_unavailable')
+      const said=limits.restrict(this,me.id,m,now)
+      if(!said.ok) refuse(said.reason==='bad_rule'?400:429,said.reason,{next:said.next})
+      let stopped=0
+      for(const kind of said.stop?.kinds??[]) {
+        const {sender,receiver}=said.stop, which="state='waiting' AND wants=? AND (? IS NULL OR endpoint=?) AND (? IS NULL OR seq IN (SELECT seq FROM notes WHERE endpoint=?))"
+        const fit=[kind,receiver,receiver,sender,sender]
+        stopped+=this.one('SELECT count(*) AS n FROM requests WHERE '+which,...fit).n
+        this.run("UPDATE requests SET state='stopped',reason='wake_paused',whose=?,at=? WHERE "+which,m.way==='in'?'receiver':'sender',now,...fit)
+      }
+      return {now,rule:limits.shown(said.rule),stopped}
+    })
+  }
+  limits(me,m,now) {
+    check(exact(m,['op']))
+    const others=this.endpoints().filter(e=>e.id!==me.id && !e.revoked).map(e=>e.id)
+    return {now,general:limits.LIMITS,...limits.overview(this,me.id,others,now)}
   }
 
   // Requests to hand a letter to an assistant. See ../connector/PROTOCOL.md.
@@ -217,11 +251,11 @@ export class Mailbox extends DurableObject {
   wants(seq) { return this.one('SELECT wants FROM requests WHERE seq=? LIMIT 1',seq)?.wants??'note' }
   /** The sender sees every receiver, a receiver only itself. */
   asked(n,me) {
-    return {key:n.op,id:n.id,wants:this.wants(n.seq),to:this.all('SELECT endpoint,state,right,at FROM requests WHERE seq=?',n.seq)
+    return {key:n.op,id:n.id,wants:this.wants(n.seq),to:this.all('SELECT endpoint,state,right,at,reason,next,whose FROM requests WHERE seq=?',n.seq)
       .filter(r=>n.endpoint===me.id || r.endpoint===me.id)}
   }
   async request(me,m,now) {
-    check(exact(m,['op','key','conversation','in_reply_to','body','ttl','wants']) && HANDLING.includes(m.wants))
+    check(exact(m,['op','key','conversation','in_reply_to','body','ttl','auto','wants']) && HANDLING.includes(m.wants))
     const note=await this.store(me,m,now,m.wants)
     return {note,request:this.asked(this.one('SELECT * FROM notes WHERE op=?',m.key),me)}
   }
@@ -387,6 +421,8 @@ export class Mailbox extends DurableObject {
         const now=Date.now(), p=this.one('SELECT * FROM pairing')
         check(p,403,'not_paired')
         this.tell(this.whole(()=>this.sweep(now)))
+        // By itself, so that it also stays when the request is refused.
+        this.whole(()=>limits.steady(this,now))
         check(!this.one('SELECT purged FROM pairing').purged,410,'pairing_gone')
         const me=this.one('SELECT * FROM endpoints WHERE id=?',claims.endpoint)
         check(me && equal(me.key,claims.key) && me.identity===claims.identity && equal(await bearer(r),me.key),403,'wrong_grant')
@@ -396,7 +432,7 @@ export class Mailbox extends DurableObject {
         await this.clear()
         if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
         const m=await input(r)
-        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit'].includes(m.op),400,'bad_operation')
+        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit','limit','limits'].includes(m.op),400,'bad_operation')
         const result=await this[m.op](me,m,now)
         await this.clear()
         await this.schedule()

@@ -9,13 +9,14 @@ import sys
 
 LAB=Path(__file__).resolve().parents[2]/"workers-inbox"
 if str(LAB) not in sys.path: sys.path.append(str(LAB))
-from studio import endpoint,link
+from studio import endpoint,limits,link
 
 from connector.core import KINDS,Away,Refused,Unsure
 from connector.store import Stop
 
 STATES=("refused","waiting","permitted","stopped","expired","cancelled")
 WANTS=("note","session","new")
+OVER=("reply_limit","auto_reply_limit","letter_paused")      # A refusal of an answer that is final: no later try of the same.
 
 
 def number(x): return isinstance(x,str) and bool(re.fullmatch(link.ID,x))
@@ -66,8 +67,10 @@ class M2Box:
                 else:
                     sure(set(r)=={"key","id","wants","to"} and number(r["id"]) and r["wants"] in WANTS and isinstance(r["to"],list) and bool(r["to"])==(r["wants"]!="note"))
                     for x in r["to"]:
-                        sure(isinstance(x,dict) and set(x)=={"endpoint","state","right","at"} and number(x["endpoint"]) and x["state"] in STATES and
-                             (x["right"] is None if x["state"]=="refused" else number(x["right"])) and (x["at"] is None)==(x["state"]=="waiting"))
+                        sure(isinstance(x,dict) and set(x)=={"endpoint","state","right","at","reason","next","whose"} and number(x["endpoint"]) and x["state"] in STATES and
+                             (x["right"] is None if x["state"]=="refused" else number(x["right"])) and (x["at"] is None)==(x["state"]=="waiting") and
+                             ((x["reason"] in limits.WAKE and x["whose"] in ("gateway","sender","receiver")) if x["state"]=="refused" else x["reason"] in (None,"wake_paused")) and
+                             (x["next"] is None or type(x["next"]) is int))
             out+=part
         return out
 
@@ -105,10 +108,10 @@ class M2Box:
         sure(said["sender"]==sender and said["kind"]==kind and all(type(said[k]) is int and said[k]>=0 for k in ("stopped","permitted")))
         return said
 
-    def ask(self,kind,text,reply=None,ttl=None):
-        """Sends one letter that asks for more than being kept. Returns its key, or raises what Endpoint.say raises."""
+    def ask(self,kind,text,reply=None,ttl=None,auto="unknown"):
+        """Sends one letter that asks for more than being kept. Returns its key, or raises what Endpoint.say raises. `auto` as there."""
         self.end.connect()
-        return self.end.say(text,reply,endpoint.MOST if ttl is None else ttl,wants=kind)
+        return self.end.say(text,reply,endpoint.MOST if ttl is None else ttl,wants=kind,auto=auto)
 
     def answer(self,letter,text):
         """One reply per letter, for good: its number follows from the letter, and the gateway takes a number once. So neither a
@@ -127,9 +130,9 @@ class M2Box:
                 except (link.Error,OSError): pass
                 if not row()["record"]: raise Unsure
             return
-        try: self.end.say(text,reply=letter,key=key)
+        try: self.end.say(text,reply=letter,key=key,auto=letter)
         except link.Error as e:
             if row(): raise Unsure from None
             if str(e)=="key_conflict": raise Refused("answered_before") from None
-            if link.verdict(e) and str(e) not in link.LIMITS: raise Refused(str(e)) from None
+            if link.verdict(e) and (str(e) not in link.LIMITS or str(e) in OVER): raise Refused(str(e)) from None
             raise Away from None

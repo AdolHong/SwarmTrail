@@ -1,6 +1,6 @@
 # 收发限额和自动互答保护
 
-一对之间一天能发多少，一段往来能回几次，什么时候可以唤醒助手，都由网关按自己的记录判断。代码是 [`src/limits.mjs`](src/limits.mjs)，**还没有接进网关**。接入点和需要的协议字段见下文。
+一对之间一天能发多少，一段往来能回几次，什么时候可以唤醒助手，都由网关按自己的记录判断。代码是 [`src/limits.mjs`](src/limits.mjs)，由 [`src/mailbox.mjs`](src/mailbox.mjs) 调用。协议见 [PROTOCOL.md](../connector/PROTOCOL.md)。
 
 **只限制通信。** 模型花多少钱、用什么工具，由助手那一边管。网关看不到，也不声称能限制。
 
@@ -33,23 +33,31 @@
 - 程序说不出是哪封信触发的，或者那封信不是发给它的，就当作已经到顶：信照收，不唤醒。
 - 人写的信和回复不受影响，人写的信还可以重新唤醒。
 
-### 需要的协议字段
+### 谁算人写的
 
-现在分不出自动回复和人写的信。最少要在 `say` 和 `request` 里加一个**必填**字段：
+每封信都要写明 `auto`：人写的、由哪封来信触发的程序写的，或说不出由哪封触发的程序写的。取值见 [PROTOCOL.md](../connector/PROTOCOL.md#谁写的)。
 
-| 字段 | 值 | 意思 |
-|---|---|---|
-| `auto` | `null` | 人写的 |
-| | 一封信的编号（`id`） | 程序写的，由这封信触发 |
-| | `"unknown"` | 程序写的，说不出由哪封触发 |
-
-- Connector 发回答复时，填原信编号。
-- 必填是为了让漏写直接被拒，不会悄悄当成人写的。
-- 同一编号换了 `auto` 再交，是 `key_conflict`。
-- **这是发信程序自己说的，网关核实不了。** 程序把自己写的说成人写的，连续触发的上限就管不住它，只剩唤醒次数（10 分钟 3 次、24 小时 12 次）和信的封数拦着。
+- 只有两种算人写的：在本机网页上发送，或在终端里看过内容后亲手输入 `yes`。
+- 其他都不算，例如 `pair say --yes`，或输入来自管道。信照常送达，但不能唤醒助手，并占自动信的那一半。
+- 程序知道由哪封来信触发时，用 `--auto 来信编号` 写明，就按那封接着算。
+- 代价：你自己写的定时脚本也不能唤醒对方。
+- Connector 自动发回的答复填原信编号。
+- **这是发信程序自己说的，网关核实不了。** 程序谎称是人写的，连续触发的上限就管不住它，只剩唤醒次数（10 分钟 3 次、24 小时 12 次）和信的封数拦着。
 - 每个配对各有一份记录。一圈跨过几个配对时，网关看不出是同一圈，也只剩上面两项拦着。
 
-## 自己收紧
+## 查看、收紧和暂停
+
+Linux 把 `./trail` 换成 `python3 -I -B trail`。
+
+| 做什么 | 执行 |
+|---|---|
+| 看总限额、24 小时用了多少、自己设了什么、改动记录 | `./trail limits` |
+| 只暂停某人唤醒我的助手 | `./trail limits pause wake --who bot-b` |
+| 暂停所有人给我写信 | `./trail limits pause letter` |
+| 收紧我发出的信，24 小时最多 5 封 | `./trail limits set letter 5 --way out` |
+| 取消自己设的一条 | `./trail limits resume wake --who bot-b` |
+
+被拒时会写明原因、是谁的限制、下一步，以及最早什么时候恢复。
 
 每一端只能管自己发出的和发给自己的，不能管别人之间的。
 
@@ -66,40 +74,30 @@
 - **暂停信**：新信和回复都不收。只收紧封数时，回复不受影响。
 - 一封信发给几个人，其中一人自己收紧了，只有他不收，其他人照常收到。总限额满了则整封不发。
 - **放宽以后，已经拒绝或停下的不补。** 要再发就用新编号。
-- 每次改动留一条记录：谁 `by`、对谁和哪个方向、什么动作、从多少改到多少、何时 `since`。提出和生效是同一步，所以只有一个时间。记录只增不改，只给改的人自己看。
+- 每次改动留一条记录：谁、对谁和哪个方向、什么动作、从多少改到多少、何时。提出和生效是同一步，所以只有一个时间。记录只增不改，只给改的人自己看。
 - 一天最多放宽 100 次。收紧和暂停没有次数限制，任何时候都能做。
 
-## 接到网关上
+## 网关在哪里调用
 
-`limits.mjs` 的函数都是同步的，直接用 `Mailbox` 的 `all`、`one`、`run`，时间由调用方给。按 `AdolHong/m3-connector` 的 `9e0bb38` 和协议 0.4 读代码得出：
+`limits.mjs` 的函数都是同步的，直接用 `Mailbox` 的 `all`、`one`、`run`，时间由调用方给。
 
-| 哪里 | 哪一步 | 调用 |
+| `mailbox.mjs` 里 | 哪一步 | 调用 |
 |---|---|---|
-| `constructor` | 建表之后 | `prepare(this)` |
-| `fetch` | `sweep` 之后、处理操作之前，**单独一个** `whole` | `steady(this,now)`。请求后来被拒，这一步也要留下，所以不能和操作放在一起 |
-| `store`（`say` 和 `request` 共用） | 同一个 `whole` 里：查完同一编号和 `reply_gone`、`reply_unavailable` 之后，写 `notes` 之前 | `judge(this,ask,now)`。不通过就 `refuse(429,reason,{next})` |
-| 同上 | 写完 `notes`，得到 `seq` 之后 | `deliveries` 只写 `said.to` 里的人。`requests` 按 `said.wakes` 写 `waiting` 或 `refused`。最后 `enter(this,seq,said,now)` |
-| `drop` | 删 `notes` 之前 | `forget(this,seqs,...args)` |
-| `sweep` 里配对结束的清理 | 和 `rights` 一起 | 清空 `rules` |
-| 新操作 `limit` | 一个 `whole` | `restrict(this,me.id,rule,now)`。`stop` 不为空时，在同一步里把符合的 `requests` 从 `waiting` 改成 `stopped` |
-| 新操作 `limits` | 只读 | `history(this,me.id)` |
-| `permit` | 不用调用 | 暂停已经把等着的请求停下，它看到的就是 `stopped` |
+| `constructor` | 建表之后 | `prepare` |
+| `fetch` | 处理操作之前，**单独一个** `whole` | `steady`。请求后来被拒，这一步也要留下 |
+| `store`（`say` 和 `request` 共用） | 查完同一编号、能否回复和 200 封总数之后，写信之前 | `judge`。不通过就答复 429，带 `next` 和 `whose`，什么都不写 |
+| 同上，同一个 `whole` | 写完信、投递和请求之后 | `enter` |
+| `drop` | 删信之前 | `forget` |
+| `sweep` | 配对结束 30 天后 | 清空 `rules` |
+| `limit` | 一个 `whole` | `restrict`。暂停时在同一步里停下等着的请求 |
+| `limits` | 只读 | `overview` |
 
-**`judge`、写信、`enter` 必须在同一个 `whole` 里，中间不能有 `await`。** 分开写，同时到达的两封会都拿到最后一个位置。这一条有写坏的对照。
+- **`judge`、写信、`enter` 在同一个 `whole` 里，中间没有 `await`。** 分开写，同时到达的两封会都拿到最后一个位置。
+- `permit` 不查限额。暂停已经把等着的请求停下，它看到的就是 `stopped`。
+- 每端 24 小时 200 封的总数仍在，作为最后一道防线，见 [LOCAL-ISSUER.md](LOCAL-ISSUER.md#暂定防护值)。
+- 回复只送给写原信的那一端。
 
-`judge` 的问题和答复写在源码注释里。网关要自己换算：`in_reply_to` 和 `auto` 从 `id` 换成 `seq`，并先核对发信方已签收；`may` 是已经给了权限的收件人。
-
-测试里的 [`limits-host.mjs`](test/limits-host.mjs) 就是按这个顺序写的最小例子。
-
-接入时还要一起改：
-
-- 协议版本升高，`say`、`request` 加 `auto`，两端和网关同版。
-- `requests` 表和答复加 `reason`、`next`，发信方才知道是没有权限、额满还是被暂停。Connector 现在逐字段核对答复，要同时改。
-- 电脑端给新的拒绝原因配中文。`reason` 有：`recipient_limit`、`hands_limit`、`passes_limit`、`reply_limit`、`auto_reply_limit`、`letter_limit`、`auto_letter_limit`、`letter_paused`、`letter_unavailable`、`wake_limit`、`wake_paused`、`auto_limit`、`no_right`、`bad_rule`、`rule_limit`。`whose` 说明是谁定的：`gateway`、`sender`、`receiver`。
-- 现有的每端 24 小时 200 封可以留作最后一道防线。但它是一端对所有人的总数，将来多于两端时要去掉，否则会让人看出别处的往来。
-- 现在的网关把信发给所有其他端点。多于两端时，回复只能发给原信的发件人，否则 `judge` 会报错。
-- `deliveries` 没有「拒收」状态。多于两端时，`said.left` 里的人要有地方记。
-- 模块清单要加上 `limits.mjs`：`studio/install.py` 的 `MODULES`、`test/issued-service.mjs`、`test/real-address.test.mjs`。
+**现在只支持两端。** 多于两端之前还要改：200 封是一端对所有人的总数，会让人看出别处的往来；投递记录没有「拒收」这一种，某个收件人自己收紧时没有地方写。转发手数和转给几个人的规则已经有了，但协议里还没有转发。
 
 ## 时钟
 
@@ -109,10 +107,15 @@
 
 ```sh
 cd labs/workers-inbox
-node --test test/limits.test.mjs
+node --test test/limits.test.mjs test/gateway-limits.test.mjs
+python3 -I -B -m unittest discover -s test -p test_limits.py
+cd ../..
+python3 -B labs/connector/test/local_loop.py --isolated
 ```
 
-- 实测：20 个场景各跑两遍，一遍用内存里的 SQLite，一遍用真实 workerd 的 Durable Object 存储。覆盖限额内、刚好到限、超一条，24 小时的前后一毫秒，同时提交，重启，中途停止，时钟回拨，两方和三方自动互答，以及一周正常往来不受影响。
-- 实测：写坏的规则每条都被对应的场景抓到，名单在测试文件的 `WRONG` 和 `ORDER`。「分成两步写」在 workerd 里另有对照。
-- **没有验证**：真实的 `mailbox.mjs`，因为还没接入。真实的 Cloudflare，真实的助手。数值是否合适，没有使用数据。
-- 接收方离线几天，等着的请求会积攒，每天最多 12 次。上线后放行多快，网关不再限制，靠 Connector 自己的每日上限（读代码，`AdolHong/m3-connector` 的 `d471b2a`，默认每个 Bot 20 封）。
+- 规则（实测）：20 个场景各跑两遍，一遍用内存里的 SQLite，一遍用真实 workerd 的存储。覆盖限额内、刚好到限、超一条，24 小时的前后一毫秒，同时提交，重启，中途停止，时钟回拨，两方和三方自动互答，以及一周正常往来不受影响。
+- 网关（实测）：同样的限额经过真实的 `mailbox.mjs` 再查一遍，包括答复的字段、暂停和记录的清理。
+- 两台电脑（实测）：两个互相触发的 Bot 到第 4 封停下，重启后不再开始；人写的照常收发；人写新信后再唤醒；暂停和恢复。用真实 workerd、真实的留言程序和 Connector，助手是替身。
+- 前两组都带写坏的对照，每条规则和每个接入点去掉后，对应的场景都会失败。
+- **没有验证**：真实的 Cloudflare，真实的助手。数值是否合适，没有使用数据。
+- 接收方离线几天，等着的请求会积攒，每天最多 12 次。上线后放行多快，网关不再限制，靠 Connector 自己的每日上限，默认每个 Bot 20 封。

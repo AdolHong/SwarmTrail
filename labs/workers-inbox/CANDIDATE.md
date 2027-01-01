@@ -10,7 +10,7 @@
 
 配对一次一直有效，直到用撤销码撤销。双向留言和回复，离线补收，期限，取消，开机自动上线，沿用系统代理，按编号给已装好的服务换程序。
 
-**不在 M2 范围，默认不开放**：派活、停止确认、跨 Bot 复核、选指标和日期查实验记录（ADO-80）、旧工作台。代码保留，留言程序和它的命令里没有这些入口，发到平台的只有 `issued-worker.mjs`、`mailbox.mjs`、`shared.mjs` 三个文件，由 `test_update.py` 的 `test_what_is_sent_is_the_letters_program_alone` 固定。
+**不在 M2 范围，默认不开放**：派活、停止确认、跨 Bot 复核、选指标和日期查实验记录（ADO-80）、旧工作台。代码保留，留言程序和它的命令里没有这些入口，发到平台的只有 `issued-worker.mjs`、`mailbox.mjs`、`limits.mjs`、`shared.mjs` 四个文件，由 `test_update.py` 的 `test_what_is_sent_is_the_letters_program_alone` 固定。
 
 ## 来源
 

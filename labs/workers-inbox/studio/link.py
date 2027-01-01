@@ -219,7 +219,8 @@ def submit(link,packet,mark,**kw):
 
 
 # Any other 429 may come from something in between.
-LIMITS={"busy","window_full","room_limit","notice_limit","delegation_limit","daily_limit","code_locked"}
+LIMITS={"busy","window_full","room_limit","notice_limit","delegation_limit","daily_limit","code_locked","recipient_limit","hands_limit","passes_limit","reply_limit","auto_reply_limit","letter_limit",
+        "auto_letter_limit","letter_paused","letter_unavailable","rule_limit"}
 
 
 def verdict(e):

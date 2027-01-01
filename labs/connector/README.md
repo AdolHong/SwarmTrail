@@ -26,8 +26,10 @@ python3 -I -B connect remove mybot           # 配对、信件和处理记录都
 
 ```sh
 python3 -I -B connect ask mybot session '正文'    # 或 new，请求启动新会话
-python3 -I -B connect asked mybot 编号            # 已放行、没有权限、已撤销或已过期
+python3 -I -B connect asked mybot 编号            # 已放行、没有唤醒的原因、已撤销或已过期
 ```
+
+`ask` 要在终端里确认，这样才算人写的。程序调用时用 `--auto 来信编号` 写明由哪封信触发。都没有时，信照常送达，但不会唤醒对方。两个助手连着互相触发，到第 4 封就停，要人另写一封才会再开始。限额、暂停和恢复时间见[收发限额](../workers-inbox/LIMITS.md)。
 
 不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前在本机撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。
 
@@ -45,11 +47,12 @@ python3 -I -B connect asked mybot 编号            # 已放行、没有权限�
 python3 -B -m unittest discover -s labs/connector/test
 ```
 
-后两条是回环演练，用真实的 M2 网关和收信程序，各约 1 分钟。先做完下面的[准备](#准备回环演练)。
+后三条是回环演练，用真实的 M2 网关和收信程序，各约 1 分钟到 1 分半。先做完下面的[准备](#准备回环演练)。
 
 ```sh
 python3 -B labs/connector/test/local_m2.py --isolated
 python3 -B labs/connector/test/local_trigger.py --isolated
+python3 -B labs/connector/test/local_loop.py --isolated
 ```
 
 ### 准备回环演练
@@ -76,6 +79,8 @@ python3 -B labs/connector/test/ready.py
 - `test_rules.py`：授权、撤销、旧信、过期、重复、备份还原、会话失效、四种证据、答复发回、命令和两个 Bot 互不影响。`Broken` 逐条去掉规则，确认同一检查会失败。
 - `test_kill.py`：在每一条数据库语句和领取、交出、发回答复的前、中、后用 SIGKILL 强杀，再重启两次，按替身自己的记录数触发和答复的次数。对照去掉规则后会数到 2 次。
 - `test_claude_new.py`、`test_experiment.py`：Claude Code 适配器和它的实验，用替身程序，见 [assistants/CLAUDE_NEW.md](assistants/CLAUDE_NEW.md)。
+- `test_limits.py`：谁算人写的，自动答复写明由哪封触发，没有唤醒时怎样说明。
+- `local_loop.py`：两个互相触发的 Bot 会停下，人写的照常收发，人写新信后再唤醒，以及暂停和恢复。
 - `test_ready.py`：缺组件时说出缺什么、怎么备。
 - `local_m2.py`：没有助手时只收信，强杀、停用、移除和断网都不影响收信。
 - `local_trigger.py`：两台电脑之间的请求、授权、放行、逆序答复、丢失答复、网关重启、备份还原和撤销。助手是替身。
