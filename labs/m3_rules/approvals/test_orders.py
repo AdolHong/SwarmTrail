@@ -55,16 +55,14 @@ SETS={
     "role limits":[role(gives(),gives("wake",("t1","t2"))),assign("m1"),assign("m2"),line("owner","wake",("t1",)),line("owner","wake"),use("u1",ask("wake")),deliver("u1")],
     "role changed":[role(gives()),role(gives(resources=("t1","t2"),until=150)),assign("m1"),assign("m2"),tick(100),use("u1"),deliver("u1")],
     "again":[apply("r1"),on("reject","r1"),apply("r2"),on("approve","r2","mo"),on("approve","r1"),on("approve","r2","owner"),use("u1")],
+    "again similar":[apply("r1"),on("reject","r1"),apply("r2",until=101),on("approve","r2","mo"),apply("r3"),on("approve","r3","mo"),on("approve","r3","owner")],
     "again role":[apply("r1"),on("reject","r1"),on("approve","r1"),role(gives()),assign("m1","mo"),assign("m2","owner"),use("u1")],
     "former":[apply("r1"),apply("r2","wake"),on("approve","r1"),on("approve","r2","mo"),judges("mo"),use("u1"),use("u2",ask("wake")),judges("lin","mo")],
     "former role":[role(gives()),assign("m1"),remove("lin"),judges("mo"),apply("r1"),on("approve","r1","mo"),use("u1"),deliver("u1")],
 }
-# The same events again under the other choice of the owner. Every other set runs under the defaults.
-RULES={"again owner":dict(again="owner"),"again owner role":dict(again="owner"),"former end":dict(former="end"),"former end role":dict(former="end")}
-for name in RULES: SETS[name]=SETS[name.replace(" owner","").replace(" end","")]
 
 
-def second(events,rules):
+def second(events):
     """What is allowed after these events, what became of every use, and what was handed over on which grant. Written apart from the model."""
     now,judges,limits,lost,items,letters,out,roles,batches,handed=0,(),{},set(),[],{},set(),{},{},[]
     place=lambda x:(x["space"],x["subject"],x["object"],x["action"])
@@ -82,11 +80,8 @@ def second(events,rules):
                 min(ends(i),default=None),min((b["uses"] for b in i["bounds"] if b["uses"] is not None),default=None))
     def fresh(w,n,role=None): return dict(want=w,numbers=[n],yes=False,no=False,denied=False,bounds=[w],used=0,role=role,by=None,at=None,contents=[])
     def agree(i,by): i.update(yes=True,by=by,at=now,contents=[content(i)])
-    def barred(w,by): return rules.get("again")=="owner" and by!="owner" and any(i["denied"] and same(i["want"],w) for i in items)
+    def barred(w,by): return by!="owner" and any(i["denied"] and same(i["want"],w) for i in items)
     def allowed(w): return all(whole(limits.get((x,place(w))),w) for x in LAYERS)
-    def dismissed(who):
-        for i in items:
-            if rules.get("former")=="end" and i["by"]==who: i["no"]=True
     def stop():
         for u in letters.values():
             if u["state"]!="waiting": continue
@@ -100,13 +95,8 @@ def second(events,rules):
         if by in out: continue
         item=next((i for i in items if e.get("request") in i["numbers"]),None)
         judge=by=="owner" or by in judges
-        if do=="approvers":
-            for x in judges:
-                if x not in e["who"]: dismissed(x)
-            judges=tuple(e["who"])
-        elif do=="remove":
-            out.add(e["who"])
-            dismissed(e["who"])
+        if do=="approvers": judges=tuple(e["who"])
+        elif do=="remove": out.add(e["who"])
         elif do=="role": roles[e["role"]]=roles.get(e["role"],[])+[e["gives"]]
         elif do=="assign" and judge and by!=e["who"] and e["assign"] not in batches and e["role"] in roles:
             wants=[dict(x,space=e["space"],subject=e["who"]) for x in roles[e["role"]][-1]]
@@ -151,13 +141,18 @@ def second(events,rules):
                 i,n=u["item"],u["basis"] if u["ask"]["action"]=="contact" else len(u["item"]["contents"])
                 handed.append((e["use"],i["numbers"][0],n,*i["contents"][n-1][:3],i["by"],i["at"],i["role"]))
         stop()
-    return [bool(given(q)) for q in QUESTIONS],{n:u["state"] for n,u in letters.items()},handed
+    shown={}
+    for i in items:
+        if i["yes"] or not alive(i): continue
+        refused=[x for x in items if x["denied"] and place(x["want"])==place(i["want"])]
+        if refused: shown[i["numbers"][0]]={"same":[x["numbers"][0] for x in refused if same(x["want"],i["want"])],"similar":[x["numbers"][0] for x in refused if not same(x["want"],i["want"])]}
+    return [bool(given(q)) for q in QUESTIONS],{n:u["state"] for n,u in letters.items()},handed,shown
 
 
-FINAL={"rejected","withdrawn","revoked","expired","limited","removed","left","lapsed","delivered","stopped","refused"}
+FINAL={"rejected","withdrawn","revoked","expired","limited","removed","left","delivered","stopped","refused"}
 
 
-def checks(m,before,event,after,result,raw,rules):
+def checks(m,before,event,after,result,raw):
     """The rules by name. Each yields what is wrong."""
     answers=[m.answer(after,q) for q in QUESTIONS]
     now=[a["allowed"] for a in answers]
@@ -195,7 +190,8 @@ def checks(m,before,event,after,result,raw,rules):
         if q["action"]=="contact" and u["status"]=="stopped" and not gone: yield "a note let in is delivered"
         if u["status"]=="waiting" and (gone&{q["subject"],q["object"]} or after["now"]>=u["until"] or q["action"]!="contact" and ended): yield "nothing waits beyond its end"
         if u["status"]=="delivered" and before["uses"][n]["status"]!="delivered" and q["action"]!="contact" and ended: yield "only notes outlive their right"
-    right,letters,handed=second(raw,rules)
+    right,letters,handed,shown=second(raw)
+    if m.warnings(after)!=shown: yield "an earlier rejection is shown"
     if now!=right: yield "allowed differs from the second count"
     if {n:u["status"] for n,u in after["uses"].items()}!=letters: yield "uses differ from the second count"
     found=m.evidence(after)
@@ -209,7 +205,7 @@ def checks(m,before,event,after,result,raw,rules):
 
 def orders(m,name,first=False):
     """Every order once. Gives the number of orders and steps, and the broken rules with one example each."""
-    done,steps,wrong,rules=0,0,{},RULES.get(name,{})
+    done,steps,wrong=0,0,{}
     def go(state,raw,rest):
         nonlocal done,steps
         if not rest: done+=1
@@ -219,11 +215,11 @@ def orders(m,name,first=False):
             seen.append(e)
             after,result=m.step(state,e)
             steps+=1
-            for x in checks(m,state,e,after,result,raw+[e],rules): wrong.setdefault(x,[(y["do"],y.get("request") or y.get("use") or y.get("layer")) for y in raw[len(GIVEN):]+[e]])
+            for x in checks(m,state,e,after,result,raw+[e]): wrong.setdefault(x,[(y["do"],y.get("request") or y.get("use") or y.get("layer")) for y in raw[len(GIVEN):]+[e]])
             if first and wrong: return
             go(after,raw+[e],rest[:i]+rest[i+1:])
             if first and wrong: return
-    go(m.replay(GIVEN,m.start(**rules)),list(GIVEN),SETS[name])
+    go(m.replay(GIVEN),list(GIVEN),SETS[name])
     return done,steps,wrong
 
 
@@ -240,7 +236,7 @@ class Orders(unittest.TestCase):
         """An order that never gets to a yes would prove nothing."""
         for name,events in SETS.items():
             with self.subTest(name):
-                s,seen=model.replay(GIVEN,model.start(**RULES.get(name,{}))),set()
+                s,seen=model.replay(GIVEN),set()
                 def go(s,rest):
                     for i,e in enumerate(rest):
                         t,result=model.step(s,e)

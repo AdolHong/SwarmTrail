@@ -1,7 +1,7 @@
 """Every case of cases.json, step by step, and the same cases against the rules broken on purpose.
 
-An implementation can take cases.json as it is: set the `rules` of one case, feed `given`, then the events of the case, and
-compare after every event. At the end compare `evidence`: what was handed over, how often, and on which grant.
+An implementation can take cases.json as it is: feed `given`, then the events of one case, and compare after
+every event. At the end compare `evidence`: what was handed over, how often, and on which grant.
 `allowed` lists all the questions that get a yes, so a right that slips in beside another one is noticed too.
 """
 import json
@@ -15,11 +15,11 @@ BOOK=json.loads((Path(__file__).parent/"cases.json").read_text())
 
 
 def differences(m,case):
-    s=m.replay(BOOK["given"],m.start(**case["rules"]))
+    s=m.replay(BOOK["given"])
     for i,x in enumerate(case["steps"]):
         s,result=m.step(s,x["event"])
         got=dict(result=result,allowed=[k for k,q in BOOK["questions"].items() if m.answer(s,q)["allowed"]],
-                 requests={n:r["status"] for n,r in s["requests"].items()},uses={n:u["status"] for n,u in s["uses"].items()})
+                 requests={n:r["status"] for n,r in s["requests"].items()},uses={n:u["status"] for n,u in s["uses"].items()},earlier=m.warnings(s))
         for k,v in got.items():
             if v!=x[k]: yield f"{case['id']} step {i+1} {k}: {v} instead of {x[k]}"
     found=m.evidence(s)
@@ -29,7 +29,7 @@ def differences(m,case):
 
 class Cases(unittest.TestCase):
     def test_every_case(self):
-        self.assertGreaterEqual(len(BOOK["cases"]),72)
+        self.assertGreaterEqual(len(BOOK["cases"]),101)
         self.assertEqual(len({c["id"] for c in BOOK["cases"]}),len(BOOK["cases"]))
         for case in BOOK["cases"]:
             with self.subTest(case["id"]):
@@ -50,11 +50,6 @@ class Cases(unittest.TestCase):
                 self.assertEqual({h["use"] for h in case["evidence"]["handed"]},{u for u,w in last["uses"].items() if w=="delivered"})
                 self.assertTrue(all(h["request"] in last["requests"] for h in case["evidence"]["handed"]))
 
-    def test_both_choices_have_cases(self):
-        chosen=[c["rules"] for c in BOOK["cases"]]
-        self.assertTrue({} in chosen and {"again":"owner"} in chosen and {"former":"end"} in chosen)
-        with self.assertRaises(ValueError): model.start(again="nobody")
-
     def test_each_case_is_on_one_line(self):
         lines=(Path(__file__).parent/"cases.json").read_text().splitlines()
         self.assertEqual(sum(x.startswith('{"id":') for x in lines),len(BOOK["cases"]))
@@ -69,7 +64,7 @@ class Cases(unittest.TestCase):
 
     def test_a_state_is_never_changed_and_the_history_is_complete(self):
         for case in BOOK["cases"]:
-            s=model.replay(BOOK["given"],model.start(**case["rules"]))
+            s=model.replay(BOOK["given"])
             for x in case["steps"]:
                 before=repr(s)
                 after,result=model.step(s,x["event"])
@@ -77,7 +72,7 @@ class Cases(unittest.TestCase):
                 self.assertEqual(after["history"],s["history"]+(dict(event=x["event"],result=result),))
                 s=after
             # The events alone give the same state again.
-            self.assertEqual(model.replay([h["event"] for h in s["history"]],model.start(**case["rules"])),s)
+            self.assertEqual(model.replay([h["event"] for h in s["history"]]),s)
 
 
 if __name__=="__main__": unittest.main()

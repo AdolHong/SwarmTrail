@@ -12,11 +12,11 @@ BOOK=timeline.load()
 
 def played(m,c):
     """The same case, with every result and state taken from a run instead of from the file."""
-    s,steps=m.replay(BOOK["given"],m.start(**c["rules"])),[]
+    s,steps=m.replay(BOOK["given"]),[]
     for x in c["steps"]:
         s,result=m.step(s,x["event"])
         steps.append(dict(event=x["event"],result=result,allowed=[k for k,q in BOOK["questions"].items() if m.answer(s,q)["allowed"]],
-            requests={n:r["status"] for n,r in s["requests"].items()},uses={n:u["status"] for n,u in s["uses"].items()}))
+            requests={n:r["status"] for n,r in s["requests"].items()},uses={n:u["status"] for n,u in s["uses"].items()},earlier=m.warnings(s)))
     return dict(c,steps=steps,evidence=m.evidence(s))
 
 
@@ -37,7 +37,7 @@ class Timeline(unittest.TestCase):
         for n,(part,c) in enumerate(zip(found,BOOK["cases"]),1):
             with self.subTest(c["id"]):
                 self.assertTrue(part.startswith(f"{n}　{c['id']}\n"))
-                lines=re.findall(r"(?m)^(\d+)\. 第 (\d+) 刻，(.*?)。结果：(.*?)。(?:变化：.*?。)?现在允许：(.*?)。$",part)
+                lines=re.findall(r"(?m)^(\d+)\. 第 (\d+) 刻，(.*?)。结果：(.*?)。(?:变化：.*?。)?(?:提醒审批人：.*?。)?现在允许：(.*?)。$",part)
                 self.assertEqual([(int(a),int(b)) for a,b,*_ in lines],[(i,x["event"]["at"]) for i,x in enumerate(c["steps"],1)])
                 for (_,_,who,result,allowed),x in zip(lines,c["steps"]):
                     self.assertTrue(who.startswith(timeline.WHO[x["event"]["by"]]))
@@ -55,14 +55,15 @@ class Timeline(unittest.TestCase):
         with self.assertRaises(KeyError): timeline.text(unknown)
 
     def test_a_changed_case_or_a_broken_rule_is_noticed(self):
-        for change in ("result","allowed","evidence"):
+        for change in ("result","allowed","earlier","evidence"):
             other=copy.deepcopy(BOOK)
             c=next(c for c in other["cases"] if c["evidence"]["wakes"])
             if change=="result": c["steps"][0]["result"]="merged"
             elif change=="allowed": c["steps"][0]["allowed"]=["execute"]
+            elif change=="earlier": c["steps"][0]["earlier"]={"r1":{"same":[],"similar":["r0"]}}
             else: c["evidence"]["wakes"]+=1
             self.assertNotEqual(timeline.text(other),timeline.text(BOOK),change)
-        for name in ("a late yes counts","a wake counts when it is let in","the evidence names the newest grant"):
+        for name in ("a late yes counts","a similar rejection is not shown","a wake counts when it is let in","the evidence names the newest grant"):
             m=broken(name)
             self.assertNotEqual(timeline.text(dict(BOOK,cases=[played(m,c) for c in BOOK["cases"]])),timeline.text(BOOK),name)
 

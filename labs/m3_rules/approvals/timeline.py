@@ -13,15 +13,14 @@ LAYER={"owner":"所有者上限","space":"空间规则","local":"本机限制"}
 RESULT={"pending":"受理，等批准","merged":"内容相同，并入原来那份","known":"这个编号已经有了，只查到原来的记录，什么都不改变","number_used":"拒绝，编号已被别的内容用过",
     "too_late":"不受理，截止时刻已过","removed":"不受理，对方或本人的电脑已撤销","granted":"批准，生效","already":"已经批准过，什么都不改变","closed":"不生效，它已经结束",
     "not_yours":"不算，这件事轮不到他做","unknown":"不生效，没有可以处理的记录","unverified":"现在核对不了，先不做","over_limit":"不能批准，超出限制",
-    "owner_only":"不能批准，同样内容被拒过，只有所有者能批","rejected":"已拒绝","revoked":"许可已撤销","withdrawn":"已撤回","left":"已离开，角色给的许可结束",
+    "owner_only":"不能批准，同样内容被拒绝过，只有所有者能批","rejected":"已拒绝","revoked":"许可已撤销","withdrawn":"已撤回","left":"已离开，角色给的许可结束",
     "set":"已生效","ok":"时间到了","waiting":"网关受理，等着交出","refused":"拒绝，现在没有许可","delivered":"已交出","bad_event":"不受理，写得不对"}
 REQUEST={"pending":"等批准","granted":"有效","spent":"次数用完","rejected":"已拒绝","withdrawn":"已撤回","revoked":"已撤销","expired":"已到期","limited":"因限制收窄而结束",
-    "removed":"因电脑撤销而结束","left":"因离开角色而结束","lapsed":"因审批人被换掉而作废"}
+    "removed":"因电脑撤销而结束","left":"因离开角色而结束"}
 USE={"waiting":"等着交出","delivered":"已交出","stopped":"已停止","expired":"过了自己的期限","refused":"被拒"}
 ALLOWED={"note":"给乙留言（t1）","note_t2":"给乙留言（t2）","note_c":"给丙留言","read":"查阅","forward":"转发","wake":"请求唤醒乙","wake_c":"请求唤醒丙","collect_status":"采集状态",
     "query_status":"查询状态","query_step":"查询步骤","subscribe_status":"订阅状态","execute":"执行"}
 KIND={"note":"留言","wake":"唤醒请求","other":"内容"}
-CHOICE={"again":{"anyone":"被拒后再提，哪位审批人都能批","owner":"被拒后再提，只有所有者能批"},"former":{"keep":"审批人换掉后，旧许可继续有效","end":"审批人换掉后，旧许可一起作废"}}
 
 
 def bounds(x):
@@ -50,12 +49,17 @@ def told(e):
     return {"approve":"批准","reject":"拒绝","revoke":"撤销","withdraw":"撤回"}[do]+" "+e["request"]
 
 
+def warned(n,w):
+    same=f"和 {n} 内容相同的 {'、'.join(w['same'])} 被拒绝过，只有所有者能批" if w["same"] else ""
+    return "提醒审批人："+"；".join(x for x in (same,f"此前有一份和 {n} 相近的 {'、'.join(w['similar'])} 被拒绝过，请自行判断" if w["similar"] else "") if x)+"。"
+
+
 def line(x,before):
     e=x["event"]
     now=[f"{n} {words[s]}" for what,words in (("requests",REQUEST),("uses",USE)) for n,s in x[what].items() if before.get(what,{}).get(n)!=s]
     result="唤醒请求已交到对方电脑" if x["result"]=="delivered" and before["asked"][e["use"]]=="wake" else RESULT[x["result"]]
     return f"第 {e['at']} 刻，{WHO[e['by']]}{told(e)}。结果：{result}。"+(f"变化：{'，'.join(now)}。" if now else "")+ \
-        "现在允许："+("、".join(ALLOWED[a] for a in x["allowed"]) or "都不允许")+"。"
+        "".join(warned(n,w) for n,w in x["earlier"].items() if before.get("earlier",{}).get(n)!=w)+"现在允许："+("、".join(ALLOWED[a] for a in x["allowed"]) or "都不允许")+"。"
 
 
 def basis(h):
@@ -69,7 +73,6 @@ def case(n,c):
     yield ""
     yield c["why"]
     yield ""
-    if c["rules"]: yield "**开关**　"+"；".join(CHOICE[k][v] for k,v in c["rules"].items())+"。"; yield ""
     before={"asked":{}}
     for i,x in enumerate(c["steps"],1):
         e=x["event"]
@@ -87,7 +90,7 @@ def case(n,c):
 def text(book):
     table=lambda words:["| 词 | 意思 |","| --- | --- |"]+[f"| `{k}` | {v} |" for k,v in words.items()]+[""]
     out=["# 判例时间线","","由 `timeline.py` 从 `cases.json` 生成，请不要手改。规则见 [RULES.md](RULES.md)。","",
-        "甲、乙、丙是三台虚构电脑上的助手。「第几刻」是网关的时钟。开始前已经指定林和莫为审批人，三道限制都允许甲对乙做七项里的任何一项，对丙只允许联系和请求唤醒，资源是 t1 和 t2。没有写明开关的，按默认。","",
+        "甲、乙、丙是三台虚构电脑上的助手。「第几刻」是网关的时钟。开始前已经指定林和莫为审批人，三道限制都允许甲对乙做七项里的任何一项，对丙只允许联系和请求唤醒，资源是 t1 和 t2。","",
         "「唤醒请求已交到对方电脑」只说请求到了。**助手有没有真的醒来，这里不知道，也不推断。**","","## 结果词","","每一步的结果：",""]
     out+=table(RESULT)+["申请和许可的状态：",""]+table(REQUEST)+["留言和请求的状态：",""]+table(USE)+["## 判例",""]
     for n,c in enumerate(book["cases"],1): out+=case(n,c)

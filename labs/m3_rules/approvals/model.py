@@ -21,15 +21,8 @@ FIELDS={
     "use":{"use","ask","until"},"remove":{"who"},"deliver":{"use"},"tick":set()}
 
 
-# What the owner has still to decide. The first value is the default. Chosen once, before the first event.
-CHOICES={"again":("anyone","owner"),        # Who may approve the same content after a no: any approver, or the owner alone.
-         "former":("keep","end")}           # What an approver gave who is replaced later: it stays, or it ends.
-
-
-def start(**rules):
-    rules={**{k:v[0] for k,v in CHOICES.items()},**rules}
-    if set(rules)!=set(CHOICES) or any(v not in CHOICES[k] for k,v in rules.items()): raise ValueError("no such choice")
-    return dict(now=0,rules=rules,approvers={},limits={},lost=frozenset(),removed=frozenset(),roles={},batches={},requests={},
+def start():
+    return dict(now=0,approvers={},limits={},lost=frozenset(),removed=frozenset(),roles={},batches={},requests={},
                 numbers={},uses={},handed=(),history=())
 
 
@@ -126,7 +119,8 @@ def _give(s,n,by):
 
 
 def _owner_only(s,k,by):
-    return s["rules"]["again"]=="owner" and by!=OWNER and any(r["key"]==k and r["denied"] for r in s["requests"].values())
+    """What was rejected once comes back only through the owner, also by way of a role."""
+    return by!=OWNER and any(r["key"]==k and r["denied"] for r in s["requests"].values())
 
 
 def _judge(s,space,by): return by==OWNER or by in s["approvers"].get(space,())
@@ -179,8 +173,8 @@ def _approve(s,e):
 
 
 def _close(s,e):
-    """One no is enough, before or after any yes. Only for the choice `again` the word matters: to revoke what was
-    granted is no judgement on asking again, to reject it is."""
+    """One no is enough, before or after any yes. The word matters only for asking again: to revoke what was
+    granted is no judgement on that, to reject it is."""
     n,r=_find(s,e)
     if not r: return "unknown"
     if not _judge(s,r["want"]["space"],e["by"]): return "not_yours"
@@ -254,16 +248,10 @@ def _limit(s,e):
 
 
 def _approvers(s,e):
+    """What a former approver gave stays. It was within every limit and can be revoked one by one."""
     if e["by"]!=OWNER: return "not_yours"
-    for who in set(s["approvers"].get(e["space"],()))-set(e["who"]): _former(s,who,e["space"])
     s["approvers"]={**s["approvers"],e["space"]:tuple(e["who"])}
     return "set"
-
-
-def _former(s,who,space=None):
-    if s["rules"]["former"]!="end": return
-    for n,r in list(s["requests"].items()):
-        if r["status"] in ("granted","spent") and r["by"]==who and space in (None,r["want"]["space"]): _end(s,n,"lapsed")
 
 
 def _lost(s,e):
@@ -281,7 +269,6 @@ def _remove(s,e):
     s["removed"]=s["removed"]|{e["who"]}
     for n,r in list(s["requests"].items()):
         if r["status"] in OPEN and e["who"] in (r["want"]["subject"],r["want"]["object"]): _end(s,n,"removed")
-    _former(s,e["who"])
     return "set"
 
 
@@ -382,6 +369,22 @@ def current(s):
     return [dict({k:r["want"][k] for k in ("space","subject","object","action")},request=n,resources=sorted(r["grant"]["resources"]),
                  fields=sorted(r["grant"]["fields"]),until=r["grant"]["until"],left=None if r["grant"]["uses"] is None else r["grant"]["uses"]-r["used"])
             for n,r in s["requests"].items() if r["status"]=="granted" and _verified(s,r["want"])]
+
+
+def earlier(s,want):
+    """To be shown to an approver before a decision: what was rejected before with this very content, which only the owner
+    may approve now, and what was rejected for the same party, target and action with any other content. The second is
+    for the approver to judge. It holds nothing up."""
+    k,found=key(want),dict(same=[],similar=[])
+    for n,r in s["requests"].items():
+        if r["denied"] and all(r["want"][x]==want[x] for x in ("space","subject","object","action")): found["same" if r["key"]==k else "similar"].append(n)
+    return found
+
+
+def warnings(s):
+    """The waiting requests that have such an earlier rejection."""
+    found={n:earlier(s,r["want"]) for n,r in s["requests"].items() if r["status"]=="pending"}
+    return {n:x for n,x in found.items() if x["same"] or x["similar"]}
 
 
 def evidence(s):
