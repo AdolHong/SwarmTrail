@@ -1,0 +1,70 @@
+import contextlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from standin import Assistant,Gate
+from connector import cli,core
+from connector.store import Store,named
+
+ONE,TWO="1"*32,"2"*32
+
+
+class Case(unittest.TestCase):
+    """Two Bots, each with its own gateway records, and one assistant with two sessions."""
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory(prefix="cn-")
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.enterContext(patch.object(Path,"home",return_value=self.root))
+        (self.root/"sessions").write_text('["work","other"]')
+        self.gates={s:Gate(self.root,s) for s in (ONE,TWO)}
+        for g in self.gates.values(): g.write()
+        self.gate=self.gates[ONE]
+        self.helper=Assistant(self.root)
+        self.addCleanup(lambda:[x.wait() for x in self.helper.children.values()])
+        self.told=[]
+        self.ok("register","anna","--pairing",ONE)
+
+    def cli(self,*args):
+        out,err=io.StringIO(),io.StringIO()
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            code=cli.main(list(args),make=self.gates.__getitem__,assistants={"standin":self.helper},ask=self.told.append)
+        return code,out.getvalue()+err.getvalue()
+
+    def ok(self,*args):
+        code,text=self.cli(*args)
+        self.assertEqual(code,0,text)
+        return text
+
+    def no(self,reason,*args):
+        code,text=self.cli(*args)
+        self.assertEqual(code,1,text)
+        self.assertIn("（"+reason+"）",text)
+        return text
+
+    def both(self,name="anna",gate=None):
+        """Allowed here and over there, for one session."""
+        self.ok("enable",name,"session","--assistant","standin","--target","work")
+        (gate or self.gate).authorise("session")
+
+    def work(self,times=1,name="anna",box=None,kind=core.Connector,helper=None):
+        """One life of the program, from its start."""
+        helper=helper or self.helper
+        self.addCleanup(lambda:[x.wait() for x in helper.children.values()])
+        store=named(name)
+        self.addCleanup(store.close)
+        with store.alone():
+            c=kind(store,box or self.gates[store.bot()["space"]],{"standin":helper})
+            for _ in range(times): c.work()
+        return c
+
+    def state(self,letter,space=ONE):
+        store=Store(space)
+        try: found=store.one("SELECT state,reason FROM letters WHERE id=?",letter)
+        finally: store.close()
+        return found and (found["state"],found["reason"])
+
+    def given(self): return [r["key"] for r in self.helper.runs()]
