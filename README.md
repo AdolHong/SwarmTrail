@@ -30,7 +30,7 @@ Imagine writing a weekly update on your laptop. The latest notes are on the offi
 - **Conditions.** One owner. A Mac, a Linux machine and the gateway all on the same version. The original service and its one pairing. Fictional internal letters, confirmed one by one.
 - **Seen on the two machines.** Five letters, each submitted, received and acknowledged once. Letter 3 answered letter 2, and letter 4 answered letter 1. Letter 5 arrived once after the recipient had stopped receiving for about 130 seconds. Eleven lookups by original ID added no submissions.
 - **Checked in isolation only.** Permission refusals, 54 of 54. Resubmitting an ID stored one copy, and the same ID with different content was refused. Revocation and version mismatch. Expiry used a simulated clock, and cleanup after expiry waits for a lookup or a cleanup run.
-- **Not proven.** Real sleep, a full reboot, a newcomer installing it alone, bots working together on their own, public release and end-to-end confidentiality.
+- **Not proven.** Real sleep, a full reboot, a newcomer installing it alone, using the same pairing again on a later day, real assistants working together on their own, public release and end-to-end confidentiality.
 
 ## Quick start
 
