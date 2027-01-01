@@ -16,11 +16,21 @@ OPEN=("pending","granted","spent")      # Everything else is final, for good.
 FIELDS={
     "approvers":{"space","who"},"limit":{"layer","space","subject","object","action","allow"},
     "lost":{"layer","space","object"},"found":{"layer","space","object"},
-    "apply":{"request","want"},"approve":{"request"},"reject":{"request"},"withdraw":{"request"},"revoke":{"request"},
+    "apply":{"request","want"},"role":{"space","role","gives"},"assign":{"assign","space","role","who"},"leave":{"space","role","who"},
+    "approve":{"request"},"reject":{"request"},"withdraw":{"request"},"revoke":{"request"},
     "use":{"use","ask","until"},"remove":{"who"},"deliver":{"use"},"tick":set()}
 
 
-def start(): return dict(now=0,approvers={},limits={},lost=frozenset(),removed=frozenset(),requests={},numbers={},uses={},history=())
+# What the owner has still to decide. The first value is the default. Chosen once, before the first event.
+CHOICES={"again":("anyone","owner"),        # Who may approve the same content after a no: any approver, or the owner alone.
+         "former":("keep","end")}           # What an approver gave who is replaced later: it stays, or it ends.
+
+
+def start(**rules):
+    rules={**{k:v[0] for k,v in CHOICES.items()},**rules}
+    if set(rules)!=set(CHOICES) or any(v not in CHOICES[k] for k,v in rules.items()): raise ValueError("no such choice")
+    return dict(now=0,rules=rules,approvers={},limits={},lost=frozenset(),removed=frozenset(),roles={},batches={},requests={},
+                numbers={},uses={},handed=(),history=())
 
 
 # What is asked
@@ -42,7 +52,7 @@ def _place(x): return all(_name(x[k]) for k in ("space","subject","object")) and
 def _well(e):
     do=e.get("do") if isinstance(e,dict) else None
     if do not in FIELDS or set(e)!=FIELDS[do]|{"do","at","by"} or type(e["at"]) is not int or e["at"]<0 or not _name(e["by"]): return False
-    if do=="apply": return _name(e["request"]) and isinstance(e["want"],dict) and set(e["want"])==WANT and _place(e["want"]) and _bounds(e["want"],e["want"]["action"])
+    if do=="apply": return _name(e["request"]) and "/" not in e["request"] and isinstance(e["want"],dict) and set(e["want"])==WANT and _place(e["want"]) and _bounds(e["want"],e["want"]["action"])
     if do=="use":
         q=e["ask"]
         return _name(e["use"]) and type(e["until"]) is int and e["until"]>0 and isinstance(q,dict) and set(q)==ASK and _place(q) and _name(q["resource"]) and _names(q["fields"])
@@ -50,6 +60,10 @@ def _well(e):
         a=e["allow"]
         return e["layer"] in LAYERS and _place(e) and (a is None or isinstance(a,dict) and set(a)==ALLOW and _bounds(a,e["action"]))
     if do in ("lost","found"): return e["layer"] in LAYERS and _name(e["space"]) and (_name(e["object"]) if e["layer"]=="local" else e["object"] is None)
+    if do=="role":
+        return _name(e["space"]) and _name(e["role"]) and isinstance(e["gives"],(list,tuple)) and len(e["gives"])>0 and all(
+            isinstance(g,dict) and set(g)==ALLOW|{"object","action"} and _name(g["object"]) and g["action"] in ACTIONS and _bounds(g,g["action"]) for g in e["gives"])
+    if do=="assign" and "/" in str(e["assign"]): return False
     if do=="approvers": return _name(e["space"]) and _names(e["who"])
     return all(_name(e[k]) for k in FIELDS[do])
 
@@ -88,13 +102,31 @@ def _trim(s):
         g=r["grant"]
         for line in _lines(s,r["want"]): g=None if g is None or line is None else _cut(g,line)
         if g is None or not g["resources"] or r["grant"]["fields"] and not g["fields"]: _end(s,n,"limited")
-        elif g!=r["grant"]: _put(s,n,grant=g,status="spent" if g["uses"] is not None and r["used"]>=g["uses"] else r["status"])
+        elif g!=r["grant"]:
+            _put(s,n,status="spent" if g["uses"] is not None and r["used"]>=g["uses"] else r["status"],**_version(s,r,g))
 
 
 # Requests
 
 def _put(s,n,**new): s["requests"]={**s["requests"],n:{**s["requests"][n],**new}}
 def _end(s,n,status): _put(s,n,status=status,grant=None)
+
+
+def _version(s,r,grant):
+    """Every content a grant ever had keeps its number, so that a later reader finds the one that counted then."""
+    return dict(grant=grant,versions=r["versions"]+(dict(version=len(r["versions"])+1,at=s["now"],**grant),))
+
+
+def _new(want,role=None): return dict(want=want,key=key(want),role=role,status="pending",grant=None,versions=(),used=0,by=None,approved=None,denied=False)
+
+
+def _give(s,n,by):
+    r=s["requests"][n]
+    _put(s,n,status="granted",by=by,approved=s["now"],**_version(s,r,_cut(r["want"],r["want"])))
+
+
+def _owner_only(s,k,by):
+    return s["rules"]["again"]=="owner" and by!=OWNER and any(r["key"]==k and r["denied"] for r in s["requests"].values())
 
 
 def _judge(s,space,by): return by==OWNER or by in s["approvers"].get(space,())
@@ -108,21 +140,23 @@ def _expire(s):
 
 
 def _same(s,k):
-    """The request that a repeat belongs to: waiting, or granted and still exactly what was asked."""
+    """The request that a repeat belongs to: waiting, or granted and still exactly what was asked. Never one from a role,
+    which would end when the person leaves the role."""
     for n,r in s["requests"].items():
-        if r["key"]==k and (r["status"]=="pending" or r["status"]=="granted" and r["grant"]==_cut(r["want"],r["want"])): return n
+        if r["key"]==k and not r["role"] and (r["status"]=="pending" or r["status"]=="granted" and r["grant"]==_cut(r["want"],r["want"])): return n
 
 
 def _apply(s,e):
     want,n,k=e["want"],e["request"],key(e["want"])
     if e["by"]!=want["subject"]: return "not_yours"
     if n in s["numbers"]: return "known" if s["requests"][s["numbers"][n]]["key"]==k else "number_used"
+    if n in s["batches"]: return "number_used"
     if want["object"] in s["removed"]: return "removed"
     if want["until"] is not None and s["now"]>=want["until"]: return "too_late"
     first=_same(s,k)
     s["numbers"]={**s["numbers"],n:first or n}
     if first: return "merged"
-    s["requests"]={**s["requests"],n:dict(want=want,key=k,status="pending",grant=None,used=0,by=None)}
+    s["requests"]={**s["requests"],n:_new(want)}
     return "pending"
 
 
@@ -139,17 +173,20 @@ def _approve(s,e):
     if r["status"]!="pending": return "already"
     if not _verified(s,r["want"]): return "unverified"
     if not _within(s,r["want"]): return "over_limit"
-    _put(s,n,status="granted",grant=_cut(r["want"],r["want"]),by=e["by"])
+    if _owner_only(s,r["key"],e["by"]): return "owner_only"
+    _give(s,n,e["by"])
     return "granted"
 
 
 def _close(s,e):
-    """One no is enough, before or after any yes. Which of the two words was used makes no difference."""
+    """One no is enough, before or after any yes. Only for the choice `again` the word matters: to revoke what was
+    granted is no judgement on asking again, to reject it is."""
     n,r=_find(s,e)
     if not r: return "unknown"
     if not _judge(s,r["want"]["space"],e["by"]): return "not_yours"
     if r["status"] not in OPEN: return "closed"
     _end(s,n,"rejected" if r["status"]=="pending" else "revoked")
+    if r["status"]=="pending" or e["do"]=="reject": _put(s,n,denied=True)
     return s["requests"][n]["status"]
 
 
@@ -160,6 +197,50 @@ def _withdraw(s,e):
     if r["status"] not in OPEN: return "closed"
     _end(s,n,"withdrawn")
     return "withdrawn"
+
+
+# Roles. A role is a list of grants to give at once. It allows nothing by itself and nobody is a standing member of it
+
+def _role(s,e):
+    """A new content counts for those who get the role from now on. What was given before stays as it is."""
+    if e["by"]!=OWNER: return "not_yours"
+    k=(e["space"],e["role"])
+    version,_=s["roles"].get(k,(0,()))
+    s["roles"]={**s["roles"],k:(version+1,tuple(e["gives"]))}
+    return "set"
+
+
+def _assign(s,e):
+    """All of the role or nothing, each line as a request of its own that is approved at once."""
+    n,who,k=e["assign"],e["who"],(e["space"],e["role"])
+    if not _judge(s,e["space"],e["by"]) or e["by"]==who: return "not_yours"
+    if n in s["batches"]: return "known" if s["batches"][n]==(k,who) else "number_used"
+    if n in s["numbers"]: return "number_used"
+    if k not in s["roles"]: return "unknown"
+    version,gives=s["roles"][k]
+    wants=[dict(g,space=e["space"],subject=who) for g in gives]
+    if s["removed"]&{who,*(w["object"] for w in wants)}: return "removed"
+    if any(w["object"]==who for w in wants): return "bad_event"
+    if any(w["until"] is not None and s["now"]>=w["until"] for w in wants): return "too_late"
+    if not all(_verified(s,w) for w in wants): return "unverified"
+    if not all(_within(s,w) for w in wants): return "over_limit"
+    if any(_owner_only(s,key(w),e["by"]) for w in wants): return "owner_only"
+    s["batches"]={**s["batches"],n:(k,who)}
+    for i,w in enumerate(wants,1):
+        m=n+"/"+str(i)
+        s["numbers"]={**s["numbers"],m:m}
+        s["requests"]={**s["requests"],m:_new(w,dict(role=e["role"],version=version))}
+        _give(s,m,e["by"])
+    return "granted"
+
+
+def _leave(s,e):
+    """Ends what this role gave to this person, under every number. What they asked for themselves stays."""
+    if not _judge(s,e["space"],e["by"]) and e["by"]!=e["who"]: return "not_yours"
+    mine=[n for n,r in s["requests"].items() if r["status"] in OPEN and r["role"] and r["role"]["role"]==e["role"] and
+          (r["want"]["space"],r["want"]["subject"])==(e["space"],e["who"])]
+    for n in mine: _end(s,n,"left")
+    return "left" if mine else "unknown"
 
 
 # Limits, changed by whom they belong to
@@ -174,8 +255,15 @@ def _limit(s,e):
 
 def _approvers(s,e):
     if e["by"]!=OWNER: return "not_yours"
+    for who in set(s["approvers"].get(e["space"],()))-set(e["who"]): _former(s,who,e["space"])
     s["approvers"]={**s["approvers"],e["space"]:tuple(e["who"])}
     return "set"
+
+
+def _former(s,who,space=None):
+    if s["rules"]["former"]!="end": return
+    for n,r in list(s["requests"].items()):
+        if r["status"] in ("granted","spent") and r["by"]==who and space in (None,r["want"]["space"]): _end(s,n,"lapsed")
 
 
 def _lost(s,e):
@@ -193,6 +281,7 @@ def _remove(s,e):
     s["removed"]=s["removed"]|{e["who"]}
     for n,r in list(s["requests"].items()):
         if r["status"] in OPEN and e["who"] in (r["want"]["subject"],r["want"]["object"]): _end(s,n,"removed")
+    _former(s,e["who"])
     return "set"
 
 
@@ -224,10 +313,11 @@ def _use(s,e):
     if s["now"]>=e["until"]: return "too_late"
     a=answer(s,q)
     # A refusal is written down as well. The same number is never judged a second time.
-    s["uses"]={**s["uses"],u:dict(ask=q,until=e["until"],request=a["request"] if a["allowed"] else None,status="waiting" if a["allowed"] else "refused",why=a["reason"])}
+    s["uses"]={**s["uses"],u:dict(ask=q,until=e["until"],let_in=s["now"],version=None,request=a["request"] if a["allowed"] else None,status="waiting" if a["allowed"] else "refused",why=a["reason"])}
     if not a["allowed"]: return "refused"
     r=s["requests"][a["request"]]
     used=r["used"]+1
+    s["uses"]={**s["uses"],u:{**s["uses"][u],"version":len(r["versions"])}}
     _put(s,a["request"],used=used,status="spent" if r["grant"]["uses"]==used else "granted")
     return "waiting"
 
@@ -254,12 +344,16 @@ def _deliver(s,e):
     if e["by"]!=u["ask"]["object"]: return "not_yours"
     if u["status"]!="waiting": return "closed"
     if not _verified(s,u["ask"]): return "unverified"
-    s["uses"]={**s["uses"],e["use"]:{**u,"status":"delivered"}}
+    r=s["requests"][u["request"]]
+    # A note goes by what counted when it was let in, all others by what counts now that they are handed over.
+    version=u["version"] if u["ask"]["action"]=="contact" else len(r["versions"])
+    s["uses"]={**s["uses"],e["use"]:{**u,"status":"delivered","version":version,"at":s["now"],"right":r["status"]}}
+    s["handed"]=s["handed"]+(e["use"],)
     return "delivered"
 
 
 DO=dict(approvers=_approvers,limit=_limit,lost=_lost,found=_lost,apply=_apply,approve=_approve,reject=_close,revoke=_close,
-        withdraw=_withdraw,remove=_remove,use=_use,deliver=_deliver,tick=lambda s,e:"ok")
+        withdraw=_withdraw,role=_role,assign=_assign,leave=_leave,remove=_remove,use=_use,deliver=_deliver,tick=lambda s,e:"ok")
 
 
 def step(state,event):
@@ -288,3 +382,18 @@ def current(s):
     return [dict({k:r["want"][k] for k in ("space","subject","object","action")},request=n,resources=sorted(r["grant"]["resources"]),
                  fields=sorted(r["grant"]["fields"]),until=r["grant"]["until"],left=None if r["grant"]["uses"] is None else r["grant"]["uses"]-r["used"])
             for n,r in s["requests"].items() if r["status"]=="granted" and _verified(s,r["want"])]
+
+
+def evidence(s):
+    """What was handed over, in this order, and on which grant. A wake that is handed over reached the other computer as
+    a request. Whether anybody woke up is not known here, and nothing says so."""
+    handed=[]
+    for n in s["handed"]:
+        u=s["uses"][n]
+        r=s["requests"][u["request"]]
+        v=r["versions"][u["version"]-1]
+        handed.append(dict(use=n,kind={"contact":"note","wake":"wake"}.get(u["ask"]["action"],"other"),action=u["ask"]["action"],
+            to=u["ask"]["object"],let_in=u["let_in"],at=u["at"],request=u["request"],version=v["version"],resources=sorted(v["resources"]),
+            fields=sorted(v["fields"]),until=v["until"],approved_by=r["by"],approved_at=r["approved"],role=r["role"],right=u["right"]))
+    count=lambda kind:sum(h["kind"]==kind for h in handed)
+    return dict(notes=count("note"),wakes=count("wake"),others=count("other"),handed=handed)
