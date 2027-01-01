@@ -266,10 +266,14 @@ class Trial:
         assert hashlib.sha256(Path(made["file"]).read_bytes()).hexdigest()==made["sha256"]
         with ZipFile(made["file"]) as z: assert not any("install" in p or p.endswith((".pem","token","grant")) for p in z.namelist())
         # The line that the Mac shows, in a shell of the other computer: first with a file that was damaged on the way.
-        line,=re.findall("^\\(cd ~ .*$",shown.stderr,re.M)
+        line,=re.findall("^python3 -I -B -c .*$",shown.stderr,re.M)
         assert made["sha256"] in line
         there=self.home["b"]/"bot-b.zip"
-        def run(): return subprocess.run(["sh","-c",line],env=dict(PATH=os.environ["PATH"],HOME=str(self.home["b"])),capture_output=True).returncode
+        # That computer has Python and no unzip.
+        bare=self.root/"bare"
+        bare.mkdir(exist_ok=True)
+        if not (bare/"python3").exists(): (bare/"python3").symlink_to(sys.executable)
+        def run(): return subprocess.run(["/bin/sh","-c",line],env=dict(PATH=str(bare),HOME=str(self.home["b"])),capture_output=True).returncode
         blob=Path(made["file"]).read_bytes()
         there.write_bytes(blob[:-1]+bytes([blob[-1]^1]))
         assert run()!=0 and not self.code["b"].exists()

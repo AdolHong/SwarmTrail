@@ -43,6 +43,10 @@ class Switch(unittest.TestCase):
             with self.subTest(bad): self.assertIsNone(real.named(bad))
 
 
+# Words that would tell somebody at the very first login that a service is there, or that something was written before.
+BUILT="再写|当初|还没有发出的那一次|这次安装在云端"
+
+
 class Real(test_install.Install):
     """The same stand-in and helpers. The cases of the rehearsal stay in their own file."""
 
@@ -205,7 +209,7 @@ class Real(test_install.Install):
         if env: os.environ["CLOUDFLARE_ACCOUNT_ID"]=env
         with patch.object(sys,"argv",["pair",op]),patch.object(issued,"yes",lambda text:asked.append(text)),contextlib.redirect_stderr(io.StringIO()) as seen:
             with self.assertRaises(link.Error) as e: pair.main()
-        said=seen.getvalue()+str(e.exception)
+        said=self.last=seen.getvalue()+str(e.exception)
         self.assertEqual((asked,self.cloud.writes()),([],sent))
         self.assertIn(code,said)
         self.assertIn(words,said)
@@ -224,6 +228,12 @@ class Real(test_install.Install):
                 self.refuses("install",*x)
                 self.sent()
                 self.assertFalse(issued.record().exists() or install.path().exists())
+                self.assertIn("没有在云端建立过东西",self.last)
+                self.assertNotRegex(self.last,BUILT)
+        self.refuses("install",{},"wrong_account","第一次安装的，这时还没有建立服务",env="f"*32)
+        os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)
+        self.assertNotRegex(self.last,BUILT)
+        for before in ("所以停在这里，没有再写。","当前登录的不是当初建立网关的账户","重新询问还没有发出的那一次"): self.assertRegex(before,BUILT)
         # Also in the middle, when the first writes were made with a good one.
         self.install(yes=2,code="install_stopped")
         for name,x in self.logins().items():
@@ -297,6 +307,10 @@ class Real(test_install.Install):
                         said=self.refuses_(op,"login_foreign")
                         self.assertIn("发现别的认证来源："+name+"。",said)
                         self.assertNotIn("secret-value",said)
+                        # Only these two kinds of question are meant: while pairing, the own service was read before.
+                        self.assertIn("停在查身份和账户之前，这两种请求都没有发出",said)
+                        self.assertIn("可能已经读过自己服务的状态",said)
+                        self.assertNotIn("没有发出请求",said)
             with self.subTest(op=op,file=True),patch.object(real,"FILES",("package.json",)): self.assertIn("package.json（程序目录里的文件）",self.refuses_(op,"login_foreign"))
             self.assertEqual((len(ran),self.cloud.requests),(1,[]))
             ran.clear()

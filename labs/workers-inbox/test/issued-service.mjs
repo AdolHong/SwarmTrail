@@ -113,5 +113,5 @@ export async function service(t,modules=MODULES) {
   }
   const ack=(p,who,...notes)=>ask(p.ends[who],{op:'ack',notes:notes.map(({id,digest})=>({id,digest}))})
   const status=async(p,who,...keys)=>(await ask(p.ends[who],{op:'status',keys})).notes
-  return {ask,several,pairing,paired,aside,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
+  return {dir,ask,several,pairing,paired,aside,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
 }

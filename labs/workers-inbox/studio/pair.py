@@ -11,14 +11,14 @@ import sys
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,limits,link,provision,real
+from studio import endpoint,host,issued,limits,link,provision,real
 from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
-from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,called,then,told,waiting
+from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,Place,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","limits","pair","page","pairdesk")),
-       "desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","limits","pair","page","pairdesk","machine")),
+       "examples/ask.py","desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
 
@@ -55,15 +55,25 @@ def twice(end):
     return "" if Letters(end).barred else TWICE
 
 
-def say(end,text,reply=None,ttl=None,yes=False,auto=None):
+def piped():
+    """The text from standard input, word for word. Never more than could be sent is read."""
+    raw=sys.stdin.buffer.read(4*LONGEST+1)
+    need(len(raw)<=4*LONGEST,"bad_body")
+    try: return raw.decode()
+    except UnicodeDecodeError: raise Error("bad_body") from None
+
+
+def say(end,text,reply=None,ttl=None,yes=False,only=None,auto=None):
     """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
-    asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter."""
+    asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter. `only`: the one computer
+    that may get it. Nothing goes out if anybody else would, or if there is no such computer."""
     try:
         need(text.strip() and len(text)<=LONGEST,"bad_body")
         need(ttl is None or 5<=ttl<=MOST,"bad_ttl")
         need(auto in (None,"unknown") or re.fullmatch(ID,auto),"bad_cause")
         shown=Letters(end)
         need(not shown.barred,shown.barred)
+        if shown.place.text: provision.trace(shown.place.text+"\n")
         original=None
         if reply is not None:
             found=[r["id"] for r in shown.received if re.fullmatch("[0-9a-f]{4,32}",reply) and r["id"].startswith(reply)]
@@ -74,6 +84,7 @@ def say(end,text,reply=None,ttl=None,yes=False,auto=None):
         barred=Letters(end).barred
         need(not barred,barred)
         to=[e for e in view["endpoints"] if e["endpoint"]!=view["me"] and not e["revoked"]]
+        need(only is None or [e["identity"] for e in to]==[only],"recipient_unavailable")
         if shown.doubled(text): provision.trace("同样内容的上一条结果不明，可能已经入库。这次会另发一条新的，对方可能收到两条。")
         if not yes:
             provision.trace("收件  "+"、".join(called(e["identity"])+("" if e["online"] else "，离线") for e in to)+
@@ -86,7 +97,7 @@ def say(end,text,reply=None,ttl=None,yes=False,auto=None):
     except Error as e:
         if getattr(e,"key",None):
             held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+twice(end)+"（"+str(e)+"）",e.status)
-            held.kept=True
+            held.kept,held.key,held.code=True,e.key,str(e)
             raise held from None
         raise
     return dict(key=key,id=end.rows("SELECT id FROM sent WHERE key=?",key)[0]["id"])
@@ -95,10 +106,30 @@ def say(end,text,reply=None,ttl=None,yes=False,auto=None):
 def missed(e): return "网关的答复和本机记录对不上，无法核实，没有采用。" if str(e)=="incomplete_receipt" else "这次没有问到网关。"
 
 
+def placed():
+    """Where this computer stands at this moment, also when it has no pairing yet."""
+    try: return Letters(Endpoint(config(old=True),offline=True)).place
+    except Error as e:
+        if str(e)!="not_paired_here": raise
+        return Place()
+
+
+def paired(): return endpoint.ACTIVE.exists()
+
+
+def also(result):
+    """What a command that acts on the pairing adds where the person may mean another one."""
+    return "\n".join(filter(None,[result,placed().text]))
+
+
 def receipt(key):
     """What became of a note, by its number. From the records here, and from the gateway while it still has one. Never sends."""
     need(re.fullmatch(ID,key),"need_key")
     end,row=find(key)
+    place=placed()
+    quiet=place.quiet
+    unasked="正在换到新配对，没有去问旧配对的服务。" if place.moving else "这个程序目录不是现在这个配对的，没有去问服务。"
+    if not row and quiet and paired(): return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。"+unasked
     if not row:
         end=Endpoint(config())
         known=end.known(key)
@@ -107,6 +138,7 @@ def receipt(key):
     except Error: current=None
     asked=""
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
+    elif quiet: asked="只查了本机记录。"+unasked
     elif not end.get("ended") and row in Letters(end).unsettled():
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+twice(end) if row["tried"] else "。")
@@ -151,17 +183,23 @@ def inbox():
 
 
 def status():
+    place=placed()
+    if place.stage in ("waiting","misplaced","unclear") and not paired(): return place.text
     cfg=config(old=True)
     end=Endpoint(cfg,offline=True)
+    auto="登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关")
+    if place.quiet:
+        whose="旧配对的" if place.moving else "现在这个配对的"
+        return "\n".join([*Letters(end).lines(),whose+"收信程序  "+("在运行" if end.running() else "没有运行"),whose+auto,*["这次只看了本机记录，没有去问服务。"]*(not place.moving)])
     try:
         if not end.get("ended"): Endpoint(cfg).look()
         old=""
     except Error as e: old=missed(e)+"以下是本机最后知道的。（"+str(e)+"）"
     shown=Letters(end)
-    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+shown.standing,
-        "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.ended else "，用 pair start")),
+    return "\n".join(filter(None,[old,*shown.lines(),"当前配对  "+shown.place.site,"本机  "+called(cfg["self"])+"，"+shown.standing,
+        "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.barred else "，用 pair start")),
         *("对方  "+name+"，"+text for name,text in shown.peers),
-        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),shown.room("今天还能写  {left} / {max} 条"),"" if shown.barred else "限额  用 ./trail limits 查看和收紧"]))
+        auto,shown.room("今天还能写  {left} / {max} 条"),"" if shown.barred else "限额  用 ./trail limits 查看和收紧"]))
 
 
 def autostart(on):
@@ -182,7 +220,8 @@ def returning(args):
     """A text that is not on record here goes back to the person, however early the command had to stop."""
     try: yield
     except Error as e:
-        if args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下"+("" if concluded(str(e)) else "，可以复制后再发")+"：\n"+args.text)
+        if args.op=="say" and args.stdin and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。从标准输入读到的内容不显示。")
+        elif args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下"+("" if concluded(str(e)) else "，可以复制后再发")+"：\n"+args.text)
         raise
 
 
@@ -199,8 +238,17 @@ def processing(op):
         raise Error("本机正在处理其他操作，"+action+"。请稍后重试。（already_starting）",exc.status) from None
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self,message):
+        """The usual words may repeat what was typed, a text too. A program that asked for JSON gets the code alone."""
+        if "--json" in sys.argv:
+            from studio import machine
+            raise SystemExit(machine.misused())
+        super().error(message)
+
+
 def run():
-    parser=argparse.ArgumentParser(prog="./trail pair",description="两台电脑配对一次，一直有效，直到撤销其中一台。")
+    parser=Parser(prog="./trail pair",description="两台电脑配对一次，一直有效，直到撤销其中一台。")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("setup",help=argparse.SUPPRESS)
     sub.add_parser("cleanup",help=argparse.SUPPRESS)
@@ -215,28 +263,49 @@ def run():
     sub.add_parser("start",help="上线，在后台收信")
     sub.add_parser("stop",help="下线，配对不变")
     sub.add_parser("autostart",help="登录后自动上线，默认关").add_argument("on",choices=("on","off"))
-    sub.add_parser("status",help="两台电脑、连接和撤销情况")
+    reads=[sub.add_parser("status",help="两台电脑、连接和撤销情况")]
     out=sub.add_parser("revoke",help="撤销一台电脑，要输入撤销码")
     out.add_argument("which",nargs="?",choices=(issued.MAC,issued.OTHER))
     sub.add_parser("recode",help="Mac：用旧撤销码换一个新的")
     sub.add_parser("desk",help="在浏览器里收发")
-    sub.add_parser("inbox",help="查看本机已收到的留言")
-    sub.add_parser("pending",help="查看还没有结果的留言和编号，不联网")
-    sub.add_parser("receipt",help="按编号查本机写的留言，不重发").add_argument("key")
-    sub.add_parser("cancel",help="按编号取消还没签收的留言").add_argument("key")
+    reads+=[sub.add_parser("inbox",help="查看本机已收到的留言"),sub.add_parser("pending",help="查看还没有结果的留言和编号，不联网"),
+            sub.add_parser("receipt",help="按编号查本机写的留言，不重发")]
+    reads[-1].add_argument("key")
+    reads.append(sub.add_parser("diagnose",help="只读检查卡在哪里和下一步。给出编号就只看那一条"))
+    reads[-1].add_argument("key",nargs="?")
+    reads.append(sub.add_parser("fetch",help="收一次信就退出，会签收收下的来信。收信程序已在线时不另外连接"))
+    reads.append(sub.add_parser("cancel",help="按编号取消还没签收的留言"))
+    reads[-1].add_argument("key")
     note=sub.add_parser("say",help="给对方留言")
-    note.add_argument("text")
+    note.add_argument("text",nargs="?",help="内容。同一台电脑上的其他程序可能看到它，不想这样就用 --stdin")
+    note.add_argument("--stdin",action="store_true",help="从标准输入读内容，要和 --yes 一起用。不能同时写内容")
     note.add_argument("--reply",nargs="?",const="",help="回复收件箱里的一条，填编号开头至少 4 位")
     note.add_argument("--ttl",type=int,help="网关存下后保留的秒数，5 到 2592000，默认 30 天")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     note.add_argument("--auto",help="供程序使用：触发这条留言的来信编号，32 位")
+    note.add_argument("--to",help="只发给这一台，填 pair status 里括号中的名字。对不上就不发")
+    for x in (*reads,note): x.add_argument("--json",action="store_true",help="输出一行 JSON，退出码按 CLI.md 的表")
     args=parser.parse_args()
+    if args.op=="say" and args.stdin!=(args.text is None):
+        if args.json:
+            from studio import machine
+            raise SystemExit(machine.misused("one_text"))
+        note.error("内容和 --stdin 要选一个，也只能选一个")
     if not link.ISOLATED and (args.op=="discard" or args.op in ("install","update","bundle","join","approve","accept","inspect") and not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     if args.op=="desk":
         from studio.pairdesk import serve
         return serve(config())
+    if args.op in ("diagnose","fetch") or getattr(args,"json",False):
+        from studio import machine
+        raise SystemExit(machine.main(args))
+    if args.op=="say" and args.stdin:
+        # Before anything is locked: whoever writes it may take a while.
+        with returning(args):
+            need(args.yes,"confirm_required")
+            args.text=piped()
     with returning(args),processing(args.op):
+        placed().check(args.op)
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
             from studio.setup import setup
@@ -257,11 +326,16 @@ def run():
         elif args.op=="accept": result=started(issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip()))
         elif args.op=="inspect": result=issued.inspect()
         elif args.op=="start":
+            need(not placed().stays,"not_joined_yet")
             cfg=config()
             host.route_for(cfg,Endpoint(cfg,offline=True).running())
             result=started(Endpoint(cfg).start())
-        elif args.op=="stop": result="已下线。配对不变，用 pair start 再上线。" if Endpoint(config(old=True),offline=True).stop() else "本来就没有上线。"
-        elif args.op=="autostart": result=autostart(args.on=="on")
+        elif args.op=="stop":
+            down=Endpoint(config(old=True),offline=True).stop()
+            result=also("本来就没有上线。" if not down else "已下线。停下的是旧配对的收信程序。" if placed().quiet else "已下线。配对不变，用 pair start 再上线。")
+        elif args.op=="autostart":
+            need(args.on=="off" or not placed().stays,"not_joined_yet")
+            result=also(autostart(args.on=="on"))
         elif args.op=="status": result=status()
         elif args.op=="revoke": result="\n".join(Letters(issued.revoke(args.which,line,hidden)).lines())
         elif args.op=="recode":
@@ -271,7 +345,7 @@ def run():
         elif args.op=="pending": result=pending()
         elif args.op=="receipt": result=receipt(args.key)
         elif args.op=="cancel": result=cancel(args.key)
-        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes,args.auto)
+        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes,args.to,args.auto)
     print(result if isinstance(result,str) else encoded(result))
 
 
@@ -284,14 +358,16 @@ STARTED={"online":"已上线。","connecting":"正在连接，还没有确认。
 def started(how):
     """What this start has shown. Without a confirmation: what was seen last, and when."""
     end=Endpoint(config(),offline=True)
-    line,why=end.line(),Letters(end).why()
+    line=end.line()
     said=STARTED[how] if how!="doubtful" else (then("在线",line["at"]) if line else "待确认")+"。"+STARTED[how]
-    return said+("\n"+why if why else "")
+    return "\n".join([said,*Letters(end).says()])
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"
 PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发。先由所有者核对双方发布记录，再用 ./trail pair setup 核对未决项。只有确认未生效才能结清，结清后仍不能重发。"
 BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保留原登记。两台电脑互发留言请用 ./trail pair install。"
+# What these say depends on where this computer stands.
+PLACE=("not_joined_yet","not_paired_here","join_first")
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
@@ -305,11 +381,11 @@ ISSUED={
     "update_stopped":"没有收到 yes，没有更新。见上面的说明。",
     "update_moved":"你确认之后又核对了一次，云端或登录和刚才展示的不一样，所以没有更新。请核对登录，并到控制台核对是谁改动的，再重新执行 pair update，会重新询问。",
     "update_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有更新。稍后重新执行 pair update，会重新询问。",
-    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。"+AGAIN,
-    "login_rights":"登录的权限和批准的不一样，所以停在这里，没有再写。"+AGAIN,
-    "login_foreign":"wrangler 会先用它们，不用为这个程序单独做的登录，所以在查登录和账户之前就停下了，没有发出请求，也没有改动你的设置。这里只看有没有设，没有读内容。"+AGAIN,
-    "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，也没有再写。"+AGAIN,
-    "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，没有再写。"+AGAIN,
+    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
+    "login_rights":"登录的权限和批准的不一样，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
+    "login_foreign":"wrangler 会先用它们，不用为这个程序单独做的登录，所以停在查身份和账户之前，这两种请求都没有发出，也没有改动你的设置。正在配对的，在这之前可能已经读过自己服务的状态。这里只看有没有设，没有读内容。"+AGAIN,
+    "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，这一步也没有写入 Cloudflare。"+AGAIN,
+    "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
     "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
@@ -349,6 +425,7 @@ ISSUED={
     "bad_receipt":"回执不完整，或不是给这个服务的。请在 Linux 上用这台 Mac 生成的程序包重新执行 pair join。",
     "wrong_package":"解包目录不是这个版本的配对程序包。请用 Mac 上 pair bundle 生成的那一份。",
     "missing_manifest":"当前目录不是配对程序包。请进入 Linux 上的解包目录再执行。",
+    "not_joined_yet":"旧配对已经结束，新的还没有接入，所以没有上线，也没有改动。请用 pair status 查看下一步。",
     "join_first":"这台电脑还没有登记。请先在解包目录执行 python3 -I -B trail pair join。",
     "not_paired_here":"这台电脑还没有配对。请先按 LOCAL-ISSUER.md 的「配对」一节完成。",
     "invalid_grant":"没有读到完整的凭证。请粘贴 Mac 上 pair approve 输出的一整行。",
@@ -366,6 +443,12 @@ ISSUED={
     "revoked":told(LINUX,[],"revoked"),      # Only for a grant that is taken in on Linux. Everywhere else see concluded().
     "reply_unavailable":"不能确定要回复哪一封，没有保存，也没有发出，也没有改成新留言。请先用 pair inbox 核对编号，--reply 后面填编号开头至少 4 位。只能回复这台电脑已经签收、没有待核的来信。",
     "no_recipient":told(MAC,[],"no_recipient"),
+    "recipient_unavailable":"这次配对里没有能收信的这个对象，没有发出，也没有保存。请用 pair status 核对名字。",
+    "confirm_required":"程序调用时要加 --yes，表示收件人和内容已经由调用方核对。没有发出，也没有保存。",
+    "not_original":"这是一条来信、回复或网关消息的编号，不是原号，没有查询。请用发送时返回的 key。",
+    "one_text":"内容和 --stdin 要选一个，也只能选一个。没有发出，也没有保存。",
+    "time_up":"到了时限，已收下的都在本机。可能还有没收下的，请再执行一次 pair fetch，不会重复入账。",
+    "bad_arguments":"参数不对，没有执行。请用 --help 核对命令。",
     "pairing_gone":told(LINUX,[],"pairing_gone"),
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
@@ -399,7 +482,7 @@ HINTS={
     "need_key":"请提供发送时显示的完整操作编号。",
     "npm_ci_needed":"缺少部署工具，安装服务要用它。请在程序目录执行 npm ci，再重试。",
     "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。"+AGAIN,
-    "many_accounts":"这次登录能看到的 Cloudflare 账户不是正好一个，目标不明，所以停在这里，没有再写。用 CLOUDFLARE_ACCOUNT_ID 指明也不行。"+AGAIN,
+    "many_accounts":"这次登录能看到的 Cloudflare 账户不是正好一个，目标不明，所以停在这里，这一步没有写入 Cloudflare。用 CLOUDFLARE_ACCOUNT_ID 指明也不行。"+AGAIN,
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
     "project_missing":"缺少原网关登记。"+BLOCKED,
@@ -409,7 +492,7 @@ HINTS={
     "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
     "name_in_use":"同名项目不能证明是本次创建的。已停止，请保留原登记，不要使用或删除同名项目。",
     "gateway_changed":"目标发生变化或与登记不符。已停止，请核对原归属，不要按同名目标继续或删除。",
-    "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
+    "wrong_account":"现在登录的 Cloudflare 账户和要用的不是同一个，所以停在这里，这一步没有写入 Cloudflare。第一次安装的，这时还没有建立服务，请核对登录的账户和 CLOUDFLARE_ACCOUNT_ID。以前安装过的，请换回当时的账户再试。",
     "unbound_write":"当前接口不能按不可变身份限制写入。"+BLOCKED,
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
     "deploy_unknown":PENDING_RELEASE,
@@ -460,7 +543,7 @@ def main():
     except Error as exc:
         code=str(exc)
         # A grant belongs to a pairing that is not the one on record here yet.
-        hint=limits.told(exc) or (concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
+        hint=limits.told(exc) or (placed().text if code in PLACE and sys.argv[1:2]!=["accept"] else "") or (concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
         if code=="unbound_write" and sys.argv[1:2]!=["setup"]: hint=DRILL
         hint=real.differs(exc)+hint if hint else hint
         if code in ("daily_limit","code_locked") and type(exc.more.get("next")) is int: hint+="　可再试的时间  "+when(exc.more["next"])

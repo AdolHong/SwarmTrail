@@ -200,7 +200,7 @@ export function overview(db,by,others,now) {
   const all=history(db,by), last=new Map(all.map(r=>[JSON.stringify([r.other,r.way,r.action]),r]))
   const used=others.flatMap(other=>['in','out'].map(way=>{
     const pair=way==='in'?[other,by]:[by,other], ats=q=>db.all(q,...pair,now-DAY).map(x=>x.at)
-    const letters=ats('SELECT at FROM counted WHERE sender=? AND receiver=? AND reply=0 AND at>? ORDER BY at')
+    const letters=ats('SELECT at FROM counted WHERE reply=0 AND sender=? AND receiver=? AND at>? ORDER BY at')
     const wakes=ats('SELECT at FROM wakes WHERE sender=? AND receiver=? AND at>? ORDER BY at')
     return {other,way,letters:{used:letters.length,next:full(letters,LIMITS.letters,DAY,now)?.next??null},
       wakes:{used:wakes.length,next:later(full(wakes,LIMITS.wakes,DAY,now),full(wakes,LIMITS.burst,LIMITS.pause,now))?.next??null}}

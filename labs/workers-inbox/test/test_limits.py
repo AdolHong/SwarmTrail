@@ -1,6 +1,7 @@
 """What a person is told about the limits, the command that looks at them and tightens them, and who counts as a person."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import re
 import sys
@@ -8,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from letters_case import Case,ME,PEER
-from studio import limits,link,pair,pairdesk
+from studio import limits,link,machine,pair,pairdesk
+from studio.shown import Misplaced,Place
 from studio.link import Error,now
 from studio.original import when
 
@@ -80,6 +82,37 @@ class Limits(Case):
         with self.assertRaises(Error): self.end.say("x")
         self.assertEqual(said,["unknown"])
         self.assertIn("auto=None",Path(pairdesk.__file__).read_text())
+
+    def test_a_calling_program_gets_the_code_the_time_and_whose_limit_and_is_never_a_person(self):
+        said,at,cause=[],now()+3600_000,"c"*32
+        def call(*more,code):
+            out=io.StringIO()
+            with patch.object(sys,"argv",["pair","say","--json","--yes",*more]),patch.object(sys,"stdin",io.TextIOWrapper(io.BytesIO("原文".encode()))),contextlib.redirect_stdout(out),self.assertRaises(SystemExit) as e: pair.main()
+            self.assertEqual(e.exception.code,code)
+            self.assertNotIn(json.dumps("原文"),out.getvalue())
+            return json.loads(out.getvalue())
+        for code in {*limits.WORDS}-{"bad_rule","rule_limit"}:
+            with self.subTest(code=code):
+                self.tell(lambda m:said.append(m["auto"]) or self.refused(code,next=at,whose="receiver"))
+                doc=call("x",code=3)
+                self.assertEqual((doc["state"],doc["error"]),("not_sent",dict(kind="refused",code=code,retry_at=at,set_by="receiver")))
+                self.assertEqual(doc["next"],limits.told(self.refused(code,next=at,whose="receiver")))
+        self.assertEqual({*said},{"unknown"})
+        call("--stdin",code=3); self.assertEqual(said[-1],"unknown")
+        call("--stdin","--auto",cause,code=3); self.assertEqual(said[-1],cause)
+        n=len(said)
+        self.assertEqual(call("x","--auto","nothing",code=2)["error"]["code"],"bad_cause")
+        self.assertEqual(len(said),n)
+        self.assertLessEqual({*limits.WORDS,"bad_cause"},{*machine.KIND})
+        page=(Path(__file__).resolve().parents[1]/"CLI.md").read_text()
+        for code in (*limits.WORDS,"bad_cause"): self.assertIn("`"+code+"`",page)
+
+    def test_from_the_folder_of_another_pairing_nothing_is_asked_or_changed(self):
+        self.tell(self.answer)
+        def stop(self_,op): raise Misplaced("换机说明（wrong_folder）")
+        with patch.object(Place,"check",stop):
+            for args in ((),("pause","wake")): self.assertEqual(self.run_(*args),"换机说明（wrong_folder）")
+        self.assertEqual(self.asked,[])
 
     def answer(self,m,**more):
         r=dict(other=PEER,way="in",action="wake",most=0,before=None,since=now())

@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | 1 | Mac | `trail pair install` 安装一次服务，以后不用再装 |
 | 2 | Mac | `trail pair bundle` 生成给 Linux 的程序包，里面没有密钥。同时显示它的 SHA-256，和一行在 Linux 上核对并解包的命令 |
-| 3 | Linux | 执行那一行，摘要不符就不会解包。然后在目录里执行 `trail pair join`，记下指纹，把输出的一行回执交给 Mac |
+| 3 | Linux | 执行那一行，只用系统的 Python。摘要不符、已有 `~/swarmtrail`、包里有越界路径、链接或重复名，都不会解包。看到「已解包」以后在目录里执行 `trail pair join`，记下指纹，把输出的一行回执交给 Mac |
 | 4 | Mac | `trail pair approve` 粘贴回执，核对指纹，输入 `yes`。屏幕只显示一次撤销码，抄在纸上，再输入最后四位确认。输出给 Linux 的一行凭证 |
 | 5 | Linux | `trail pair accept` 粘贴这一行，随后自动上线 |
 
@@ -50,11 +50,13 @@
 | `trail pair start`、`trail pair stop` | 上线、下线。配对不变 |
 | `trail pair autostart on`、`trail pair autostart off` | 登录后是否自动上线，默认关 |
 | `trail pair status` | 两台电脑、连接、撤销情况和今天还能写几条。任何一方被撤销后不显示条数，写明是谁和下一步 |
-| `trail pair say "内容"` | 留言。`--reply 编号` 回复，`--ttl 秒数` 缩短保留时间。写了 `--reply` 而编号为空、不对、对应多条或待核，在询问之前就拒绝，不会改成新留言。对方已被撤销时也拒绝 |
+| `trail pair say "内容"` | 留言。`--stdin --yes` 从标准输入读内容。`--reply 编号` 回复，`--ttl 秒数` 缩短保留时间。写了 `--reply` 而编号为空、不对、对应多条或待核，在询问之前就拒绝，不会改成新留言。对方已被撤销时也拒绝 |
 | `trail pair inbox` | 本机已收到的留言 |
 | `trail limits` | 查看、收紧和暂停收发限额，见 [LIMITS.md](LIMITS.md) |
 | `trail pair pending` | 还没有结果的留言，不联网 |
 | `trail pair receipt 编号` | 查一条的结果，不重发 |
+| `trail pair fetch` | 收一次信就退出，先写盘再签收，最长约一分钟。收信程序已在线时不另外连接 |
+| `trail pair diagnose [编号]` | 只读检查卡在哪里和下一步。给程序用的 `--json` 和退出码见[命令行说明](CLI.md) |
 | `trail pair cancel 编号` | 取消还没签收的 |
 | `trail pair desk` | 在浏览器里收发，只监听本机。能不能写和命令行是同一个结论（`shown.py` 的 `barred`），提交前再核一次 |
 
@@ -240,6 +242,8 @@ Mac 和 Linux 上都可以执行，两台都能撤销任何一台，包括自己
 | 接入点的代号和系统类型、对话名称、撤销码摘要、输错记录 | 配对撤销后 30 天 |
 | 哪台被撤销、时间、由哪台操作，两个方向各停了几条（从未交出、结果未知） | 配对撤销后 30 天 |
 
+「正文删掉」指数据库里置空，置空之前先用等长的零盖住原处。**只在本机模拟环境核过，不能当作彻底抹掉：** 数据库的临时文件约 10 秒后才清；留言多时，数据库自己搬动过的旧位置可能还留有原文，以后才会被新内容盖住。真实 Cloudflare 的磁盘、副本和恢复期看不到，没有核过。
+
 「撤销后 30 天」是上限，有结果已满 1 年的最小记录会更早清除。
 
 **能查到什么时候、什么时候真的删掉，是两回事：**
@@ -380,7 +384,7 @@ Mac 和 Linux 上都可以执行，两台都能撤销任何一台，包括自己
 
 四次管理写入（安装三次，更新一次）都只经过 `install.py` 的 `once()`：读出并展示，等一次 `yes`，把同样的读取再做一遍，全部相等才写一次，写后再读。比较的是登录的人、账户和权限、网址、服务的全部字段、版本、部署、绑定和存储。不同报 `install_moved`，读不清报 `install_unread`，都不写，保留记录和名称，下次先核对再重新询问。确认之后程序文件若有变化，也不发出。
 
-**登录的核对**　每个 wrangler 命令都只经过 `provision.worker()`，它先调用 `real.alone()`：环境里或当前目录有别的认证来源就报 `login_foreign`，不启动 wrangler，0 次请求。旧的 `pair setup`、更新和配对前的重核也一样。然后由 `real.own()` 判断这个目录绑定的正是 `swarmtrail`，依据是 `wrangler auth list` 打印的表，不是就报 `login_elsewhere`，此时还没有用过任何登录。账户、登录的人和权限由 `real.login()` 一处判断，名单是 `real.MAY`，三项必须齐全。`real.ADDED` 是续期项，可有可无，只如实显示。登录能看到的账户不是正好一个报 `many_accounts`，`CLOUDFLARE_ACCOUNT_ID` 不能代替。第一次提问之前、每次 `yes` 前后、`pair update` 和配对前的重核都经过它。权限清单没有、为空、看不懂报 `login_unlisted`，缺了必须的或多了名单以外的报 `login_rights`，读不到是谁报 `login_unnamed`，都不写。API 令牌登录没有清单，所以也停下。
+**登录的核对**　每个 wrangler 命令都只经过 `provision.worker()`，它先调用 `real.alone()`：环境里或当前目录有别的认证来源就报 `login_foreign`，不启动 wrangler，查身份和账户的请求是 0 次。配对前的重核在这之前已经读过一次自己服务的状态。旧的 `pair setup`、更新和配对前的重核也一样。然后由 `real.own()` 判断这个目录绑定的正是 `swarmtrail`，依据是 `wrangler auth list` 打印的表，不是就报 `login_elsewhere`，此时还没有用过任何登录。账户、登录的人和权限由 `real.login()` 一处判断，名单是 `real.MAY`，三项必须齐全。`real.ADDED` 是续期项，可有可无，只如实显示。登录能看到的账户不是正好一个报 `many_accounts`，`CLOUDFLARE_ACCOUNT_ID` 不能代替。第一次提问之前、每次 `yes` 前后、`pair update` 和配对前的重核都经过它。权限清单没有、为空、看不懂报 `login_unlisted`，缺了必须的或多了名单以外的报 `login_rights`，读不到是谁报 `login_unnamed`，都不写。API 令牌登录没有清单，所以也停下。
 
 **剩下的空隙**　第二次读取和写入之间仍有很短的时间，平台没有带条件的写入，外部恰好同时改动无法完全挡住，只能由写后核对发现。
 

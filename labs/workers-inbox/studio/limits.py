@@ -120,6 +120,7 @@ def change(end,view,args,names):
 
 def run(argv=None):
     from studio.endpoint import Endpoint,config
+    from studio.pair import placed
     from studio.shown import called
     p=argparse.ArgumentParser(prog="./trail limits",description="查看和收紧收发限额。不带参数就是查看。"+MODELS)
     sub=p.add_subparsers(dest="do")
@@ -130,6 +131,7 @@ def run(argv=None):
         q.add_argument("--way",choices=WAY,default="in",help="in 发给我的，out 我发出的，默认 in")
         q.add_argument("--who",help="对方的名字，例如 bot-b。不写就是每个人，各算各的")
     args=p.parse_args(argv)
+    placed().check("limits")        # Also before looking: it would be the other service that is asked.
     end=Endpoint(config())
     view=end.look()
     names={e["endpoint"]:called(e["identity"]) for e in view["endpoints"]}
@@ -143,7 +145,9 @@ def run(argv=None):
 
 def main():
     from studio.pair import HINTS,ISSUED,concluded
+    from studio.shown import Misplaced
     try: print(run())
+    except Misplaced: raise
     except Error as e:
         code=str(e)
         # The name of a computer is the only thing that this command looks up.

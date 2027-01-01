@@ -17,8 +17,8 @@
 
 | | Mac | Linux |
 |---|---|---|
-| 要有 | Python 3.11 或更新，**带 pip**；Node.js 22.19 或更新，带 npm；git | Python 3.11 或更新；`sha256sum`、`unzip`、`chmod` |
-| 检查 | `python3 --version; python3 -I -m pip --version; node --version; npm --version; git --version` | `python3 --version; command -v sha256sum unzip chmod` 应显示三行路径 |
+| 要有 | Python 3.11 或更新，**带 pip**；Node.js 22.19 或更新，带 npm；git | Python 3.11 或更新，不用装别的 |
+| 检查 | `python3 --version; python3 -I -m pip --version; node --version; npm --version; git --version` | `python3 --version` |
 | 账户 | Cloudflare 免费方案 | 不需要 |
 | 平时靠代理上网的 | 先打开代理，在终端执行右边那一行 | `export HTTPS_PROXY=http://127.0.0.1:7890`，端口换成你的。每次打开终端都要执行 |
 
@@ -120,7 +120,7 @@ npx wrangler auth create swarmtrail --scopes account:read user:read workers_scri
 | 2【Mac】 | 上面的检查，需要时再登录 | 可以续用，或终端先显示 `Successfully logged in.`，再显示 `activated` |
 | 3【Mac】 | `./trail pair install` | 问 4 次：先是生成密钥，不写账户。再是 3 次写入，建空服务、部署程序、打开公开入口，**各问一次**。最后显示 `"state":"installed"` |
 | 4【Mac】 | `./trail pair bundle` | `bot-b.zip` 的位置和一行给 Linux 的命令。把文件传到 Linux 的主目录 |
-| 5【Linux】 | 粘贴那一整行 | `bot-b.zip: OK`。看到 `FAILED` 或「失败」就停下，重新传一次 |
+| 5【Linux】 | 整段粘贴那一行，不用改字 | `bot-b.zip: OK，已解包到 ~/swarmtrail`，和下一步的两条命令。这时**还没有配对**。看到 `STOP: … not found` 是包没有传到主目录，看到 `FAILED` 是传坏了，重新传一次。看到「停下」就照它说的做，见[不顺利的时候](LETTERS-MORE.md#不顺利的时候) |
 
 - **第一次提问之前**，程序先核对登录的人、账户和权限。前三项缺一项、多出表外的权限、账户不是正好一个、读不到，都停下不写，告诉你差在哪里。每次提示里都有这三样，请核对是你自己的。
 - **输入 `yes` 之后**，程序会再只读核对一次。和刚才展示的不一样，或读不清，就不写，下次重新问你。
@@ -165,7 +165,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 | 情况 | 执行 | 结果 |
 |---|---|---|
 | 停用 Linux，或 Linux 丢了 | 【Mac】`./trail pair revoke bot-b`，输入 `yes` 和撤销码 | 它立即不能收发。要再用就重新配对，不用重装 |
-| Mac 丢了，或不再配对 | 【Linux】`python3 -I -B trail pair revoke bot-a`，输入 `yes` 和撤销码 | Mac 立即不能收发。**这套服务也不能再配新电脑**，重新配对没有用，要重新安装一套服务，见下面 |
+| Mac 丢了，或不再配对 | 【Linux】`python3 -I -B trail pair revoke bot-a`，输入 `yes` 和撤销码 | Mac 立即不能收发。**这套服务也不能再配新电脑**，重新配对没有用，要重新安装一套服务。Mac 丢了要换一台，见[换新 Mac](LETTERS-MORE.md#换新-mac) |
 | 从云端彻底移除，或安装停在半路不想要了 | 你到 Cloudflare 控制台，删除屏幕上那个 `swarmtrail-` 开头的服务，再确认它的两个存储也已删除 | 网址失效。**撤销不会删除服务** |
 
 **撤销之后**，两台的 `pair status` 都会写明原因和下一步。只撤销了 Linux：重新配对，不用重装，从第 4 节再做一次，Mac 要先有登录。撤销过 Mac，或两台都撤销了：要重新安装一套服务。**但原来那台 Mac 上还留着安装记录，`pair install` 会停下**，程序没有「重装」这一步，也不能恢复原来那套。请不要自己删记录，先告诉我们。

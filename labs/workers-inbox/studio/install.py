@@ -405,10 +405,11 @@ def standing(command,before):
         mine_+=["以前的"+NAMED[s["kind"]]+how[s["state"]] for run,s in now_.items() if run in before and before[run]["state"]=="open"]
         wrote="；".join(mine_) if mine_ else "没有写入云端"
     seen=last_seen(j)
-    text=("已停下。\n这次有没有写  "+wrote+"。\n上次看到  "+(seen or "没有读到过这次安装在云端的状态")+
+    first=j is None and now_=={} and command=="install"        # Nothing may sound as if there were a service already.
+    text=("已停下。\n这次有没有写  "+wrote+"。\n上次看到  "+(seen or ("没有读到过云端的状态，本机也没有安装记录" if first else "没有读到过这次安装在云端的状态"))+
           "。这不代表现在，请你自己到 Cloudflare 控制台核对。\n")
     if j: text+=named(j)+("\n  编号  "+j["worker"] if j["worker"] else "")+"\n"
-    text+="继续  再执行一次 ./trail pair "+command+"，会先只读核对，再重新询问还没有发出的那一次。这次的确认不会留用。\n退出  "
+    text+="继续  再执行一次 ./trail pair "+command+("，会从头核对登录，再重新询问。" if first else "，会先只读核对，再重新询问还没有发出的那一次。")+"这次的确认不会留用。\n退出  "
     if command=="update": return text+"不再执行就行。原来的登记和配对都没有动。"
     if j is None and now_ is None: return text+"先不要重装，也不要删除本机记录。"
     if not j or not any(s["state"] in ("open","done") for s in j["log"]): return text+"不再执行就行。按本机记录，程序没有在云端建立过东西。"
