@@ -22,8 +22,9 @@ An unlisted version cannot be built, rehearsed or verified here. A listed one
 that is not approved can only be rehearsed. A wheel that differs from its
 listed digest is refused in every mode.
 
-The wheel holds `src/swarmtrail` only. It does **not** contain the M2 workbench
-in [`labs/workers-inbox`](../labs/workers-inbox/README.md), which has its own
+The wheel holds `src/swarmtrail` only. It does **not** contain the M2
+two-computer letters or the early desk experiment in
+[`labs/workers-inbox`](../labs/workers-inbox/README.md). That directory has its own
 `package.json`, does not import `swarmtrail` and runs from a source checkout.
 Its device archives come from its own `trail` command. The M1 preview has a
 separate build, see [mailbox](mailbox.md).
