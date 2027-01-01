@@ -18,7 +18,7 @@ async function pair(t,modules) {
     say:(x={})=>s.say(p,x.from??A,x.body??'虚构留言',(({from,body,...m})=>m)(x)),
     ask:(x={})=>{ const {from=A,status=200,...m}=x; return s.ask(p.ends[from],{op:'request',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'虚构请求',ttl:3600,auto:null,wants:'session',...m},status) },
     sign:(n,by=B)=>s.ack(p,by,n),
-    allow:(by=B,kind='session')=>s.ask(p.ends[by],{op:'allow',sender:p.ends[other(by)].id,kind}),
+    allow:(by=B,kind='session')=>s.ask(p.ends[by],{op:'allow',sender:p.ends[other(by)].id,kind,code:p.code}),
     limit:(x={},status)=>{ const {by=B,...m}=x; return s.ask(p.ends[by],{op:'limit',other:null,way:'in',action:'wake',most:0,...m},status) },
     limits:(by=B)=>s.ask(p.ends[by],{op:'limits'}),
     look:async(key,by=A)=>(await s.ask(p.ends[by],{op:'requests',keys:[key]})).requests[0].to[0],

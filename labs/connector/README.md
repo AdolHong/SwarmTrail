@@ -35,6 +35,8 @@ python3 -I -B connect asked mybot 编号            # 已放行、没有唤醒�
 
 对方没有给你权限时，信照常送达，并显示「没有请求触发的权限」。给了权限以后，助手的最终答复会自动作为回复发回，每封信最多一条。`disable` 在本机和网关两边都停用。
 
+启用触发时，要在终端里输入配对时抄下的撤销码。输入时不显示，也不保存。停用不需要。
+
 `enable mybot session` 和 `enable mybot new` 目前会被拒绝，因为还没有可选的助手。出现「结果不明」时不会自动重试，核对后用 `decide mybot 信件编号 done` 或 `not-done` 记下决定，这也不会重新交出。
 
 到了每日上限，或者助手没有准备好时，信会留着，`status` 写明原因和恢复时间，恢复后自动再试，直到请求过期。
@@ -84,4 +86,5 @@ python3 -B labs/connector/test/ready.py
 - `test_ready.py`：缺组件时说出缺什么、怎么备。
 - `local_m2.py`：没有助手时只收信，强杀、停用、移除和断网都不影响收信。
 - `local_trigger.py`：两台电脑之间的请求、授权、放行、逆序答复、丢失答复、网关重启、备份还原和撤销。助手是替身。
-- 网关一侧的用例在 `labs/workers-inbox/test/requests.test.mjs`：授权、发信、签收、撤销与两个程序领取的 720 种先后，每一步前后重启，以及去掉规则的对照。
+- 网关一侧的用例在 `labs/workers-inbox/test/requests*.test.mjs`：授权、发信、签收、撤销与两个程序领取的 720 种先后，每一步前后重启，撤销码，以及去掉规则的对照。分成几个文件是为了同时跑。
+- CI 里是 `connector`、`connector-kill` 和 `connector-claude` 三组，各用一台机器。本机复跑：`python3 -I ci/m2.py connector`，准备见 [ci/M2.md](../../ci/M2.md)。新的测试文件要登记到 `ci/m2.json`，文件名前加 `connector/`。

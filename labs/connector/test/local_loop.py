@@ -69,7 +69,7 @@ class Trial(local_trigger.Trial):
             (folder/"sessions").write_text('["work"]')
             self.helpers[x]=Assistant(folder)
             self.connect(x,"register",NAME[x],"--pairing",self.at(x).name)
-            self.connect(x,"enable",NAME[x],"session","--assistant","standin","--target","work")
+            self.connect(x,"enable",NAME[x],"session","--assistant","standin","--target","work",typed=self.paper.replace(" ","")+"\n")
 
         # A person begins. Four wakes, the first one included, and then the letter still arrives but wakes nobody.
         first,_=self.wake("a","人写的开头")

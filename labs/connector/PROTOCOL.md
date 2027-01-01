@@ -39,7 +39,7 @@
 | `request` | 发信方 | `say` 的全部字段，加 `wants` | `note`：和 `say` 的答复相同。`request`：见下一行 |
 | `requests` | 双方 | `keys`，最多 50 个 | 每个编号一项：`key,id,wants,to`，`to` 里是 `endpoint,state,right,at,reason,next,whose`，见[原因](#没有唤醒的原因)。查不到的只有 `key` 和 `state:"unknown"` |
 | `rights` | 双方 | 无 | `now` 和与自己有关的有效权限 `id,sender,receiver,kind,since` |
-| `allow` | 收信方 | `sender,kind` | `sender,kind,id,since,now`。已有权限时返回原来那一份 |
+| `allow` | 收信方 | `sender,kind,code` | `sender,kind,id,since,now`。已有权限时返回原来那一份 |
 | `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted`，后两个是这份权限下停下的和早已放行的封数 |
 | `permit` | 收信方 | `id,claim` | `id,wants,state,right,at,claim` |
 | `limit` | 双方 | `other,way,action,most` | `now,rule,stopped`。`rule` 是 `other,way,action,most,before,since`，`stopped` 是随暂停停下的封数 |
@@ -72,7 +72,11 @@
 - 按「发信方、收信方、处理方式」各存一份，有编号和起始时间。只有收信方能给和收回，只管发给自己的信。
 - 收回时，等着放行的请求在同一步里全部停下。信照常投递，也照常能回复。
 - 收回后再给，是新编号。旧信不补。这与审批规则里「唤醒」的做法一致。
-- 网关认的是电脑的凭据，不是坐在电脑前的人。同一系统账户下的其他程序也能给权限。
+- 给权限必须带**配对时抄下的撤销码**，由网关先核对再写入。核对和试错次数与撤销电脑、更换撤销码共用：每台电脑一小时内错 5 次就锁住，锁住期间对的也不收。码不对时，两边都不改。
+- 收回不要撤销码，锁住时也能收回。
+- 同一系统账户下的其他程序有这台电脑的凭据，但没有撤销码，所以**不能给权限**。它仍能收回权限、领取已获准的信，也能改本机记录。它若能监视你的键盘或屏幕，也能得到撤销码。
+- 撤销码只在终端里输入，不显示，不进参数、日志或磁盘。没有终端就不能给权限。
+- 答复丢失后，用同样的内容再来一次，得到同一份权限。
 
 ## 一次性领取
 

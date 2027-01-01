@@ -9,10 +9,10 @@ in this file knows a real gateway or a real assistant:
 
   box        letters() -> dict(id,key,sender,stored,until,body), local. identity(), now(), senders(), can
              asked(letters) -> {id: dict(wants,state,right)}, permit(letter,claim) -> dict(state,right,at,claim,now)
-             allow(kind,sender) -> dict(id,since), disallow(kind,sender) -> dict(stopped,permitted)
+             rights() -> [dict(id)], allow(kind,sender,code) -> dict(id,since), disallow(kind,sender) -> dict(stopped,permitted)
              answer(letter,text) raises Refused if certainly not sent, Unsure if nobody knows. Times are those of the gateway.
              Everything but the local ones raises Away if there was no answer, and then nothing is decided.
-  assistant  version(), if it has one, does whatever takes time before the gateway is asked. outcome(key), if it has one, says in
+  assistant  prepare(order), if it has one, does whatever takes time or can be refused before the gateway is asked. outcome(key), if it has one, says in
              ["why"] why there is no answer. proves, has(target), give(order), observe(order) -> [dict(key,target,kind,source,data)]
              give() raises Refused only if it is certain that nothing was handed over. Anything else it raises means: not known."""
 import json
@@ -33,6 +33,8 @@ DAILY=1000                      # The most letters a day that the owner can allo
 LONGEST=4000                    # Characters of one letter. A longer answer is not cut without a word, it is not sent.
 # queued: the assistant took it in. answered: a final answer of the very run. visible: it is there in the session the owner chose.
 # exited: a process ended, which says nothing about whether anything was done. None of them stands for another.
+# Reasons that lie in the letter itself. Waiting does not help, so they are final. The others can be put right.
+LASTING={"too_large","unreadable_letter","kind","limits"}
 EVIDENCE=("queued","answered","visible","exited")
 
 
@@ -44,6 +46,13 @@ class Refused(Exception):
     """Certain: nothing was handed over, or nothing was sent."""
 
 
+class Denied(Stop):
+    """The gateway has said no, and nothing was changed there. `more` is what it added, for example the attempts that are left."""
+    def __init__(self,code,more):
+        super().__init__(code)
+        self.more=more
+
+
 class Unsure(Exception):
     """A reply that may have arrived or not."""
 
@@ -53,9 +62,16 @@ def clock():
     return time.clock_gettime(getattr(time,"CLOCK_BOOTTIME",time.CLOCK_MONOTONIC))
 
 
-def allow(store,box,kind,assistant=None,target=None,limits=None,sender=None):
+def given(box,kind,sender,code):
+    """Asked once more with the very same words if the answer got lost. The gateway then names the same right."""
+    try: return box.allow(kind,sender,code)["id"]
+    except Away: return box.allow(kind,sender,code)["id"]
+
+
+def allow(store,box,kind,assistant=None,target=None,limits=None,sender=None,code=None):
     """The owner allows one kind for letters of one sender, from this moment of the gateway's clock on, here and over there. Doing
-    it again starts again."""
+    it again starts again. `code` asks the person for the revocation code, and only when everything else is settled. It is handed to
+    the gateway and kept nowhere."""
     need(kind in KINDS,"bad_kind")
     need(kind in box.can,"gateway_cannot_authorise")
     if kind in TRIGGERS:
@@ -64,17 +80,23 @@ def allow(store,box,kind,assistant=None,target=None,limits=None,sender=None):
     if kind==SESSION: need(target and assistant.has(target),"target_gone")
     if kind==NEW: need(isinstance(limits,dict) and set(limits)=={"seconds","tokens"} and all(type(x) is int and x>0 for x in limits.values()),"bad_limits")
     need(box.identity()==store.bot()["identity"],"identity_changed")
-    there=None
+    there,asked=None,False
     try:
         if kind in TRIGGERS:
             senders=box.senders()
             need(sender in senders if sender else len(senders)==1,"which_sender")
             sender=sender or senders[0]
-            # A right from before is ended first, so that nothing that was asked for under it can pass for new.
-            box.disallow(kind,sender)
-            there=box.allow(kind,sender)["id"]
+            before={r["id"] for r in box.rights()}
+            secret=code()
+            asked=True
+            there=given(box,kind,sender,secret)
+            # A right from before is ended, so that nothing that was asked for under it can pass for new. Not earlier: with a wrong
+            # code everything stays as it was.
+            if there in before:
+                box.disallow(kind,sender)
+                there=given(box,kind,sender,secret)
         since=box.now()
-    except Away: raise Stop("gateway_away") from None
+    except Away: raise Stop("allow_open" if asked else "gateway_away") from None
     with store.step():
         need(store.bot()["removed"] is None,"not_registered")
         store.db.execute("INSERT OR REPLACE INTO grants VALUES(?,?,?,?,?,?,?,?)",(kind,sender or "",secrets.token_hex(16),since,there,
@@ -193,8 +215,9 @@ class Connector:
             until=self.store.spent(self.box.now())[1]
             if until: return self.hold(letter,"daily_limit",until)
             # May take longer than a yes from over there is good for, and may fail. Nothing was asked or handed over yet.
-            try: getattr(assistant,"version",lambda:None)()
-            except Refused as e: return self.hold(letter,str(e))
+            order=dict(key=letter["id"],kind=kind,target=here["target"],limits=here["limits"],body=letter["body"])
+            try: getattr(assistant,"prepare",lambda order:None)(order)
+            except Refused as e: return self.keep(letter,kind,str(e)) if str(e) in LASTING else self.hold(letter,str(e))
             except Exception as e:
                 self.report("not_ready",letter=letter["id"],cause=type(e).__name__)
                 return self.hold(letter,"not_ready")
@@ -207,7 +230,6 @@ class Connector:
         # An earlier question of this same run got through after all. It certainly handed nothing over, and by now it is too late.
         if asked["state"]!="waiting" or said["claim"]!=mine[-1] or clock()-began>FRESH: return self.keep(letter,kind,"late")
         if not self.claim(letter,kind,here,said,began): return
-        order=dict(key=letter["id"],kind=kind,target=here["target"],limits=here["limits"],body=letter["body"])
         try: assistant.give(order)
         except Refused as e: return self.settle(letter["id"],"refused",str(e))
         except Exception as e: return self.settle(letter["id"],"unknown","no_word:"+type(e).__name__)

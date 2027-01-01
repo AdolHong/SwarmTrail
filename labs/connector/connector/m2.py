@@ -11,7 +11,7 @@ LAB=Path(__file__).resolve().parents[2]/"workers-inbox"
 if str(LAB) not in sys.path: sys.path.append(str(LAB))
 from studio import endpoint,limits,link
 
-from connector.core import KINDS,Away,Refused,Unsure
+from connector.core import KINDS,Away,Denied,Refused,Unsure
 from connector.store import Stop
 
 STATES=("refused","waiting","permitted","stopped","expired","cancelled")
@@ -39,11 +39,15 @@ class M2Box:
         return self.end.rows("""SELECT id,key,endpoint AS sender,stored,until,body,in_reply_to FROM received
             WHERE state='acked' AND id NOT IN (SELECT note FROM doubts)""")
 
-    def call(self,op,*fields,**data):
+    def call(self,op,*fields,told=(),**data):
+        """`told` are the refusals that the person has to hear. Any other one counts as no answer, and nothing is decided."""
         try:
             self.end.connect()
             said=self.end.api(dict(data,op=op))
-        except (link.Error,OSError): raise Away from None
+        except link.Error as e:
+            if str(e) in told and link.verdict(e): raise Denied(str(e),e.more) from None
+            raise Away from None
+        except OSError: raise Away from None
         sure(isinstance(said,dict) and set(said)==set(fields))
         return said
 
@@ -98,8 +102,9 @@ class M2Box:
         sure(isinstance(said,list) and all(isinstance(r,dict) and number(r.get("id")) for r in said))
         return [r for r in said if r.get("receiver")==self.identity()]
 
-    def allow(self,kind,sender):
-        said=self.call("allow","sender","kind","id","since","now",sender=sender,kind=kind)
+    def allow(self,kind,sender,code):
+        said=self.call("allow","sender","kind","id","since","now",told=("wrong_code","code_locked","endpoint_unavailable","daily_limit","revoked"),
+                       sender=sender,kind=kind,code=code)
         sure(said["sender"]==sender and said["kind"]==kind and number(said["id"]) and type(said["since"]) is int)
         return said
 

@@ -27,6 +27,6 @@ def lossy(self,data,**kw):
 
 m2.link.Link.api=lossy
 helper=Assistant(Path.home()/"helper",mode=os.environ.get("MODE","answer"))
-code=cli.main(assistants={"standin":helper},ask=print)
+code=cli.main(assistants={"standin":helper},ask=print,code=lambda:sys.stdin.readline().strip())
 for child in helper.children.values(): child.wait()
 sys.exit(code)

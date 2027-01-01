@@ -121,6 +121,18 @@ class Adapter(unittest.TestCase):
         self.assertFalse((self.home/"env.json").exists())
         self.assertEqual(self.front.seen,[])
 
+    def test_the_same_is_refused_before_the_gateway_is_asked_and_again_when_it_counts(self):
+        h=self.helper("env")
+        self.assertEqual(h.prepare(self.order())[1],standin_claude.VERSION)
+        for code,change in (("too_large",dict(tokens=1000)),("too_large",dict(body="字"*6000,tokens=10**9))):
+            for step in (h.prepare,h.give):
+                with self.subTest(code),self.assertRaisesRegex(Refused,"^"+code+"$"): step(self.order(**change))
+        h.prepare(self.order())
+        standin_claude.make(self.root,"env",version="9.9.10")       # Another program since it was prepared.
+        for step in (h.give,h.prepare):
+            with self.assertRaisesRegex(Refused,"^version_not_proven$"): step(self.order())
+        self.assertFalse((self.home/"env.json").exists()); self.assertFalse((self.root/"records").exists())
+
     def test_changed_switches_are_not_the_proven_ones(self):
         proven={standin_claude.VERSION:new.fingerprint()}
         for what in (patch.object(new,"FLAGS",[x for x in new.FLAGS if x!="--safe-mode"]),patch.dict(new.ENV,CLAUDE_CODE_MAX_RETRIES="1"),
@@ -263,6 +275,18 @@ class WithConnector(Connected):
         self.assertEqual(len(self.front.seen),1)
         self.assertIn("同一次处理里有最终答复",self.ok("status","anna"))
         self.assertEqual(self.mail(),[("l1","虚构答复")])
+
+    def test_neither_a_letter_too_large_nor_a_program_not_proven_uses_up_the_gateway(self):
+        with patch.object(new.ClaudeNew,"proves",frozenset(core.NEEDED["new"])):
+            self.claude.name="standin"
+            self.ok("enable","anna","new","--assistant","standin","--seconds","20","--tokens","100000")
+            self.gate.letter("big","new",body="字"*6000); self.work(helper=self.claude)
+            self.assertEqual((self.state("big",ONE),self.gate.state("big")),(("kept","too_large"),"waiting"))
+            self.claude.proven={}
+            self.gate.letter("l1","new"); self.work(2,helper=self.claude)
+            self.assertEqual((self.state("l1",ONE),self.gate.state("l1")),(None,"waiting"))
+            self.assertIn("没有通过实验",self.ok("status","anna"))
+        self.assertEqual(self.front.seen,[])
 
     def test_what_went_wrong_is_shown_and_a_missing_program_uses_up_nothing(self):
         with patch.object(new.ClaudeNew,"proves",frozenset(core.NEEDED["new"])):

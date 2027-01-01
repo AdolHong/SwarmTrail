@@ -24,7 +24,14 @@ export class IssuedMailbox extends Real {
 export default {async fetch(req,env) {
   const url=new URL(req.url)
   if(url.pathname!=='/_test') return service.fetch(req,env)
-  const m=await req.json(), box=m.pairing && env.MAIL.getByName(m.pairing)
+  const m=await req.json()
+  // Whole requests, one after the other, each through the front door. Only the way from the tests to here is shared.
+  if(m.several) {
+    const out=[]
+    for(const x of m.several) { const r=await service.fetch(new Request(x.url,x.init),env); out.push({status:r.status,text:await r.text()}) }
+    return Response.json(out)
+  }
+  const box=m.pairing && env.MAIL.getByName(m.pairing)
   if(m.ahead!==undefined) ahead=m.ahead
   if(m.hold!==undefined) hold=m.hold
   if(m.tick) await box.tick()
@@ -68,13 +75,19 @@ export async function service(t,modules=MODULES) {
     p.opening=(x={})=>({op:'open',grants:names.map(n=>p.ends[n].grant),issuer:p.ends['bot-a'].id,code:sha('swarmtrail-revoke\n'+p.id+'\n'+p.code),conversation:p.conversation,...x})
     return p
   }
-  const ask=async(who,body,status=200,{path='/v1',headers={},method='POST'}={})=>{
-    const r=await mf.dispatchFetch(ORIGIN+path,{method,...(method==='POST'?{body:JSON.stringify(body)}:{}),headers:{'Content-Type':'application/json','X-SwarmTrail-Version':VERSION,
-      ...(who?.k?{Authorization:'Bearer '+who.k}:{}),...(who?.grant?{'X-SwarmTrail-Grant':who.grant}:{}),...headers}})
+  const sent=(who,body,{headers={},method='POST'}={})=>({method,...(method==='POST'?{body:JSON.stringify(body)}:{}),headers:{'Content-Type':'application/json','X-SwarmTrail-Version':VERSION,
+    ...(who?.k?{Authorization:'Bearer '+who.k}:{}),...(who?.grant?{'X-SwarmTrail-Grant':who.grant}:{}),...headers}})
+  const ask=async(who,body,status=200,{path='/v1',...how}={})=>{
+    const r=await mf.dispatchFetch(ORIGIN+path,sent(who,body,how))
     const text=await r.text()
     assert.equal(r.status,status,(body?.op??'')+' '+text.slice(0,200))
     return text?JSON.parse(text):{}
   }
+  /** [who, body, status] each, strictly in this order, in one trip. */
+  const several=async calls=>(await lever({several:calls.map(([who,body])=>({url:ORIGIN+'/v1',init:sent(who,body)}))})).map(({status,text},i)=>{
+    assert.equal(status,calls[i][2]??200,calls[i][1].op+' '+text.slice(0,200))
+    return JSON.parse(text)
+  })
   const paired=async names=>{ const p=pairing(names); await ask(p.owner(),p.opening()); return p }
   /** A mailbox of its own, past the book that allows one at a time. Only so can many be looked at together. */
   const aside=async names=>{
@@ -100,5 +113,5 @@ export async function service(t,modules=MODULES) {
   }
   const ack=(p,who,...notes)=>ask(p.ends[who],{op:'ack',notes:notes.map(({id,digest})=>({id,digest}))})
   const status=async(p,who,...keys)=>(await ask(p.ends[who],{op:'status',keys})).notes
-  return {ask,pairing,paired,aside,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
+  return {ask,several,pairing,paired,aside,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
 }
