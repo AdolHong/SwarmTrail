@@ -103,6 +103,55 @@
     ]
    },
    {
+    "file": "limits.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "letters: 31, 32 and not 33, and nobody else is touched",
+     "workerd: letters: 31, 32 and not 33, and nobody else is touched",
+     "24 hours: each place comes back at its own moment, not a millisecond before",
+     "workerd: 24 hours: each place comes back at its own moment, not a millisecond before",
+     "replies: eight in one exchange from both sides, and never again",
+     "workerd: replies: eight in one exchange from both sides, and never again",
+     "receivers: four, and five get nothing at all",
+     "workerd: receivers: four, and five get nothing at all",
+     "passing on: two hands, each time one less, and an answer goes no further than its question",
+     "workerd: passing on: two hands, each time one less, and an answer goes no further than its question",
+     "passing on: one copy reaches four, in however many parts, and the copy of another counts for itself",
+     "workerd: passing on: one copy reaches four, in however many parts, and the copy of another counts for itself",
+     "waking: three in ten minutes, twelve in 24 hours, and the letter arrives all the same",
+     "workerd: waking: three in ten minutes, twelve in 24 hours, and the letter arrives all the same",
+     "waking and letters: neither uses up the other",
+     "workerd: waking and letters: neither uses up the other",
+     "two programs that answer each other stop, through restarts, new exchanges and days, and people go on",
+     "workerd: two programs that answer each other stop, through restarts, new exchanges and days, and people go on",
+     "three programs in a circle stop as well",
+     "workerd: three programs in a circle stop as well",
+     "a cause that the gateway cannot see wakes nobody, and the letter arrives",
+     "workerd: a cause that the gateway cannot see wakes nobody, and the letter arrives",
+     "automatic letters take half, and the other half stays for people",
+     "workerd: automatic letters take half, and the other half stays for people",
+     "an end tightens one person, one direction or one kind, and nobody else notices",
+     "workerd: an end tightens one person, one direction or one kind, and nobody else notices",
+     "only waking paused: what waits stops, letters go, nothing is made up for later, and every change is on record",
+     "workerd: only waking paused: what waits stops, letters go, nothing is made up for later, and every change is on record",
+     "closing is always possible, only opening is counted",
+     "workerd: closing is always possible, only opening is counted",
+     "the same number again is looked up, also when no place is left",
+     "workerd: the same number again is looked up, also when no place is left",
+     "a clock set back gives no place back early and locks nobody out for longer than a day",
+     "workerd: a clock set back gives no place back early and locks nobody out for longer than a day",
+     "a stop between the letter and its count leaves neither",
+     "workerd: a stop between the letter and its count leaves neither",
+     "at the same moment, as many get in as there are places",
+     "workerd: at the same moment, as many get in as there are places",
+     "control: an ordinary week of two people and their assistants is never refused",
+     "workerd: control: an ordinary week of two people and their assistants is never refused",
+     "the numbers are those of the rules for more than two",
+     "failure controls: each rule broken is noticed by its own scene",
+     "failure controls in workerd: outside one transaction too many get in, and a stop leaves a letter without a count"
+    ]
+   },
+   {
     "file": "mac.test.mjs",
     "seconds": 90,
     "cases": [
@@ -1161,6 +1210,7 @@
   "issued-local.mjs": "imported or started by other files",
   "issued-service.mjs": "imported or started by other files",
   "letters_case.py": "imported or started by other files",
+  "limits-host.mjs": "imported or started by other files",
   "newcomer_case.py": "imported or started by other files",
   "outside.py": "imported or started by other files",
   "page_action.mjs": "imported or started by other files",
@@ -1370,6 +1420,32 @@
      "Person.test_commands_and_desk_are_refused_and_leave_everything_as_it_was",
      "Person.test_what_another_version_left_is_refused_and_no_byte_of_it_changes",
      "Constants.test_both_sides_carry_the_same_number_and_compare_it_in_one_place"
+    ]
+   }
+  },
+  "how much may be sent, and how often an assistant may be woken": {
+   "cases": {
+    "limits.test.mjs": [
+     "workerd: letters: 31, 32 and not 33, and nobody else is touched",
+     "workerd: 24 hours: each place comes back at its own moment, not a millisecond before",
+     "workerd: replies: eight in one exchange from both sides, and never again",
+     "workerd: receivers: four, and five get nothing at all",
+     "workerd: passing on: two hands, each time one less, and an answer goes no further than its question",
+     "workerd: passing on: one copy reaches four, in however many parts, and the copy of another counts for itself",
+     "workerd: waking: three in ten minutes, twelve in 24 hours, and the letter arrives all the same",
+     "workerd: waking and letters: neither uses up the other",
+     "workerd: two programs that answer each other stop, through restarts, new exchanges and days, and people go on",
+     "workerd: three programs in a circle stop as well",
+     "workerd: a cause that the gateway cannot see wakes nobody, and the letter arrives",
+     "workerd: automatic letters take half, and the other half stays for people",
+     "workerd: an end tightens one person, one direction or one kind, and nobody else notices",
+     "workerd: only waking paused: what waits stops, letters go, nothing is made up for later, and every change is on record",
+     "workerd: closing is always possible, only opening is counted",
+     "workerd: the same number again is looked up, also when no place is left",
+     "workerd: a clock set back gives no place back early and locks nobody out for longer than a day",
+     "workerd: a stop between the letter and its count leaves neither",
+     "workerd: at the same moment, as many get in as there are places",
+     "workerd: control: an ordinary week of two people and their assistants is never refused"
     ]
    }
   }
