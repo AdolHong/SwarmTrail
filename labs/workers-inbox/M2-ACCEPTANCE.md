@@ -61,11 +61,14 @@
 | 零派活、零助手启动、零模型调用 | `test_update.py`：`what_is_sent_is_the_letters_program_alone`。`issued.test.mjs`：`no public way in…`。收信程序只有存和签收两个动作 | 真机进程清单 |
 | **长期配对**　跨过两小时、隔几天、重启都不重配 | `mailbox.test.mjs`：首条把时钟拨快 5 天并重启。`local_issued.py` 两台和网关各重启一次 | **真实时长一次都没有**，拨快时钟不能代替 |
 | **撤销后的显示**　「已上线」只凭这次连接的确认，已撤销优先，不与在线并列，输入的原文保留 | `local_revoked.py` 5 场。`test_pairing.py`：`online_is_said_only…`、`the_words_come_back…`。`local_page.py` 第 8 项 | 真机 |
+| **换新 Mac**　待批准、待接入时不访问旧服务，不启动旧收信，写明在接哪个服务和下一步。换之前提醒旧信，接入后写明自动上线是开还是关 | `local_recovery.py` 两个替身服务，每个阶段各命令和网页，中途重启。`test_place.py` 逐种列出目录、登记和配对的组合 | 真机 |
+| **进错程序目录**　会改动本机的命令和网页动作都先核对目录和配对是不是同一个服务，不是就在动作之前停下，写明正确的目录。已批准的登记不受影响 | `local_folders.py` 各阶段在新旧目录里执行各命令和网页动作，前后逐字节比较状态文件，核对收信进程、自动上线和两个服务的请求数 | 真机 |
+| **旧目录是早期版本的换机**　照说明先停好再改名，旧入口起不来；没停好、同名已存在、状态读不出都停下，什么都不改 | `local_switch.py` 用真的 404307c 走完整次换机，逐个试旧入口。`test_switch.py` 直接取说明里的两条命令运行 | 真机，真实的 systemd |
 | 动作返回的那一次就带最新结论，不等下一轮刷新，草稿保留 | `local_action.py` 在真实无头浏览器里，两台各走查询、取消、撤销后查询。`test_pairing.py`：`every_action_on_the_page…` | 真机 |
 | 「已上线」只来自这次启动之后、网关对这条连接的确认。没问到、分不出先后都写待确认，带时间 | `local_start.py` 真实回环，两个方向。`test_pairing.py`：`online_after_a_start…`、`what_came_last…`、`start_tells_what_is_on_record…` | 真机 |
 | 互相矛盾的答复不采纳、不签收，牵涉的都写待核，限次再查，拿到相容的记录后恢复 | `test_sequences.py`：1200 个随机序列和点名的场景 | 真机。一个序列里两次以上的矛盾 |
 | 取自本机记录的状态带看到的时间，过时写待确认，命令行和网页一致 | `test_pairing.py`：`whatever_is_shown_from_memory…`。`local_page.py` 第 1、6 项 | 真机 |
-| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
+| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包。`test_unpack.py`：没有 unzip 也能解包，内容和权限与 unzip 相同，不该解的都停下、不留半份 | Mac 上执行 |
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
 | **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 到期只用过模拟时钟。缺：真实平台的定时清理 |
 | **清理后还留什么**　消息记录清除，服务运行标记保留到删除服务，两处存储逐字段与[程序规则](LOCAL-ISSUER.md#云端留多久)相同 | `issued.test.mjs`：`what is left after the last clean-up…` | 真实平台 |

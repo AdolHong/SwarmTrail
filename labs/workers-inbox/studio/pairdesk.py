@@ -8,7 +8,7 @@ import webbrowser
 
 from studio import page
 from studio.endpoint import Endpoint,LONGEST
-from studio.shown import Letters,called
+from studio.shown import Letters,Misplaced,called
 from studio.link import Error,need
 from studio.pair import HINTS,ISSUED,cancel,receipt,twice
 from studio.original import when
@@ -34,6 +34,7 @@ class Handler(page.Page):
             if m["op"]=="view": return self.output(state(end))
             said=""
             with self.server.turn:
+                Letters(end).place.check(m["op"])
                 if m["op"]=="say": Endpoint(self.server.cfg).say(m["body"],m["reply"])
                 elif m["op"] in ("receipt","cancel"): said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])
                 else: raise Error("invalid_request")
@@ -41,7 +42,7 @@ class Handler(page.Page):
         except Error as e:
             # `kept`: the note is on this machine under its number, so the page may let go of the text. Otherwise it holds on to it.
             key=getattr(e,"key",None)
-            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+twice(end) if key else Letters(end).why(str(e)) or ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
+            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+twice(end) if key else str(e) if isinstance(e,Misplaced) else Letters(end).why(str(e)) or ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
             self.output(dict(state(end),error=text,kept=bool(key)),200)
         except (KeyError,TypeError,ValueError,RecursionError): self.output({"error":"invalid_request"},400)
 

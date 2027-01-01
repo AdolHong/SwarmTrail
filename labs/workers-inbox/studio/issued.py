@@ -15,7 +15,7 @@ import sys
 
 from studio import answers,host,link,provision,real
 from studio.endpoint import ACTIVE,Endpoint,config
-from studio.shown import REINSTALL,called
+from studio.shown import REINSTALL,called,site
 from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure
 
 PART="[A-Za-z0-9_-]+"
@@ -169,14 +169,22 @@ def bundle():
     path=secure(link.BASE/"bundles")/(OTHER+".zip")
     path.unlink(missing_ok=True)
     info=dict(v=2,version=link.VERSION,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=OTHER)
-    made=pair.packed(path,{"service.json":info},provision.release(pair.FILES)[1],wheel)
-    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上执行下面一整行。摘要相符才会解包。看到 FAILED 或「失败」就停下，不要继续安装，请重新传一次。\n\n"+unpacking(made["sha256"])+"\n")
+    made=pair.packed(path,{"service.json":info},provision.release([*pair.FILES,UNPACK])[1],wheel)
+    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上整段粘贴下面这一行，不用改任何字。摘要相符才会解包。看到「已解包」才继续，看到别的就停下：\n  STOP: … not found  主目录里没有 "+OTHER+".zip，先把它传过去\n  FAILED, wrong SHA-256  文件传坏了，没有解包，重新传一次\n  「停下」开头的中文  照它说的做\n\n"+unpacking(made["sha256"])+"\n")
     return made
 
 
+UNPACK="studio/unpack.py"
+
+
 def unpacking(sha256):
-    """For the shell of the other computer. Nothing is unpacked unless the file is the very one that was made here."""
-    return "(cd ~ && echo '"+sha256+"  "+OTHER+".zip' | sha256sum -c -) && unzip -q ~/"+OTHER+".zip -d ~/swarmtrail && chmod 700 ~/swarmtrail"
+    """For the shell of the other computer, which may have nothing but Python. The file is read once. Nothing of it is run or
+    unpacked unless those bytes are the very ones that were made here. One line, in single quotes, without a quote or a ! inside, and in
+    ASCII alone: an old shell in another locale spoils the rest when it is pasted. What it says in English is explained on the Mac."""
+    return ("python3 -I -B -c 'import hashlib,io,os,sys,zipfile;p=os.path.expanduser(\"~/"+OTHER+".zip\");"
+            "os.path.isfile(p) or sys.exit(\"STOP: "+OTHER+".zip not found in home directory\");b=open(p,\"rb\").read();"
+            "hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(\""+OTHER+".zip: FAILED, wrong SHA-256, not unpacked\");"
+            "exec(zipfile.ZipFile(io.BytesIO(b)).read(\""+UNPACK+"\"));unpack(b)' "+sha256)
 
 
 def package():
@@ -206,9 +214,12 @@ def join():
     link.wheel()
     secure(link.BASE)
     secure(HOME)
-    if not answer_file().exists() or read(answer_file())["service"]!=info["service"]:
-        save(answer_file(),dict(service=info["service"],key=secrets.token_urlsafe(32),endpoint=gen()))
+    was=read(answer_file()) if answer_file().exists() else None
+    again=bool(was) and was["service"]==info["service"]
+    if not again: save(answer_file(),dict(service=info["service"],key=secrets.token_urlsafe(32),endpoint=gen(),url=info["url"],program=str(PACKAGE)))
     mine=read(answer_file())
+    if was: provision.trace("以前登记过。下面还是同一行，没有换密钥，已经批准的也照样有效。" if again else "原来那份登记是给服务 "+str(was["service"])[:8]+" 的，已经用不上，以这一次为准。")
+    provision.trace(pair.placed().text+"\n")
     provision.trace("本机指纹 "+mark(proof(mine["key"]))+"。把下面一行交给 Mac，请和 Mac 批准时显示的指纹核对。")
     return dict(v=2,service=info["service"],self=info["self"],endpoint=mine["endpoint"],system=system(),proof=proof(mine["key"]))
 
@@ -226,7 +237,7 @@ def receipt(rec,x):
 
 def prepare(info,pairing,endpoint,conversation,identity,secret,grant):
     """The folder of one pairing on this machine. The caller decides whether it becomes the current one."""
-    cfg=dict(space=pairing,version=link.VERSION,url=info["url"],local=info["local"],self=identity,endpoint=endpoint,conversation=conversation,
+    cfg=dict(space=pairing,version=link.VERSION,url=info["url"],local=info["local"],self=identity,endpoint=endpoint,conversation=conversation,program=str(PACKAGE),
              issued=dict(service=info["service"],kid=info["kid"]))
     home=folder(pairing)
     save(home/"token",secret)
@@ -243,9 +254,16 @@ def enter(cfg):
         Endpoint(old,offline=True).stop()
         if host.service_path(old).exists():
             host.autostart(old,False)
-            provision.trace("旧配对的开机自动上线已关闭。新配对默认不开，需要时执行 pair autostart on。")
+            provision.trace("旧配对的登录后自动上线已关闭。")
+        provision.trace("以前配对里收到的信，没有命令或网页能看了，记录还在本机。自己写的，用 pair receipt 加编号仍能查。")
     save(ACTIVE,cfg["space"])
-    return Endpoint(cfg).start()
+    return online(cfg)
+
+
+def online(cfg):
+    how=Endpoint(cfg).start()
+    provision.trace("登录后自动上线  "+("开。要关闭，执行 pair autostart off。" if host.service_path(cfg).exists() else "关。要不要打开由你决定，打开用 pair autostart on。"))
+    return how
 
 
 def code():
@@ -287,7 +305,7 @@ def approve(answer,ask):
         from studio import install
         install.recheck(rec)
     x=receipt(rec,answer())
-    provision.trace("将把这台 Mac 和下面这台电脑配对：\n  "+called(x["self"])+"  "+x["system"]+"  指纹 "+mark(x["proof"])+
+    provision.trace("将把这台 Mac 和下面这台电脑配对，用的服务是  "+site(rec["url"],rec["service"])+"\n  "+called(x["self"])+"  "+x["system"]+"  指纹 "+mark(x["proof"])+
         "\n一次配对，一直有效，直到你撤销其中一台。两台之间建立一个对话，互相可以留言。\n系统名称由对方自报，请核对指纹。输入 yes 继续，其他输入都会放弃。")
     need(ask().strip()=="yes","not_confirmed")
     link.wheel()
@@ -341,7 +359,7 @@ def accept(grant):
     info=package()
     c=content(grant)
     need(c["aud"]==info["service"],"wrong_service")
-    if ACTIVE.exists() and read(ACTIVE)==c["pairing"]: return Endpoint(config()).start()
+    if ACTIVE.exists() and read(ACTIVE)==c["pairing"]: return online(config())
     need(answer_file().exists(),"join_first")
     mine=read(answer_file())
     need((c["identity"],c["endpoint"],c["key"])==(info["self"],mine["endpoint"],proof(mine["key"])),"grant_not_mine")
@@ -353,9 +371,9 @@ def accept(grant):
     except BaseException:
         shutil.rmtree(folder(c["pairing"]))     # The key stays in its own file, so the same grant can be tried again.
         raise
-    online=enter(cfg)
+    how=enter(cfg)
     answer_file().unlink()
-    return online
+    return how
 
 
 # Out again

@@ -571,6 +571,11 @@ class Pairing(Case):
 
     def test_every_place_says_the_same_about_what_is_over_and_what_to_do_next(self):
         """Who is out, seen from either computer, known before or learned from the refusal itself."""
+        # The program folder of the Linux has the package of this very service. A Mac has none.
+        folder=self.root/"folder"
+        folder.mkdir()
+        (folder/"service.json").write_text(json.dumps(dict(service=endpoint.config()["issued"]["service"],url=endpoint.config()["url"])))
+        self.enterContext(patch.object(link,"PACKAGE",folder))
         server=pairdesk.build(endpoint.config())
         Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close)

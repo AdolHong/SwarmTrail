@@ -11,10 +11,10 @@ import sys
 from zipfile import ZipFile,ZIP_DEFLATED
 
 from agents.agent import encoded
-from studio import host,issued,link,provision,real
+from studio import endpoint,host,issued,link,provision,real
 from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
-from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,called,then,told,waiting
+from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,Place,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
 FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk","machine")),
@@ -72,6 +72,7 @@ def say(end,text,reply=None,ttl=None,yes=False,only=None):
         need(ttl is None or 5<=ttl<=MOST,"bad_ttl")
         shown=Letters(end)
         need(not shown.barred,shown.barred)
+        if shown.place.text: provision.trace(shown.place.text+"\n")
         original=None
         if reply is not None:
             found=[r["id"] for r in shown.received if re.fullmatch("[0-9a-f]{4,32}",reply) and r["id"].startswith(reply)]
@@ -102,10 +103,30 @@ def say(end,text,reply=None,ttl=None,yes=False,only=None):
 def missed(e): return "网关的答复和本机记录对不上，无法核实，没有采用。" if str(e)=="incomplete_receipt" else "这次没有问到网关。"
 
 
+def placed():
+    """Where this computer stands at this moment, also when it has no pairing yet."""
+    try: return Letters(Endpoint(config(old=True),offline=True)).place
+    except Error as e:
+        if str(e)!="not_paired_here": raise
+        return Place()
+
+
+def paired(): return endpoint.ACTIVE.exists()
+
+
+def also(result):
+    """What a command that acts on the pairing adds where the person may mean another one."""
+    return "\n".join(filter(None,[result,placed().text]))
+
+
 def receipt(key):
     """What became of a note, by its number. From the records here, and from the gateway while it still has one. Never sends."""
     need(re.fullmatch(ID,key),"need_key")
     end,row=find(key)
+    place=placed()
+    quiet=place.quiet
+    unasked="正在换到新配对，没有去问旧配对的服务。" if place.moving else "这个程序目录不是现在这个配对的，没有去问服务。"
+    if not row and quiet and paired(): return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。"+unasked
     if not row:
         end=Endpoint(config())
         known=end.known(key)
@@ -114,6 +135,7 @@ def receipt(key):
     except Error: current=None
     asked=""
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
+    elif quiet: asked="只查了本机记录。"+unasked
     elif not end.get("ended") and row in Letters(end).unsettled():
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+twice(end) if row["tried"] else "。")
@@ -158,17 +180,23 @@ def inbox():
 
 
 def status():
+    place=placed()
+    if place.stage in ("waiting","misplaced","unclear") and not paired(): return place.text
     cfg=config(old=True)
     end=Endpoint(cfg,offline=True)
+    auto="登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关")
+    if place.quiet:
+        whose="旧配对的" if place.moving else "现在这个配对的"
+        return "\n".join([*Letters(end).lines(),whose+"收信程序  "+("在运行" if end.running() else "没有运行"),whose+auto,*["这次只看了本机记录，没有去问服务。"]*(not place.moving)])
     try:
         if not end.get("ended"): Endpoint(cfg).look()
         old=""
     except Error as e: old=missed(e)+"以下是本机最后知道的。（"+str(e)+"）"
     shown=Letters(end)
-    return "\n".join(filter(None,[old,*shown.lines(),"本机  "+called(cfg["self"])+"，"+shown.standing,
-        "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.ended else "，用 pair start")),
+    return "\n".join(filter(None,[old,*shown.lines(),"当前配对  "+shown.place.site,"本机  "+called(cfg["self"])+"，"+shown.standing,
+        "收信程序  "+("在运行" if shown.running else "没有运行"+("" if shown.barred else "，用 pair start")),
         *("对方  "+name+"，"+text for name,text in shown.peers),
-        "登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关"),shown.room("今天还能写  {left} / {max} 条")]))
+        auto,shown.room("今天还能写  {left} / {max} 条")]))
 
 
 def autostart(on):
@@ -272,6 +300,7 @@ def run():
             need(args.yes,"confirm_required")
             args.text=piped()
     with returning(args),processing(args.op):
+        placed().check(args.op)
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
             from studio.setup import setup
@@ -292,11 +321,16 @@ def run():
         elif args.op=="accept": result=started(issued.accept(line("请粘贴 Mac 上 pair approve 输出的一整行。").strip()))
         elif args.op=="inspect": result=issued.inspect()
         elif args.op=="start":
+            need(not placed().stays,"not_joined_yet")
             cfg=config()
             host.route_for(cfg,Endpoint(cfg,offline=True).running())
             result=started(Endpoint(cfg).start())
-        elif args.op=="stop": result="已下线。配对不变，用 pair start 再上线。" if Endpoint(config(old=True),offline=True).stop() else "本来就没有上线。"
-        elif args.op=="autostart": result=autostart(args.on=="on")
+        elif args.op=="stop":
+            down=Endpoint(config(old=True),offline=True).stop()
+            result=also("本来就没有上线。" if not down else "已下线。停下的是旧配对的收信程序。" if placed().quiet else "已下线。配对不变，用 pair start 再上线。")
+        elif args.op=="autostart":
+            need(args.on=="off" or not placed().stays,"not_joined_yet")
+            result=also(autostart(args.on=="on"))
         elif args.op=="status": result=status()
         elif args.op=="revoke": result="\n".join(Letters(issued.revoke(args.which,line,hidden)).lines())
         elif args.op=="recode":
@@ -319,14 +353,16 @@ STARTED={"online":"已上线。","connecting":"正在连接，还没有确认。
 def started(how):
     """What this start has shown. Without a confirmation: what was seen last, and when."""
     end=Endpoint(config(),offline=True)
-    line,why=end.line(),Letters(end).why()
+    line=end.line()
     said=STARTED[how] if how!="doubtful" else (then("在线",line["at"]) if line else "待确认")+"。"+STARTED[how]
-    return said+("\n"+why if why else "")
+    return "\n".join([said,*Letters(end).says()])
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"
 PENDING_RELEASE="原发布结果未决。请保留原批准和登记，勿重发。先由所有者核对双方发布记录，再用 ./trail pair setup 核对未决项。只有确认未生效才能结清，结清后仍不能重发。"
 BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保留原登记。两台电脑互发留言请用 ./trail pair install。"
+# What these say depends on where this computer stands.
+PLACE=("not_joined_yet","not_paired_here","join_first")
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
@@ -384,6 +420,7 @@ ISSUED={
     "bad_receipt":"回执不完整，或不是给这个服务的。请在 Linux 上用这台 Mac 生成的程序包重新执行 pair join。",
     "wrong_package":"解包目录不是这个版本的配对程序包。请用 Mac 上 pair bundle 生成的那一份。",
     "missing_manifest":"当前目录不是配对程序包。请进入 Linux 上的解包目录再执行。",
+    "not_joined_yet":"旧配对已经结束，新的还没有接入，所以没有上线，也没有改动。请用 pair status 查看下一步。",
     "join_first":"这台电脑还没有登记。请先在解包目录执行 python3 -I -B trail pair join。",
     "not_paired_here":"这台电脑还没有配对。请先按 LOCAL-ISSUER.md 的「配对」一节完成。",
     "invalid_grant":"没有读到完整的凭证。请粘贴 Mac 上 pair approve 输出的一整行。",
@@ -500,7 +537,7 @@ def main():
     except Error as exc:
         code=str(exc)
         # A grant belongs to a pairing that is not the one on record here yet.
-        hint=(concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
+        hint=(placed().text if code in PLACE and sys.argv[1:2]!=["accept"] else "") or (concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
         if code=="unbound_write" and sys.argv[1:2]!=["setup"]: hint=DRILL
         hint=real.differs(exc)+hint if hint else hint
         if code in ("daily_limit","code_locked") and type(exc.more.get("next")) is int: hint+="　可再试的时间  "+when(exc.more["next"])
