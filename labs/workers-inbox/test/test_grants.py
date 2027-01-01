@@ -30,23 +30,23 @@ class Grants(Case):
     def setUp(self):
         super().setUp()
         for name,value in (("BASE",self.root/".local/share/swarmtrail/workers-lab"),("HOME",self.root/".local/share/swarmtrail/workers-lab/studio")): self.enterContext(patch.object(provision,name,value))
-        self.id,self.said={},[]
+        self.known,self.said={},[]
 
     def grant(self,**more):
         g=dict(id=gen(),subject=PEER,object=ME,action="wake.new",status="pending",asked=dict(resources=[TALK],until=None,uses=3),granted=None,used=0,made_at=STORED,approved_at=None,approved_via=None,
                closed_at=None,rejected=False,earlier=dict(same=[],similar=[]))
         g.update(more)
-        self.id[g["id"]]=g
+        self.known[g["id"]]=g
         return g
 
     def gate(self,decide=None,**other):
         def answer(m):
             if m["op"]=="view": return self.view()
             if m["op"] in other: return other[m["op"]](m)
-            if m["op"]=="grants": return dict(now=STORED,grants=list(self.id.values()),more=False)
+            if m["op"]=="grants": return dict(now=STORED,grants=list(self.known.values()),more=False)
             if m["op"]=="grant":
-                if m["id"] not in self.id: return Error("grant_unavailable",404)
-                return dict(now=STORED,grant=self.id[m["id"]],numbers=[m["id"]],versions=[],history=[dict(at=STORED,what="apply",result="pending",by=PEER,via=PEER)],counts=dict(notes=0,wakes=0,waiting=0,stopped=0,expired=0,cancelled=0),handed=[])
+                if m["id"] not in self.known: return Error("grant_unavailable",404)
+                return dict(now=STORED,grant=self.known[m["id"]],numbers=[m["id"]],versions=[],history=[dict(at=STORED,what="apply",result="pending",by=PEER,via=PEER)],counts=dict(notes=0,wakes=0,waiting=0,stopped=0,expired=0,cancelled=0),handed=[])
             return decide(m)
         return self.gateway(answer)
 
@@ -61,7 +61,7 @@ class Grants(Case):
         self.assertEqual((out.count("\n"),err,doc["exit_code"],set(doc)),(1,"",code,OUTER))
         return doc
 
-    def granted(self,m): return dict(now=STORED,result="granted",grant=dict(self.id[m["id"]],status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,approved_via=ME,earlier=None))
+    def granted(self,m): return dict(now=STORED,result="granted",grant=dict(self.known[m["id"]],status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,approved_via=ME,earlier=None))
 
     def test_everything_is_shown_before_the_yes_and_without_it_nothing_is_decided(self):
         before=gen()
