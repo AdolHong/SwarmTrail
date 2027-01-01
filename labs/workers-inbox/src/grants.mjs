@@ -277,8 +277,8 @@ export class Grants {
     if(u.status!=='waiting') return 'closed'
     const r=this.request(u.request)
     // A note goes by what counted when it was let in, a wake by what counts at the moment it is handed over.
-    this.run("UPDATE grant_uses SET status='delivered',version=?,at=?,ended=at,standing=?,turn=(SELECT coalesce(max(turn),0)+1 FROM grant_uses WHERE turn IS NOT NULL) WHERE id=?",
-      u.action==='contact'?u.version:r.version,this.now(),r.status,u.id)
+    this.run("UPDATE grant_uses SET status='delivered',version=?,at=?,ended=?,standing=?,turn=(SELECT coalesce(max(turn),0)+1 FROM grant_uses WHERE turn IS NOT NULL) WHERE id=?",
+      u.action==='contact'?u.version:r.version,this.now(),this.now(),r.status,u.id)
     return 'delivered'
   }
   /** The same for a wake that is let go once. `claim` is a number that the asking program has just made up. Whoever asks later gets

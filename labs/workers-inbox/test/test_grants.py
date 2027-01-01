@@ -13,6 +13,7 @@ from studio import grants as real,provision
 from studio.link import Error,gen
 
 class Anywhere:
+    text=""
     check=staticmethod(lambda op:None)
 
 
@@ -170,7 +171,7 @@ class Grants(Case):
 
 
 BROKEN={
-    "decides without a yes":('need(sys.stdin.readline(16).strip()=="yes","not_confirmed")\n    said,after','sys.stdin.readline(16)\n    said,after'),
+    "decides without a yes":('need(sys.stdin.readline(16).strip()=="yes","not_confirmed")\n    # Waking','sys.stdin.readline(16)\n    # Waking'),
     "says nothing about an earlier rejection":('if g["earlier"]["similar"]:','if 0:'),
     "says nothing about waking":('"只允许送留言，不会叫醒助手。"','""'),
     "a program gets past the code":('code=hidden() if command=="approve" and before["needs_code"] else None','code=hidden() if command=="approve" and before["needs_code"] and not args.json else None'),

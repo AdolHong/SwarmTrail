@@ -70,6 +70,7 @@ export async function follow(s,order) {
     else {
       const want=m.permit(claims[step]), got=await go([p.ends[B],{op:'permit',id:note?.id??uid(),claim:claims[step]},typeof want==='string'?(want==='not_signed'?409:404):200])
       if(typeof want==='string'?got.error!==want:got.state!==want.state || got.claim!==want.claim || got.right!==(ids[want.right]??null)) return order+': '+step+' '+JSON.stringify(got)
+      if(typeof want!=='string' && want.state!=='waiting' && !(got.at>0)) return order+': no time at '+step
       if(want.state==='permitted') {
         first??=JSON.stringify(got)
         if(JSON.stringify(got)!==first) return order+': another answer'
