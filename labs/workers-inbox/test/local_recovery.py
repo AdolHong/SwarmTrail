@@ -65,13 +65,14 @@ class Recovery(Trial):
                 outside.until_gone(g,10)
 
     def another(self):
-        """A service of its own, with its own storage, and a Mac that has never seen the other one."""
+        """A service of its own, with its own storage, and a Mac that has never seen the other one. It has the version of that Mac,
+        which installed it: another one would not be talked to."""
         n=str(len(self.doors)+1)
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             to=s.getsockname()[1]
         (self.root/("gw"+n)).mkdir()
-        gate=subprocess.Popen(["node","test/issued-local.mjs",str(to),str(self.root/("gw"+n))],cwd=LAB,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=dict(PATH=os.environ["PATH"],HOME=str(self.root)))
+        gate=subprocess.Popen(["node","test/issued-local.mjs",str(to),str(self.root/("gw"+n))],cwd=self.code["a"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=dict(PATH=os.environ["PATH"],HOME=str(self.root)))
         outside.children.append(gate)
         self.gates.append(gate)
         self.doors.append(Door(to))

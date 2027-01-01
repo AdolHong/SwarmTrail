@@ -45,9 +45,14 @@ class Trial(local_issued.Trial):
     def replies(self): return self.rows("a","SELECT in_reply_to,body FROM received ORDER BY rowid")
     def enable(self,typed=None,**more): return self.connect("b","enable","linux","session","--assistant","standin","--target","work",typed=(typed or self.paper.replace(" ",""))+"\n",**more)
     def again(self,later=0):
-        """Stopped hard and started again, with its clock further on by so many milliseconds."""
+        """Stopped hard and started again, with its clock further on by so many milliseconds. The receivers find back by themselves,
+        after up to a minute if it happens again and again. With the clock, which no real gateway does, they are started anew."""
+        if later:
+            for x in "ab": self.do(x,"stop")
         self.tell("again"+(" "+str(later) if later else "")+"\n")
-        self.until(lambda:self.online("a") and self.online("b"))
+        if later:
+            for x in "ab": self.do(x,"start")
+        self.until(lambda:self.online("a") and self.online("b"),75)
 
     def story(self):
         begun=time.monotonic()

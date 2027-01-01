@@ -33,7 +33,7 @@ import sys
 sys.path.insert(0,sys.argv[1])
 from studio.endpoint import Endpoint,config
 end=Endpoint(config())
-for i in range(23): end.say('多条 '+str(i))
+for i in range(23): end.say('多条 '+str(i),auto=None)        # As a person would. Of automatic ones only 16 a day get in.
 """
 
 

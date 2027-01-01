@@ -4,12 +4,14 @@ letters and the Connector on both sides, two homes, real processes, made-up lett
   python3 -B labs/connector/test/local_loop.py --isolated"""
 import json
 import os
+from pathlib import Path
 import pty
 import re
 import subprocess
 import sys
 import time
 
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 import local_trigger
 from local_trigger import Assistant,local_issued
 
