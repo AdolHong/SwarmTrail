@@ -55,6 +55,14 @@ def twice(end):
     return "" if Letters(end).barred else TWICE
 
 
+def piped():
+    """The text from standard input, word for word. Never more than could be sent is read."""
+    raw=sys.stdin.buffer.read(4*LONGEST+1)
+    need(len(raw)<=4*LONGEST,"bad_body")
+    try: return raw.decode()
+    except UnicodeDecodeError: raise Error("bad_body") from None
+
+
 def say(end,text,reply=None,ttl=None,yes=False,only=None):
     """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
     asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter. `only`: the one computer
@@ -181,7 +189,8 @@ def returning(args):
     """A text that is not on record here goes back to the person, however early the command had to stop."""
     try: yield
     except Error as e:
-        if args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下"+("" if concluded(str(e)) else "，可以复制后再发")+"：\n"+args.text)
+        if args.op=="say" and args.stdin and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。从标准输入读到的内容不显示。")
+        elif args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下"+("" if concluded(str(e)) else "，可以复制后再发")+"：\n"+args.text)
         raise
 
 
@@ -233,23 +242,35 @@ def run():
     reads[-1].add_argument("key")
     reads.append(sub.add_parser("diagnose",help="只读检查卡在哪里和下一步。给出编号就只看那一条"))
     reads[-1].add_argument("key",nargs="?")
+    reads.append(sub.add_parser("fetch",help="收一次信就退出，会签收收下的来信。收信程序已在线时不另外连接"))
     sub.add_parser("cancel",help="按编号取消还没签收的留言").add_argument("key")
     note=sub.add_parser("say",help="给对方留言")
-    note.add_argument("text")
+    note.add_argument("text",nargs="?",help="内容。同一台电脑上的其他程序可能看到它，不想这样就用 --stdin")
+    note.add_argument("--stdin",action="store_true",help="从标准输入读内容，要和 --yes 一起用。不能同时写内容")
     note.add_argument("--reply",nargs="?",const="",help="回复收件箱里的一条，填编号开头至少 4 位")
     note.add_argument("--ttl",type=int,help="网关存下后保留的秒数，5 到 2592000，默认 30 天")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     note.add_argument("--to",help="只发给这一台，填 pair status 里括号中的名字。对不上就不发")
     for x in (*reads,note): x.add_argument("--json",action="store_true",help="输出一行 JSON，退出码按 CLI.md 的表")
     args=parser.parse_args()
+    if args.op=="say" and args.stdin!=(args.text is None):
+        if args.json:
+            from studio import machine
+            raise SystemExit(machine.misused("one_text"))
+        note.error("内容和 --stdin 要选一个，也只能选一个")
     if not link.ISOLATED and (args.op=="discard" or args.op in ("install","update","bundle","join","approve","accept","inspect") and not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     if args.op=="desk":
         from studio.pairdesk import serve
         return serve(config())
-    if args.op=="diagnose" or getattr(args,"json",False):
+    if args.op in ("diagnose","fetch") or getattr(args,"json",False):
         from studio import machine
         raise SystemExit(machine.main(args))
+    if args.op=="say" and args.stdin:
+        # Before anything is locked: whoever writes it may take a while.
+        with returning(args):
+            need(args.yes,"confirm_required")
+            args.text=piped()
     with returning(args),processing(args.op):
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
@@ -383,6 +404,8 @@ ISSUED={
     "recipient_unavailable":"这次配对里没有能收信的这个对象，没有发出，也没有保存。请用 pair status 核对名字。",
     "confirm_required":"程序调用时要加 --yes，表示收件人和内容已经由调用方核对。没有发出，也没有保存。",
     "not_original":"这是一条来信、回复或网关消息的编号，不是原号，没有查询。请用发送时返回的 key。",
+    "one_text":"内容和 --stdin 要选一个，也只能选一个。没有发出，也没有保存。",
+    "time_up":"到了时限，已收下的都在本机。可能还有没收下的，请再执行一次 pair fetch，不会重复入账。",
     "bad_arguments":"参数不对，没有执行。请用 --help 核对命令。",
     "pairing_gone":told(LINUX,[],"pairing_gone"),
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",

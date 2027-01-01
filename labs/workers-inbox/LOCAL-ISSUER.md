@@ -50,10 +50,11 @@
 | `trail pair start`、`trail pair stop` | 上线、下线。配对不变 |
 | `trail pair autostart on`、`trail pair autostart off` | 登录后是否自动上线，默认关 |
 | `trail pair status` | 两台电脑、连接、撤销情况和今天还能写几条。任何一方被撤销后不显示条数，写明是谁和下一步 |
-| `trail pair say "内容"` | 留言。`--reply 编号` 回复，`--ttl 秒数` 缩短保留时间。写了 `--reply` 而编号为空、不对、对应多条或待核，在询问之前就拒绝，不会改成新留言。对方已被撤销时也拒绝 |
+| `trail pair say "内容"` | 留言。`--stdin --yes` 从标准输入读内容。`--reply 编号` 回复，`--ttl 秒数` 缩短保留时间。写了 `--reply` 而编号为空、不对、对应多条或待核，在询问之前就拒绝，不会改成新留言。对方已被撤销时也拒绝 |
 | `trail pair inbox` | 本机已收到的留言 |
 | `trail pair pending` | 还没有结果的留言，不联网 |
 | `trail pair receipt 编号` | 查一条的结果，不重发 |
+| `trail pair fetch` | 收一次信就退出，先写盘再签收，最长约一分钟。收信程序已在线时不另外连接 |
 | `trail pair diagnose [编号]` | 只读检查卡在哪里和下一步。给程序用的 `--json` 和退出码见[命令行说明](CLI.md) |
 | `trail pair cancel 编号` | 取消还没签收的 |
 | `trail pair desk` | 在浏览器里收发，只监听本机。能不能写和命令行是同一个结论（`shown.py` 的 `barred`），提交前再核一次 |

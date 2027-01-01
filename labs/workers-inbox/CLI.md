@@ -29,7 +29,8 @@
 | 想做什么 | 命令 | 联网 |
 | --- | --- | --- |
 | 找可联系的对象 | `./trail pair status --json` | 问一次网关 |
-| 发一条 | `./trail pair say --json --yes --to bot-b -- "内容"` | 提交一次 |
+| 发一条 | `printf %s '内容' \| ./trail pair say --json --yes --stdin --to bot-b` | 提交一次 |
+| 收一次信（会签收） | `./trail pair fetch [--json]` | 连一次，最长约一分钟 |
 | 按原号查结果、取回复 | `./trail pair receipt 原号 --json` | 没有结论时问一次，有结论时只读本机 |
 | 列出还没有结果的 | `./trail pair pending --json` | 不联网 |
 | 列出收到的来信 | `./trail pair inbox --json` | 不联网 |
@@ -39,15 +40,16 @@
 - 原号是 `say` 返回的 `confirmed.key`。来信、回复和网关消息各有自己的编号 `id`。拿 `id` 来查会被拒绝，代号 `not_original`。
 - **旧号只能查。** 没有重发命令。调用方自己超时或被中断、没拿到原号时，先看 `pending`，不要直接再发。
 - 命令做完就退出。收到过的回复已写在本机，收信程序没开、网关连不上、重启以后，按原号都能取回同一条。
-- **收新回复要让收信程序在线**：`pair start`，收到后可以 `pair stop`。网关只向在线的连接推送，命令本身不收信。
-- `say` 的内容写在命令参数里，同一台电脑上的其他程序可能从进程列表看到。
+- **收新回复有两种办法**：`pair fetch` 收一次就退出；`pair start` 让收信程序一直在线。两种只用一种，收信程序已在线时 `fetch` 不另外连接，说明后返回 0。
+- **只有 `fetch` 会签收。** 表里其他命令都不收信，也不签收。
+- 正文从标准输入传：`say --stdin --yes`。写在命令里的内容，同一台电脑上的其他程序可能从进程列表看到。两种写法要选一个，都给或都不给会被拒绝。标准输入的内容原样发出，末尾的换行也算；要是 UTF-8，最长 4000 字。没有发出时不显示读到的内容。
 
 ### 给程序的最短示例
 
-[`examples/ask.py`](examples/ask.py) 只用标准库：发一条、先印出原号、最多等约 30 秒取回复。Linux 的程序包里也有它。
+[`examples/ask.py`](examples/ask.py) 只用标准库：从标准输入读内容，发一条、先印出原号、等约 30 秒取回复。收信程序没开时用 `fetch` 取，做完什么都不留在后台。Linux 的程序包里也有它。
 
 ```sh
-python3 -I -B examples/ask.py bot-b "虚构问题"
+printf %s '虚构问题' | python3 -I -B examples/ask.py bot-b
 python3 -I -B examples/ask.py --again 原号
 ```
 
@@ -59,9 +61,9 @@ python3 -I -B examples/ask.py --again 原号
 | --- | --- |
 | `format`、`version` | 固定为 `swarmtrail-pair` 和 1。删字段或改含义才升版本，加字段不升。请忽略不认识的字段 |
 | `command`、`exit_code` | 哪条命令；与进程退出码相同 |
-| `state` | 结论，见下表。连不上时是最后知道的结论。列表是 `listed`；`status` 是 `ready` 或错误类别；`diagnose` 是第一项发现 |
+| `state` | 结论，见下表。连不上时是最后知道的结论。列表是 `listed`；`fetch` 是 `fetched`、`receiving`（收信程序已在线）或错误类别；`status` 是 `ready` 或错误类别；`diagnose` 是第一项发现 |
 | `confirmed` | **已确认的事实**。某项是 `null` 表示不知道，不表示没有 |
-| `unknown` | **未知**的事项：`accepted` 是否入库、`signed` 是否签收、`delivered` 对方是否已存下、`reply` 有没有回复、`peers` 对方现状、`earlier_same_text` 同样内容的上一条结果不明 |
+| `unknown` | **未知**的事项：`accepted` 是否入库、`signed` 是否签收、`delivered` 对方是否已存下、`reply` 有没有回复、`peers` 对方现状、`letters` 还有没有来信、`earlier_same_text` 同样内容的上一条结果不明 |
 | `error` | **错误**，没有就是 `null`。`kind` 见退出码表，`code` 是具体代号。可能另有 `retry_at`、`connection`、`cause` |
 | `seen_at` | 上次得到网关答复的时间，毫秒 |
 | `next` | 给人看的下一步，文字可能调整，程序不要据此判断 |
@@ -78,6 +80,23 @@ python3 -I -B examples/ask.py --again 原号
 | `replies` | 对方的回复，每条有自己的 `id`、`by`（`peer`）和 `reply_to`。**`reply_to` 等于上面的 `id` 才是回这条的** |
 
 `inbox` 的每条来信另有 `my_replies`，是本方回过它的原号。`status` 的 `peers` 里，`name` 用于 `--to`，`can_write` 为真才可联系；对方离线也可以写，网关会保管。
+
+## 收一次信
+
+`fetch` 用收信程序的同一套代码：连上网关，每条来信先写进本机，再签收，当时等着的收完就退出。
+
+- **什么时候结束**　已交来的都处理完，又问过一次，再等 1 秒仍没有新的。正在写的下一条可能没赶上，再执行一次就会收到。
+- **时限**　60 秒后不再开始新的请求，正在进行的那一个最多再等约 12 秒。到时限返回 5，代号 `time_up`。
+- **收到一半被中断**　已写进本机的都在，再执行一次会补上签收和剩下的，不会重复入账。断开后网关可能要过一会儿才放开原来的连接，这时会等最多 10 秒，仍不行就返回 7，代号 `already_connected`，过约 90 秒再试。
+- **同时执行两个**　只有一个收信，另一个返回 7。收信期间，别的要联网的命令也会报忙。这几秒里 `inbox` 的 `receiver_running` 也是真。
+
+| `confirmed` 的字段 | 含义 |
+| --- | --- |
+| `received`、`signed` | 这次新收下几条；签收几条，含上次收下还没签收的 |
+| `complete` | 真：当时等着的都收下并签收了。假：可能还有，`unknown` 里有 `letters`。`null`：没有由这条命令收信 |
+| `letters` | 新收下的来信，字段同 `inbox`。退出码非 0 时不含正文，用 `inbox` 看 |
+
+有来信没通过核对或还没签收，返回 5，代号 `letters_open`。收信程序开着却没有确认连上网关，返回 4，代号 `receiver_offline`，不另开连接。
 
 ## 一条留言的结论
 
@@ -104,8 +123,8 @@ python3 -I -B examples/ask.py --again 原号
 | `unreachable` | 4 | 连不上。`say` 得到它就是没有发出 |
 | `unknown` | 5 | 结果未知，或没有这个对象 |
 | `revoked` | 6 | 本机或对方已被撤销 |
-| `setup` | 7 | 本机还没配对、记录损坏或版本不同 |
-| `busy` | 7 | 本机正在处理别的命令，可以重试同一条查询 |
+| `setup` | 7 | 本机还没配对、记录损坏、缺组件或版本不同 |
+| `busy` | 7 | 本机正在处理别的命令，或网关还留着刚断开的连接。可以稍后重试 |
 | `internal` | 1 | 本机程序出错。发送时得到它，先查 `pending` |
 
 `error` 非空时按它的类别退出，否则按 `state`。完整代号在 [`studio/machine.py`](studio/machine.py) 的 `KIND`。非 0 的输出不含任何留言正文，任何输出都不含凭据。
@@ -120,7 +139,7 @@ python3 -I -B examples/ask.py --again 原号
 | --- | --- | --- |
 | `network` | 本机连不上网关 | 核对网络和代理，稍后按原号再查 |
 | `peer_offline` | 对方电脑不在线 | 照常写，请对方执行 `pair start` |
-| `receiver_off` | 本机收信程序没有运行 | `pair start` |
+| `receiver_off` | 本机收信程序没有运行 | `pair fetch` 收一次（会签收），或 `pair start` |
 | `unauthorized`、`wrong_key`、`wrong_grant`、`not_paired` 等 | 未授权 | 在 Mac 上核对配对，需要时重新配对 |
 | `revoked`、`no_recipient`、`pairing_gone` | 本机或对方已撤销 | 按 `said` 里的步骤重新配对或重装 |
 | `held` | 网关在保管，还没有交给对方 | 等对方上线 |
@@ -139,9 +158,10 @@ python3 -I -B examples/ask.py --again 原号
 
 ```sh
 python3 -I -B test/local_cli.py --isolated       # 真实进程和本机 workerd，一台机器扮两端，约一分钟
+python3 -I -B test/local_fetch.py --isolated     # 两台都不开收信程序
 python3 -I ../../ci/m2.py program                # 含 test_machine.py
 ```
 
 - `local_cli.py` 比对网关和两台的全部留言与投递记录，证明查询没有新写入；同一场里另写一条，证明这个比对看得见变化。
 - 没有验证：两台真实电脑、macOS 本身、真实 Cloudflare、真实网络和代理。
-- 还没有做：不开收信程序、由命令一次性取回新回复；`cancel` 等其他命令的 `--json`；从标准输入读正文；Connector 管理命令。
+- 还没有做：`cancel` 等其他命令的 `--json`；Connector 管理命令。

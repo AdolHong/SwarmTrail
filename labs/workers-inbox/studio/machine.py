@@ -3,7 +3,7 @@
 Three things are never mixed. `confirmed` is on record here, from this machine or from an answer that studio/answers.py took.
 `unknown` names what nobody can tell now: a missing signature is there, never under a refusal or as `not delivered`. `error` is
 why this command could not find out, or could not do it. Nothing here sends a note except say(), and that one once."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr,redirect_stdout
 import io
 import json
 import re
@@ -17,14 +17,14 @@ from studio.shown import REVOKED,Letters,called
 FORMAT,VERSION="swarmtrail-pair",1          # Raise VERSION when a field goes or changes its meaning. A new field does not.
 EXIT=dict(input=2,refused=3,unauthorized=3,unreachable=4,unknown=5,revoked=6,setup=7,busy=7,internal=1)
 KIND={code:kind for kind,codes in dict(
-    input="need_key not_original bad_arguments bad_body bad_ttl confirm_required reply_unavailable",
-    refused="daily_limit reply_gone conversation_unavailable key_conflict bad_operation invalid_request too_large note_unavailable already_final endpoint_unavailable issuer_only code_locked wrong_code already_connected",
+    input="need_key not_original bad_arguments one_text bad_body bad_ttl confirm_required reply_unavailable",
+    refused="daily_limit reply_gone conversation_unavailable key_conflict bad_operation invalid_request too_large note_unavailable already_final endpoint_unavailable issuer_only code_locked wrong_code",
     unauthorized="unauthorized bad_grant wrong_service wrong_key wrong_grant not_paired clock_off owner_errands_only",
-    unreachable="network disconnected",
-    unknown="incomplete_receipt internal_failure unproven in_doubt reply_in_doubt no_record submit_unknown not_found old_pairing recipient_unavailable",
+    unreachable="network disconnected receiver_offline",
+    unknown="incomplete_receipt internal_failure unproven in_doubt reply_in_doubt no_record submit_unknown time_up letters_open not_found old_pairing recipient_unavailable",
     revoked="revoked no_recipient pairing_gone pairing_over service_retired",
-    setup="not_paired_here record_damaged version_mismatch stored_version not_private wrong_site wrong_window proxy_kind route_damaged",
-    busy="already_starting").items() for code in codes.split()}
+    setup="not_paired_here record_damaged version_mismatch stored_version not_private wrong_site wrong_window proxy_kind route_damaged wheel_missing",
+    busy="already_starting already_connected host_busy").items() for code in codes.split()}
 ASK="请按原号再查，不要重发。"
 WORDS={
     "disconnected":"连接中断。"+ASK,"internal_failure":"网关内部出错，这次没有得到结果。"+ASK,
@@ -36,6 +36,10 @@ WORDS={
     "not_found":"本机没有这个原号的记录，结果未知。请核对编号，并在写它的那台电脑上查。不要重发。",
     "old_pairing":"这条属于以前的配对，只能看到本机最后知道的。不要重发。",
     "already_starting":"本机正在处理其他操作，这次没有执行。请稍后重试同一条命令。",
+    "host_busy":"本机收信程序刚刚启动，这次没有收信。请稍后重试。",
+    "receiver_offline":"本机收信程序在运行，但没有确认连上网关，这次没有另开连接。它会自己重试，请核对网络，或先执行 pair stop 再执行 pair fetch。",
+    "letters_open":"有来信没有通过核对，或还没有签收。请再执行一次 pair fetch，仍然这样就直接问对方。",
+    "wheel_missing":"缺少通信组件，没有收信。请从原安装包核对并补齐。",
     "too_large":"内容太长，没有发出。请缩短后再发。",
     "version_mismatch":"两边程序版本不同，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "unauthorized":"网关不认这台电脑的凭证。请在 Mac 上核对配对，需要时重新配对。不要反复重试。",
@@ -49,7 +53,7 @@ WORDS={
 # What is known about one note, or about the way to the gateway: exit code, what it means, what to do next.
 STATES={
     "replied":(0,"对方已回复","请按 reply_to 核对它回的是这一条。"),
-    "signed":(0,"对方电脑已签收，不表示已读或已处理","等回复时让本机收信程序保持在线，再按原号查。"),
+    "signed":(0,"对方电脑已签收，不表示已读或已处理","要收回复，执行 pair fetch 收一次，或用 pair start 保持在线，再按原号查。"),
     "held":(0,"网关在保管，还没有交给对方，也没有签收","等对方上线，稍后按原号再查，不要重发。"),
     "unsigned":(0,"已交给对方电脑，签收未知，不能当作没送达","稍后按原号再查，或直接问对方，不要重发。"),
     "expired":(6,"已到期，网关不再投递","先看 unknown 里有没有 delivered，有就先问对方。仍要发送，请另写一条。"),
@@ -59,7 +63,9 @@ STATES={
     "not_sent":(7,"没有从这台电脑发出","需要时另写一条。"),
     "ready":(0,"能收发","不用处理。"),
     "peer_offline":(0,"对方电脑不在线","照常写，网关会保管。请让对方执行 pair start。"),
-    "receiver_off":(0,"本机收信程序没有运行，收不到新回复","请执行 pair start。已收到的仍可按原号查。"),
+    "receiver_off":(0,"本机收信程序没有运行，不会自动收到新回复","请执行 pair fetch 收一次（会签收），或执行 pair start 保持在线。已收到的仍可按原号查。"),
+    "fetched":(0,"当时等着本机的来信都已收下并签收","用 pair inbox 看来信，或按原号查回复。"),
+    "receiving":(0,"收信程序已在线收信，没有另开连接","用 pair inbox 看来信，或按原号查回复。"),
     "listed":(0,"已列出本机记录","不用处理。"),
 }
 
@@ -158,6 +164,7 @@ def say(args):
     """Submitted once. Without a number in the answer it provably did not go out. With one it is only ever looked up."""
     try:
         need(args.yes,"confirm_required")
+        if args.stdin: args.text=pair.piped()
         with provision.exclusive():
             end=Endpoint(config())
             again=Letters(end).doubled(args.text)
@@ -184,12 +191,29 @@ def pending(args):
     return document("pending","listed",dict(notes=notes))
 
 
-def inbox(args):
+def letters(shown):
     """Each letter with the numbers of the answers that this machine wrote to it. In doubt: neither signed nor to be answered."""
-    shown=Letters(Endpoint(config(old=True),offline=True))
-    letters=[dict(id=r["id"],by="peer",name=shown.names.get(r["endpoint"]),kind="reply" if r["in_reply_to"] else "letter",reply_to=r["in_reply_to"],got_at=r["got"],signed=True if r["state"]=="acked" else None,
+    return [dict(id=r["id"],by="peer",name=shown.names.get(r["endpoint"]),kind="reply" if r["in_reply_to"] else "letter",reply_to=r["in_reply_to"],got_at=r["got"],signed=True if r["state"]=="acked" else None,
                   in_doubt=r["id"] in shown.doubts,my_replies=[s["key"] for s in shown.sent if s["in_reply_to"]==r["id"]],body=r["body"]) for r in shown.received]
-    return document("inbox","listed",dict(receiver_running=shown.running,letters=letters))
+
+
+def inbox(args):
+    shown=Letters(Endpoint(config(old=True),offline=True))
+    return document("inbox","listed",dict(receiver_running=shown.running,letters=letters(shown)))
+
+
+def fetch(args):
+    """The one command here that signs. What it took stays taken, whatever ended it."""
+    with provision.exclusive():
+        end=Endpoint(config())
+        nothing=dict(received=0,signed=0,complete=None,letters=[])
+        if end.running():
+            if end.link()=="online": return document("fetch","receiving",nothing)
+            return document("fetch","unreachable",nothing,["letters"],fault("receiver_offline"))
+        with redirect_stdout(io.StringIO()): found,e=end.fetch()       # Its diary is for the log of the receiver.
+    error=explain(e) if e else None if found["complete"] else fault("letters_open" if found["drained"] else "time_up")
+    facts=dict(received=len(found["new"]),signed=found["signed"],complete=found["complete"],letters=[x for x in letters(Letters(end)) if x["id"] in found["new"]])
+    return document("fetch",error["kind"] if error else "fetched",facts,["letters"] if error else [],error)
 
 
 # The way to the gateway
@@ -251,6 +275,11 @@ def diagnose(args):
 
 def told(doc):
     """The same for a person."""
+    if doc["command"]=="fetch" and "received" in doc["confirmed"]:
+        facts=doc["confirmed"]
+        return "\n".join([*(x["id"][:8]+"  "+(x["name"] or "?")+"  "+("回复 "+x["reply_to"][:8]+"  " if x["reply_to"] else "")+(x.get("body") or "用 pair inbox 看内容") for x in facts["letters"]),
+            "已收下 "+str(facts["received"])+" 条，签收 "+str(facts["signed"])+" 条。"+("没有更多在等。" if facts["complete"] else "" if doc["state"]=="receiving" else "可能还有。"),
+            (doc["next"]+"（"+doc["error"]["code"]+"）" if doc["error"] else STATES[doc["state"]][1]+"。"+doc["next"])])
     if doc["error"] and "findings" not in doc["confirmed"]: return doc["next"]+"（"+doc["error"]["code"]+"）"
     facts=doc["confirmed"]
     return "\n".join(["本机  "+called(facts["me"]),*(("留言 "+f["key"]+"  " if f["key"] else "")+f["said"]+"（"+f["code"]+"）"+("\n  下一步  "+f["next"] if f["next"] else "") for f in facts["findings"])])
@@ -261,7 +290,7 @@ def put(doc):
     return doc["exit_code"]
 
 
-def misused(): return put(document("arguments","input",{},error=fault("bad_arguments")))
+def misused(code="bad_arguments"): return put(document("arguments","input",{},error=fault(code)))
 
 
 def main(args):
@@ -270,6 +299,9 @@ def main(args):
     except Error as e:
         error=explain(e)
         doc=document(args.op,error["kind"],{},["accepted"] if args.op=="say" else [],error)
+    except ModuleNotFoundError:
+        error=fault("wheel_missing")
+        doc=document(args.op,error["kind"],{},error=error)
     except (OSError,ValueError,LookupError,TypeError,RecursionError,sqlite3.Error):
         doc=document(args.op,"internal",{},["accepted"] if args.op=="say" else [],dict(kind="internal",code="internal"))
     if args.json: return put(doc)

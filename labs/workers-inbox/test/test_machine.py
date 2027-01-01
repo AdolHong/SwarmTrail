@@ -32,10 +32,11 @@ def honest(doc):
 
 
 class Machine(Case):
-    def ask(self,*args,code=0):
+    def ask(self,*args,code=0,stdin=None):
         """Through the shipped parser. Everything that the caller can see is looked at."""
+        stdin=None if stdin is None else io.TextIOWrapper(io.BytesIO(stdin))
         out,err=io.StringIO(),io.StringIO()
-        with patch.object(sys,"argv",["pair",*args]),patch.object(sys,"stdin",None),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),self.assertRaises(SystemExit) as e: pair.main()
+        with patch.object(sys,"argv",["pair",*args]),patch.object(sys,"stdin",stdin),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),self.assertRaises(SystemExit) as e: pair.main()
         self.assertEqual((err.getvalue(),out.getvalue().count("\n")),("",1))
         self.assertTrue(out.getvalue().isascii())
         self.assertNotIn(SECRET,out.getvalue())
@@ -186,6 +187,24 @@ class Machine(Case):
         for code in machine.KIND:
             with self.subTest(code=code): self.assertRegex(machine.words(dict(code=code)) or "","[\u4e00-\u9fff]{4}")
         self.assertEqual(machine.fault("never_heard_of")["kind"],"internal")
+
+    def test_a_text_comes_from_one_place_and_no_refusal_shows_it(self):
+        view=self.view()
+        asked=self.gateway(lambda m: view if m["op"]=="view" else self.record(m["key"]))
+        text="秘密\n第二行 "
+        self.ask("say","--stdin","--yes","--json",stdin=text.encode())
+        self.assertEqual([m["body"] for m in asked if m["op"]=="say"],[text])
+        for args in (["秘密","--stdin"],[]): self.assertEqual(self.ask("say","--yes","--json",*args,stdin=text.encode(),code=2)["error"]["code"],"one_text")
+        for raw in ("字"*4001,"😀"*4001,""," \n"): self.assertEqual(self.ask("say","--stdin","--yes","--json",stdin=raw.encode(),code=2)["error"]["code"],"bad_body")
+        self.assertEqual(self.ask("say","--stdin","--yes","--json",stdin=b"\xff",code=2)["error"]["code"],"bad_body")
+        self.assertEqual(self.ask("say","--stdin","--json",stdin=text.encode(),code=2)["error"]["code"],"confirm_required")
+        self.assertEqual(sum(m["op"]=="say" for m in asked),1)
+        # In words too.
+        self.gateway(lambda m: view if m["op"]=="view" else Error("reply_gone",404))
+        err=io.StringIO()
+        with patch.object(sys,"argv",["pair","say","--stdin","--yes"]),patch.object(sys,"stdin",io.TextIOWrapper(io.BytesIO(text.encode()))),contextlib.redirect_stderr(err),self.assertRaises(Error) as e: pair.main()
+        self.assertIn("没有发出，也没有保存",err.getvalue())
+        self.assertNotIn("秘密",err.getvalue()+str(e.exception))
 
     def test_the_page_has_the_same_tables(self):
         page=(LAB/"CLI.md").read_text()

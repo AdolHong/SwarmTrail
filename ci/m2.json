@@ -816,8 +816,22 @@
      "Machine.test_the_diagnosis_for_a_person_and_the_old_words_and_codes",
      "Machine.test_another_command_in_progress_is_busy_and_an_accident_is_named_without_its_words",
      "Machine.test_every_refusal_of_the_gateway_is_in_the_table_and_has_words",
+     "Machine.test_a_text_comes_from_one_place_and_no_refusal_shows_it",
      "Machine.test_the_page_has_the_same_tables",
      "Machine.test_the_rules_themselves_notice_when_they_are_broken"
+    ]
+   },
+   {
+    "file": "test_fetch.py",
+    "seconds": 90,
+    "cases": [
+     "Fetch.test_everything_that_waits_is_kept_then_signed_and_it_ends",
+     "Fetch.test_a_lost_signature_keeps_the_letter_and_the_next_round_adds_only_the_signature",
+     "Fetch.test_at_the_limit_it_says_what_it_has_and_that_there_may_be_more",
+     "Fetch.test_a_letter_that_does_not_fit_is_not_called_everything",
+     "Fetch.test_beside_a_receiver_or_another_round_no_line_is_opened",
+     "Fetch.test_an_old_line_is_waited_for_and_a_revocation_is_final",
+     "Fetch.test_the_only_looking_commands_sign_nothing"
     ]
    },
    {
@@ -1042,6 +1056,20 @@
      "查询和被拒绝的命令没有产生新写入，重复查询一致。": 1,
      "网关停止和重启以后，按原号取回同一条回复，没有多写。": 1,
      "撤销和重新配对以后，旧号仍只能查，结果不变。": 1
+    }
+   },
+   {
+    "file": "local_fetch.py",
+    "seconds": 180,
+    "cases": [
+     "a question and its answer while no receiver runs, and rounds that are killed, doubled or not needed"
+    ],
+    "marks": {
+     "两端都不开收信程序，一问一答走通，正文不在进程参数里。": 1,
+     "示例程序不留后台走通。": 1,
+     "签收前后被杀都不丢、不重复。": 1,
+     "同时两个只有一个收信，23 条各收到一次。": 1,
+     "收信程序在线时不另开连接，撤销后不再收信。": 1
     }
    }
   ],

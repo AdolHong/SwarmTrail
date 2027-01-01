@@ -17,6 +17,7 @@ from studio.shown import QUIET,waiting
 ACTIVE=HOME/"pairing"
 LONGEST,MOST=answers.LONGEST,30*86400
 AGAIN=(0,10,60,300,1800,7200,43200,86400)       # Seconds before each further question about a note in doubt. Then only a person asks.
+FETCH,SETTLE,TAKEN=60,1,10       # Seconds: one fetch in all, without news before it ends, and for an old line to be let go.
 FINAL={"revoked","pairing_gone","wrong_grant","not_paired","stored_version"}
 
 def pairings():
@@ -38,6 +39,7 @@ def config(space=None,old=False):
 
 class Endpoint(Link):
     BEAT,PING=30,dict(ping_interval=None)
+    until=None      # A time after which no further question is begun.
 
     def __init__(self,cfg,offline=False):
         self.cfg,self.who,self.home=cfg,cfg["self"],folder(cfg["space"])
@@ -111,6 +113,7 @@ class Endpoint(Link):
         with closing(self.db()) as db: return answers.adopt(db,self.cfg,asked,said)
 
     def api(self,data,**kw):
+        need(self.until is None or time.monotonic()<self.until,"time_up")
         try: return super().api(data,**kw)
         except Error as e:
             if self.final(e): self.adopt(dict(op="refused"),str(e))
@@ -226,11 +229,12 @@ class Endpoint(Link):
             with self.unproven("view"): self.look()
 
     # The program that stays online
-    def next(self,ws):
-        """What the gateway sends next. The closing of a line can take many seconds, its last word is there at once."""
+    def next(self,ws,until=None):
+        """What the gateway sends next, or None if nothing came `until` then. The closing of a line can take many seconds, its last
+        word is there at once."""
         heard=time.monotonic()
         while True:
-            try: return ws.recv(timeout=2)
+            try: return ws.recv(timeout=2 if until is None else max(0,min(2,until-time.monotonic())))
             except TimeoutError: pass
             last=ws.protocol.close_rcvd
             if last:
@@ -238,6 +242,7 @@ class Endpoint(Link):
                 if last.code==4003: self.look()     # Closed as revoked. The refusal of this question is the proof.
             if last or time.monotonic()-heard>QUIET: raise Error("disconnected",503)
             if self.get("ended"): raise Error(self.get("ended"))
+            if until is not None and time.monotonic()>=until: return None
             self.mend()
 
     def serve(self):
@@ -284,6 +289,63 @@ class Endpoint(Link):
                 delay=min(60,delay*2)
             log("ended",reason=self.get("ended"))
         finally: self.away()
+
+    def fetch(self):
+        """What serve() does, once: takes what waits for this computer, each letter on this disk first and signed then, and ends.
+        Never beside a receiver, which has the one connection. Returns the letters that are new here, how many were signed, whether
+        nothing more was waiting, and the error that ended it early. Stopped anywhere, the next one goes on where this one was."""
+        lock=(self.home/"lock").open("a")
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise Error("host_busy") from None
+        self.until=time.monotonic()+FETCH
+        self.BEAT=2*FETCH       # The only heartbeats are those of drain(), so each answer belongs to its question.
+        states=lambda:{r["id"]:r["state"] for r in self.rows("SELECT id,state FROM received")}
+        before,given,complete,error=states(),set(),False,None
+        self.away()
+        if self.get("ended")=="version_mismatch": self.put("ended",None)      # As in start().
+        try: complete=self.drain(given)
+        except Error as e:
+            error=e
+            if str(e)=="disconnected":
+                with suppress(Error): self.look()       # Perhaps closed as revoked. The refusal of this question is the proof.
+                if self.get("ended"): error=Error(self.get("ended"),410)
+            elif self.final(e) or isinstance(e,Mismatch): self.adopt(dict(op="refused"),"version_mismatch" if isinstance(e,Mismatch) else str(e))
+        finally:
+            self.until=None
+            lock.close()
+        after=states()
+        left=len(given-set(after))+sum(s is None for s in after.values())
+        return dict(new=[x for x in after if x not in before],signed=sum(s=="acked" and before.get(x)!="acked" for x,s in after.items()),
+                    drained=complete,complete=complete and not left),error
+
+    def drain(self,given):
+        """Everything that was handed over is there before the heartbeat that was sent after it comes back. A signature brings the next
+        part. So it is over once a heartbeat came back with nothing before it, and a moment later there is still nothing."""
+        began=time.monotonic()
+        while True:
+            try:
+                with self.stream() as ws:
+                    self.catch_up()
+                    ws.send("pulse")
+                    back=False
+                    while True:
+                        calm=time.monotonic()+SETTLE if back else self.until
+                        text=self.next(ws,min(calm,self.until))
+                        if text is None: return back and calm<=self.until
+                        if text=="pulse":
+                            back=True
+                            continue
+                        try: event=json.loads(text)
+                        except ValueError: raise Error("disconnected",503) from None
+                        self.hear(event)
+                        if isinstance(event,dict) and event.get("event")=="notes":
+                            given|={n["id"] for n in event.get("notes") or () if isinstance(n,dict) and isinstance(n.get("id"),str)}
+                            back=False
+                            ws.send("pulse")
+            except Error as e:
+                # A program that was just stopped may still hold the line over there.
+                if str(e)!="already_connected" or time.monotonic()-began>TAKEN: raise
+                time.sleep(1)
 
     def start(self):
         """Returns how this computer stands afterwards, see link(). Everything on record about it may be from before a revocation. So

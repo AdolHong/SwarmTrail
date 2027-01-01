@@ -10,6 +10,7 @@
 |---|---|---|
 | 写 | `./trail pair say "你好，收到请回一句"` | 核对收件人和内容，输入 `yes`。返回的 `key` 是这条的编号 |
 | 看收到的 | `./trail pair inbox` | `b8392f7d  bot-a  你好，收到请回一句`。`bot-a` 是 Mac，`bot-b` 是 Linux |
+| 不让收信程序一直开着，只收一次 | `./trail pair fetch` | 收下几条、签收几条，有没有更多。它会签收 |
 | 回复 | `./trail pair say "收到了" --reply b8392f7d` | 先显示你回的是哪一条，核对后输入 `yes` |
 | 看回的是哪条 | `./trail pair inbox` | `bot-b  回复 b8392f7d「你好，收到请回一句」  收到了` |
 | 查我写的那条 | `./trail pair receipt 编号` | 「对方已签收」就是已送达。有回复会写「已回复」 |

@@ -19,9 +19,9 @@ SECRET="不该出现在错误里的虚构正文"
 
 
 class Cli(Trial):
-    def ask(self,x,*args,code=0):
+    def ask(self,x,*args,code=0,stdin=""):
         """One call. The code of the process, the line and the silence on stderr belong together."""
-        done=self.command(x,"pair",args[0],"--json",*args[1:])
+        done=self.command(x,"pair",args[0],"--json",*args[1:],stdin=stdin)
         assert (done.returncode,done.stderr,done.stdout.count("\n"))==(code,"",1),(args[:1],done.returncode,done.stdout[:600],done.stderr[-600:])
         doc=json.loads(done.stdout)
         assert doc["exit_code"]==code and (not code or '"body"' not in done.stdout and json.dumps(SECRET)[1:-1] not in done.stdout)
@@ -79,8 +79,9 @@ class Cli(Trial):
         # The example as it is, from the package of the other computer, in a bare environment and without this test in between.
         env=dict(PATH="/usr/bin:/bin",HOME=str(self.home["b"]))
         example=[sys.executable,"-I","-B",str(self.code["b"]/"examples/ask.py")]
-        proc=subprocess.Popen([*example,"bot-a","示例问题"],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        proc=subprocess.Popen([*example,"bot-a"],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         outside.children.append(proc)
+        proc.stdin.write("示例问题"); proc.stdin.close(); proc.stdin=None
         self.until(lambda:self.got("a")[-1]=="示例问题")
         self.ask("a","say","--yes","--reply",self.ask("a","inbox")["confirmed"]["letters"][-1]["id"],"--","示例回答")
         out,err=proc.communicate(timeout=60)
