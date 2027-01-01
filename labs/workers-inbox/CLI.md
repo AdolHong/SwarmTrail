@@ -34,6 +34,7 @@
 | 按原号查结果、取回复 | `./trail pair receipt 原号 --json` | 没有结论时问一次，有结论时只读本机 |
 | 列出还没有结果的 | `./trail pair pending --json` | 不联网 |
 | 列出收到的来信 | `./trail pair inbox --json` | 不联网 |
+| 取消还没签收的 | `./trail pair cancel 原号 --json` | 提交一次。结果不明时再只读查一次 |
 | 卡在哪里 | `./trail pair diagnose [原号] [--json]` | 问一到两次网关 |
 
 - **不加 `--json` 时，原有命令的文字、`say` 成功时那一行 JSON 和退出码（失败 1，参数错误 2）都不变。** 下面的退出码只用于 `--json` 和新命令 `diagnose`、`fetch`。
@@ -63,7 +64,7 @@ python3 -I -B examples/ask.py --again 原号
 | `command`、`exit_code` | 哪条命令；与进程退出码相同 |
 | `state` | 结论，见下表。连不上时是最后知道的结论。列表是 `listed`；`fetch` 是 `fetched`、`receiving`（收信程序已在线）或错误类别；`status` 是 `ready` 或错误类别；`diagnose` 是第一项发现 |
 | `confirmed` | **已确认的事实**。某项是 `null` 表示不知道，不表示没有 |
-| `unknown` | **未知**的事项：`accepted` 是否入库、`signed` 是否签收、`delivered` 对方是否已存下、`reply` 有没有回复、`peers` 对方现状、`letters` 还有没有来信、`earlier_same_text` 同样内容的上一条结果不明 |
+| `unknown` | **未知**的事项：`accepted` 是否入库、`cancelled` 取消有没有生效、`signed` 是否签收、`delivered` 对方是否已存下、`reply` 有没有回复、`peers` 对方现状、`letters` 还有没有来信、`earlier_same_text` 同样内容的上一条结果不明 |
 | `error` | **错误**，没有就是 `null`。`kind` 见退出码表，`code` 是具体代号。可能另有 `retry_at`、`connection`、`cause` |
 | `seen_at` | 上次得到网关答复的时间，毫秒 |
 | `next` | 给人看的下一步，文字可能调整，程序不要据此判断 |
@@ -78,6 +79,8 @@ python3 -I -B examples/ask.py --again 原号
 | `handed_over` | 到 `seen_at` 为止，网关有没有把它交给对方的连接 |
 | `signed_at`、`ended_at` | 对方签收的时间；停止投递的时间 |
 | `replies` | 对方的回复，每条有自己的 `id`、`by`（`peer`）和 `reply_to`。**`reply_to` 等于上面的 `id` 才是回这条的** |
+
+`status`、`diagnose`、`inbox` 和 `pending` 另有 `place`：`stage` 是 `active` 表示程序目录和配对都正常，其他值见[目录不对或正在换机](#目录不对或正在换机)；`said` 是给人看的说明，没有就是 `null`。
 
 `inbox` 的每条来信另有 `my_replies`，是本方回过它的原号。`status` 的 `peers` 里，`name` 用于 `--to`，`can_write` 为真才可联系；对方离线也可以写，网关会保管。
 
@@ -98,6 +101,35 @@ python3 -I -B examples/ask.py --again 原号
 
 有来信没通过核对或还没签收，返回 5，代号 `letters_open`。收信程序开着却没有确认连上网关，返回 4，代号 `receiver_offline`，不另开连接。
 
+## 取消
+
+`cancel --json` 只提交一次取消，**从不重试**。
+
+| 结果 | `state` | `error.code` | 退出码 |
+| --- | --- | --- | --- |
+| 取消成功，或以前已经取消 | `cancelled` | 无 | 6 |
+| 已签收、到期或停止，取消不了 | 实际的结论 | `already_final` | 3 |
+| 没有得到答复，再查一次仍看不出 | 最后知道的 | `cancel_unknown`，原因在 `cause` | 5 |
+| 没有连上，取消没有发出 | 最后知道的 | `network` | 4 |
+| 本机没有这个原号，或属于以前的配对 | 最后知道的 | `not_found`、`old_pairing` | 5 |
+
+- **判断成功要看 `state` 是 `cancelled` 而且 `error` 是 `null`**，不要只看退出码：撤销和到期也是 6。沿用同一张表，所以成功不是 0。
+- 没有得到答复时会接着只读查一次。查到已取消就按成功返回，查到已签收就是 `already_final`。
+- 得到 `cancel_unknown` 以后用 `receipt` 查，不要再取消一次。
+
+## 目录不对或正在换机
+
+一台 Linux 换新 Mac 时，可能同时有新旧两个程序目录。带不带 `--json`，判断都是同一处做的（`studio/shown.py` 的 `Place`），结论一样，说明文字在 `next` 和 `place.said` 里。
+
+| `error.code` | 情况 | 退出码 |
+| --- | --- | --- |
+| `wrong_folder` | `say`、`fetch`、`cancel` 在动作之前就停下了，没有发出，也没有改动 | 7 |
+| `not_asked` | `status`、`diagnose`、`receipt` 只看了本机记录，没有去问服务。`state` 是最后知道的 | 7 |
+| `not_paired_here` | 还没有配对，可能已经登记在等批准 | 7 |
+| `not_joined_yet`、`join_first`、`missing_manifest` | 还没接入，还没登记，或不在程序包目录里。来自不带 `--json` 的接入命令 | 7 |
+
+`place.stage`：`fresh` 新目录还没登记，`waiting` 已登记等批准，`misplaced` 在等批准但进错了目录，`elsewhere` 这是以前配对的目录，`unclear` 读不出来。旧配对已撤销时，退出码是 6，`next` 里写的是换机的下一步。做法见[换新 Mac](LETTERS-MORE.md#换新-mac)。
+
 ## 一条留言的结论
 
 | `state` | 退出码 | 说明 |
@@ -111,7 +143,7 @@ python3 -I -B examples/ask.py --again 原号
 | `stopped` | 6 | 留言因撤销停止投递，同上 |
 | `not_sent` | 7 | 留言没有从本机发出。`say` 被拒绝或连不上时也是它，退出码改用错误类别的 |
 
-**退出码 0 只表示这次查到了，不表示对方已签收。** 要看 `state`。
+**退出码 0 只表示这次查到了，不表示对方已签收。** 要看 `state`。`cancel` 怎样算成功，见[取消](#取消)。
 
 ## 退出码
 
@@ -123,7 +155,7 @@ python3 -I -B examples/ask.py --again 原号
 | `unreachable` | 4 | 连不上。`say` 得到它就是没有发出 |
 | `unknown` | 5 | 结果未知，或没有这个对象 |
 | `revoked` | 6 | 本机或对方已被撤销 |
-| `setup` | 7 | 本机还没配对、记录损坏、缺组件或版本不同 |
+| `setup` | 7 | 本机还没配对、目录不对或正在换机、记录损坏、缺组件或版本不同 |
 | `busy` | 7 | 本机正在处理别的命令，或网关还留着刚断开的连接。可以稍后重试 |
 | `internal` | 1 | 本机程序出错。发送时得到它，先查 `pending` |
 
@@ -164,4 +196,4 @@ python3 -I ../../ci/m2.py program                # 含 test_machine.py
 
 - `local_cli.py` 比对网关和两台的全部留言与投递记录，证明查询没有新写入；同一场里另写一条，证明这个比对看得见变化。
 - 没有验证：两台真实电脑、macOS 本身、真实 Cloudflare、真实网络和代理。
-- 还没有做：`cancel` 等其他命令的 `--json`；Connector 管理命令。
+- 还没有做：其他命令的 `--json`；Connector 管理命令。

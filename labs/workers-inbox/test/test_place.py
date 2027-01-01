@@ -68,11 +68,12 @@ class Place(Case):
         with patch.object(sys,"argv",["pair",*words]),patch.object(sys,"stdin",io.StringIO()),contextlib.redirect_stdout(out),contextlib.redirect_stderr(out):
             try: pair.main()
             except Error as e: return out.getvalue()+str(e)
+            except SystemExit: pass         # Those that always end with a code of their own, see test_what_a_program_is_told…
         return out.getvalue()
 
     def every(self):
         """All that show where things stand, and the page."""
-        found={" ".join(w):self.said(*w) for w in (["status"],["inbox"],["pending"],["start"],["stop"],["autostart","on"],["autostart","off"])}
+        found={" ".join(w):self.said(*w) for w in (["status"],["inbox"],["pending"],["diagnose"],["start"],["stop"],["autostart","on"],["autostart","off"])}
         if pair.paired(): found["page"]="\n".join(pairdesk.state(Endpoint(endpoint.config(old=True),offline=True))["lines"])
         return found
 
@@ -101,7 +102,7 @@ class Place(Case):
         out=io.StringIO()
         with patch.object(sys,"argv",["pair","-h"]),contextlib.redirect_stdout(out),self.assertRaises(SystemExit): pair.main()
         names=set(re.search("{(.*?)}",out.getvalue())[1].split(","))
-        self.assertLessEqual({"join","accept","start","stop","autostart","say","cancel","revoke","recode"},names)
+        self.assertLessEqual({"fetch","diagnose","join","accept","start","stop","autostart","say","cancel","revoke","recode"},names)
         self.pairing(ONE,True)
         self.registered(TWO)
         words={"autostart":["on"],"say":["草稿","--yes"],"cancel":["a"*32],"receipt":["a"*32]}
@@ -117,6 +118,53 @@ class Place(Case):
         self.assertEqual((self.asked,self.begun),([],[]))
         for op in ("pause","","receipts"):
             with self.assertRaisesRegex(Error,"wrong_folder"): pair.placed().check(op)
+
+    def program(self,*words):
+        """The same for a program: the one line and its code."""
+        out,err=io.StringIO(),io.StringIO()
+        with patch.object(sys,"argv",["pair",*words,"--json"]),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),self.assertRaises(SystemExit) as e: pair.main()
+        doc=json.loads(out.getvalue())
+        self.assertEqual((err.getvalue(),doc["exit_code"]),("",e.exception.code))
+        return doc
+
+    def same_for_a_program(self):
+        """In every place: a command that changes something stops for a program exactly when it does for a person, a look asks the
+        gateway exactly when that one does, and the place is described in the same words."""
+        ALL,key=None,self.end.rows("SELECT key FROM sent")[0]["key"]
+        for here,open_,now_,over in ((ONE,None,ONE,False),(ONE,TWO,ONE,False),(ONE,ONE,ONE,"me"),(ONE,TWO,ONE,True),(TWO,TWO,ONE,False),(TWO,TWO,ONE,True),(TWO,None,ONE,False),(TWO,None,ONE,True),(TWO,None,ONE,"me"),(TWO,ONE,ONE,"me"),(None,None,ONE,False),(None,TWO,ONE,True)):
+            with self.subTest(here=here and here[0],open=open_ and open_[0],over=over):
+                self.pairing(now_,over)
+                self.package(here) if here else (self.folder/"service.json").unlink(missing_ok=True)
+                self.registered(open_) if open_ else issued.answer_file().unlink(missing_ok=True)
+                place=pair.placed()
+                for words in (["fetch"],["say","草稿","--yes"],["cancel",key]):
+                    self.asked.clear()
+                    with patch.object(Endpoint,"fetch",lambda e:(dict(new=[],signed=0,complete=True,drained=True),None)): doc=self.program(*words)
+                    code=(doc["error"] or {}).get("code")
+                    self.assertEqual(code=="wrong_folder",place.may is not ALL,(words,doc))
+                    if code=="wrong_folder": self.assertEqual((self.asked,doc["exit_code"],place.text in doc["next"],"没有执行" in doc["next"],"草稿" in json.dumps(doc,ensure_ascii=False)),([],7,True,True,False))
+                for words in (["status"],["diagnose"],["receipt",key],["diagnose",key]):
+                    self.asked.clear(); self.said(words[0],*words[1:]) if words[0]!="diagnose" else self.said("status"); person=bool(self.asked)
+                    self.asked.clear(); doc=self.program(*words)
+                    self.assertEqual(bool(self.asked),person if len(words)==1 or words[0]=="receipt" else not place.quiet and over!="me",(words,doc))
+                    if place.quiet: self.assertIn((doc["error"] or {}).get("code"),("not_asked","revoked","no_recipient"))
+                    if place.quiet or words==["status"]: self.assertTrue(not doc["error"] or place.text in doc["next"],doc)
+                    if words[0]!="receipt" and len(words)==1: self.assertEqual(doc["confirmed"]["place"],dict(stage=place.stage,said=place.text or None))
+                    if place.quiet: self.assertNotIn("receiver_off",json.dumps(doc))
+
+    def test_what_a_program_is_told_is_what_a_person_is_told(self):
+        self.end.run("INSERT INTO sent(key,conversation,body,ttl,made,tried) VALUES(?,?,?,60,?,1)","c"*32,self.end.cfg["conversation"],"问过没有答",now())
+        self.same_for_a_program()
+        # Without the check, or with a look that asks anyway, the comparison notices.
+        for broken in (patch.object(shown.Place,"check",lambda p,op:None),patch.object(pair,"placed",lambda:type("P",(),dict(quiet=False,stage="active",text="",may=None,moving=False,check=lambda s,o:None))())):
+            with broken,self.assertRaises(AssertionError): self.same_for_a_program_once()
+
+    def same_for_a_program_once(self):
+        """One of them, outside subTest, so that a failure here can be expected."""
+        self.pairing(ONE,True); self.package(ONE); self.registered(TWO)
+        self.asked.clear()
+        doc=self.program("status")
+        self.assertEqual((self.asked,(self.program("cancel","c"*32)["error"] or {}).get("code"),doc["confirmed"]["place"]["stage"]),([],"wrong_folder","misplaced"))
 
     def test_the_way_back_is_named_only_if_it_is_there_now(self):
         self.pairing(ONE,True)
@@ -228,7 +276,7 @@ class Place(Case):
         self.assertTrue("以前的配对" in lines[0] and URL[TWO] in lines[0] and "重新执行 pair desk" in lines[0],lines)
         self.package(TWO)
         for name,text in self.every().items():
-            with self.subTest(command=name): self.assertNotRegex(text,"不是同一|等 Mac|下一步|以前")
+            with self.subTest(command=name): self.assertNotRegex(text,"不是同一|等 Mac|以前"+"|下一步"*(name!="diagnose"))
 
     def test_what_cannot_be_told_is_not_guessed(self):
         self.pairing(ONE,True)
@@ -260,8 +308,12 @@ class Place(Case):
         text=shown.told("bot-b",["bot-a"],"no_recipient")
         for x in ("原来那台 Mac 上还留着","新的 Mac 可以装","「换新 Mac」",KEEP,"编号"): self.assertIn(x,text)
         self.assertNotIn("不用做什么",text)
+        self.assertRegex(text,"这台 Linux 先看完旧信.*停下收信.*改名.*新 Mac 的程序包")
         guide=(Path(shown.__file__).parents[1]/"LETTERS-MORE.md").read_text()
         self.assertIn("\n## 换新 Mac\n",guide)
+        steps=guide.split("\n## 换新 Mac\n")[1].split("\n## ")[0]
+        # From the lost computer to the last letter, and what a lost one may still hold.
+        for x in ("revoke bot-a","先看旧信","autostart off","swarmtrail-old","bot-b.zip","pair accept","已授权应用","撤销码找不到","旧服务会留在账户里"): self.assertIn(x,steps)
         self.assertIn("LETTERS-MORE.md#换新-mac",(Path(shown.__file__).parents[1]/"LETTERS.md").read_text())
 
 

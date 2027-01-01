@@ -361,6 +361,15 @@
      "unverified echo cannot subscribe, 3xx cannot redirect and no new messages are sent",
      "revocation during callback verification blocks late activation"
     ]
+   },
+   {
+    "file": "residue.test.mjs",
+    "seconds": 90,
+    "cases": [
+     "as it is",
+     "without the zeros",
+     "after a signature or a cancelling the text is not in the files of the local service either"
+    ]
    }
   ],
   "program": [
@@ -611,7 +620,8 @@
      "Pairing.test_what_came_last_does_not_hang_on_the_clock",
      "Pairing.test_what_never_left_or_was_refused_comes_back_word_for_word_and_is_not_kept",
      "Pairing.test_whatever_is_shown_from_memory_carries_its_time_and_grows_doubtful",
-     "Pairing.test_whether_anything_can_be_written_is_one_answer_for_the_command_and_the_page"
+     "Pairing.test_whether_anything_can_be_written_is_one_answer_for_the_command_and_the_page",
+     "Pairing.test_the_way_to_recover_is_on_the_page_once_whatever_was_asked"
     ]
    },
    {
@@ -818,7 +828,10 @@
      "Machine.test_every_refusal_of_the_gateway_is_in_the_table_and_has_words",
      "Machine.test_a_text_comes_from_one_place_and_no_refusal_shows_it",
      "Machine.test_the_page_has_the_same_tables",
-     "Machine.test_the_rules_themselves_notice_when_they_are_broken"
+     "Machine.test_the_rules_themselves_notice_when_they_are_broken",
+     "Machine.test_a_cancelling_goes_out_once_and_is_only_looked_up_after_that",
+     "Machine.test_a_cancelling_without_a_note_of_its_own_asks_nobody",
+     "Machine.test_every_code_that_the_page_names_is_in_the_table_with_that_exit_code"
     ]
    },
    {
@@ -832,6 +845,57 @@
      "Fetch.test_beside_a_receiver_or_another_round_no_line_is_opened",
      "Fetch.test_an_old_line_is_waited_for_and_a_revocation_is_final",
      "Fetch.test_the_only_looking_commands_sign_nothing"
+    ]
+   },
+   {
+    "file": "test_place.py",
+    "seconds": 120,
+    "cases": [
+     "Place.test_a_folder_of_an_earlier_pairing_says_whose_it_is",
+     "Place.test_a_pairing_that_is_not_over_goes_on_in_its_own_folder_while_another_one_is_on_its_way",
+     "Place.test_a_registration_that_can_lead_nowhere_or_is_used_up_is_not_called_waiting",
+     "Place.test_a_valid_pairing_is_shown_as_before",
+     "Place.test_an_accept_that_was_cut_off_can_go_on",
+     "Place.test_every_command_passes_the_one_rule_and_a_new_one_is_stopped_unless_it_is_named",
+     "Place.test_one_table_of_all_that_can_be_on_this_disk",
+     "Place.test_the_first_pairing",
+     "Place.test_the_way_back_is_named_only_if_it_is_there_now",
+     "Place.test_waiting_asks_nobody_starts_nothing_and_says_what_to_compare",
+     "Place.test_what_a_program_is_told_is_what_a_person_is_told",
+     "Place.test_what_cannot_be_told_is_not_guessed",
+     "Place.test_what_the_version_before_left_behind_blocks_nobody_and_is_not_followed",
+     "Place.test_who_has_to_install_and_who_cannot"
+    ]
+   },
+   {
+    "file": "test_switch.py",
+    "seconds": 120,
+    "cases": [
+     "Switch.test_a_name_that_is_taken",
+     "Switch.test_an_old_page_or_command_is_still_open",
+     "Switch.test_autostart_still_on",
+     "Switch.test_if_the_folder_cannot_be_renamed_the_file_gets_its_name_back",
+     "Switch.test_it_is_plain_enough_for_any_shell",
+     "Switch.test_no_program_there_or_only_a_link_to_it",
+     "Switch.test_not_back_once_this_computer_is_on_its_way",
+     "Switch.test_pasted_into_a_terminal",
+     "Switch.test_still_receiving_whichever_pairing_it_is",
+     "Switch.test_there_and_back_and_nothing_else_changes",
+     "Switch.test_what_cannot_be_read_is_not_taken_for_off"
+    ]
+   },
+   {
+    "file": "test_unpack.py",
+    "seconds": 120,
+    "cases": [
+     "Unpack.test_a_missing_or_damaged_file_is_not_unpacked",
+     "Unpack.test_a_terminal_that_cannot_show_chinese_is_no_failure",
+     "Unpack.test_it_is_one_line_that_can_be_pasted",
+     "Unpack.test_nothing_of_a_file_runs_before_its_digest_is_right",
+     "Unpack.test_paths_links_and_names_that_do_not_belong",
+     "Unpack.test_the_folder_is_the_one_that_unzip_makes",
+     "Unpack.test_what_is_there_already_stays",
+     "Unpack.test_without_unzip_the_line_of_before_stops_and_this_one_goes_through"
     ]
    },
    {
@@ -1055,7 +1119,8 @@
      "示例程序走通。": 1,
      "查询和被拒绝的命令没有产生新写入，重复查询一致。": 1,
      "网关停止和重启以后，按原号取回同一条回复，没有多写。": 1,
-     "撤销和重新配对以后，旧号仍只能查，结果不变。": 1
+     "撤销和重新配对以后，旧号仍只能查，结果不变。": 1,
+     "取消只发一次，已取消的不再送出，已签收的取消不了。": 1
     }
    },
    {
@@ -1070,6 +1135,40 @@
      "签收前后被杀都不丢、不重复。": 1,
      "同时两个只有一个收信，23 条各收到一次。": 1,
      "收信程序在线时不另开连接，撤销后不再收信。": 1
+    }
+   }
+  ],
+  "recovery": [
+   {
+    "file": "local_recovery.py",
+    "seconds": 400,
+    "cases": [
+     "a lost Mac and a new one, step by step: one conclusion and one next step"
+    ],
+    "marks": {
+     "共 119 项，不符 0 项": 1
+    }
+   },
+   {
+    "file": "local_switch.py",
+    "seconds": 320,
+    "cases": [
+     "the same with an early program in the old folder, by the commands of the page"
+    ],
+    "marks": {
+     "共 124 项，不符 0 项": 1
+    }
+   }
+  ],
+  "folders": [
+   {
+    "file": "local_folders.py",
+    "seconds": 500,
+    "cases": [
+     "every command and page action in the wrong folder stops before it does anything"
+    ],
+    "marks": {
+     "共 188 项，不符 0 项": 1
     }
    }
   ],
@@ -1288,6 +1387,9 @@
     ],
     "local_offline.py": [
      "Offline.test_1_outbox_to_gateway"
+    ],
+    "test_machine.py": [
+     "Machine.test_a_cancelling_goes_out_once_and_is_only_looked_up_after_that"
     ]
    }
   },
@@ -1409,6 +1511,18 @@
     ],
     "local_install.py": [
      "the same with lost and refused platform answers"
+    ],
+    "local_recovery.py": [
+     "a lost Mac and a new one, step by step: one conclusion and one next step"
+    ],
+    "local_switch.py": [
+     "the same with an early program in the old folder, by the commands of the page"
+    ],
+    "local_folders.py": [
+     "every command and page action in the wrong folder stops before it does anything"
+    ],
+    "test_place.py": [
+     "Place.test_what_a_program_is_told_is_what_a_person_is_told"
     ]
    }
   },

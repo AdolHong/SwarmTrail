@@ -2,7 +2,10 @@
 
 Three things are never mixed. `confirmed` is on record here, from this machine or from an answer that studio/answers.py took.
 `unknown` names what nobody can tell now: a missing signature is there, never under a refusal or as `not delivered`. `error` is
-why this command could not find out, or could not do it. Nothing here sends a note except say(), and that one once."""
+why this command could not find out, or could not do it. Nothing here sends a note except say(), and that one once.
+
+Where this computer stands between two pairings is decided by Place in studio/shown.py alone, for these commands as for the others.
+"""
 from contextlib import redirect_stderr,redirect_stdout
 import io
 import json
@@ -11,7 +14,7 @@ import sqlite3
 
 from studio import pair,provision,route
 from studio.endpoint import Endpoint,config,find,pairings
-from studio.link import ID,Error,Mismatch,need
+from studio.link import ID,Error,Mismatch,need,verdict
 from studio.shown import REVOKED,Letters,called
 
 FORMAT,VERSION="swarmtrail-pair",1          # Raise VERSION when a field goes or changes its meaning. A new field does not.
@@ -21,9 +24,9 @@ KIND={code:kind for kind,codes in dict(
     refused="daily_limit reply_gone conversation_unavailable key_conflict bad_operation invalid_request too_large note_unavailable already_final endpoint_unavailable issuer_only code_locked wrong_code",
     unauthorized="unauthorized bad_grant wrong_service wrong_key wrong_grant not_paired clock_off owner_errands_only",
     unreachable="network disconnected receiver_offline",
-    unknown="incomplete_receipt internal_failure unproven in_doubt reply_in_doubt no_record submit_unknown time_up letters_open not_found old_pairing recipient_unavailable",
+    unknown="incomplete_receipt internal_failure unproven in_doubt reply_in_doubt no_record submit_unknown cancel_unknown time_up letters_open not_found old_pairing recipient_unavailable",
     revoked="revoked no_recipient pairing_gone pairing_over service_retired",
-    setup="not_paired_here record_damaged version_mismatch stored_version not_private wrong_site wrong_window proxy_kind route_damaged wheel_missing",
+    setup="not_paired_here not_joined_yet join_first wrong_folder not_asked missing_manifest record_damaged version_mismatch stored_version not_private wrong_site wrong_window proxy_kind route_damaged wheel_missing",
     busy="already_starting already_connected host_busy").items() for code in codes.split()}
 ASK="请按原号再查，不要重发。"
 WORDS={
@@ -33,6 +36,7 @@ WORDS={
     "reply_in_doubt":"有一条回复和本机记录对不上，没有采用，也不列出。"+ASK,
     "no_record":"网关现在没有这个编号的记录，先前的提交可能还在途中，不能当作没有发出。"+ASK,
     "submit_unknown":"提交以后没有得到答复，可能已经入库。"+ASK,
+    "cancel_unknown":"取消请求的结果没有查清，可能已经生效。只按原号再查，不要再取消一次，也不要重发。",
     "not_found":"本机没有这个原号的记录，结果未知。请核对编号，并在写它的那台电脑上查。不要重发。",
     "old_pairing":"这条属于以前的配对，只能看到本机最后知道的。不要重发。",
     "already_starting":"本机正在处理其他操作，这次没有执行。请稍后重试同一条命令。",
@@ -86,8 +90,19 @@ def fault(code): return explain(Error(code))
 
 def words(error):
     code=error["code"]
-    if code in REVOKED and (said:=pair.concluded(code)): return said
+    here=standing() if code in REVOKED or code in HERE else ""
+    if code in REVOKED and (said:=pair.concluded(code)): return said if here in said else here+"\n"+said
+    if text:=HERE.get(code,"")+here*(code in HERE): return text
     return WORDS.get(code) or pair.ISSUED.get(code) or pair.HINTS.get(code) or route.WORDS.get(code)
+
+
+# Two codes for the same place: one for a command that was stopped, one for a look that left the gateway alone.
+HERE={**dict.fromkeys(pair.PLACE,""),"wrong_folder":"没有执行，也没有改动。\n","not_asked":"这次只看了本机记录，没有去问服务。\n"}
+
+
+def standing():
+    try: return pair.placed().text
+    except Error: return ""
 
 
 def document(command,state,confirmed,unknown=(),error=None,seen=None,advice=None,code=None):
@@ -146,6 +161,7 @@ def lookup(command,key,ask=True,error=None):
         except Error: current=None
         if end.cfg["space"]!=current: error=fault("old_pairing")
         elif ended:=end.get("ended"): error=fault(ended)
+        elif pair.placed().quiet: error=fault("not_asked")
         elif ask:
             try:
                 with provision.exclusive(): Endpoint(config()).ask([key])
@@ -166,6 +182,7 @@ def say(args):
         need(args.yes,"confirm_required")
         if args.stdin: args.text=pair.piped()
         with provision.exclusive():
+            pair.placed().check("say")
             end=Endpoint(config())
             again=Letters(end).doubled(args.text)
             # What it says to a person on the way is in the answer.
@@ -180,7 +197,36 @@ def say(args):
     return done
 
 
+def cancel(args):
+    """Asked for once. After that it is only looked up, and only once. Done is done only if the gateway said so: then the state is
+    `cancelled` without an error. A note that is known to have gone another way is never an answer without an error here."""
+    need(re.fullmatch(ID,args.key),"need_key")
+    with provision.exclusive():
+        pair.placed().check("cancel")
+        end,row=find(args.key)
+        old=row and end.cfg["space"]!=config(old=True)["space"]
+        error=fault("old_pairing") if old else None
+        if row and not old:
+            end=Endpoint(config())
+            knew=end.get("peers")       # Otherwise a second question follows the cancelling, and its failure says nothing about the first.
+            try: end.cancel(args.key)
+            except Error as e:
+                error=explain(e)
+                if error["code"]=="note_unavailable" and not row["record"] and row["tried"]: error=fault("no_record")
+                elif not verdict(e) and not (knew and getattr(e,"unsent",False)): error=dict(fault("cancel_unknown"),cause=error["code"])
+    unclear=bool(error) and error["code"]=="cancel_unknown"
+    done=lookup("cancel",args.key,ask=unclear)
+    if done["state"]=="cancelled" and not done["error"] or not row: return done
+    if unclear and done["state"] in ("signed","replied","expired","stopped"): error=fault("already_final")
+    # Without an answer there is nothing that says it was cancelled.
+    error=error or done["error"] or fault("cancel_unknown")
+    return document("cancel",done["state"],done["confirmed"],[*done["unknown"],*["cancelled"]*(error["code"]=="cancel_unknown")],error,done["seen_at"])
+
+
 # Lists, from the records here alone
+
+def where(place): return dict(stage=place.stage,said=place.text or None)
+
 
 def pending(args):
     shown=Letters(Endpoint(config(old=True),offline=True))
@@ -188,7 +234,7 @@ def pending(args):
     for row in shown.unsettled():
         state,facts,unknown,why,seen=note(shown,row)
         notes.append(dict(state=state,confirmed=facts,unknown=unknown,error=why,seen_at=seen))
-    return document("pending","listed",dict(notes=notes))
+    return document("pending","listed",dict(notes=notes,place=where(shown.place)))
 
 
 def letters(shown):
@@ -199,12 +245,13 @@ def letters(shown):
 
 def inbox(args):
     shown=Letters(Endpoint(config(old=True),offline=True))
-    return document("inbox","listed",dict(receiver_running=shown.running,letters=letters(shown)))
+    return document("inbox","listed",dict(receiver_running=shown.running,letters=letters(shown),place=where(shown.place)))
 
 
 def fetch(args):
     """Signs what it takes, which no command that only looks does. What it took stays taken, whatever ended it."""
     with provision.exclusive():
+        pair.placed().check("fetch")
         end=Endpoint(config())
         nothing=dict(received=0,signed=0,complete=None,letters=[])
         if end.running():
@@ -219,20 +266,22 @@ def fetch(args):
 # The way to the gateway
 
 def reach():
-    """Asks the gateway for its picture once, unless this computer is out already. Returns facts, what is unknown, why, and when it was seen."""
+    """Asks the gateway for its picture once, unless this computer is out already or it is not to be asked from here. Returns facts, what is unknown, why, and when it was seen."""
     cfg=config(old=True)
     end,error=Endpoint(cfg,offline=True),None
+    place=pair.placed()
     if ended:=end.get("ended"): error=fault(ended)
+    elif place.quiet: error=fault("not_asked")
     else:
         try:
             with provision.exclusive(): Endpoint(config()).look()
         except Error as e: error=explain(e)
     shown=Letters(end)
     if shown.barred: error=fault(shown.barred)
-    fresh,view=error is None or error["code"]=="no_recipient",shown.view
+    fresh,view=error is None or error["code"]=="no_recipient" and not place.quiet,shown.view
     peers=[dict(name=e["identity"],id=e["endpoint"],system=e["sys"],revoked_at=e["revoked"]["at"] if e["revoked"] else None,
-                can_write=not e["revoked"] if fresh else None,online=e["online"] if fresh else None) for e in shown.others]
-    facts=dict(me=cfg["self"],receiver_running=shown.running,peers=peers,room={k:view["room"][k] for k in ("left","max")} if view and not error else None)
+                can_write=False if e["revoked"] else True if fresh else None,online=e["online"] if fresh else None) for e in shown.others]
+    facts=dict(me=cfg["self"],receiver_running=shown.running,peers=peers,room={k:view["room"][k] for k in ("left","max")} if view and not error else None,place=where(shown.place))
     return facts,[] if fresh else ["peers"],error,view["seen"] if view else None
 
 
@@ -268,7 +317,7 @@ def diagnose(args):
             state,about,_,_,_=note(shown,row)
             add(advice(state,about),row["key"])
     if not any(f["code"]=="no_recipient" for f in found) and any(p["online"] is False for p in facts["peers"]): add("peer_offline")
-    if not facts["receiver_running"] and not (error and error["kind"]=="revoked"): add("receiver_off")
+    if facts["place"]["stage"]=="active" and not facts["receiver_running"] and not (error and error["kind"]=="revoked"): add("receiver_off")
     if not found: add("ready")
     return dict(document("diagnose",found[0]["code"],dict(facts,findings=found),unknown,error,seen,code=code),next=found[0]["next"] or found[0]["said"])
 
@@ -293,6 +342,10 @@ def put(doc):
 def misused(code="bad_arguments"): return put(document("arguments","input",{},error=fault(code)))
 
 
+# What stays open when one of these ends in a way that nobody foresaw.
+GAPS=dict(say=["accepted"],cancel=["cancelled"])
+
+
 def main(args):
     """Always one answer. What nobody foresaw is named as that, without its words."""
     try: doc=globals()[args.op](args)
@@ -303,7 +356,7 @@ def main(args):
         error=fault("wheel_missing")
         doc=document(args.op,error["kind"],{},error=error)
     except (OSError,ValueError,LookupError,TypeError,RecursionError,sqlite3.Error):
-        doc=document(args.op,"internal",{},["accepted"] if args.op=="say" else [],dict(kind="internal",code="internal"))
+        doc=document(args.op,"internal",{},GAPS.get(args.op,()),dict(kind="internal",code="internal"))
     if args.json: return put(doc)
     print(told(doc),flush=True)
     return doc["exit_code"]

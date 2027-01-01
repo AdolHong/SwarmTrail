@@ -180,7 +180,7 @@ class Recovery(Trial):
         return said
 
     def every(self,stage,want,never,after="",skip=()):
-        for words in (["status"],["inbox"],["pending"],["desk"],["start"],["autostart","on"],["autostart","off"],["stop"]):
+        for words in (["status"],["inbox"],["pending"],["diagnose"],["desk"],["start"],["autostart","on"],["autostart","off"],["stop"]):
             if words[0] not in skip: self.ask(stage,words,want,never,after=after)
 
     def twice(self,stage,want,never,**kw):

@@ -1,4 +1,5 @@
 """One end of a long pairing on its own disk: what a stop between any two steps leaves, and what a person then reads. No gateway."""
+import http.client
 import json
 import os
 import plistlib
@@ -194,6 +195,32 @@ class Pairing(Case):
         for text in (pair.inbox(),pair.pending(),pair.status(),"\n".join(pairdesk.state(self.end)["lines"])):
             self.assertRegex(text,r"已撤销 Linux（bot-b），20\d\d-.*由 Mac（bot-a） 执行.*发给它的，从未交出 2 条，已交出未签收 1 条（结果未知.*它发出的，从未交出 0 条，已交出未签收 3 条")
             self.assertIn("云端记录已清理",text)
+
+    def test_the_way_to_recover_is_on_the_page_once_whatever_was_asked(self):
+        """Once this computer is out, the lines above the letters say it. The answer to a button does not say it again."""
+        self.gateway(lambda m:self.record(m["key"]))
+        key=self.end.say("旧的")
+        self.end.adopt(dict(op="refused"),"revoked")
+        server=pairdesk.build(endpoint.config())
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.shutdown)
+        def page(op):
+            con=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+            con.request("POST","/action",json.dumps(dict(op=op,key=key)),{"Content-Type":"application/json","Authorization":"Bearer "+server.secret})
+            found=json.loads(con.getresponse().read())
+            con.close()
+            # As desk/pair.js puts them together.
+            said=found.get("error") or found.get("said") or ""
+            return "\n".join([*found["lines"],*([said] if said and said not in found["lines"] else [])])
+        why=Letters(self.end).why()
+        for op in ("receipt","cancel"):
+            with self.subTest(op=op): self.assertEqual(page(op).count("下一步"),why.count("下一步"))
+        self.assertIn("旧的",page("receipt"))
+        # In the terminal there is nothing above it, so it is there, once.
+        self.assertEqual(pair.receipt(key).count("下一步"),why.count("下一步"))
+        # Put below the lines as it is, as it was before, it would be there twice.
+        self.assertEqual("\n".join([*Letters(self.end).lines(),pair.receipt(key)]).count("下一步"),2*why.count("下一步"))
 
     def test_a_note_of_an_earlier_pairing_is_found_here_and_nobody_is_asked(self):
         self.gateway(lambda m:self.record(m["key"]))

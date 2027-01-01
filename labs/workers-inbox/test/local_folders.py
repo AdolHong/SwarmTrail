@@ -29,8 +29,8 @@ found=json.loads(con.getresponse().read())
 print('\\n'.join([found.get('error') or '',found.get('said') or '',*found['lines']]))
 server.shutdown()
 """
-LOOKS=(["status"],["inbox"],["pending"],["receipt"],["page","view"],["page","receipt"])
-CHANGES=(["join"],["accept"],["start"],["stop"],["autostart","on"],["autostart","off"],["say"],["cancel"],["revoke","bot-a"],["recode"],["page","say"],["page","cancel"])
+LOOKS=(["status"],["inbox"],["pending"],["receipt"],["page","view"],["page","receipt"],["diagnose"],["status","--json"],["receipt","--json"])
+CHANGES=(["join"],["accept"],["start"],["stop"],["autostart","on"],["autostart","off"],["say"],["cancel"],["revoke","bot-a"],["recode"],["fetch"],["say","--json"],["cancel","--json"],["page","say"],["page","cancel"])
 
 
 class Folders(Recovery):
@@ -60,14 +60,22 @@ class Folders(Recovery):
         with self.still():
             disk,ran,came=self.disk(),self.alive(),self.came()
             done=self.type(words,space)
-            said=done.stdout+done.stderr
+            said,code=done.stdout+done.stderr,int(stops)
+            # These have exit codes of their own, see CLI.md. A program reads the same words in one field of its line.
+            if words[0]=="fetch": code=7
+            if words[0]=="diagnose" or words[-1]=="--json":
+                code=7 if stops else done.returncode if done.returncode in (0,5,6,7) else -1
+                if words[-1]=="--json":
+                    doc=json.loads(done.stdout)
+                    said="\n".join([doc["next"],"（"+(doc["error"] or {"code":""})["code"]+"）",(doc["confirmed"].get("place") or {}).get("said") or ""])
+                    if doc["exit_code"]!=done.returncode or done.stderr: said="Traceback: "+done.stdout+done.stderr
             after,asked=self.disk(),[b-a for a,b in zip(came,self.came())]
         time.sleep(.05)
         changed=sorted({k.split("/")[-1] for k in {*disk,*after} if disk.get(k)!=after.get(k)})
         ended=len([p for p in ran if p not in self.alive()]) if words[0]=="stop" and not stops or words[0]!="stop" else self.ended(ran)
         begun=len([p for p in self.alive() if p not in ran])
         lacks=[w for w in (*(["没有执行","（wrong_folder）"] if stops else []),*want) if w not in said]
-        if "Traceback" in said or words[0]!="page" and done.returncode!=int(stops): lacks.append("退出码 "+str(done.returncode))
+        if "Traceback" in said or words[0]!="page" and done.returncode!=code: lacks.append("退出码 "+str(done.returncode))
         self.count+=1
         bad=changed or ended or begun or any(asked) or lacks
         print(f"{'不符' if bad else '通过'} | {stage} | {where} | {' '.join(words)} | {'应停下' if stops else '只看'} | 改动文件 {'、'.join(changed) or '无'} | 停掉收信 {ended} | 新起收信 {begun} | 各服务请求 {asked} | {'缺 '+'、'.join(lacks) if lacks else ''}",flush=True)
@@ -105,7 +113,7 @@ class Folders(Recovery):
         for words in CHANGES:
             if words not in may: self.untouched(stage,where,words,True,(*want,*(["误写的"]*(words==["say"]))))
         for words in LOOKS:
-            if looks: self.untouched(stage,where,words,False,want if words[-1]!="receipt" else ())
+            if looks: self.untouched(stage,where,words,False,want if "receipt" not in words else ())
         self.code["b"]=self.new
 
     def good(self,what,ok):

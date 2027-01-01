@@ -271,7 +271,8 @@ def run():
     reads.append(sub.add_parser("diagnose",help="只读检查卡在哪里和下一步。给出编号就只看那一条"))
     reads[-1].add_argument("key",nargs="?")
     reads.append(sub.add_parser("fetch",help="收一次信就退出，会签收收下的来信。收信程序已在线时不另外连接"))
-    sub.add_parser("cancel",help="按编号取消还没签收的留言").add_argument("key")
+    reads.append(sub.add_parser("cancel",help="按编号取消还没签收的留言"))
+    reads[-1].add_argument("key")
     note=sub.add_parser("say",help="给对方留言")
     note.add_argument("text",nargs="?",help="内容。同一台电脑上的其他程序可能看到它，不想这样就用 --stdin")
     note.add_argument("--stdin",action="store_true",help="从标准输入读内容，要和 --yes 一起用。不能同时写内容")
@@ -376,11 +377,11 @@ ISSUED={
     "update_stopped":"没有收到 yes，没有更新。见上面的说明。",
     "update_moved":"你确认之后又核对了一次，云端或登录和刚才展示的不一样，所以没有更新。请核对登录，并到控制台核对是谁改动的，再重新执行 pair update，会重新询问。",
     "update_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有更新。稍后重新执行 pair update，会重新询问。",
-    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。"+AGAIN,
-    "login_rights":"登录的权限和批准的不一样，所以停在这里，没有再写。"+AGAIN,
-    "login_foreign":"wrangler 会先用它们，不用为这个程序单独做的登录，所以在查登录和账户之前就停下了，没有发出请求，也没有改动你的设置。这里只看有没有设，没有读内容。"+AGAIN,
-    "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，也没有再写。"+AGAIN,
-    "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，没有再写。"+AGAIN,
+    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
+    "login_rights":"登录的权限和批准的不一样，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
+    "login_foreign":"wrangler 会先用它们，不用为这个程序单独做的登录，所以停在查身份和账户之前，这两种请求都没有发出，也没有改动你的设置。正在配对的，在这之前可能已经读过自己服务的状态。这里只看有没有设，没有读内容。"+AGAIN,
+    "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，这一步也没有写入 Cloudflare。"+AGAIN,
+    "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，这一步没有写入 Cloudflare。"+AGAIN,
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
     "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
@@ -476,7 +477,7 @@ HINTS={
     "need_key":"请提供发送时显示的完整操作编号。",
     "npm_ci_needed":"缺少部署工具，安装服务要用它。请在程序目录执行 npm ci，再重试。",
     "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。"+AGAIN,
-    "many_accounts":"这次登录能看到的 Cloudflare 账户不是正好一个，目标不明，所以停在这里，没有再写。用 CLOUDFLARE_ACCOUNT_ID 指明也不行。"+AGAIN,
+    "many_accounts":"这次登录能看到的 Cloudflare 账户不是正好一个，目标不明，所以停在这里，这一步没有写入 Cloudflare。用 CLOUDFLARE_ACCOUNT_ID 指明也不行。"+AGAIN,
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
     "project_missing":"缺少原网关登记。"+BLOCKED,
@@ -486,7 +487,7 @@ HINTS={
     "cleanup_unfinished":"上次清理没有完成。执行 ./trail pair cleanup 继续。",
     "name_in_use":"同名项目不能证明是本次创建的。已停止，请保留原登记，不要使用或删除同名项目。",
     "gateway_changed":"目标发生变化或与登记不符。已停止，请核对原归属，不要按同名目标继续或删除。",
-    "wrong_account":"当前登录的不是当初建立网关的 Cloudflare 账户。换回原账户再试。",
+    "wrong_account":"现在登录的 Cloudflare 账户和要用的不是同一个，所以停在这里，这一步没有写入 Cloudflare。第一次安装的，这时还没有建立服务，请核对登录的账户和 CLOUDFLARE_ACCOUNT_ID。以前安装过的，请换回当时的账户再试。",
     "unbound_write":"当前接口不能按不可变身份限制写入。"+BLOCKED,
     "cloudflare_answer":"Cloudflare 的答复无法识别，没有继续。稍后原样重试。",
     "deploy_unknown":PENDING_RELEASE,

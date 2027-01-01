@@ -11,6 +11,7 @@ from unittest.mock import patch
 from letters_case import Case,LAB,ME,PEER,TALK
 from studio import link,machine,pair,provision
 from studio.answers import digest
+from studio.endpoint import Endpoint
 from studio.link import Error,gen,now
 
 SECRET="k"*43
@@ -130,6 +131,56 @@ class Machine(Case):
         self.assertEqual({m["op"] for m in asked},{"status"})
         self.assertEqual([n["confirmed"]["key"] for n in self.ask("pending","--json")["confirmed"]["notes"]],[key])
 
+    def test_a_cancelling_goes_out_once_and_is_only_looked_up_after_that(self):
+        lost=Error("network",503)
+        cases=(
+            # What comes back to the cancelling, what the gateway has on record then, and what the caller is told.
+            ("cancelled",None,dict(state="cancelled",code=6,why=None,ops=["cancel"])),
+            (Error("already_final",409),"acked",dict(state="signed",code=3,why="already_final",ops=["cancel","status"])),
+            (lost,"cancelled",dict(state="cancelled",code=6,why=None,ops=["cancel","status"])),
+            (lost,"waiting",dict(state="accepted",code=5,why="cancel_unknown",ops=["cancel","status"])),
+            (lost,"acked",dict(state="signed",code=3,why="already_final",ops=["cancel","status"])),
+            (lost,lost,dict(state="accepted",code=5,why="cancel_unknown",ops=["cancel","status"])),
+            (Error("http_502",502),"waiting",dict(state="accepted",code=5,why="cancel_unknown",ops=["cancel","status"])),
+            (Error("wrong_key",401),None,dict(state="accepted",code=3,why="wrong_key",ops=["cancel"])))
+        def told(answer,then,want):
+            key=self.sent("秘密正文")
+            def gate(m):
+                if m["op"]=="view": return self.view()
+                if m["op"]=="status": return then if isinstance(then,Error) else dict(notes=[self.record(key,then,True)])
+                return answer if isinstance(answer,Error) else self.record(key,answer,True)
+            asked=self.gateway(gate)
+            doc=self.ask("cancel",key,"--json",code=want["code"])
+            self.assertEqual((doc["state"],(doc["error"] or {}).get("code"),[m["op"] for m in asked],doc["confirmed"]["key"],"cancelled" in doc["unknown"]),(want["state"],want["why"],want["ops"],key,want["why"]=="cancel_unknown"))
+            return doc
+        for answer,then,want in cases:
+            with self.subTest(answer=str(answer),then=str(then)): told(answer,then,want)
+        self.assertEqual(told(*cases[3])["error"]["cause"],"network")
+        # It did not even leave: nothing is in doubt then.
+        early=Error("network",503)
+        early.unsent=True
+        told(early,None,dict(state="accepted",code=4,why="network",ops=["cancel"]))
+        # A program that asks a second time, or takes a lookup for the answer, is noticed here.
+        once=Endpoint.cancel
+        def again(end,key):
+            try: once(end,key)
+            except Error: once(end,key)
+        with patch.object(Endpoint,"cancel",again),self.assertRaises(AssertionError): told(*cases[3])
+        with patch.object(machine,"verdict",lambda e:True),self.assertRaises(AssertionError): told(*cases[3])
+
+    def test_a_cancelling_without_a_note_of_its_own_asks_nobody(self):
+        key=self.sent()
+        self.settle(key,"acked",True)
+        letter=self.note()
+        self.end.adopt(dict(op="notes"),dict(event="notes",notes=[letter]))
+        asked=self.gateway(lambda m:self.fail("asked"))
+        for wrong,code,why in (("abc",2,"need_key"),("0"*32,5,"not_found"),(letter["id"],2,"not_original")): self.assertEqual(self.ask("cancel",wrong,"--json",code=code)["error"]["code"],why)
+        self.make()
+        # Signed long ago: a state that is fine for a lookup is none for a cancelling.
+        doc=self.ask("cancel",key,"--json",code=5)
+        self.assertEqual((doc["state"],doc["error"]["code"],asked),("signed","old_pairing",[]))
+        self.assertEqual(self.ask("receipt",key,"--json")["state"],"signed")
+
     def test_wrong_arguments_never_repeat_what_was_typed(self):
         for args in (["say","秘密","多余","--json"],["receipt","--json"],["say","秘密","--ttl","秘密","--json"]):
             self.assertEqual(self.ask(*args,code=2)["error"]["code"],"bad_arguments")
@@ -212,6 +263,14 @@ class Machine(Case):
         self.assertEqual(rows,{k:str(v) for k,v in machine.EXIT.items()})
         states=dict(re.findall(r"^\| `([a-z_]+)` \| ([0-7]) \| 留言",page,re.M))
         self.assertEqual(states,{k:str(machine.STATES[k if k!="accepted" else "held"][0]) for k in ("accepted","signed","replied","expired","cancelled","stopped","unknown","not_sent")})
+
+    def test_every_code_that_the_page_names_is_in_the_table_with_that_exit_code(self):
+        part=(LAB/"CLI.md").read_text()
+        rows=[(c,int(n)) for title in ("取消","目录不对或正在换机") for line in part.split("\n## "+title+"\n")[1].split("\n## ")[0].splitlines() if line.startswith("|")
+              for n in re.findall(r"\| (\d) \|$",line) for c in re.findall("`([a-z_]+)`",line) if c in machine.KIND]
+        self.assertLessEqual({"wrong_folder","not_asked","not_joined_yet","join_first","cancel_unknown","already_final","old_pairing"},{c for c,_ in rows})
+        for code,n in rows:
+            with self.subTest(code=code): self.assertEqual(machine.EXIT[machine.KIND[code]],n)
 
     def test_the_rules_themselves_notice_when_they_are_broken(self):
         key=self.sent()

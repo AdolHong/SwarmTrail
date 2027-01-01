@@ -48,7 +48,7 @@ def told(me,out,code):
     why=("这次配对撤销已满 30 天，云端记录已清理，不能再收发。" if code=="pairing_gone" else
          "两台电脑都已被撤销，不能再收发，也不能再查云端。" if me in out and others else "这台电脑已被撤销，不能再收发，也不能再查云端。" if me in out else
          "对方已被撤销："+"、".join(map(called,others))+"。不能再给它发送或回复。")+"本机的历史还可以看。\n下一步  "
-    if MAC in out: return why+REINSTALL+("这台 Mac "+STUCK if me==MAC else "原来那台 Mac "+STUCK+NEW+"\n"+KEEP)
+    if MAC in out: return why+REINSTALL+("这台 Mac "+STUCK if me==MAC else "原来那台 Mac "+STUCK+NEW+"这台 Linux 先看完旧信，再照那一节停下收信、把旧程序目录改名，然后等新 Mac 的程序包。\n"+KEEP)
     here,there=("这台 Linux "," Mac ") if me==LINUX else (" Linux ","这台 Mac ")
     # A computer that is out cannot ask whether the other one went too.
     return why+AGAIN%(here,there.rstrip(),there,here)+("" if code=="no_recipient" else "如果 Mac 也被撤销了，就"+REINSTALL)+"\n"+KEEP
@@ -89,12 +89,13 @@ def site(url,service): return (url or "网址没有记下，请核对")+"（服�
 
 
 # The commands that only look. Whatever is not named here, and so every new one, may change this computer: see Place.check.
-LOOKS=("status","inbox","pending","receipt","inspect","desk","view")
+LOOKS=("status","inbox","pending","receipt","diagnose","inspect","desk","view")
 HALT="没有执行，在动作之前就停下了。登记、配对、收信程序和自动上线都没有改动。"
 
 
 class Misplaced(Error):
     """This folder is not the place for that command. The text says all of it: where this is, what was left alone and the way back."""
+    code="wrong_folder"
 
 
 def found(path):

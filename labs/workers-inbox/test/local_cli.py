@@ -118,6 +118,8 @@ class Cli(Trial):
         assert (lost["state"],lost["unknown"],lost["error"]["code"])==("accepted",["signed","reply"],"network")
         assert self.ask("a","say","--yes","--",SECRET,code=4)["state"]=="not_sent"
         for args in (("status",),("diagnose",)): assert self.ask("a",*args,code=4)["state"] in ("unreachable","network")
+        kept=self.ask("a","cancel",held,code=4)
+        assert (kept["state"],kept["error"]["code"])==("accepted","network")
         self.crash("a")
         assert self.ask("a","receipt",key)==whole
         self.back()
@@ -126,6 +128,22 @@ class Cli(Trial):
         # The comparison sees a letter when there is one.
         new=self.ask("a","say","--yes","--","对照")["confirmed"]["key"]
         assert self.letters_on_disk()!=before
+        drop=self.ask("a","say","--yes","--","要取消的")["confirmed"]["key"]
+        for _ in range(2):
+            done=self.ask("a","cancel",drop,code=6)
+            assert (done["state"],done["error"],done["unknown"])==("cancelled",None,[])
+        done=self.ask("a","cancel",key,code=3)
+        assert (done["state"],done["error"]["code"])==("replied","already_final")
+        before,whole=whole,self.ask("a","receipt",key)         # Only when it was heard of last is another.
+        assert {**before,"seen_at":0}=={**whole,"seen_at":0}
+        for wrong,code in ((reply["id"],2),("0"*32,5),("abc",2)): self.ask("a","cancel",wrong,code=code)
+        self.do("b","start")
+        self.until(lambda:self.got("b")[-1]=="对照")
+        assert "要取消的" not in self.got("b")
+        self.do("b","stop")
+        # For the revocation below there has to be one that is still waiting.
+        held=new=self.ask("a","say","--yes","--",SECRET)["confirmed"]["key"]
+        print("取消只发一次，已取消的不再送出，已签收的取消不了。",flush=True)
 
         self.step("Mac","撤销 Linux，再按原号查，然后重新配对")
         self.out("a","bot-b",self.paper)

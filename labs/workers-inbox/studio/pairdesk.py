@@ -36,7 +36,10 @@ class Handler(page.Page):
             with self.server.turn:
                 Letters(end).place.check(m["op"])
                 if m["op"]=="say": Endpoint(self.server.cfg).say(m["body"],m["reply"])
-                elif m["op"] in ("receipt","cancel"): said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])
+                elif m["op"] in ("receipt","cancel"): 
+                    said=dict(receipt=receipt,cancel=cancel)[m["op"]](m["key"])
+                    # Why nothing can be written is above the letters already, see Letters.lines.
+                    if why:=Letters(end).why(): said=said.removesuffix("\n"+why)
                 else: raise Error("invalid_request")
             self.output(dict(state(end),said=said))
         except Error as e:
