@@ -120,7 +120,7 @@ class Switch(Folders):
         here=subprocess.run(["sh","-c","grep -c 'class Misplaced' ~/swarmtrail/studio/shown.py"],env=self.env_(),capture_output=True,text=True).stdout.strip()
         self.note("分辨：404307c 显示 0",here=="0","显示 "+here)
         # Step 1 and the letters.
-        self.out("b","bot-a",self.paper); self.settled()
+        self.out("b","bot-a",self.paper); self.settled("a")
         self.note("换机前能看到旧信","旧信一" in self.do("b","inbox"))
         if not AS_BEFORE: self.refused("aside","still receiving","收信和自动上线都还开着")
         self.do("b","stop")

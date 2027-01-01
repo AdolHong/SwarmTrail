@@ -33,7 +33,7 @@ WAITING=("等 Mac 批准","如果已经批准","pair accept","没有命令或网
 
 def stands(pid):
     """Whether every thread of it has stopped."""
-    try: return all(t.read_text().rsplit(")",1)[1].split()[0] in "TtZ" for t in Path(f"/proc/{pid}/task").glob("*/stat"))
+    try: return all(t.read_text().rsplit(")",1)[1].split()[0] in "Tt" for t in Path(f"/proc/{pid}/task").glob("*/stat"))
     except (FileNotFoundError,ProcessLookupError): return False
 
 
@@ -85,62 +85,69 @@ class Recovery(Trial):
 
     def receivers(self,port):
         """The receivers of this computer that belong to one service."""
-        def alive(p):
-            try: os.kill(json.loads((p/"pid").read_text()),0)
-            except (OSError,ValueError): return False
-            return True
-        return [p for p in self.places() if json.loads((p/"pairing").read_text())["url"].endswith(":"+port) and alive(p)]
+        ran=self.alive().values()
+        return [p for p in self.places() if str(p) in ran and json.loads((p/"pairing").read_text())["url"].endswith(":"+port)]
 
     def reboot_linux(self):
-        for p in self.places():
-            try: pid=json.loads((p/"pid").read_text()); os.kill(pid,signal.SIGKILL)
-            except (OSError,ValueError): continue
+        for pid,home in self.alive().items():
+            if Path(home) not in self.places(): continue
+            os.kill(pid,signal.SIGKILL)
             self.until(lambda:outside.gone(pid))
 
     def alive(self):
-        """All receivers of all computers here, by number."""
+        """All receivers of all computers here, by number. The number of one that is gone may belong to another program by now, so
+        what it runs is looked at too."""
         found={}
         for p in self.root.glob("*/"+STATE+"/*/pid"):
-            try: pid=json.loads(p.read_text()); os.kill(pid,0)
-            except (OSError,ValueError): continue
-            if not outside.gone(pid): found[pid]=str(p.parent)
+            pid=json.loads(p.read_text())
+            try: words=Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            except (FileNotFoundError,ProcessLookupError): continue
+            if b"_online" in words and p.parent.name.encode() in words and not outside.gone(pid): found[pid]=str(p.parent)
         return found
 
     @contextlib.contextmanager
     def still(self):
         """Nobody but the command moves. None of them is stopped while it holds its records, not even for reading: that would keep
-        the command from writing."""
+        the command from writing. No receiver ends here by itself: the stage before has waited for whoever had to, see settled().
+        One that does is a failure."""
         held=list(self.alive().items())
+        def all_there(when):
+            left=[str(Path(home).relative_to(self.root)) for pid,home in held if outside.gone(pid)]
+            assert not left,"收信进程意外退出，"+when+"："+"、".join(left)
+        def send(what):
+            """To all that are there, so that none is left standing because of another one that is not."""
+            for pid,_ in held:
+                with contextlib.suppress(ProcessLookupError): os.kill(pid,what)
         def hold():
-            for pid,_ in held: os.kill(pid,signal.SIGSTOP)
+            send(signal.SIGSTOP)
             # The signal is only on its way when kill returns. Until every thread stands, one may still take the lock.
-            for pid,_ in held: self.until(lambda:outside.gone(pid) or stands(pid))
+            self.until(lambda:all(outside.gone(pid) or stands(pid) for pid,_ in held))
+            all_there("在停住之前")
             for _,home in held:
                 try:
                     with contextlib.closing(sqlite3.connect(home+"/letters.sqlite3",timeout=.2)) as db: db.execute("BEGIN EXCLUSIVE"); db.rollback()
                 except sqlite3.OperationalError: return False
             return True
-        def go():
-            for pid,_ in held:
-                with contextlib.suppress(ProcessLookupError): os.kill(pid,signal.SIGCONT)
-        for _ in range(50):
-            if hold(): break
-            go(); time.sleep(.1)
-        else: raise AssertionError("never still")
         try:
+            for _ in range(50):
+                if hold(): break
+                send(signal.SIGCONT); time.sleep(.1)
+            else: raise AssertionError("never still")
             # What they had sent before is through.
             while (came:=self.came(),time.sleep(.1))[0]!=self.came(): pass
             yield
-        finally: go()
+            all_there("在命令执行期间")
+        finally: send(signal.SIGCONT)
 
     def came(self): return [len(d.came) for d in self.doors]
 
-    def settled(self):
-        """A revoked computer asks one last time, confirms its end and stops by itself. That is not from the command that is
-        counted next, so first its process has to be gone.
-        It goes only after the answer, so nothing of it is under way then."""
-        pid=json.loads((self.at("a")/"pid").read_text())
-        self.until(lambda:outside.gone(pid))
+    def settled(self,x):
+        """The receiver of a revoked computer asks one last time, writes down its end, winds up the connection and only then stops by
+        itself. What is on record is therefore too early. Until its process is gone it may still ask, and that is not from the
+        command that is counted next. It goes only after the answer, so nothing of it is under way then."""
+        home=str(self.at(x))
+        self.until(lambda:home not in self.alive().values())
+        assert self.rows(x,"SELECT value FROM facts WHERE name='ended'")==[('"revoked"',)],"it ended for another reason"
 
     def page(self):
         env=dict(PATH=os.environ["PATH"],HOME=str(self.home["b"]),LANG="C.UTF-8")
@@ -150,7 +157,7 @@ class Recovery(Trial):
     def ask(self,stage,words,want=(),never=(),old=0,starts=False,after=""):
         """One command in one stage. `old`: how many requests may reach the service of before."""
         door=self.doors[0]
-        ran=len(self.receivers(str(door.port)))
+        ran,there=self.receivers(str(door.port)),self.alive()
         # The receivers ask on their own as well. Unless it is about them, they are held still, and what comes is the command.
         with contextlib.nullcontext() if words[0] in ("start","stop","autostart") else self.still():
             before=len(door.came)
@@ -160,11 +167,13 @@ class Recovery(Trial):
                 said=done.stdout+done.stderr
             if ran or not starts: time.sleep(.3)
             came=len(door.came)-before
-        more=len(self.receivers(str(door.port)))>ran
+        more=bool({*self.receivers(str(door.port))}-{*ran})
+        # Only `stop` ends a receiver, and nobody is revoked in between.
+        left=[str(Path(home).relative_to(self.root)) for pid,home in there.items() if outside.gone(pid)] if words!=["stop"] else []
         lacks,astray=[w for w in want if w not in said],[w for w in never if w in said]
-        ok=not lacks and not astray and came<=old and more==starts
+        ok=not lacks and not astray and came<=old and more==starts and not left
         self.count+=1
-        print(f"{'通过' if ok else '不符'} | {stage}{after} | {' '.join(words)} | 访问旧服务 {came} | 启动旧收信 {'是' if more else '否'} | {'缺 '+'、'.join(lacks)+' ' if lacks else ''}{'误导 '+'、'.join(astray) if astray else ''}",flush=True)
+        print(f"{'通过' if ok else '不符'} | {stage}{after} | {' '.join(words)} | 访问旧服务 {came} | 启动旧收信 {'是' if more else '否'} | {'缺 '+'、'.join(lacks)+' ' if lacks else ''}{'误导 '+'、'.join(astray)+' ' if astray else ''}{'收信意外退出 '+'、'.join(left) if left else ''}",flush=True)
         if not ok:
             print(said[-1500:],flush=True)
             self.wrong.append(stage+" "+" ".join(words))
@@ -236,7 +245,7 @@ class Recovery(Trial):
         self.ask("都有效",["start"],("已上线。",),calm,old=9,starts=True)
         # The Mac is lost. The Linux ends the pairing, and the old folder goes aside, as written in LETTERS-MORE.md.
         said=self.out("b","bot-a",self.paper)
-        self.settled()
+        self.settled("a")
         for w in ("没有命令或网页能看","编号","原来那台 Mac","新的 Mac"):
             self.count+=1
             if w not in said: self.wrong.append("revoke")
@@ -284,7 +293,7 @@ class Recovery(Trial):
         assert len(self.doors[0].came)==before,"the service of before was asked"
         # The same service again, after the Linux was revoked.
         self.out("a","bot-b",self.paper)
-        self.until(lambda:self.rows("b","SELECT 1 FROM facts WHERE name='ended' AND value!='null'"))
+        self.settled("b")
         for words in (["status"],["inbox"],["pending"],["desk"]): self.ask("同一服务，Linux 已撤销",words,("重新配对，不用重装",),("不用做什么",))
         done=self.joined("同一服务，再登记",(self.name(),"没有命令或网页能看"))
         came=len(self.doors[1].came)

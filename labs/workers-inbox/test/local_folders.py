@@ -138,7 +138,7 @@ class Folders(Recovery):
         self.do("b","start"); self.do("b","autostart","on")
         self.good("旧配对有效：在旧目录重新上线、打开自动上线",len(self.units())==1 and self.runs(first))
         newmac,self.home["a"]=self.home["a"],mac
-        self.out("b","bot-a",self.paper); self.settled()
+        self.out("b","bot-a",self.paper); self.settled("a")
         self.home["a"]=newmac
         # Revoked. From the new folder only the registration, from the old one everything but that.
         self.wrongly("旧 Mac 已撤销，没登记","新目录",may=(["join"],),want=(was,now_,there))
@@ -176,8 +176,7 @@ class Folders(Recovery):
         self.good("旧记录还在，自己写的旧信按编号能查","我写的旧信" in self.do("b","receipt",self.mine) and self.rows("b","SELECT body FROM received",home/STATE/first)==[("旧信一",)])
         # The Linux is out of the new service as well.
         self.out("a","bot-b",self.paper)
-        self.until(lambda:self.rows("b","SELECT 1 FROM facts WHERE name='ended' AND value!='null'"))
-        self.until(lambda:not self.runs(self.at("b").name))
+        self.settled("b")
         self.wrongly("新服务的 Linux 被撤销","旧目录",want=(was,now_,here))
         second=self.at("b").name
         done=self.command("b","pair","join"); assert done.returncode==0,done.stderr
