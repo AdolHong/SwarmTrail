@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | 1 | Mac | `trail pair install` 安装一次服务，以后不用再装 |
 | 2 | Mac | `trail pair bundle` 生成给 Linux 的程序包，里面没有密钥。同时显示它的 SHA-256，和一行在 Linux 上核对并解包的命令 |
-| 3 | Linux | 执行那一行，摘要不符就不会解包。然后在目录里执行 `trail pair join`，记下指纹，把输出的一行回执交给 Mac |
+| 3 | Linux | 执行那一行，只用系统的 Python。摘要不符、已有 `~/swarmtrail`、包里有越界路径、链接或重复名，都不会解包。看到「已解包」以后在目录里执行 `trail pair join`，记下指纹，把输出的一行回执交给 Mac |
 | 4 | Mac | `trail pair approve` 粘贴回执，核对指纹，输入 `yes`。屏幕只显示一次撤销码，抄在纸上，再输入最后四位确认。输出给 Linux 的一行凭证 |
 | 5 | Linux | `trail pair accept` 粘贴这一行，随后自动上线 |
 

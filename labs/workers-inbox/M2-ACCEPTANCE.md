@@ -39,7 +39,7 @@
 | 「已上线」只来自这次启动之后、网关对这条连接的确认。没问到、分不出先后都写待确认，带时间 | `local_start.py` 真实回环，两个方向。`test_pairing.py`：`online_after_a_start…`、`what_came_last…`、`start_tells_what_is_on_record…` | 真机 |
 | 互相矛盾的答复不采纳、不签收，牵涉的都写待核，限次再查，拿到相容的记录后恢复 | `test_sequences.py`：1200 个随机序列和点名的场景 | 真机。一个序列里两次以上的矛盾 |
 | 取自本机记录的状态带看到的时间，过时写待确认，命令行和网页一致 | `test_pairing.py`：`whatever_is_shown_from_memory…`。`local_page.py` 第 1、6 项 | 真机 |
-| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包 | Mac 上执行 |
+| 源码和程序包可以核对，不符就停 | `test_source.py` 照文档里的命令跑，不符时返回非 0，后面的安装不执行。`local_issued.py` 用传坏的 `bot-b.zip` 核对不解包。`test_unpack.py`：没有 unzip 也能解包，内容和权限与 unzip 相同，不该解的都停下、不留半份 | Mac 上执行 |
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
 | **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 真实平台的定时清理 |
 | **清理后还留什么**　消息记录清除，服务运行标记保留到删除服务，两处存储逐字段与[程序规则](LOCAL-ISSUER.md#云端留多久)相同 | `issued.test.mjs`：`what is left after the last clean-up…` | 真实平台 |

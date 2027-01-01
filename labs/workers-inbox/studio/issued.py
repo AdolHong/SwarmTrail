@@ -169,14 +169,21 @@ def bundle():
     path=secure(link.BASE/"bundles")/(OTHER+".zip")
     path.unlink(missing_ok=True)
     info=dict(v=2,version=link.VERSION,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=OTHER)
-    made=pair.packed(path,{"service.json":info},provision.release(pair.FILES)[1],wheel)
-    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上执行下面一整行。摘要相符才会解包。看到 FAILED 或「失败」就停下，不要继续安装，请重新传一次。\n\n"+unpacking(made["sha256"])+"\n")
+    made=pair.packed(path,{"service.json":info},provision.release([*pair.FILES,UNPACK])[1],wheel)
+    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上整段粘贴下面这一行，不用改任何字。摘要相符才会解包。看到「已解包」才继续，看到 FAILED 或「停下」就照它说的做，不要往下装。\n\n"+unpacking(made["sha256"])+"\n")
     return made
 
 
+UNPACK="studio/unpack.py"
+
+
 def unpacking(sha256):
-    """For the shell of the other computer. Nothing is unpacked unless the file is the very one that was made here."""
-    return "(cd ~ && echo '"+sha256+"  "+OTHER+".zip' | sha256sum -c -) && unzip -q ~/"+OTHER+".zip -d ~/swarmtrail && chmod 700 ~/swarmtrail"
+    """For the shell of the other computer, which may have nothing but Python. The file is read once. Nothing of it is run or
+    unpacked unless those bytes are the very ones that were made here. One line, in single quotes, without a quote or a ! inside."""
+    return ("python3 -I -B -c 'import hashlib,io,os,sys,zipfile;p=os.path.expanduser(\"~/"+OTHER+".zip\");"
+            "os.path.isfile(p) or sys.exit(\"停下：主目录里没有 "+OTHER+".zip，请先从 Mac 传过来。\");b=open(p,\"rb\").read();"
+            "hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(\""+OTHER+".zip: FAILED，摘要不符，没有解包。请重新传一次。\");"
+            "exec(zipfile.ZipFile(io.BytesIO(b)).read(\""+UNPACK+"\"));unpack(b)' "+sha256)
 
 
 def package():
