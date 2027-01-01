@@ -28,6 +28,7 @@ export default {async fetch(req,env) {
   if(m.ahead!==undefined) ahead=m.ahead
   if(m.hold!==undefined) hold=m.hold
   if(m.tick) await box.tick()
+  if(m.open) return Response.json(await box.open(m.open))
   return Response.json(m.book?await env.BOOK.getByName('book').all(m.sql):m.sql?await box.rows(m.sql):m.due?await box.due():null)
 }}`
 
@@ -41,13 +42,13 @@ export function issuer() {
   return {pub,kid,make}
 }
 
-export async function service(t) {
+export async function service(t,modules=MODULES) {
   const dir=await mkdtemp(join(tmpdir(),'si-')), key=issuer(), aud=uid(), open=[]
   let mf, ahead=0
   const start=async()=>{
     await mf?.dispose()
     mf=new Miniflare(convertV4MiniflareOptions({resourcePersistencePath:dir,cf:false,logRequests:false,workers:[{name:'service',compatibilityDate:'2026-08-01',
-      modules:[{type:'ESModule',path:'src/_levers.mjs',contents:LEVERS},...MODULES],bindings:{LOCAL:'1',ORIGIN,SERVICE:aud,ISSUER:key.pub,KID:key.kid},
+      modules:[{type:'ESModule',path:'src/_levers.mjs',contents:LEVERS},...modules],bindings:{LOCAL:'1',ORIGIN,SERVICE:aud,ISSUER:key.pub,KID:key.kid},
       durableObjects:{MAIL:{className:'IssuedMailbox',useSQLite:true},BOOK:{className:'RoundBook',useSQLite:true}}}]}))
     await mf.ready
     if(ahead) await lever({ahead})
@@ -75,6 +76,13 @@ export async function service(t) {
     return text?JSON.parse(text):{}
   }
   const paired=async names=>{ const p=pairing(names); await ask(p.owner(),p.opening()); return p }
+  /** A mailbox of its own, past the book that allows one at a time. Only so can many be looked at together. */
+  const aside=async names=>{
+    const p=pairing(names), m=p.opening()
+    assert.ok(await lever({pairing:p.id,open:{id:p.id,digest:sha(p.id),code:m.code,issuer:m.issuer,conversation:p.conversation,
+      endpoints:Object.entries(p.ends).map(([identity,e])=>({id:e.id,identity,sys:'Linux',key:sha(e.k)}))}}))
+    return p
+  }
   const say=(p,who,body='虚构留言',{status=200,...x}={})=>ask(p.ends[who],{op:'say',key:uid(),conversation:p.conversation.id,in_reply_to:null,body,ttl:30*86400,...x},status)
   const line=async(p,who,status=101)=>{
     const {k,grant}=p.ends[who]
@@ -92,5 +100,5 @@ export async function service(t) {
   }
   const ack=(p,who,...notes)=>ask(p.ends[who],{op:'ack',notes:notes.map(({id,digest})=>({id,digest}))})
   const status=async(p,who,...keys)=>(await ask(p.ends[who],{op:'status',keys})).notes
-  return {ask,pairing,paired,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
+  return {ask,pairing,paired,aside,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
 }

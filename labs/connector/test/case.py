@@ -45,10 +45,9 @@ class Case(unittest.TestCase):
         self.assertIn("（"+reason+"）",text)
         return text
 
-    def both(self,name="anna",gate=None):
+    def both(self,name="anna",target="work"):
         """Allowed here and over there, for one session."""
-        self.ok("enable",name,"session","--assistant","standin","--target","work")
-        (gate or self.gate).authorise("session")
+        self.ok("enable",name,"session","--assistant","standin","--target",target)
 
     def work(self,times=1,name="anna",box=None,kind=core.Connector,helper=None):
         """One life of the program, from its start."""
@@ -56,7 +55,7 @@ class Case(unittest.TestCase):
         self.addCleanup(lambda:[x.wait() for x in helper.children.values()])
         store=named(name)
         self.addCleanup(store.close)
-        with store.alone():
+        with store.alone(),patch.object(core,"AGAIN",0):
             c=kind(store,box or self.gates[store.bot()["space"]],{"standin":helper})
             for _ in range(times): c.work()
         return c
@@ -66,5 +65,13 @@ class Case(unittest.TestCase):
         try: found=store.one("SELECT state,reason FROM letters WHERE id=?",letter)
         finally: store.close()
         return found and (found["state"],found["reason"])
+
+    def reply(self,letter):
+        store=Store(ONE)
+        try: found=store.one("SELECT state,reason FROM replies WHERE letter=?",letter)
+        finally: store.close()
+        return found and (found["state"],found["reason"])
+
+    def mail(self,space=ONE): return [(x["reply"],x["text"]) for x in self.gates[space].sent()]
 
     def given(self): return [r["key"] for r in self.helper.runs()]

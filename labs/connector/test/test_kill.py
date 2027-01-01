@@ -1,4 +1,5 @@
 """Killed with SIGKILL at every single step, started again, and then counted: how often was the assistant really given the letter?"""
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -6,7 +7,7 @@ import traceback
 
 import drive
 from case import Case,ONE
-from standin import Assistant
+from standin import Assistant,Gate
 
 
 class Kill(Case):
@@ -41,34 +42,36 @@ class Kill(Case):
         return (root/"steps").read_text().splitlines()
 
     def after(self,root,variant=""):
-        """Two more starts, each with the letter delivered again. Returns how often it was given and what is on record."""
+        """Two more starts, each with the letter delivered again. How often it was given, how many replies were sent, what is on record."""
         for _ in range(2): self.drive(root,0,variant)
-        with sqlite3.connect(root/".local/share/swarmtrail/connector"/ONE/"connector.sqlite3") as db:
+        with contextlib.closing(sqlite3.connect(root/".local/share/swarmtrail/connector"/ONE/"connector.sqlite3")) as db:
             state=db.execute("SELECT state,reason FROM letters WHERE id='A'").fetchone()
-        return len(Assistant(root).runs()),state
+        return len(Assistant(root).runs()),len(Gate(root,ONE).sent()),state
 
     def sweep(self,variant=""):
-        steps,found=self.steps(variant),[]
-        for at in range(1,len(steps)+1):
+        steps=self.steps(variant)
+        def one(at):
             root=self.copy(variant+str(at))
             self.drive(root,at,variant)
-            before=len(Assistant(root).runs())
-            found.append((steps[at-1],before,*self.after(root,variant)))
-        return found
+            return steps[at-1],len(Assistant(root).runs()),*self.after(root,variant)
+        return [one(at) for at in range(1,len(steps)+1)]
 
     def test_at_every_step(self):
         found=self.sweep()
         names=[x[0] for x in found]
-        for x in ("asking","asked","giving","sent","taken","done"): self.assertIn(x,names)
+        for x in ("looking","asking","permitted","answered","giving","sent","taken","replying","replied","done"): self.assertIn(x,names)
+        allowed,claimed=names.index("permitted"),names.index("giving")
         # On disk from the step after the COMMIT that follows the INSERT. Nothing between the two reads the letter's line.
-        claimed=names.index("giving")
         written=next(i for i in range(names.index("taken")+1,len(names)) if names[i]=="COMMIT")
-        for i,(name,before,times,state) in enumerate(found):
+        for i,(name,before,times,sent,state) in enumerate(found):
             with self.subTest(step=i+1,name=name):
                 self.assertLessEqual(times,1)
-                if i<claimed: self.assertEqual((before,times,state),(0,1,("handed",None)))      # Nothing had left: it goes, once.
-                elif i<=written: self.assertEqual((times,state),(before,("unknown","stopped_while_handing")))
-                else: self.assertEqual((times,state),(1,("handed",None)))
+                # The gateway had not let it go, so nothing had left: it goes, once, and the answer comes back, once.
+                if i<allowed: self.assertEqual((before,times,sent,state),(0,1,1,("handed",None)))
+                # Between the two points of no return: never handed over, and the new program cannot know that.
+                elif i<claimed: self.assertEqual((before,times,sent,state),(0,0,0,("unknown","let_go_before")))
+                elif i<=written: self.assertEqual((times,sent,state),(before,0,("unknown","stopped_while_handing")))
+                else: self.assertEqual((times,sent,state),(1,1,("handed",None)))
         # Both unknown ends are real: one where nothing had arrived, and one where it had.
         self.assertEqual({x[2] for x in found[claimed:written+1]},{0,1})
 
@@ -86,17 +89,25 @@ class Kill(Case):
                 root=self.root/"copies"/(first+"-again-"+str(at))
                 shutil.copytree(base,root)
                 self.drive(root,at)
-                with self.subTest(first=first,at=at): self.assertEqual(self.after(root),(given,("unknown","stopped_while_handing")))
+                with self.subTest(first=first,at=at): self.assertEqual(self.after(root),(given,0,("unknown","stopped_while_handing")))
 
     def test_the_owner_sees_it_before_anything_runs_again(self):
         steps=self.steps()
         self.drive(self.root,steps.index("taken")+1)
         text=self.ok("status")
-        self.assertIn("结果不明",text); self.assertIn("不会自动重试",text); self.assertNotIn("正在交出",text)
+        self.assertIn("结果不明",text); self.assertIn("不会自动重试",text); self.assertNotIn("可能已交出",text)
         self.ok("decide","anna","A","done")
         self.work(2)
         self.assertEqual(self.given(),["A"])
 
-    # Failure controls: the same sweep has to find a second run as soon as one of the two rules is gone.
-    def test_writing_it_down_afterwards_is_noticed(self): self.assertIn(2,[x[2] for x in self.sweep("late")])
-    def test_trying_an_unknown_one_again_is_noticed(self): self.assertIn(2,[x[2] for x in self.sweep("eager")])
+    # Failure controls. Two guards stand one behind the other: the line on this disk and the single word of the gateway. The same
+    # sweep finds a second run as soon as both are gone, and with either of them alone it finds none.
+    def most(self,variant,n): return max(x[n] for x in self.sweep(variant))
+    def test_writing_it_down_afterwards_is_noticed(self):
+        self.assertEqual(self.most("late+loose",2),2)
+        self.assertEqual(self.most("late",2),1)
+    def test_trying_an_unknown_one_again_is_noticed(self):
+        self.assertEqual(self.most("eager+loose",2),2)
+        self.assertEqual(self.most("eager",2),1)
+    def test_a_gateway_that_lets_go_again_is_held_by_the_records_here(self): self.assertEqual(self.most("loose",2),1)
+    def test_a_reply_without_its_one_number_is_noticed(self): self.assertEqual(self.most("twice",3),2)

@@ -36,7 +36,7 @@ REQUEST = "X-SwarmTrail-Request"
 SPEAKS = "X-SwarmTrail-Version"
 # Major.minor of everything a gateway and its devices share, here and in src/shared.mjs. That file says when to raise it.
 # It also covers the journals and the config of a window on this machine: none of them is ever converted.
-VERSION = "0.2"
+VERSION = "0.4"
 MAX_REPLY = 2_000_000
 PAGES = r"https://swarmtrail-lab-[0-9a-f]{10}(?:-[a-z0-9]+)?\.pages\.dev"
 # Set only inside the explicit rehearsal child, never by config or environment.

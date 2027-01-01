@@ -6,7 +6,7 @@ export const SENDER = 'unknownpc'
 export const MAX_INPUT = 16 * 1024
 // Major.minor of everything a gateway and its devices share: requests, answers, rights and stored tables. Raise it with
 // any change to one of them, here and in studio/link.py. A window keeps the one it was opened with.
-export const VERSION = '0.2'
+export const VERSION = '0.4'
 // The only comparison on this side.
 export const sameVersion = found => found === VERSION
 // What the owner's and the devices' own programs call. The pages and the MCP endpoint of ChatGPT know no version.

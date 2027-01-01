@@ -9,6 +9,7 @@ export const RECORD=365*DAY       // How long the record of a settled note stays
 const QUIET=90_000                // Three missed heartbeats.
 const PER_DAY=200, LONGEST=4000   // Provisional guards against a runaway program, not a quota anybody was promised.
 const TRIES=5, BATCH=20, ASK=50
+const HANDLING=['session','new']   // What a letter can ask for besides being kept. ../connector/PROTOCOL.md has the contract.
 const CHUNK=10_000                // Records removed at a time: two rows each, and a full year is more than a day's writes.
 
 const failure=e=>e instanceof Denied?json({error:e.message,...e.more},e.status):json({error:'internal_failure'},500)
@@ -37,7 +38,13 @@ export class Mailbox extends DurableObject {
       CREATE TABLE IF NOT EXISTS deliveries (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, state TEXT NOT NULL, pushed INTEGER,
         at INTEGER, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS waiting ON deliveries(endpoint,seq) WHERE state='waiting';
-      CREATE TABLE IF NOT EXISTS tries (endpoint TEXT NOT NULL, at INTEGER NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS tries (endpoint TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS rights (id TEXT PRIMARY KEY, sender TEXT NOT NULL, receiver TEXT NOT NULL, kind TEXT NOT NULL,
+        since INTEGER NOT NULL, ended INTEGER);
+      CREATE UNIQUE INDEX IF NOT EXISTS live ON rights(sender,receiver,kind) WHERE ended IS NULL;
+      CREATE TABLE IF NOT EXISTS requests (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, wants TEXT NOT NULL, state TEXT NOT NULL,
+        right TEXT, until INTEGER NOT NULL, at INTEGER, claim TEXT, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS asking ON requests(until) WHERE state='waiting';`)
   }
   all(q,...args) { return [...this.ctx.storage.sql.exec(q,...args)] }
   one(q,...args) { return this.all(q,...args)[0]??null }
@@ -69,6 +76,8 @@ export class Mailbox extends DurableObject {
   end(rows,state,at) {
     for(const {seq,endpoint} of rows) {
       this.run("UPDATE deliveries SET state=?,at=? WHERE seq=? AND endpoint=? AND state='waiting'",state,at,seq,endpoint)
+      // A signed letter goes on asking. One that ended in any other way asks for nothing any more.
+      if(state!=='acked') this.run("UPDATE requests SET state=?,at=? WHERE seq=? AND endpoint=? AND state='waiting'",state,at,seq,endpoint)
       this.settle(seq,at)
     }
     return [...new Set(rows.map(r=>r.seq))]
@@ -79,7 +88,7 @@ export class Mailbox extends DurableObject {
     if(p.over && now>=p.over+KEEP) {
       // From here on nobody is let in any more, also while the rest of a very long record is still being removed.
       if(!p.purged) {
-        for(const t of ['conversations','endpoints','tries']) this.run('DELETE FROM '+t)
+        for(const t of ['conversations','endpoints','tries','rights']) this.run('DELETE FROM '+t)
         this.run('UPDATE pairing SET digest=NULL,code=NULL,purged=1')
       }
       this.drop('ORDER BY seq')
@@ -88,12 +97,13 @@ export class Mailbox extends DurableObject {
     const changed=[]
     for(const {seq,until} of this.all('SELECT seq,until FROM notes WHERE settled IS NULL AND until<=?',now))
       changed.push(...this.end(this.all("SELECT seq,endpoint FROM deliveries WHERE seq=? AND state='waiting'",seq),'expired',until))
+    this.run("UPDATE requests SET state='expired',at=until WHERE state='waiting' AND until<=?",now)
     this.drop('WHERE settled<=? ORDER BY settled',now-RECORD)
     return changed
   }
   drop(which,...args) {
     const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')'
-    this.run('DELETE FROM deliveries WHERE seq IN '+seqs,...args)
+    for(const t of ['deliveries','requests']) this.run('DELETE FROM '+t+' WHERE seq IN '+seqs,...args)
     this.run('DELETE FROM notes WHERE seq IN '+seqs,...args)
   }
   /** Bodies go only after the reason for it is on disk. Stopped in between, the next request or alarm does it. */
@@ -165,15 +175,19 @@ export class Mailbox extends DurableObject {
     return {key:n.op,id:n.id,conversation:n.conversation,endpoint:n.endpoint,in_reply_to:n.in_reply_to,digest:n.digest,stored:n.stored,until:n.until,
       to:this.all('SELECT endpoint,state,pushed,at FROM deliveries WHERE seq=?',n.seq).map(d=>({...d,pushed:d.pushed!==null}))}
   }
-  async say(me,m,now) {
-    check(exact(m,['op','key','conversation','in_reply_to','body','ttl']) && isID(m.key) && isID(m.conversation) &&
+  say(me,m,now) {
+    check(exact(m,['op','key','conversation','in_reply_to','body','ttl']))
+    return this.store(me,m,now,'note')
+  }
+  async store(me,m,now,wants) {
+    check(isID(m.key) && isID(m.conversation) &&
       (m.in_reply_to===null || isID(m.in_reply_to)) && typeof m.body==='string' && m.body.trim() && [...m.body].length<=LONGEST &&
       Number.isSafeInteger(m.ttl) && m.ttl>=5 && m.ttl*1000<=KEEP)
     const mark=await digest([m.key,m.conversation,m.in_reply_to??'',m.body].join('\n'))
     return this.whole(()=>{
       const before=this.one('SELECT * FROM notes WHERE op=?',m.key)
       if(before) {
-        check(before.endpoint===me.id && before.digest===mark,409,'key_conflict')
+        check(before.endpoint===me.id && before.digest===mark && this.wants(before.seq)===wants,409,'key_conflict')
         return this.record(before)
       }
       check(this.one('SELECT 1 FROM conversations WHERE id=?',m.conversation),404,'conversation_unavailable')
@@ -189,9 +203,83 @@ export class Mailbox extends DurableObject {
       const seq=this.one(`INSERT INTO notes(id,op,conversation,endpoint,in_reply_to,digest,stored,until,body) VALUES(?,?,?,?,?,?,?,?,?) RETURNING seq`,
         crypto.randomUUID().replaceAll('-',''),m.key,m.conversation,me.id,m.in_reply_to,mark,now,now+m.ttl*1000,m.body).seq
       for(const e of to) this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,e.id)
+      // Settled here for good. Without the right the letter is a plain one for that receiver, and the sender is told so.
+      if(wants!=='note') for(const e of to) {
+        const right=this.right(me.id,e.id,wants)?.id??null
+        this.run('INSERT INTO requests VALUES(?,?,?,?,?,?,?,NULL)',seq,e.id,wants,right?'waiting':'refused',right,now+m.ttl*1000,right?null:now)
+      }
       return this.record(this.one('SELECT * FROM notes WHERE seq=?',seq))
     })
   }
+
+  // Requests to hand a letter to an assistant. See ../connector/PROTOCOL.md.
+  right(sender,receiver,kind) { return this.one('SELECT id,since FROM rights WHERE sender=? AND receiver=? AND kind=? AND ended IS NULL',sender,receiver,kind) }
+  wants(seq) { return this.one('SELECT wants FROM requests WHERE seq=? LIMIT 1',seq)?.wants??'note' }
+  /** The sender sees every receiver, a receiver only itself. */
+  asked(n,me) {
+    return {key:n.op,id:n.id,wants:this.wants(n.seq),to:this.all('SELECT endpoint,state,right,at FROM requests WHERE seq=?',n.seq)
+      .filter(r=>n.endpoint===me.id || r.endpoint===me.id)}
+  }
+  async request(me,m,now) {
+    check(exact(m,['op','key','conversation','in_reply_to','body','ttl','wants']) && HANDLING.includes(m.wants))
+    const note=await this.store(me,m,now,m.wants)
+    return {note,request:this.asked(this.one('SELECT * FROM notes WHERE op=?',m.key),me)}
+  }
+  requests(me,m) {
+    check(exact(m,['op','keys']) && Array.isArray(m.keys) && m.keys.length>0 && m.keys.length<=ASK && m.keys.every(isID))
+    return {requests:m.keys.map(key=>{
+      const n=this.one('SELECT * FROM notes WHERE op=?',key)
+      const mine=n && (n.endpoint===me.id || this.one('SELECT 1 FROM deliveries WHERE seq=? AND endpoint=?',n.seq,me.id))
+      return mine?this.asked(n,me):{key,state:'unknown'}
+    })}
+  }
+  rights(me,m,now) {
+    check(exact(m,['op']))
+    return {now,rights:this.all('SELECT id,sender,receiver,kind,since FROM rights WHERE ended IS NULL AND (sender=? OR receiver=?) ORDER BY rowid',me.id,me.id)}
+  }
+  /** Only ever for letters to the one who says it. The same again, after a lost answer, is the same right. */
+  allow(me,m,now) {
+    check(exact(m,['op','sender','kind']) && isID(m.sender) && HANDLING.includes(m.kind))
+    return this.whole(()=>{
+      check(m.sender!==me.id && this.one('SELECT 1 FROM endpoints WHERE id=? AND revoked IS NULL',m.sender),404,'endpoint_unavailable')
+      if(!this.right(m.sender,me.id,m.kind)) {
+        check(this.one('SELECT count(*) AS n FROM rights WHERE receiver=? AND since>?',me.id,now-DAY).n<PER_DAY,429,'daily_limit')
+        this.run('INSERT INTO rights VALUES(?,?,?,?,?,NULL)',crypto.randomUUID().replaceAll('-',''),m.sender,me.id,m.kind,now)
+      }
+      return {sender:m.sender,kind:m.kind,...this.right(m.sender,me.id,m.kind),now}
+    })
+  }
+  /** What is still waiting stops in the same step. What was let go before stays so, and is counted. The letters themselves go on. */
+  disallow(me,m,now) {
+    check(exact(m,['op','sender','kind']) && isID(m.sender) && HANDLING.includes(m.kind))
+    return this.whole(()=>{
+      const right=this.right(m.sender,me.id,m.kind)
+      const last=right??this.one('SELECT id FROM rights WHERE sender=? AND receiver=? AND kind=? ORDER BY rowid DESC LIMIT 1',m.sender,me.id,m.kind)
+      if(right) {
+        this.run('UPDATE rights SET ended=? WHERE id=?',now,right.id)
+        this.run("UPDATE requests SET state='stopped',at=? WHERE right=? AND state='waiting'",now,right.id)
+      }
+      const count=state=>this.one('SELECT count(*) AS n FROM requests WHERE right=? AND state=?',last?.id??'',state).n
+      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('permitted')}
+    })
+  }
+  /** Once and for all. `claim` is a number that the asking program has just made up. Whoever asks later, with whatever number, gets
+      the answer of the first time, and sees by the number in it that the first time was not its own. */
+  permit(me,m,now) {
+    check(exact(m,['op','id','claim']) && isID(m.id) && isID(m.claim))
+    return this.whole(()=>{
+      const n=this.one('SELECT seq FROM notes WHERE id=?',m.id)
+      const r=n && this.one('SELECT * FROM requests WHERE seq=? AND endpoint=?',n.seq,me.id)
+      check(r,404,'request_unavailable')
+      if(r.state==='waiting') {
+        check(this.one("SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'",n.seq,me.id),409,'not_signed')
+        this.run("UPDATE requests SET state='permitted',at=?,claim=? WHERE seq=? AND endpoint=?",now,m.claim,n.seq,me.id)
+      }
+      const {wants,state,right,at,claim}=this.one('SELECT * FROM requests WHERE seq=? AND endpoint=?',n.seq,me.id)
+      return {id:m.id,wants,state,right,at,claim}
+    })
+  }
+
   /** New notes of one endpoint, each counted for 24 hours from the moment it was stored. */
   room(me,now) {
     const {n,first}=this.one('SELECT count(*) AS n,min(stored) AS first FROM notes WHERE endpoint=? AND stored>?',me.id,now-DAY)
@@ -263,6 +351,8 @@ export class Mailbox extends DurableObject {
       const count=rows=>({unsent:rows.filter(r=>r.pushed===null).length,unsure:rows.filter(r=>r.pushed!==null).length})
       this.run('UPDATE endpoints SET revoked=?,by=?,stopped=? WHERE id=?',now,me.id,JSON.stringify({to:count(to),from:count(from)}),e.id)
       const changed=this.end([...to,...from],'stopped',now)
+      this.run("UPDATE requests SET state='stopped',at=? WHERE state='waiting' AND (endpoint=? OR seq IN (SELECT seq FROM notes WHERE endpoint=?))",now,e.id,e.id)
+      this.run('UPDATE rights SET ended=? WHERE ended IS NULL AND (sender=? OR receiver=?)',now,e.id,e.id)
       if(e.issuer) this.run('UPDATE pairing SET issuer_out=?',now)
       // With nobody left to talk to, the pairing is over, and its records have their last 30 days.
       if(this.endpoints().filter(x=>!x.revoked).length<2) this.run('UPDATE pairing SET over=? WHERE over IS NULL',now)
@@ -306,11 +396,11 @@ export class Mailbox extends DurableObject {
         await this.clear()
         if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
         const m=await input(r)
-        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode'].includes(m.op),400,'bad_operation')
+        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit'].includes(m.op),400,'bad_operation')
         const result=await this[m.op](me,m,now)
         await this.clear()
         await this.schedule()
-        if(['say','ack'].includes(m.op)) this.pump()
+        if(['say','request','ack'].includes(m.op)) this.pump()
         return json(result,200,m.op==='revoke' && result.issuer?{'X-SwarmTrail-Retire':'1'}:{})
       } catch(e) { return failure(e) }
     })

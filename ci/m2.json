@@ -259,6 +259,27 @@
     ]
    },
    {
+    "file": "requests.test.mjs",
+    "seconds": 120,
+    "cases": [
+     "every order of giving, asking, signing, withdrawing and two programs letting it go",
+     "the gateway stops hard before and after every step, and nothing is let go twice",
+     "failure controls: each rule gone is noticed by the same orders",
+     "a withdrawal leaves waiting requests",
+     "a second number takes over",
+     "let go without a signature",
+     "a missing right is not looked at",
+     "given twice makes two rights",
+     "at the same moment: one comes first and everybody reads the same",
+     "without the right the letter arrives as a plain one, the sender is told, and it stays that way",
+     "what was asked for cannot be changed, and an old number is only looked up",
+     "a withdrawal stops requests only: the letters arrive, and replies still go",
+     "a request ends with its deadline, its cancellation and the revocation of either computer",
+     "only the receiving side gives and withdraws, and others learn nothing about it",
+     "another version is refused before a request or a right is written, and the records go with the letter"
+    ]
+   },
+   {
     "file": "research.test.mjs",
     "seconds": 90,
     "cases": [
@@ -1370,6 +1391,15 @@
      "Person.test_commands_and_desk_are_refused_and_leave_everything_as_it_was",
      "Person.test_what_another_version_left_is_refused_and_no_byte_of_it_changes",
      "Constants.test_both_sides_carry_the_same_number_and_compare_it_in_one_place"
+    ]
+   }
+  },
+  "asking for an assistant, letting go once and withdrawing": {
+   "cases": {
+    "requests.test.mjs": [
+     "every order of giving, asking, signing, withdrawing and two programs letting it go",
+     "the gateway stops hard before and after every step, and nothing is let go twice",
+     "without the right the letter arrives as a plain one, the sender is told, and it stays that way"
     ]
    }
   }

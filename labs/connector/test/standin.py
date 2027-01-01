@@ -1,7 +1,8 @@
-"""Stand-ins for the gateway and for an assistant, both kept in one folder. No model, no network, made-up text only.
+"""Stand-ins for the gateway and for an assistant, both kept in one folder. No model, no network, made-up text only. The real
+gateway is used in local_m2.py and local_pair.py.
 
 What the assistant was really given is counted in `runs`, which its own process writes. It is the only truth about how often
-something was triggered, whatever the Connector believes."""
+something was triggered, whatever the Connector believes. What was really sent back is in `mail-...`, the same way."""
 import json
 import os
 from pathlib import Path
@@ -10,43 +11,110 @@ import sys
 
 HERE=Path(__file__).resolve()
 sys.path[:0]=[x for x in (str(HERE.parent),str(HERE.parents[1])) if x not in sys.path]
+PEER="peer"
 
 
 def nothing(point): pass
 
 
 class Gate:
-    """`gate` holds the clock, the permissions by kind and the letters. Tests change it between two looks."""
+    """`gate` holds the clock, the rights and the letters, by the same rules as the real one. Tests change it between two looks.
+    `lose` names a question that is done but whose answer gets lost, once."""
     can=frozenset({"pull","session","new"})
-    def __init__(self,root,space,hook=nothing): self.path,self.hook=Path(root)/("gate-"+space),hook
+    def __init__(self,root,space,hook=nothing): self.path,self.mail,self.hook=Path(root)/("gate-"+space),Path(root)/("mail-"+space),hook
     def read(self): return json.loads(self.path.read_text())
     def write(self,**more):
-        data=dict(self.read() if self.path.exists() else dict(now=1000,grants={},letters=[],away=False,identity="id-"+self.path.name[-4:]),**more)
-        self.path.write_text(json.dumps(data))
+        data=dict(self.read() if self.path.exists() else dict(now=1000,rights={},letters=[],away=False,lose=None,peers=[PEER],identity="id-"+self.path.name[-4:]),**more)
+        tmp=self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp,self.path)
     def identity(self): return self.read()["identity"]
     def receiving(self): return "online"
-    def letters(self): return self.read()["letters"]
-    def asked(self):
+    def online(self):
         from connector.core import Away
         if self.read()["away"]: raise Away
+        self.sweep()
         return self.read()
-    def now(self): return self.asked()["now"]
-    def permit(self,letter):
+    def done(self,what,answer):
+        from connector.core import Away
+        if self.read()["lose"]==what:
+            self.write(lose=None)
+            raise Away
+        return answer
+    def sweep(self):
+        data=self.read()
+        for x in data["letters"]:
+            if x["state"]=="waiting" and x["until"]<=data["now"]: x.update(state="expired",at=x["until"])
+        self.write(letters=data["letters"])
+
+    def letters(self): return [{k:x[k] for k in ("id","key","sender","stored","until","body")} for x in self.read()["letters"]]
+    def now(self): return self.online()["now"]
+    def senders(self): return self.online()["peers"]
+    def rights(self): return list(self.online()["rights"].values())
+    def asked(self,letters):
+        self.hook("looking")
+        found={x["id"]:dict(wants=x["wants"],state=x["state"],right=x["right"]) for x in self.online()["letters"]}
+        return {x["id"]:found[x["id"]] for x in letters}
+    def permit(self,letter,claim):
         self.hook("asking")
-        data=self.asked()
-        self.hook("asked")
-        return dict(now=data["now"],grant=data["grants"].get(letter["wants"]))
+        data=self.online()
+        x=next(x for x in data["letters"] if x["id"]==letter["id"])
+        if x["state"]=="waiting":
+            x.update(state="permitted",claim=claim,at=data["now"])
+            self.write(letters=data["letters"])
+        self.hook("permitted")
+        said=self.done("permit",dict(state=x["state"],right=x["right"],at=x["at"],claim=x["claim"],now=x["at"]))
+        self.hook("answered")
+        return said
+    def allow(self,kind,sender):
+        rights=self.online()["rights"]
+        at=self.tick()
+        self.write(rights=dict(rights,**{kind+"|"+sender:dict(id="there-"+str(at),since=at)}))
+        return dict(id="there-"+str(at),since=at)
+    def disallow(self,kind,sender):
+        data=self.online()
+        right=data["rights"].pop(kind+"|"+sender,None)
+        found=[x for x in data["letters"] if right and x["right"]==right["id"]]
+        for x in found:
+            if x["state"]=="waiting": x.update(state="stopped",at=data["now"])
+        self.write(rights=data["rights"],letters=data["letters"])
+        return dict(stopped=sum(x["state"]=="stopped" for x in found),permitted=sum(x["state"]=="permitted" for x in found))
+    def sent(self): return [json.loads(x) for x in self.mail.read_text().splitlines()] if self.mail.exists() else []
+    def answer(self,letter,text):
+        """One number per letter, like the real one: what is there already is not written twice."""
+        from connector.core import Refused,Unsure
+        self.hook("replying")
+        self.online()
+        before=[x for x in self.sent() if x["reply"]==letter]
+        if before and before[0]["text"]!=text: raise Refused("answered_before")
+        if not before:
+            with self.mail.open("a") as f: f.write(json.dumps(dict(reply=letter,text=text))+"\n")
+        self.hook("replied")
+        if self.read()["lose"]=="answer":
+            self.write(lose=None)
+            raise Unsure
+
+    def ask(self,kind,text):
+        """The side that writes, in the same records."""
+        self.online()
+        return "key-"+self.letter("asked-"+str(len(self.read()["letters"])),kind,body=text)
+    def requests(self,keys):
+        found={x["key"]:x for x in self.online()["letters"]}
+        return [dict(key=k,id=x["id"],wants=x["wants"],to=[] if x["wants"]=="note" else [dict(endpoint="me",state=x["state"],right=x["right"],at=x["at"])])
+                if (x:=found.get(k)) else dict(key=k,state="unknown") for k in keys]
 
     # For tests: the clock moves with everything that happens.
     def tick(self,by=10):
         self.write(now=self.read()["now"]+by)
         return self.read()["now"]
-    def authorise(self,kind): self.write(grants=dict(self.read()["grants"],**{kind:dict(id="there-"+str(self.tick()),since=self.read()["now"])}))
-    def revoke(self,kind): self.write(grants={k:v for k,v in self.read()["grants"].items() if k!=kind})
-    def letter(self,id,wants="session",ttl=100_000,body="虚构来信"):
+    def letter(self,id,wants="session",ttl=100_000,body="虚构来信",sender=PEER):
+        """Stored by the gateway, with what follows from the rights of that moment."""
         at=self.tick()
-        self.write(letters=[*self.read()["letters"],dict(id=id,stored=at,until=at+ttl,wants=wants,body=body)])
+        right=self.read()["rights"].get(wants+"|"+sender)
+        state=None if wants=="note" else "waiting" if right else "refused"
+        self.write(letters=[*self.read()["letters"],dict(id=id,key="key-"+id,sender=sender,stored=at,until=at+ttl,wants=wants,body=body,state=state,right=right and right["id"],at=None,claim=None)])
         return id
+    def state(self,id): return next(x["state"] for x in self.read()["letters"] if x["id"]==id)
 
 
 class Assistant:
@@ -76,6 +144,9 @@ class Assistant:
         child=self.children.get(order["key"])
         if child and child.poll() is not None: seen.append(dict(key=order["key"],target=order["target"],kind="exited",source="process",data=child.returncode))
         return seen
+    def finish(self,key,text=None,target="work"):
+        """A test that lets the answers come in the order it wants."""
+        (self.root/("seen-"+key+"-answered")).write_text(json.dumps(dict(key=key,target=target,kind="answered",source="run",data=text or "答 "+key)))
 
 
 def child(root,mode):
@@ -86,14 +157,18 @@ def child(root,mode):
     if mode=="silent": return 0
     os.write(1,b"taken\n")
     if mode=="fail": return 3
-    def seen(kind,source,**more):
+    def seen(kind,source,name=None,**more):
         tmp=root/("tmp-"+str(os.getpid()))
         tmp.write_text(json.dumps(dict(dict(key=order["key"],target=order["target"],kind=kind,source=source,data=None),**more)))
-        os.replace(tmp,root/("seen-"+order["key"]+"-"+kind))
+        os.replace(tmp,root/("seen-"+order["key"]+"-"+(name or kind)))
     if mode=="foreign": seen("answered","run",key="another")
-    elif mode=="queue": pass
-    else:
-        seen("answered","run",data="虚构答复")
+    elif mode=="elsewhere": seen("answered","run",target="other")
+    elif mode=="two":
+        seen("answered","run",data="一种答复"); seen("answered","history","second",data="另一种答复")
+    elif mode=="long": seen("answered","run",data="长"*4001)
+    elif mode=="blank": seen("answered","run",data=" \n")
+    elif mode!="queue":
+        seen("answered","run",data="答 "+order["key"])
         if mode=="shown": seen("visible","session")
     return 0
 

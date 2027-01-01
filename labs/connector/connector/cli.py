@@ -10,12 +10,20 @@ from connector.core import Away,Connector
 from connector.store import Store,Stop,need
 
 KIND={"note":"只收留言","pull":"主动查收","session":"交给指定的已有会话","new":"请求启动新会话"}
-STATE={"kept":"只收下，没有触发","handing":"正在交出","handed":"已交出","refused":"没有交出","unknown":"结果不明"}
+STATE={"kept":"只收下，没有触发","handing":"可能已交出","handed":"已交出","refused":"没有交出","unknown":"结果不明"}
+# The same sentence in README.md, DESIGN.md and PROTOCOL.md. A test compares them.
+POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
+REPLY={"sending":"答复正在发回","sent":"答复已发回","unsure":"答复可能已发出，只查询，不重发","held":"答复没有发回"}
+HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过"}
+THERE={"refused":"没有请求触发的权限，只按普通留言送给对方","waiting":"等对方电脑放行","permitted":"已放行（对方网关已准许交出，不说明办成）",
+       "stopped":"对方撤销了权限，没有放行，留言照常送达","expired":"到期仍未放行","cancelled":"留言已取消"}
 SEEN={"queued":"助手已收下（只说明入队）","answered":"同一次处理里有最终答复","visible":"在指定的会话里看得到","exited":"程序已退出（不说明办成或没办成）"}
 WHY={
  "note":"普通留言","kind_unknown":"不认识的处理方式","off_here":"本机没有允许","before_allowed_here":"本机允许之前的旧信",
- "off_there":"网关没有授权","before_allowed_there":"网关授权之前的旧信","expired":"请求已过期","withdrawn_here":"交出前已在本机撤销",
- "no_assistant":"没有可用的助手","late":"核对之后耽搁太久","target_gone":"指定的会话已失效，没有改投别处","stopped_while_handing":"交出途中程序退出",
+ "refused_there":"对方写信时没有请求触发的权限","stopped_there":"放行前已在网关撤销","cancelled_there":"对方已取消","expired_there":"请求已过期",
+ "expired":"「将要交出」写进磁盘前请求已过期","withdrawn_here":"「将要交出」写进磁盘前已在本机撤销","forgotten":"网关已没有这封信的记录",
+ "let_go_before":"网关以前已放行过，本机没有当时的记录",
+ "no_assistant":"没有可用的助手","late":"网关放行后耽搁太久，没有交出","target_gone":"指定的会话已失效，没有改投别处","stopped_while_handing":"交出途中程序退出",
 }
 SAY={
  "bad_pairing":"配对编号不对，应为 32 位小写十六进制。","bad_name":"名字只能用小写字母、数字和连字符，最多 32 个。","name_taken":"这个名字已经在用。",
@@ -25,8 +33,20 @@ SAY={
  "assistant_not_proven":"这个助手还没有通过所需的实验，不能启用，没有改动。","target_gone":"找不到这个会话，没有改动，也不会改投别的会话。",
  "bad_limits":"启动新会话必须给出秒数和用量上限，都要大于 0。","pull_off":"没有允许主动查收。","letter_unknown":"没有这封信的记录。",
  "not_open":"只有「结果不明」的信需要你决定。","not_confirmed":"没有确认，没有改动。","pairing_unreadable":"读不到这个配对的本机记录，或程序版本不同。",
+ "which_sender":"这个配对不止一个对方，请用 --from 写明是哪一个，也可能写的编号不在配对里。没有改动。","request_open":"不知道网关有没有收到。请用 asked 加编号查询，不要重写。",
  "bad_kind":"没有这种处理方式。","bad_word":"只能填 done 或 not-done。",
 }
+
+
+OPEN=[]     # The records that the running commands have open. main() closes its own.
+
+
+def opened(kept):
+    OPEN.append(kept)
+    return kept
+
+
+def open_bot(name): return opened(store.named(name))
 
 
 def show(text): print(text,flush=True)
@@ -48,11 +68,11 @@ def register(args,make):
     need(store.re.fullmatch(store.NAME,args.name),"bad_name")
     box=make(args.pairing)
     try:
-        store.named(args.name).close()
+        open_bot(args.name)
         raise Stop("name_taken")
     except Stop as e:
         if str(e)!="not_registered": raise
-    kept=Store(args.pairing,create=True)
+    kept=opened(Store(args.pairing,create=True))
     with kept.step():
         bot=kept.bot()
         need(not bot or bot["removed"] is not None,"already_registered")
@@ -63,14 +83,14 @@ def register(args,make):
 
 
 def enable(args,make,assistants,ask):
-    kept=store.named(args.name)
+    kept=open_bot(args.name)
     box=make(kept.bot()["space"])
     assistant=assistants.get(args.assistant)
     limits=dict(seconds=args.seconds,tokens=args.tokens) if args.kind==core.NEW else None
     if args.kind in core.TRIGGERS and args.kind in box.can and assistant:
-        ask("以后，网关也授权的新来信会自动交给 "+args.assistant+("，只交给会话 "+str(args.target) if args.kind==core.SESSION else
-            "，每封开一个新会话，上限 "+str(args.seconds)+" 秒、"+str(args.tokens)+" 个 token")+"。这可能花钱。以前的信不会补。")
-    core.allow(kept,box,args.kind,assistant,args.target,limits)
+        ask("以后，对方请求触发的新来信会自动交给 "+args.assistant+("，只交给会话 "+str(args.target) if args.kind==core.SESSION else
+            "，每封开一个新会话，上限 "+str(args.seconds)+" 秒、"+str(args.tokens)+" 个 token")+"。助手的最终答复会自动发回给对方。这可能花钱。以前的信不会补。\n"+POINT)
+    core.allow(kept,box,args.kind,assistant,args.target,limits,args.sender)
     show("已允许 "+args.name+" "+KIND[args.kind]+"，只对从现在起网关收下的信有效。")
 
 
@@ -78,37 +98,70 @@ def left(rows):
     """What is said after a withdrawal: never that something which had left was stopped."""
     going=[r for r in rows if r["state"]=="handing"]
     gone=[r for r in rows if r["state"]!="handing"]
-    if going: show("有 "+str(len(going))+" 封撤销时正在交出，可能已经到了助手那里，收不回来。")
+    if going: show("有 "+str(len(going))+" 封的「将要交出」已写进磁盘，可能已交出，收不回。")
     if gone: show("此前已交出或结果不明的有 "+str(len(gone))+" 封，不受影响，也收不回来。")
 
 
-def disable(args):
-    kept=store.named(args.name)
+def over_there(kept,make,kind=None):
+    """Here it counts already. Over there it has to be heard, and if not, that is said."""
+    try: said=core.withdraw_there(make(kept.bot()["space"]),kind)
+    except (Away,Stop): return show("网关没有答复，那边的权限可能还在。本机已经停用，不会再交出。联网后请再执行一次 disable，让对方也看到。")
+    show("网关也已收回。没放行就停下的 "+str(said["stopped"])+" 封，此前已放行的 "+str(said["permitted"])+" 封。")
+
+
+def disable(args,make):
+    kept=open_bot(args.name)
     core.tidy(kept)
     left(core.withdraw(kept,args.kind))
-    show("已停用 "+args.name+(" "+KIND[args.kind] if args.kind else " 的全部处理")+"。从现在起不再交出，信照收。助手本身和其他 Bot 不受影响。")
+    if args.kind!=core.PULL: over_there(kept,make,args.kind)
+    show("已停用 "+args.name+(" "+KIND[args.kind] if args.kind else " 的全部处理")+"。信照收，助手本身和其他 Bot 不受影响。\n"+POINT)
 
 
-def remove(args):
-    kept=store.named(args.name)
+def remove(args,make):
+    kept=open_bot(args.name)
     core.tidy(kept)
     left(core.withdraw(kept))
+    over_there(kept,make)
     core.remove(kept)
     show("已移除 "+args.name+"。配对、收信和信件都还在。处理记录也留着，免得重新注册后把旧信再交一次。")
 
 
+def told(r):
+    if r.get("state")=="unknown": return "网关没有这个编号的记录。"
+    if r["wants"]==core.NOTE: return "这是普通留言，没有请求触发。"
+    return KIND[r["wants"]]+"："+"；".join(THERE[x["state"]] for x in r["to"])
+
+
+def request(args,make):
+    """For the one who writes. The text arrives in any case."""
+    box=make(open_bot(args.name).bot()["space"])
+    try: key=box.ask(args.kind,args.text)
+    except Exception as e:
+        if getattr(e,"key",None):
+            show("编号 "+e.key)
+            raise Stop("request_open") from None
+        raise Stop("request_failed:"+str(e)) from None
+    show("网关已收下，编号 "+key)
+    asked(args,make,key)
+
+
+def asked(args,make,key=None):
+    try: show(told(make(open_bot(args.name).bot()["space"]).requests([key or args.key])[0]))
+    except Away: raise Stop("gateway_away") from None
+
+
 def decide(args):
-    kept=store.named(args.name)
+    kept=open_bot(args.name)
     core.tidy(kept)
     core.decide(kept,args.letter,args.word)
     show("已记下你的决定。没有重新交出。")
 
 
 def status(args,make):
-    names=[args.name] if args.name else [b["name"] for s in store.every() if (b:=Store(s).bot()) and b["removed"] is None]
+    names=[args.name] if args.name else [b["name"] for s in store.every() if (b:=opened(Store(s)).bot()) and b["removed"] is None]
     if not names: show("还没有注册任何 Bot。")
     for name in names:
-        kept=store.named(name)
+        kept=open_bot(name)
         core.tidy(kept)
         bot=kept.bot()
         try: line={"online":"在线","off":"没有运行","connecting":"正在连接","doubtful":"待确认","ended":"已结束"}.get(make(bot["space"]).receiving(),"待确认")
@@ -121,12 +174,13 @@ def status(args,make):
         for r in kept.rows("SELECT * FROM letters WHERE state IN ('handed','unknown') ORDER BY at DESC LIMIT 10"):
             seen=kept.rows("SELECT kind,source,data FROM evidence WHERE letter=? ORDER BY at",r["id"])
             show("  - "+r["id"]+"  "+STATE[r["state"]]+"".join("；"+SEEN[e["kind"]]+("，退出码 "+e["data"] if e["kind"]=="exited" else "") for e in seen)+
-                 ("。你已决定："+{"done":"当作办过","not-done":"当作没办"}[r["decided"]] if r["decided"] else "。不会自动重试，请你核对后用 decide 决定" if r["state"]=="unknown" else ""))
+                 ("。你已决定："+{"done":"当作办过","not-done":"当作没办"}[r["decided"]] if r["decided"] else "。不会自动重试，请你核对后用 decide 决定" if r["state"]=="unknown" else "")+
+                 "".join("。"+REPLY[x["state"]]+("："+HELD.get(x["reason"],"网关没有接受（"+x["reason"]+"）") if x["reason"] else "") for x in kept.rows("SELECT * FROM replies WHERE letter=?",r["id"])))
 
 
 def diagnose(args,make,assistants):
     """Every line says what was looked at just now. What was not looked at is not called fine."""
-    kept=store.named(args.name)
+    kept=open_bot(args.name)
     core.tidy(kept)
     bot=kept.bot()
     def line(ok,text): show(("  好  " if ok else "  缺  ")+text)
@@ -140,7 +194,9 @@ def diagnose(args,make,assistants):
         box.now()
         line(True,"网关刚刚有应答")
     except Away: line(False,"网关刚刚没有应答")
-    for kind in core.TRIGGERS: line(kind in box.can,"网关支持授权「"+KIND[kind]+"」")
+    for g in kept.rows("SELECT * FROM grants WHERE there IS NOT NULL"):
+        try: line(any(r["id"]==g["there"] for r in box.rights()),"网关也记着「"+KIND[g["kind"]]+"」的权限")
+        except Away: line(False,"没有问到网关是否还记着「"+KIND[g["kind"]]+"」的权限")
     line(bool(assistants),"有可用的助手"+("："+"、".join(sorted(assistants)) if assistants else "。真实助手还没有接入"))
     for grant in kept.rows("SELECT * FROM grants WHERE kind='session'"):
         found=assistants.get(grant["assistant"])
@@ -153,7 +209,7 @@ def log(event,**info): print(json.dumps(dict(at=store.now(),event=event,**info),
 
 
 def run(args,make,assistants):
-    kept=store.named(args.name)
+    kept=open_bot(args.name)
     def leave(*_): raise SystemExit(0)
     signal.signal(signal.SIGTERM,leave)
     signal.signal(signal.SIGINT,leave)
@@ -181,9 +237,13 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
     add("register","注册一个已有的配对").add_argument("--pairing",required=True,help="配对编号")
     q=add("enable","允许一种处理")
     q.add_argument("kind",choices=core.KINDS)
+    q.add_argument("--from",dest="sender",help="对方电脑的编号，只有一个对方时不用写")
     q.add_argument("--assistant"); q.add_argument("--target",help="已有会话的完整编号")
     q.add_argument("--seconds",type=int); q.add_argument("--tokens",type=int)
     add("disable","停用一种或全部处理").add_argument("kind",nargs="?",choices=core.KINDS)
+    q=add("ask","写一封信，请求对方交给助手")
+    q.add_argument("kind",choices=core.TRIGGERS); q.add_argument("text")
+    add("asked","按编号查询请求有没有放行").add_argument("key")
     add("status","查看状态",False).add_argument("name",nargs="?")
     add("diagnose","逐项诊断")
     add("remove","移除，保留配对、信件和处理记录")
@@ -192,20 +252,24 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
     q.add_argument("letter"); q.add_argument("word",choices=("done","not-done"))
     q=add("run","运行")
     q.add_argument("--once",action="store_true",help="只处理一遍"); q.add_argument("--every",type=float,default=2,help="间隔秒数")
-    args=p.parse_args(argv)
+    args,before=p.parse_args(argv),len(OPEN)
     try:
         if args.do=="register": register(args,make)
         elif args.do=="enable": enable(args,make,assistants,ask)
-        elif args.do=="disable": disable(args)
+        elif args.do=="disable": disable(args,make)
+        elif args.do=="ask": request(args,make)
+        elif args.do=="asked": asked(args,make)
         elif args.do=="status": status(args,make)
         elif args.do=="diagnose": diagnose(args,make,assistants)
-        elif args.do=="remove": remove(args)
+        elif args.do=="remove": remove(args,make)
         elif args.do=="decide": decide(args)
         elif args.do=="run": run(args,make,assistants)
         else:
-            kept=store.named(args.name)
+            kept=open_bot(args.name)
             for x in core.pull(kept,make(kept.bot()["space"])): show(json.dumps(dict(id=x["id"],stored=x["stored"],body=x["body"]),ensure_ascii=False))
     except Stop as e:
-        print(SAY.get(str(e),"没有完成。")+"（"+str(e)+"）",file=sys.stderr)
+        print(SAY.get(str(e),"没有寄出，没有改动。" if str(e).startswith("request_failed:") else "没有完成。")+"（"+str(e)+"）",file=sys.stderr)
         return 1
-    return 0
+    else: return 0
+    finally:
+        while len(OPEN)>before: OPEN.pop().close()

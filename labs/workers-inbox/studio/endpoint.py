@@ -138,8 +138,9 @@ class Endpoint(Link):
             raise
 
     # Sending
-    def say(self,body,reply=None,ttl=MOST):
-        """Saved here first, then submitted once. A note that provably never left is taken back: the caller still has its text."""
+    def say(self,body,reply=None,ttl=MOST,key=None,wants=None):
+        """Saved here first, then submitted once. A note that provably never left is taken back: the caller still has its text.
+        `key` is a number that the caller can work out again, `wants` a handling to ask for, see ../connector/PROTOCOL.md."""
         need(isinstance(body,str) and body.strip() and len(body)<=LONGEST,"bad_body")
         need(type(ttl) is int and 5<=ttl<=MOST,"bad_ttl")
         # As it is on record at this moment, whatever the caller was looking at.
@@ -150,12 +151,14 @@ class Endpoint(Link):
             found=self.rows("SELECT id,state FROM received WHERE id=? AND id NOT IN (SELECT note FROM doubts)",reply)
             need(found,"reply_unavailable")
             if found[0]["state"]!="acked": self.sign([reply])
-        key,conversation=gen(),self.cfg["conversation"]
+        key,conversation=key or gen(),self.cfg["conversation"]
         need(not self.rows("SELECT 1 FROM sent WHERE key=? UNION ALL SELECT 1 FROM received WHERE key=?",key,key),"not_sent")
         self.run("INSERT INTO sent(key,conversation,in_reply_to,body,ttl,made) VALUES(?,?,?,?,?,?)",key,conversation,reply,body,ttl,now())
         try:
             asked=dict(op="say",key=key,conversation=conversation,in_reply_to=reply,body=body,ttl=ttl)
-            self.adopt(asked,submit(self,asked,lambda: self.run("UPDATE sent SET tried=1 WHERE key=?",key)))
+            sent=asked if wants is None else dict(asked,op="request",wants=wants)
+            said=submit(self,sent,lambda: self.run("UPDATE sent SET tried=1 WHERE key=?",key))
+            self.adopt(asked,said if wants is None else said.get("note"))
         except Error as e:
             e.key=None
             # The receiver may have heard of this note while the answer got lost. What is on record counts.

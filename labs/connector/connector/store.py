@@ -1,5 +1,6 @@
 """What one Bot's Connector keeps on this disk: who it is, what the owner allows, and one line for every letter it has decided
-about. Each Bot has its own folder and its own file, so nothing here can touch two of them. No letter text is stored."""
+about. Each Bot has its own folder and its own file, so nothing here can touch two of them. No letter text
+is stored, and that of an answer only until it has been sent."""
 import contextlib
 import fcntl
 import json
@@ -14,10 +15,11 @@ NAME=r"[a-z0-9][a-z0-9-]{0,31}"
 TABLES="""
 CREATE TABLE IF NOT EXISTS bot (one INTEGER PRIMARY KEY CHECK(one=1), name TEXT NOT NULL, space TEXT NOT NULL, identity TEXT NOT NULL,
   removed INTEGER);
-CREATE TABLE IF NOT EXISTS grants (kind TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, since INTEGER NOT NULL, assistant TEXT, target TEXT,
-  limits TEXT);
+CREATE TABLE IF NOT EXISTS grants (kind TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL UNIQUE, since INTEGER NOT NULL, there TEXT,
+  assistant TEXT, target TEXT, limits TEXT, PRIMARY KEY(kind,sender));
 CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, assistant TEXT, target TEXT,
   grant_here TEXT, grant_there TEXT, at INTEGER NOT NULL, decided TEXT);
+CREATE TABLE IF NOT EXISTS replies (letter TEXT PRIMARY KEY, state TEXT NOT NULL, reason TEXT, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS evidence (letter TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, data TEXT,
   PRIMARY KEY(letter,kind,source));
 """
@@ -52,8 +54,6 @@ class Store:
         if create: self.db.executescript(TABLES)
 
     def close(self): self.db.close()
-    def __del__(self):
-        if hasattr(self,"db"): self.close()
     def rows(self,q,*args): return [dict(r) for r in self.db.execute(q,args)]
     def one(self,q,*args): return next(iter(self.rows(q,*args)),None)
 
@@ -69,9 +69,9 @@ class Store:
 
     def bot(self): return self.one("SELECT * FROM bot")
 
-    def grant(self,kind):
+    def grant(self,kind,sender=""):
         """What the owner allows at this moment. A Bot that was removed is allowed nothing, whatever else is on record."""
-        found=self.one("SELECT g.* FROM grants g, bot b WHERE g.kind=? AND b.removed IS NULL",kind)
+        found=self.one("SELECT g.* FROM grants g, bot b WHERE g.kind=? AND g.sender=? AND b.removed IS NULL",kind,sender)
         return found and dict(found,limits=json.loads(found["limits"] or "null"))
 
     def proof(self,letter,kind,source,data=None):

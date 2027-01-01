@@ -29,9 +29,9 @@ class Trial(local_issued.Trial):
         self.connect("register","linux","--pairing",space)
         self.say("a","允许之前的信")
         self.until(lambda:self.got("b")==["允许之前的信"])
-        # The gateway and this program can authorise no trigger, and both say so.
-        assert "gateway_cannot_authorise" in self.connect("enable","linux","session","--assistant","x","--target","y",code=1)
-        assert "gateway_cannot_authorise" in self.connect("enable","linux","new","--seconds","60","--tokens","900",code=1)
+        # The program as it is has no assistant to choose, so nothing can be triggered. local_trigger.py has the rest.
+        assert "no_assistant" in self.connect("enable","linux","session","--assistant","x","--target","y",code=1)
+        assert "no_assistant" in self.connect("enable","linux","new","--seconds","60","--tokens","900",code=1)
         self.connect("enable","linux","pull")
         proc=subprocess.Popen([sys.executable,"-I","-B",str(HERE/"connect"),"run","linux","--every","0.2"],env=self.bare(),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         outside.children.append(proc)
@@ -39,7 +39,7 @@ class Trial(local_issued.Trial):
         self.until(lambda:"普通留言  2 封" in self.connect("status","linux"))
         assert [json.loads(x)["body"] for x in self.connect("pull","linux").splitlines()]==["允许之后的信"]
         text=self.connect("diagnose","linux")
-        for x in ("好  配对身份","好  留言程序在线","好  Connector 在运行","好  网关刚刚有应答","缺  网关支持授权「交给指定的已有会话」","缺  有可用的助手"): assert x in text,text
+        for x in ("好  配对身份","好  留言程序在线","好  Connector 在运行","好  网关刚刚有应答","缺  有可用的助手"): assert x in text,text
         # Killed, and later stopped and removed: the letters come in as before, and the answer still goes to the right letter.
         proc.send_signal(signal.SIGKILL); proc.wait(); proc.stdout.close()
         self.say("a","Connector 被杀之后的信")
