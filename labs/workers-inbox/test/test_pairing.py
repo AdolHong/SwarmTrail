@@ -11,7 +11,7 @@ from unittest.mock import patch
 import urllib.request
 
 from letters_case import Case,LAB,ME,PEER,TALK
-from studio import endpoint,host,issued,link,pair,pairdesk,shown
+from studio import endpoint,host,issued,link,pair,pairdesk,provision,shown
 from studio.endpoint import Endpoint
 from studio.shown import Letters,QUIET
 from studio.link import Error,gen,now
@@ -35,6 +35,11 @@ class Pairing(Case):
     def stopped(self,text,where):
         env=dict(os.environ,HOME=str(self.root))
         self.assertEqual(subprocess.run([sys.executable,"-I","-B","-c",STEP,text,where],env=env,capture_output=True,timeout=30).returncode,9)
+
+    def test_the_startup_lock_is_the_one_of_this_test_and_not_of_the_account(self):
+        lock=self.root/".local/share/swarmtrail/workers-lab/studio/startup.lock"
+        self.assertFalse(lock.exists())
+        with provision.exclusive(): self.assertTrue(lock.exists())
 
     def test_a_stop_before_and_after_a_note_left_are_two_things_and_neither_is_sent_again(self):
         self.stopped("没走","before")

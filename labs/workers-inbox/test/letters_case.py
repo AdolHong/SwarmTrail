@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import endpoint,issued,link,pair
+from studio import endpoint,issued,link,pair,provision
 from studio.answers import digest
 from studio.endpoint import Endpoint
 from studio.link import Error,gen,now
@@ -27,7 +27,8 @@ class Case(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root=Path(temp.name)
         lab=self.root/".local/share/swarmtrail/workers-lab"
-        for where,name,value in ((link,"BASE",lab),(link,"HOME",lab/"studio"),(endpoint,"HOME",lab/"studio"),(endpoint,"ACTIVE",lab/"studio/pairing"),(issued,"ACTIVE",lab/"studio/pairing"),(issued,"HOME",lab/"studio")):
+        # Without `provision` every run takes the startup lock of the account it runs in, and two at once refuse each other.
+        for where,name,value in ((provision,"BASE",lab),(provision,"HOME",lab/"studio"),(link,"BASE",lab),(link,"HOME",lab/"studio"),(endpoint,"HOME",lab/"studio"),(endpoint,"ACTIVE",lab/"studio/pairing"),(issued,"ACTIVE",lab/"studio/pairing"),(issued,"HOME",lab/"studio")):
             self.enterContext(patch.object(where,name,value))
         self.enterContext(patch.object(Path,"home",return_value=self.root))
         self.space=self.make()
