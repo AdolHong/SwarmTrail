@@ -1,9 +1,12 @@
 import contextlib
+import gc
 import io
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 
 from standin import Assistant,Gate
 from connector import cli,core
@@ -15,6 +18,7 @@ ONE,TWO="1"*32,"2"*32
 class Case(unittest.TestCase):
     """Two Bots, each with its own gateway records, and one assistant with two sessions."""
     def setUp(self):
+        self.closed()
         temp=tempfile.TemporaryDirectory(prefix="cn-")
         self.addCleanup(temp.cleanup)
         self.root=Path(temp.name)
@@ -27,6 +31,16 @@ class Case(unittest.TestCase):
         self.addCleanup(lambda:[x.wait() for x in self.helper.children.values()])
         self.told=[]
         self.ok("register","anna","--pairing",ONE)
+
+    def closed(self):
+        """Whatever is left open makes the test fail. Python only mentions it in passing, when it throws the thing away."""
+        warnings.simplefilter("error",ResourceWarning)
+        left=[]
+        self.enterContext(patch.object(sys,"unraisablehook",lambda x:left.append(repr(x.exc_value))))
+        def look():
+            gc.collect()
+            self.assertEqual(left,[])
+        self.addCleanup(look)
 
     def cli(self,*args):
         out,err=io.StringIO(),io.StringIO()

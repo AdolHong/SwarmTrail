@@ -11,6 +11,8 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE),str(HERE.parents[1]/"workers-inbox/test")]
+import ready
+ready.check()
 import local_issued
 from standin import Assistant
 
@@ -21,8 +23,9 @@ class Trial(local_issued.Trial):
     def connect(self,x,*args,code=0,**env):
         lost=self.home[x]/"lost"
         lost.unlink(missing_ok=True)
-        done=subprocess.run([sys.executable,"-I","-B",str(HERE/"with_standin.py"),*args],env=dict(env,PATH="/usr/bin:/bin",HOME=str(self.home[x]),LANG="C.UTF-8"),capture_output=True,text=True,timeout=60)
+        done=subprocess.run([sys.executable,"-X","dev","-I","-B",str(HERE/"with_standin.py"),*args],env=dict(env,PATH="/usr/bin:/bin",HOME=str(self.home[x]),LANG="C.UTF-8"),capture_output=True,text=True,timeout=60)
         assert done.returncode==code,(args,done.returncode,done.stdout,done.stderr[-800:])
+        assert "ResourceWarning" not in done.stderr,done.stderr[-800:]
         assert lost.exists()==("LOSE" in env),"the fault did not happen"
         return done.stdout+done.stderr
 

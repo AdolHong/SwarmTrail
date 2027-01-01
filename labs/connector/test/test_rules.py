@@ -2,6 +2,7 @@
 same check fails."""
 import inspect
 import json
+from pathlib import Path
 import shutil
 import textwrap
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 from case import Case,ONE,TWO
 from standin import PEER,Assistant,Gate
-from connector import core
+from connector import cli,core
 from connector.store import Store,named
 
 NEW=("enable","anna","new","--assistant","standin","--seconds","60","--tokens","900")
@@ -157,6 +158,60 @@ class Permission(Case):
         with patch.object(core,"clock",lambda:at[0]): self.work(2,box=Between(self.gate,"answered",lambda:at.__setitem__(0,at[0]+6)))
         self.assertEqual(self.state("A"),("kept","late"))
         self.assertEqual(self.given(),[])
+
+
+class Moments(Case):
+    """The table in DESIGN.md: three things that end a permission, each just before and just after the point of no return."""
+    def things(self):
+        """Withdrawn here, withdrawn at the gateway only, and run out while the letter is on its way."""
+        return dict(here=lambda:self.ok("disable","anna","session"),gateway=lambda:self.gate.disallow("session",PEER),deadline=lambda:self.at.__setitem__(0,self.at[0]+3))
+
+    def one(self,thing,before):
+        """Returns how the letter ended here and there, and whether it was given."""
+        self.both(); self.at=[0]
+        letter=self.gate.letter("L"+str(self.gate.read()["now"]),ttl=2000)
+        act,seen=self.things()[thing],[]
+        def after(point):
+            if point=="giving":
+                act()
+                # What a person reads at this very moment.
+                seen.append("可能已交出  1 封" in self.ok("status","anna"))
+        with patch.object(core,"clock",lambda:self.at[0]):
+            if before: self.work(box=Between(self.gate,"answered",act))
+            else: self.work(helper=Assistant(self.root,after))
+        self.assertEqual(seen,[] if before else [True])
+        self.assertEqual(self.gate.state(letter),"permitted")
+        return self.state(letter),letter in self.given()
+
+    def test_before_it_is_on_the_disk(self):
+        self.assertEqual(self.one("here",True),(("kept","withdrawn_here"),False))
+        self.assertEqual(self.one("gateway",True),(("handed",None),True))
+        self.assertEqual(self.one("deadline",True),(("kept","expired"),False))
+
+    def test_after_it_is_on_the_disk(self):
+        for thing in self.things():
+            with self.subTest(thing): self.assertEqual(self.one(thing,False),(("handed",None),True))
+
+    def test_a_withdrawal_that_comes_first_at_the_gateway_wins(self):
+        self.both(); letter=self.gate.letter("A")
+        self.work(box=Between(self.gate,"asking",lambda:self.gate.disallow("session",PEER)))
+        self.assertEqual((self.state(letter),self.gate.state(letter),self.given()),(("kept","stopped_there"),"stopped",[]))
+
+    def test_the_same_sentence_everywhere(self):
+        self.both()
+        home=Path(core.__file__).parents[1]
+        for text in (self.told[-1],self.ok("disable","anna"),(home/"README.md").read_text(),(home/"DESIGN.md").read_text()): self.assertIn(cli.POINT,text)
+
+
+class Open(Case):
+    def test_something_left_open_is_noticed(self):
+        """Failure control for Case.closed."""
+        class Leaks(Case):
+            def runTest(self): (self.root/"sessions").open()
+        found=unittest.TestResult()
+        Leaks().run(found)
+        self.assertEqual(len(found.failures),1)
+        self.assertIn("unclosed file",found.failures[0][1])
 
 
 class Once(Case):
@@ -354,7 +409,7 @@ class Commands(Case):
         self.no("name_taken","register","anna","--pairing",TWO)
         self.no("already_registered","register","bert","--pairing",ONE)
         self.no("bad_name","register","../x","--pairing",TWO)
-        self.assertEqual(Store(ONE).home.stat().st_mode&0o777,0o700)
+        self.assertEqual((self.root/".local/share/swarmtrail/connector"/ONE).stat().st_mode&0o777,0o700)
 
     def test_another_identity_stops_everything(self):
         self.both(); self.gate.letter("A")
@@ -424,6 +479,7 @@ class Broken(Case):
                          ('if asked["state"]=="waiting":','if True:')],Once("test_an_old_copy_of_the_records_triggers_nothing")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_withdrawn_here_after_the_gateway_let_it_go")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_removed_in_between")),
+            ("claim",[('"expired" if over else None',"None")],Moments("test_before_it_is_on_the_disk")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Session("test_four_kinds_of_evidence_stay_apart")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),
             ("reply",[("if len(texts)==1 else None","if texts else None"),('"several_answers" if texts else ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),

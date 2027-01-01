@@ -1,8 +1,10 @@
 """Killed with SIGKILL at every single step, started again, and then counted: how often was the assistant really given the letter?"""
 import contextlib
+import gc
 import os
 import shutil
 import sqlite3
+import sys
 import traceback
 
 import drive
@@ -21,7 +23,12 @@ class Kill(Case):
         pid=os.fork()
         if not pid:
             os.dup2(into,2)
-            try: drive.main(root,ONE,at,variant)
+            left=[]
+            sys.unraisablehook=lambda x:left.append(x.exc_value)
+            try:
+                drive.main(root,ONE,at,variant)
+                gc.collect()
+                if left: raise left[0]
             except BaseException:
                 traceback.print_exc()
                 os._exit(1)

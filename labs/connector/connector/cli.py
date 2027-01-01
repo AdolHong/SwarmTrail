@@ -11,8 +11,8 @@ from connector.store import Store,Stop,need
 
 KIND={"note":"只收留言","pull":"主动查收","session":"交给指定的已有会话","new":"请求启动新会话"}
 STATE={"kept":"只收下，没有触发","handing":"可能已交出","handed":"已交出","refused":"没有交出","unknown":"结果不明"}
-# The same sentence in README.md, DESIGN.md and PROTOCOL.md. A test compares them.
-POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
+# The same sentence in README.md and DESIGN.md. A test compares them.
+POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前在本机撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
 REPLY={"sending":"答复正在发回","sent":"答复已发回","unsure":"答复可能已发出，只查询，不重发","held":"答复没有发回"}
 HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过"}
 THERE={"refused":"没有请求触发的权限，只按普通留言送给对方","waiting":"等对方电脑放行","permitted":"已放行（对方网关已准许交出，不说明办成）",

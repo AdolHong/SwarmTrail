@@ -10,14 +10,17 @@ import sys
 import time
 
 HERE=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(HERE.parent/"workers-inbox/test"))
+sys.path[:0]=[str(HERE/"test"),str(HERE.parent/"workers-inbox/test")]
+import ready
+ready.check()
 import local_issued,outside
 
 
 class Trial(local_issued.Trial):
     def connect(self,*args,code=0):
-        done=subprocess.run([sys.executable,"-I","-B",str(HERE/"connect"),*args],env=self.bare(),capture_output=True,text=True,timeout=60)
+        done=subprocess.run([sys.executable,"-X","dev","-I","-B",str(HERE/"connect"),*args],env=self.bare(),capture_output=True,text=True,timeout=60)
         assert done.returncode==code,(args,done.returncode,done.stdout,done.stderr[-800:])
+        assert "ResourceWarning" not in done.stderr,done.stderr[-800:]
         return done.stdout+done.stderr
 
     def bare(self): return dict(PATH="/usr/bin:/bin",HOME=str(self.home["b"]),LANG="C.UTF-8")
