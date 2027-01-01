@@ -361,6 +361,64 @@
      "unverified echo cannot subscribe, 3xx cannot redirect and no new messages are sent",
      "revocation during callback verification blocks late activation"
     ]
+   },
+   {
+    "file": "grants.test.mjs",
+    "seconds": 180,
+    "cases": [
+     "every covered case of the reference, step by step, for each of the two rights to wake",
+     "the cases that are not covered are named and counted, and what is not built is refused and allows nothing",
+     "long random runs give the same as model.py after every single step",
+     "a new pairing keeps letters and wakes nobody, and each right to wake needs a yes of its own",
+     "the yes comes from the side that receives, and a stranger learns nothing",
+     "whoever decides sees what was rejected before, and can read afterwards what counted",
+     "given without being asked is the request and the yes at once, and the same again is the same grant",
+     "a letter that is taken back stops, is not counted back, and nothing else can take it back",
+     "a storage that fails in the middle of a step leaves everything as it was",
+     "noticed: what is only in the gateway",
+     "noticed: a late yes counts",
+     "noticed: merging leaves out the resources",
+     "noticed: merging leaves out the term",
+     "noticed: merging leaves out the count",
+     "noticed: merging leaves out the target",
+     "noticed: a cut grant takes repeats",
+     "noticed: nobody looks at the limits",
+     "noticed: only the owner's limit counts",
+     "noticed: anybody sets a limit",
+     "noticed: a narrower limit changes nothing given",
+     "noticed: widening gives back",
+     "noticed: the clock may go back",
+     "noticed: the last moment still counts",
+     "noticed: a note outlives its own term",
+     "noticed: the end of the right to contact stops notes let in",
+     "noticed: a wake is handed over after its right ended",
+     "noticed: only one of the two wakes is stopped",
+     "noticed: a refused number is judged again",
+     "noticed: the count is not kept",
+     "noticed: the count is taken by what is handed over, not by what is let in",
+     "noticed: a removed computer keeps its grants",
+     "noticed: a removed computer still gets its notes",
+     "noticed: a removed computer goes on asking",
+     "noticed: a letter brings the right to wake",
+     "noticed: one right to wake brings the other",
+     "noticed: the newest grant is used first",
+     "noticed: anybody approves",
+     "noticed: anybody withdraws",
+     "noticed: a rejection is not remembered",
+     "noticed: a revocation counts as a rejection",
+     "noticed: an earlier rejection is shown as the same",
+     "noticed: the evidence of a note follows later limits",
+     "noticed: the evidence of a wake stays with the old version"
+    ]
+   },
+   {
+    "file": "grants-disk.test.mjs",
+    "seconds": 180,
+    "cases": [
+     "killed before every single write of every step: nothing of the step is there, and it can be done again",
+     "noticed: a step whose writes reach the disk one by one",
+     "opposite words at the same time have one order, both sides see the same, and a no is never lost"
+    ]
    }
   ],
   "program": [
@@ -841,6 +899,19 @@
      "Switch.test_an_address_has_one_spelling",
      "Switch.test_it_is_on_in_the_repository"
     ]
+   },
+   {
+    "file": "test_grants.py",
+    "seconds": 90,
+    "cases": [
+     "Broken.test_every_broken_place_is_noticed",
+     "Grants.test_everything_is_shown_before_the_yes_and_without_it_nothing_is_decided",
+     "Grants.test_contact_alone_says_that_nobody_is_woken",
+     "Grants.test_a_program_is_never_asked_and_gets_what_it_would_decide_about",
+     "Grants.test_an_answer_that_is_lost_is_unknown_and_nothing_goes_out_twice",
+     "Grants.test_every_refusal_has_its_code_words_and_exit_code",
+     "Grants.test_lists_and_stories_name_computers_and_say_no_more_than_is_known"
+    ]
    }
   ],
   "states-say": [
@@ -1011,6 +1082,17 @@
      "三次写入、配对、双向收发和撤销连成一场，走的是同一个 https 网址": 1,
      "替身之外的网络请求 0。": 1
     }
+   },
+   {
+    "file": "local_grants.py",
+    "seconds": 180,
+    "cases": [
+     "grants through the commands on two computers and a gateway that has them"
+    ],
+    "marks": {
+     "申请、拒绝、再提、批准和答复丢失走通，网关重启后继续。": 1,
+     "撤销联系、依据和撤销整台电脑通过": 1
+    }
    }
   ],
   "link": [
@@ -1158,6 +1240,9 @@
   "cloud_api.py": "imported or started by other files",
   "desk_once.mjs": "imported or started by other files",
   "desk_reader.mjs": "imported or started by other files",
+  "grants-case.mjs": "imported or started by other files",
+  "grants-local.mjs": "imported or started by other files",
+  "grants-wiring.mjs": "imported or started by other files",
   "issued-local.mjs": "imported or started by other files",
   "issued-service.mjs": "imported or started by other files",
   "letters_case.py": "imported or started by other files",
