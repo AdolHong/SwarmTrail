@@ -55,18 +55,48 @@ LETTERS=换成留言目录树
 
 ## 3. 安装（只做一次）
 
-第 2 步分两段。**先只读看一眼**，它不联网，也不改动什么：
+### 登录之前先检查
+
+首次登录、程序叫你重新登录、以后更新或重新配对，**都从这里开始**。在程序目录的 `labs/workers-inbox` 里整段粘贴：
 
 ```sh
-npx wrangler auth list
+found=$(
+  for x in CLOUDFLARE_API_TOKEN CF_API_TOKEN CLOUDFLARE_API_KEY CF_API_KEY CLOUDFLARE_EMAIL CF_EMAIL \
+    CLOUDFLARE_API_BASE_URL CF_API_BASE_URL CLOUDFLARE_AUTH_PROFILE CLOUDFLARE_API_HEADERS \
+    CLOUDFLARE_ACCESS_CLIENT_ID CLOUDFLARE_ACCESS_CLIENT_SECRET CLOUDFLARE_COMPLIANCE_REGION \
+    WRANGLER_CF_AUTHORIZATION_TOKEN WRANGLER_API_ENVIRONMENT WRANGLER_AUTH_DOMAIN WRANGLER_AUTH_URL \
+    WRANGLER_TOKEN_URL WRANGLER_REVOKE_URL WRANGLER_CLIENT_ID; do
+    printenv "$x" >/dev/null && echo "$x"
+  done
+  for x in .env .env.local; do
+    if [ -e "$x" ] || [ -L "$x" ]; then echo "$x"; fi
+  done
+)
+if [ -n "$found" ]; then
+  echo "发现别的认证来源，请停下："; echo "$found"
+else
+  echo "没有别的认证来源。这个目录是："; pwd -P
+  npx wrangler auth list
+fi
 ```
 
-表里左边是登录的名字，右边是绑定的目录。**有下面任何一种就停下，不要往下粘贴**：
+它只看有没有设，只显示名字，不读也不显示内容，不改你的设置。后半段列出本机已有的登录：左边是名字，右边是绑定的目录。**这一步不用你的登录，也不碰账户**，但可能联网检查新版本、上报命令用量，并在你的用户目录里写缓存和日志。
 
-- 已经有 `swarmtrail`。再建一次会不提示就换掉它。确认是你以前为这个程序登录的，才用 `npx wrangler auth delete swarmtrail` 删掉再来；不是，先告诉我们。
-- 这个目录已经绑定了别的名字。再绑定一次会不提示就改掉它。先告诉我们。
+| 看到什么 | 怎么做 |
+|---|---|
+| 没有 `swarmtrail`，这个目录也没有绑定别的名字 | 往下，登录 |
+| `swarmtrail` 绑定的正是这个目录，而且**你本人确认**是以前为这个程序登录的 | **直接续用，不用重登**，跳到第 3 步 |
+| 有 `swarmtrail`，但你说不清来历，或它绑定在别的目录、没有绑定目录 | 停下，告诉我们 |
+| 这个目录绑定了别的名字 | 停下，告诉我们 |
+| 发现别的认证来源 | 停下。wrangler 会先用它们。要不要去掉由你决定，比如换一个没有设它们的终端，再从头检查 |
+| 报错、看不懂、拿不准 | 停下，告诉我们 |
+| 续用以后，程序仍说登录不对 | 停下，告诉我们 |
 
-只有上级目录绑定了别的名字，可以继续：这里会用自己的，上级的不变。都没有，再整段粘贴：
+**停下就是：不登录、不覆盖、不删除。** 同一个名字再建一次、同一个目录再绑定一次，wrangler 都会不提示就换掉原来的。只有上级目录绑定了别的名字时可以继续：这里用自己的，上级的不变。
+
+### 登录
+
+只有上表第一行才做。整段粘贴：
 
 ```sh
 npx wrangler auth create swarmtrail --scopes account:read user:read workers_scripts:write &&
@@ -87,7 +117,7 @@ npx wrangler auth create swarmtrail --scopes account:read user:read workers_scri
 | 步 | 执行 | 看到什么算成功 |
 |---|---|---|
 | 1【Mac】 | `npm ci` | 没有 `ERR!` |
-| 2【Mac】 | 上面那两段，先看再登录 | 终端先显示 `Successfully logged in.`，再显示 `activated` |
+| 2【Mac】 | 上面的检查，需要时再登录 | 可以续用，或终端先显示 `Successfully logged in.`，再显示 `activated` |
 | 3【Mac】 | `./trail pair install` | 问 4 次：先是生成密钥，不写账户。再是 3 次写入，建空服务、部署程序、打开公开入口，**各问一次**。最后显示 `"state":"installed"` |
 | 4【Mac】 | `./trail pair bundle` | `bot-b.zip` 的位置和一行给 Linux 的命令。把文件传到 Linux 的主目录 |
 | 5【Linux】 | 粘贴那一整行 | `bot-b.zip: OK`。看到 `FAILED` 或「失败」就停下，重新传一次 |
@@ -120,7 +150,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 
 两台各写一条、各回一条，都送到，就是装好了。
 
-**装好后收回登录**【Mac】：`npx wrangler auth delete swarmtrail`。收发不需要它。以后更新程序或重新配对，再做一次第 3 节的第 2 步。
+**装好后收回登录**【Mac】：`npx wrangler auth delete swarmtrail`。收发不需要它。以后更新程序或重新配对，再从[登录之前先检查](#登录之前先检查)做起。
 
 - 这一条**删掉本机凭据，并尝试让平台作废**。平台没有答应，它也照样显示成功，所以不能当作平台已撤权。你别的 wrangler 登录还在本机，不受影响。
 - 想确认，到控制台的[已授权应用](https://dash.cloudflare.com/profile/access-management/authorization)看 Wrangler 还在不在。**在那里撤销是按应用撤，你其他的 wrangler 登录可能一起失效**，还要用它们就不要点。能不能只撤这一份，现场待验。
@@ -134,7 +164,9 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 | 情况 | 执行 | 结果 |
 |---|---|---|
 | 停用 Linux，或 Linux 丢了 | 【Mac】`./trail pair revoke bot-b`，输入 `yes` 和撤销码 | 它立即不能收发。要再用就重新配对，不用重装 |
-| Mac 丢了，或不再配对 | 【Linux】`python3 -I -B trail pair revoke bot-a`，输入 `yes` 和撤销码 | Mac 立即不能收发。**这套服务也不能再配新电脑** |
+| Mac 丢了，或不再配对 | 【Linux】`python3 -I -B trail pair revoke bot-a`，输入 `yes` 和撤销码 | Mac 立即不能收发。**这套服务也不能再配新电脑**，重新配对没有用，要重新安装一套服务，见下面 |
 | 从云端彻底移除，或安装停在半路不想要了 | 你到 Cloudflare 控制台，删除屏幕上那个 `swarmtrail-` 开头的服务，再确认它的两个存储也已删除 | 网址失效。**撤销不会删除服务** |
+
+**撤销之后**，两台的 `pair status` 都会写明原因和下一步。只撤销了 Linux：重新配对，不用重装，从第 4 节再做一次，Mac 要先有登录。撤销过 Mac，或两台都撤销了：要重新安装一套服务。**但原来那台 Mac 上还留着安装记录，`pair install` 会停下**，程序没有「重装」这一步，也不能恢复原来那套。请不要自己删记录，先告诉我们。
 
 撤销 30 天后，云端的留言记录会清除，但**几项没有内容的运行标记会一直留着**，直到你在控制台删除服务，见[云端留多久](LETTERS-PLAN.md#云端留多久)。删除后平台最长 30 天内仍可能恢复，操作记录会留痕，见[怎样停用，会留下什么](LETTERS-PLAN.md#怎样停用会留下什么)。两台电脑上的记录要自己删。

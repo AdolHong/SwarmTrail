@@ -50,7 +50,7 @@ def unresolved(rec): return [r for r in rec["runs"] if r["state"]=="open"]
 def whoami():
     try: who=json.loads(provision.worker(["whoami","--json"],quiet=False))
     except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
-    except Error: raise Error("not_logged_in") from None
+    except Error as e: raise cloud.login(e) from None
     need(isinstance(who,dict),"cloudflare_answer")
     need(who.get("loggedIn") is True,"not_logged_in")
     rows=who.get("accounts")
@@ -64,7 +64,7 @@ def accounts(): return [x["id"] for x in whoami()["accounts"]]
 def bound():
     """The logins that wrangler has on file for exactly this directory, from the table it prints. Nothing else is opened."""
     try: table=provision.worker(["auth","list"],quiet=False)
-    except Error: raise Error("not_logged_in") from None
+    except Error as e: raise cloud.login(e) from None
     return [name for name,at in re.findall(r"(?m)^│ (\S+) +│ (.*?) *│$",table) if str(provision.PACKAGE) in at.split(", ")]
 
 

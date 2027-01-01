@@ -49,7 +49,7 @@
 | --- | --- |
 | `trail pair start`、`trail pair stop` | 上线、下线。配对不变 |
 | `trail pair autostart on`、`trail pair autostart off` | 登录后是否自动上线，默认关 |
-| `trail pair status` | 两台电脑、连接、撤销情况和今天还能写几条。任何一方被撤销后不显示条数，写明是谁，要重新配对 |
+| `trail pair status` | 两台电脑、连接、撤销情况和今天还能写几条。任何一方被撤销后不显示条数，写明是谁和下一步 |
 | `trail pair say "内容"` | 留言。`--reply 编号` 回复，`--ttl 秒数` 缩短保留时间。写了 `--reply` 而编号为空、不对、对应多条或待核，在询问之前就拒绝，不会改成新留言。对方已被撤销时也拒绝 |
 | `trail pair inbox` | 本机已收到的留言 |
 | `trail pair pending` | 还没有结果的留言，不联网 |
@@ -211,7 +211,7 @@ Mac 和 Linux 上都可以执行，两台都能撤销任何一台，包括自己
 
 ### 撤销 Mac 的后果
 
-签发和管理权同时停用。**这个服务从此不能再配新电脑**，要重新安装服务。原来的签发密钥即使还在，网关也不认。
+签发和管理权同时停用。**这个服务从此不能再配新电脑**，重新配对没有用，要重新安装一套服务。在原来那台 Mac 上 `pair install` 会以 `service_retired` 停下，程序没有重装的步骤。原来的签发密钥即使还在，网关也不认。
 
 ### 撤销码
 
@@ -373,7 +373,7 @@ Mac 和 Linux 上都可以执行，两台都能撤销任何一台，包括自己
 
 四次管理写入（安装三次，更新一次）都只经过 `install.py` 的 `once()`：读出并展示，等一次 `yes`，把同样的读取再做一遍，全部相等才写一次，写后再读。比较的是登录的人、账户和权限、网址、服务的全部字段、版本、部署、绑定和存储。不同报 `install_moved`，读不清报 `install_unread`，都不写，保留记录和名称，下次先核对再重新询问。确认之后程序文件若有变化，也不发出。
 
-**登录的核对**　先由 `real.own()` 判断这个目录绑定的正是 `swarmtrail`，依据是 `wrangler auth list` 打印的表，不是就报 `login_elsewhere`，此时还没有用过任何登录。账户、登录的人和权限由 `real.login()` 一处判断，名单是 `real.MAY`，三项必须齐全。`real.ADDED` 是续期项，可有可无，只如实显示。登录能看到的账户不是正好一个报 `many_accounts`，`CLOUDFLARE_ACCOUNT_ID` 不能代替。第一次提问之前、每次 `yes` 前后、`pair update` 和配对前的重核都经过它。权限清单没有、为空、看不懂报 `login_unlisted`，缺了必须的或多了名单以外的报 `login_rights`，读不到是谁报 `login_unnamed`，都不写。API 令牌登录没有清单，所以也停下。
+**登录的核对**　每个 wrangler 命令都只经过 `provision.worker()`，它先调用 `real.alone()`：环境里或当前目录有别的认证来源就报 `login_foreign`，不启动 wrangler，0 次请求。旧的 `pair setup`、更新和配对前的重核也一样。然后由 `real.own()` 判断这个目录绑定的正是 `swarmtrail`，依据是 `wrangler auth list` 打印的表，不是就报 `login_elsewhere`，此时还没有用过任何登录。账户、登录的人和权限由 `real.login()` 一处判断，名单是 `real.MAY`，三项必须齐全。`real.ADDED` 是续期项，可有可无，只如实显示。登录能看到的账户不是正好一个报 `many_accounts`，`CLOUDFLARE_ACCOUNT_ID` 不能代替。第一次提问之前、每次 `yes` 前后、`pair update` 和配对前的重核都经过它。权限清单没有、为空、看不懂报 `login_unlisted`，缺了必须的或多了名单以外的报 `login_rights`，读不到是谁报 `login_unnamed`，都不写。API 令牌登录没有清单，所以也停下。
 
 **剩下的空隙**　第二次读取和写入之间仍有很短的时间，平台没有带条件的写入，外部恰好同时改动无法完全挡住，只能由写后核对发现。
 

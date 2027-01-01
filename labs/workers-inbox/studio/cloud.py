@@ -29,12 +29,17 @@ class Stay(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*a): return None      # The credential never follows a redirect.
 
 
+def login(e):
+    """Why wrangler could not tell about the login. That it was not even asked stays what it is."""
+    return e if str(e)=="login_foreign" else Error("not_logged_in")
+
+
 def credential():
     """The login wrangler already holds. Kept in memory only."""
     if not held:
         try: data=json.loads(provision.worker(["auth","token","--json"],quiet=False))
         except (ValueError,RecursionError): raise Error("cloudflare_answer") from None
-        except Error: raise Error("not_logged_in") from None
+        except Error as e: raise login(e) from None
         need(isinstance(data,dict),"cloudflare_answer")
         if isinstance(data.get("token"),str): held["Authorization"]="Bearer "+data["token"]
         elif isinstance(data.get("key"),str) and isinstance(data.get("email"),str):

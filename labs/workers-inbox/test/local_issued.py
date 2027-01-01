@@ -37,7 +37,7 @@ sys.path.insert(0,str(Path(sys.argv[0]).parent))
 from studio import link,pair,provision,issued
 link.ISOLATED=True
 root=Path.home().parent
-provision.API=os.environ.get("CLOUDFLARE_API_BASE_URL","http://127.0.0.1:1/client/v4")
+provision.API=os.environ.pop("CLOUDFLARE_API_BASE_URL","http://127.0.0.1:1/client/v4")
 def guard(event,args):
     if event=='socket.connect' and isinstance(args[1],tuple) and args[1][0]!='127.0.0.1': raise RuntimeError()
 sys.addaudithook(guard)
@@ -317,6 +317,11 @@ class Trial:
         self.no("revoked","a","say","还能发吗","--yes")
         self.no("service_retired","a","inspect")
         self.no("service_retired","a","approve")
+        # The next step names a new installation. On this Mac that stops, as it says, and changes nothing.
+        kept={p:p.read_bytes() for p in (self.home["a"]/".local/share/swarmtrail/workers-lab").glob("*.json")}
+        assert "pair install 会停下" in self.no("service_retired","a","install",stdin="yes\n"*4)
+        assert kept=={p:p.read_bytes() for p in kept}
+        for x in "ab": assert "下一步  要重新安装一套服务，重新配对没有用" in self.do(x,"status") and "不用重装" not in self.do(x,"inbox")
         print("两端配对、双向收发、逆序回复、离线补收、重启、撤销、重新配对和撤销 Mac 全部通过，秒数",round(time.monotonic()-begun,1),flush=True)
 
 

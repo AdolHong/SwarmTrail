@@ -99,7 +99,7 @@ class Whole(First):
         local_issued.Trial.letters(self)
         for x in "ab": assert "今天还能写" in self.do(x,"status") and "经代理 127.0.0.1" in self.command(x,"pair","start").stderr
         shown=self.out("a","bot-b",self.paper)
-        assert "已撤销 Linux（bot-b）" in shown and "对方已被撤销，需要重新配对" in shown
+        assert "已撤销 Linux（bot-b）" in shown and "对方已被撤销" in shown and "下一步  重新配对，不用重装" in shown
         self.no("no_recipient","a","say","还能发吗","--yes")
         assert "还能写" not in self.do("a","status")
         self.totals()

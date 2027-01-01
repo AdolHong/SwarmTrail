@@ -33,7 +33,7 @@ WAITS,PAUSE=10,3
 NO={400,401,403,404,409,413,415,422}
 # What was read after the yes is not what was shown. Any other failure of that reading means it could not be read.
 MOVED={"install_mismatch","install_name_taken","install_entry","install_gone","install_binding","install_store","install_changed","update_changed","update_store","wrong_account","no_subdomain",
-       "login_unlisted","login_rights","login_unnamed","login_elsewhere","many_accounts"}
+       "login_unlisted","login_rights","login_unnamed","login_elsewhere","login_foreign","many_accounts"}
 LATER={"install_unsettled","install_store","cloudflare_read","cloudflare_answer"}
 FACTS=("account","name","mark","worker","version","tag","created")
 NAMED=dict(create="第 1 次写入（建空服务）",deploy="第 2 次写入（部署程序）",entry="第 3 次写入（打开公开入口）",update="换程序的写入",delete="删除空服务的写入")

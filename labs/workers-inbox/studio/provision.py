@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from contextlib import contextmanager
 
 from agents.agent import WHEEL,encoded
-from studio import host
+from studio import host,real
 from studio.link import (VERSION, BASE, HOME, PACKAGE, Error, Link, closed, gen, ids, need, now, people, secure,
                          folder,message,prepare,save,read,settings,remove_tokens,room_spec,view)
 
@@ -30,8 +30,7 @@ STAGE=PACKAGE/".local/studio/cloud"
 API="https://api.cloudflare.com/client/v4"
 LIMIT=110
 PASS={"PATH","HOME","USER","LOGNAME","LANG","LC_ALL","TMPDIR","XDG_CONFIG_HOME","XDG_CACHE_HOME","XDG_DATA_HOME",
-      "XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","SSL_CERT_FILE","NODE_EXTRA_CA_CERTS","CLOUDFLARE_API_TOKEN",
-      "CLOUDFLARE_API_KEY","CLOUDFLARE_EMAIL","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_AUTH_USE_KEYRING"}
+      "XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","SSL_CERT_FILE","NODE_EXTRA_CA_CERTS","CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_AUTH_USE_KEYRING"}
 PROXIES={"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}
 
 
@@ -122,7 +121,8 @@ def environment(api):
 
 
 def worker(args,at=PACKAGE,quiet=True,gate=None):
-    """One wrangler command. Without a prepared gate it can read, but no write leaves this machine."""
+    """One wrangler command, and the only way to one. Without a prepared gate it can read, but no write leaves this machine."""
+    real.alone(at)
     from studio.gate import Gate      # Only the owner's machine has it. Device bundles never run wrangler.
     with gate or Gate(API) as gate: return run_wrangler(args,at,quiet,gate)
 

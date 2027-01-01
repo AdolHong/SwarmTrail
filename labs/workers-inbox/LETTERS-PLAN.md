@@ -50,8 +50,11 @@
 
 - 依据是官方的[接口定义](https://github.com/cloudflare/api-schemas)、[权限说明](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)和锁定版本 wrangler 4.177.0 的源码。接口定义写的是令牌权限的名称，和登录权限名称的对应是推断，**真实平台上没有验证**。
 - **单独的一份登录**用的是 wrangler 的[登录档案](https://developers.cloudflare.com/workers/wrangler/profiles/)，官方标为试验功能。授权页可以[只选一个账户](https://developers.cloudflare.com/fundamentals/oauth/authorizing-an-application/)。登录能看到的账户不是正好一个，程序就停下，`CLOUDFLARE_ACCOUNT_ID` 不能代替。
-- 用登录之前，程序先执行 `npx wrangler auth list`，这个目录绑定的必须正是 `swarmtrail`。没有绑定时 wrangler 会不提示就用上级目录的或你平时的登录，所以停下。
-- 名字已存在时再登录，wrangler 会不提示就换掉本机那份，旧的那份没有向平台申请作废。同一个目录再绑定也会不提示就改掉。所以登录前要先看一眼。
+- **别的认证来源会抢在前面。** 锁定版 wrangler 的先后次序是：全局密钥加邮箱，API 令牌，`CLOUDFLARE_AUTH_PROFILE` 指定的登录，本目录绑定的，最近的上级目录绑定的，平时的登录。变量的旧名 `CF_…` 同样有效。当前目录的 `.env` 和 `.env.local` 也会自动读入，补上环境里没有设的，上级目录的不读。另有几个变量能改接口或登录的地址。
+- 所以每次执行 wrangler 之前，程序先看这些变量和两个文件在不在，有一样就停下，此时一次请求也没有发出。只看有没有，不读内容，提示只写名字，不改你的设置。没有选用 `--env-file` 绕开文件，因为那只管得到程序自己执行的命令，管不到你手动登录的那一条。完整名单在 `studio/real.py` 的 `FOREIGN` 和 `FILES`。
+- 配置的位置可以由 `XDG_CONFIG_HOME` 改，凭据存哪里可以由 `CLOUDFLARE_AUTH_USE_KEYRING` 改。这两样不停：程序和你手动执行的命令看到的是同一处，绑定检查查的也是那里。上级目录的 `wrangler.toml` 一类配置不改变用谁的登录，程序的接口地址也不受它影响。
+- 然后程序执行 `npx wrangler auth list`，这个目录绑定的必须正是 `swarmtrail`。没有绑定时 wrangler 会不提示就用上级目录的或你平时的登录，所以停下。
+- 名字已存在时再登录，wrangler 会不提示就换掉本机那份，旧的那份没有向平台申请作废。同一个目录再绑定也会不提示就改掉。所以登录前要[先检查](LETTERS.md#登录之前先检查)。手动执行 `npx wrangler auth list` 不用登录、不碰账户，但在替身上看到它会去连 `registry.npmjs.org` 查新版本、连 `sparrow.cloudflare.com` 报用量，并写缓存和日志。
 - `npx wrangler auth delete swarmtrail` 会删掉本机凭据和绑定，并请平台作废。平台答复失败时它仍显示成功，**所以不能证明平台已撤权**。控制台按应用撤销，会不会连带你其他的 wrangler 登录，现场待验。
 - 登录过期后 wrangler 会自动续。续的时候平台若没有重报权限，清单会变空，程序就停下，请你重新登录。
 - 邮箱只显示在你的屏幕上，不写进记录和报错。程序只用 wrangler 命令的输出，不打开它的配置文件。
@@ -149,7 +152,7 @@
 | 做到哪一步 | 怎么做 | 立即的结果 | 云端还留着什么 |
 |---|---|---|---|
 | 1 停用 Linux | 【Mac】`./trail pair revoke bot-b`，要撤销码 | Linux 不能再收发，也不能恢复。没送达的不再送。可以重新配对，不用重新安装 | 服务、网址和两个存储都在。未送达的正文立即删，没有正文的最小记录再留 30 天，[运行标记](#不会清除的服务运行标记)一直留着 |
-| 2 永久停止配对 | 【Mac】`./trail pair revoke bot-a`，要撤销码。Mac 丢了就在 Linux 上做：`python3 -I -B trail pair revoke bot-a` | Mac 不能再收发，**这套服务从此不能配新电脑**，要用只能重新安装 | 同上 |
+| 2 永久停止配对 | 【Mac】`./trail pair revoke bot-a`，要撤销码。Mac 丢了就在 Linux 上做：`python3 -I -B trail pair revoke bot-a` | Mac 不能再收发，**这套服务从此不能配新电脑**，重新配对没有用，要重新安装一套服务。原来那台 Mac 上还留着安装记录，`pair install` 会停下，请先告诉我们 | 同上 |
 | 3 彻底移除 | 你自己到 Cloudflare 控制台，删除那个 `swarmtrail-` 开头的服务，**再确认它的两个存储也已删除** | 网址失效，谁都连不上。不能撤回 | 见下面两条 |
 
 第 3 步可以直接做，不必先做前两步，撤销码丢了也能做。做完以后仍有两样东西由平台决定，程序和你都删不掉：

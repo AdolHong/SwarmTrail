@@ -16,8 +16,12 @@ WORDS={"waiting":("网关已保管，还没有交给对方","已交给对方电�
 LOST="本机没有原文"
 DOUBT="待核：网关给过对不上的答复，没有采用"
 OUT={"revoked":"已撤销","pairing_gone":"已撤销，云端记录已清理","version_mismatch":"已停止，两边程序版本不同"}
-ENDED={"revoked":"这台电脑已被撤销，不能再收发，也不能再查云端。以下是本机最后知道的状态。","pairing_gone":"这次配对撤销已满 30 天，云端记录已清理，只能查本机记录。",
-       "version_mismatch":"两边程序版本不同，已停止收发。请按 LOCAL-ISSUER.md 的「换版本」处理。"}
+MAC,LINUX=NAME          # The Mac signs. What is left once it is out is another thing than without the other computer.
+REVOKED=("revoked","no_recipient","pairing_gone")
+# What to do afterwards. Written once, and the same whichever command, refusal or page shows it.
+REINSTALL="要重新安装一套服务，重新配对没有用：Mac 被撤销后，原来那套不能再签发，也不能再配新电脑。"
+STUCK="上还留着原来的安装记录，现在执行 pair install 会停下，不会另装一套。请不要自己删记录，先告诉我们。"
+AGAIN="重新配对，不用重装：先在%s上执行 python3 -I -B trail pair join，把那一行交给%s；再在%s上执行 ./trail pair approve（要先有登录，见 LETTERS.md 第 3 节），把输出的一行交回；最后在%s上执行 python3 -I -B trail pair accept。"
 
 
 def called(identity): return NAME.get(identity,identity)+"（"+identity+"）"
@@ -27,6 +31,21 @@ def fresh(at): return 0<=now()-at<QUIET*1000
 
 
 def then(text,at): return "待确认，"+when(at)+" 看到时"+text
+
+
+def told(me,out,code):
+    """Why nothing can be written from `me` any more and what to do next, in one piece. `out` are the computers known to be revoked."""
+    out={*out}|({me} if code=="revoked" else {MAC,LINUX}-{me} if code=="no_recipient" and not {*out}-{me} else set())
+    others=[x for x in NAME if x in out and x!=me]
+    if code=="version_mismatch": return "两边程序版本不同，已停止收发。请按 LOCAL-ISSUER.md 的「换版本」处理。"
+    if code not in REVOKED: return "网关已不再接受这台电脑（"+code+"），不能再收发。请先告诉我们。"
+    why=("这次配对撤销已满 30 天，云端记录已清理，不能再收发。" if code=="pairing_gone" else
+         "两台电脑都已被撤销，不能再收发，也不能再查云端。" if me in out and others else "这台电脑已被撤销，不能再收发，也不能再查云端。" if me in out else
+         "对方已被撤销："+"、".join(map(called,others))+"。不能再给它发送或回复。")+"本机的历史还可以看。\n下一步  "
+    if MAC in out: return why+REINSTALL+("这台 Mac " if me==MAC else "这台 Linux 现在不用做什么。Mac ")+STUCK
+    here,there=("这台 Linux "," Mac ") if me==LINUX else (" Linux ","这台 Mac ")
+    # A computer that is out cannot ask whether the other one went too.
+    return why+AGAIN%(here,there.rstrip(),there,here)+("" if code=="no_recipient" else "如果 Mac 也被撤销了，就"+REINSTALL)
 
 
 def observed(text,at):
@@ -84,9 +103,10 @@ class Letters:
         # for long or not confirmed is no revocation.
         self.barred=self.ended or ("no_recipient" if self.others and all(e["revoked"] for e in self.others) else None)
 
-    def why(self):
-        """In words, when it is not this computer but the other one that is out."""
-        return "对方已被撤销，需要重新配对："+"、".join(called(e["identity"]) for e in self.others)+"。不能再给它发送或回复，历史还可以看。" if self.barred=="no_recipient" else ""
+    def why(self,code=None):
+        """The one conclusion in words, or nothing while notes can be written. `code` is a refusal that came just now."""
+        code=self.barred or (code if code in REVOKED else None)
+        return told(self.end.who,[e["identity"] for e in self.every if e["revoked"]],code) if code else ""
 
     def body(self,ident): return self.text.get(ident) or LOST
 
@@ -97,7 +117,7 @@ class Letters:
     def lines(self):
         """At a glance: whether anything can still be written, which computer is out, since when, by whom, and what became of the
         notes under way."""
-        lines=[ENDED.get(self.ended,"网关已不再接受这台电脑（"+self.ended+"）。")] if self.ended else [*filter(None,[self.why()])]
+        lines=[*filter(None,[self.why()])]
         def count(x): return "从未交出 "+str(x["unsent"])+" 条，已交出未签收 "+str(x["unsure"])+" 条（结果未知，对方可能已存下）"
         for e in self.every:
             if r:=e["revoked"]: lines.append("已撤销 "+called(e["identity"])+"，"+when(r["at"])+"，由 "+called(self.names[r["by"]])+" 执行。停止投递：发给它的，"+count(r["to"])+"；它发出的，"+count(r["from"])+"。")

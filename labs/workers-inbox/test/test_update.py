@@ -140,6 +140,11 @@ class Update(test_real.Real):
         self.assertEqual(self.update(yes=1),1)
         self.assertEqual(self.seen.getvalue().count("  登录的人  owner@example.invalid"),1)
 
+    def test_no_other_way_to_log_in_is_used_by_the_update_or_before_a_pairing(self):
+        self.enterContext(patch.object(issued,"look",lambda rec:dict(state="none",pairing=None)))
+        self.foreign("update","approve")
+        self.sent()     # Counted anew for each.
+
     # Interruptions
 
     def test_a_lost_answer_is_only_read_and_never_sent_again(self):

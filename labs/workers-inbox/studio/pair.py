@@ -14,7 +14,7 @@ from agents.agent import encoded
 from studio import host,issued,link,provision,real
 from studio.endpoint import Endpoint,LONGEST,MOST,config,find
 from studio.original import when
-from studio.shown import DOUBT,ENDED,LOST,Letters,called,then,waiting
+from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
 FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk")),
@@ -110,7 +110,7 @@ def receipt(key):
         except Error as e: asked=missed(e)+"以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
     shown=Letters(end)
     # The question itself may have brought the last word.
-    if shown.ended and end.cfg["space"]==current: asked=ENDED.get(shown.ended,"")
+    if shown.ended and end.cfg["space"]==current: asked=shown.why()
     return shown.one(next(r for r in shown.sent if r["key"]==key))+("\n"+asked if asked else "")
 
 
@@ -168,12 +168,18 @@ def autostart(on):
     return "已打开。以后登录这台电脑就自动上线，按上次手动上线时的连接方式。"+("" if sys.platform=="darwin" else "要在没有人登录时也上线，需要你自己执行 loginctl enable-linger。")
 
 
+def concluded(code):
+    """What the one conclusion in studio/shown.py says after this refusal. Nothing while this computer can still write."""
+    try: return Letters(Endpoint(config(old=True),offline=True)).why(code)
+    except Error: return ""
+
+
 @contextmanager
 def returning(args):
     """A text that is not on record here goes back to the person, however early the command had to stop."""
     try: yield
     except Error as e:
-        if args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下，可以复制后再发：\n"+args.text)
+        if args.op=="say" and not getattr(e,"kept",False): provision.trace("没有发出，也没有保存。原文如下"+("" if concluded(str(e)) else "，可以复制后再发")+"：\n"+args.text)
         raise
 
 
@@ -285,8 +291,7 @@ BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保�
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
-AGAIN=("请在程序目录的 labs/workers-inbox 里重新登录，授权页上只选要安装的那一个账户，再重试。先执行 "+real.LOOK+"：已经有 "+real.PROFILE+" 的，确认是你为这个程序登录的，"
-    "就用 npx wrangler auth delete "+real.PROFILE+" 删掉，不是就停下。再执行："+real.LOGIN)
+AGAIN="请打开 LETTERS.md 第 3 节，从「登录之前先检查」做起。它说明什么时候可以续用、什么时候登录、什么时候停下。"
 ISSUED={
     "incomplete_receipt":"网关的答复和这次请求或本机记录对不上，无法核实，没有采用，本机记录没有改动。没有重发，请稍后按原编号只读查询。",
     "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",
@@ -296,8 +301,9 @@ ISSUED={
     "update_stopped":"没有收到 yes，没有更新。见上面的说明。",
     "update_moved":"你确认之后又核对了一次，云端或登录和刚才展示的不一样，所以没有更新。请核对登录，并到控制台核对是谁改动的，再重新执行 pair update，会重新询问。",
     "update_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有更新。稍后重新执行 pair update，会重新询问。",
-    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。用 API 令牌登录也会这样，请先去掉 CLOUDFLARE_API_TOKEN 等环境变量。"+AGAIN,
+    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。"+AGAIN,
     "login_rights":"登录的权限和批准的不一样，所以停在这里，没有再写。"+AGAIN,
+    "login_foreign":"wrangler 会先用它们，不用为这个程序单独做的登录，所以在查登录和账户之前就停下了，没有发出请求，也没有改动你的设置。这里只看有没有设，没有读内容。"+AGAIN,
     "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，也没有再写。"+AGAIN,
     "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，没有再写。"+AGAIN,
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
@@ -330,7 +336,7 @@ ISSUED={
     "node_missing":"缺少 Node.js，不能签发。没有做任何改动。",
     "owner_only":"此操作只限 Mac。请在保存签发密钥的那台 Mac 上执行。",
     "service_unfinished":"专用服务还没装完。请在 Mac 上再执行一次 pair install。"+DRILL,
-    "service_retired":"撤销过这台 Mac，这个服务的签发和管理权已经永久停用，不能再配新电脑。要继续使用，请重新安装服务并配对。",
+    "service_retired":"撤销过这台 Mac，这个服务的签发和管理权已经永久停用，不能再配新电脑。"+REINSTALL+"这台 Mac "+STUCK,
     "wrong_service":"答复或凭证不属于这个服务，已停止。请核对程序包和凭证是否来自同一台 Mac。",
     "status_unknown":"没有得到可信的服务答复，没有改动。请核对网络和时钟后重试。",
     "issuer_missing":"读不到签发密钥，或它与登记不符，没有签发，也不能补造。已有的配对照常使用。请核对 Mac 上的文件，确实丢失就要重新安装服务。",
@@ -344,7 +350,7 @@ ISSUED={
     "invalid_grant":"没有读到完整的凭证。请粘贴 Mac 上 pair approve 输出的一整行。",
     "grant_not_mine":"这份凭证不是给这台电脑现在的密钥的，没有使用。join 之后换过回执的话，请重新配对。",
     "pairing_open":"已经有一次配对在用，没有新建。要换电脑，请先用 pair revoke 撤销旧的那台。",
-    "pairing_over":"这次配对已经撤销，不能恢复。请在两台上重新配对。",
+    "pairing_over":"这次配对已经撤销，不能恢复。请在两台上执行 pair status，按它写的下一步做：只撤销了 Linux 的重新配对，撤销过 Mac 的要重新安装一套服务。",
     "pairing_used":"这个配对编号已经用过，没有配对。请重新执行 pair approve。",
     "key_used":"对方交来的是用过的密钥，没有配对。请在 Linux 上重新执行 pair join，换新的回执。",
     "bad_opening":"服务没有接受这次配对。请核对两台是否为同一版本，再重新执行 pair approve。",
@@ -353,10 +359,10 @@ ISSUED={
     "wrong_grant":"凭证与服务登记的电脑不符，已拒绝。请核对凭证，或重新配对。",
     "wrong_key":"密钥与凭证不符，已拒绝。请重新配对。",
     "bad_grant":"凭证内容不符合要求，已拒绝。请重新配对。",
-    "revoked":"这台电脑已被撤销，不能再收发，也不能再查云端。本机记录仍可用 pair inbox 和 pair receipt 查看。要继续使用，请重新配对。",
+    "revoked":told(LINUX,[],"revoked"),      # Only for a grant that is taken in on Linux. Everywhere else see concluded().
     "reply_unavailable":"不能确定要回复哪一封，没有保存，也没有发出，也没有改成新留言。请先用 pair inbox 核对编号，--reply 后面填编号开头至少 4 位。只能回复这台电脑已经签收、没有待核的来信。",
-    "no_recipient":"对方已被撤销，需要重新配对。留言没有保存，也没有发出。历史还可以看。",
-    "pairing_gone":"这次配对撤销已满 30 天，云端记录已经清理。只能用 pair inbox 和 pair receipt 查看本机记录。",
+    "no_recipient":told(MAC,[],"no_recipient"),
+    "pairing_gone":told(LINUX,[],"pairing_gone"),
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
     "code_not_kept":"最后一组不对，没有继续。刚才显示的撤销码作废，请重新执行，会得到新的。",
@@ -448,7 +454,8 @@ def main():
         raise Error(HINTS["wheel_missing"]+"（wheel_missing）") from None
     except Error as exc:
         code=str(exc)
-        hint=ISSUED.get(code) or HINTS.get(code)
+        # A grant belongs to a pairing that is not the one on record here yet.
+        hint=(concluded(code) if code in REVOKED and sys.argv[1:2] not in (["accept"],["approve"]) else "") or ISSUED.get(code) or HINTS.get(code)
         if code=="unbound_write" and sys.argv[1:2]!=["setup"]: hint=DRILL
         hint=real.differs(exc)+hint if hint else hint
         if code in ("daily_limit","code_locked") and type(exc.more.get("next")) is int: hint+="　可再试的时间  "+when(exc.more["next"])

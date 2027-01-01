@@ -8,6 +8,7 @@ the ones in this machine's record of its installation, letter by letter. Another
 one. Its record is the program package it was given. Deleting is not decided here and stays closed, see install.py.
 """
 import json
+import os
 import re
 
 OPEN=True
@@ -21,11 +22,16 @@ MAY=("account:read","user:read","workers_scripts:write")
 # wrangler asks for this one by itself, to renew the login. It is no right over the account. The list is what the platform
 # said when it gave or renewed the login, and it need not name this one. So it may be there, and nothing depends on it.
 ADDED=("offline_access",)
-# A login of its own for this directory. The one somebody already has stays as it is. Creating one under a name that is taken
-# replaces what was there without a word, so LOOK comes first.
+# A login of its own for this directory. The one somebody already has stays as it is. How it is made, and what to look at
+# before, is written in LETTERS.md and nowhere else.
 PROFILE="swarmtrail"
-LOOK="npx wrangler auth list"
-LOGIN="npx wrangler auth create "+PROFILE+" --scopes "+" ".join(MAY)+" && npx wrangler auth activate "+PROFILE
+# Whatever else tells wrangler who is logged in, or where to ask. A key with its address comes before a token, both come before
+# every login that is kept, and CLOUDFLARE_AUTH_PROFILE before the one bound to the directory. A file is read from the directory a
+# command runs in, and fills in what the environment leaves open. Checked against wrangler 4.177.0.
+FOREIGN=(*(a+b for b in ("API_TOKEN","API_KEY","EMAIL","API_BASE_URL") for a in ("CLOUDFLARE_","CF_")),"CLOUDFLARE_AUTH_PROFILE","CLOUDFLARE_API_HEADERS",
+         "CLOUDFLARE_ACCESS_CLIENT_ID","CLOUDFLARE_ACCESS_CLIENT_SECRET","CLOUDFLARE_COMPLIANCE_REGION","WRANGLER_CF_AUTHORIZATION_TOKEN",
+         "WRANGLER_API_ENVIRONMENT","WRANGLER_AUTH_DOMAIN","WRANGLER_AUTH_URL","WRANGLER_TOKEN_URL","WRANGLER_REVOKE_URL","WRANGLER_CLIENT_ID")
+FILES=(".env",".env.local")
 
 
 def place(name,domain): return "https://"+name+"."+domain+".workers.dev"
@@ -75,6 +81,17 @@ def check(**asked):
          all(known[k]==x for k,x in asked.items()),"wrong_service")
 
 
+def alone(at):
+    """Before every command of wrangler: nothing else may decide whose login it uses. Only whether it is there. No value and no
+    file is read, shown or changed."""
+    from studio.link import Error
+    found=[x for x in FOREIGN if x in os.environ]+[x+"（程序目录里的文件）" for x in FILES if os.path.lexists(os.path.join(at,x))]
+    if found:
+        e=Error("login_foreign")
+        e.more=dict(found=found)
+        raise e
+
+
 def own(bound):
     """Before the login is used for anything. `bound` are the names that `wrangler auth list` shows for this very directory.
     Without ours wrangler takes the login of a directory above, or the everyday one, and says nothing about it."""
@@ -103,7 +120,8 @@ def login(who):
 
 
 def differs(e):
-    """What is wrong with the rights, in words. Empty for every other error."""
+    """What is wrong with the login, in words. Empty for every other error."""
+    if str(e)=="login_foreign": return "发现别的认证来源："+"、".join(e.more["found"])+"。"
     if str(e)!="login_rights": return ""
     return "".join(word+"、".join(x+("（账单写）" if x=="billing:write" else "") for x in e.more[k])+"。" for k,word in (("lacks","缺少 "),("more","多出 ")) if e.more[k])
 

@@ -11,7 +11,7 @@ from unittest.mock import patch
 import urllib.request
 
 from letters_case import Case,LAB,ME,PEER,TALK
-from studio import endpoint,host,issued,link,pair,pairdesk
+from studio import endpoint,host,issued,link,pair,pairdesk,shown
 from studio.endpoint import Endpoint
 from studio.shown import Letters,QUIET
 from studio.link import Error,gen,now
@@ -534,15 +534,15 @@ class Pairing(Case):
                 page=ask(op="view")
                 words="".join(page["lines"])
                 self.assertEqual(page.get("barred"),bool(code))
-                self.assertEqual("对方已被撤销，需要重新配对：Linux（bot-b）" in words,code=="no_recipient")
+                self.assertEqual("对方已被撤销：Linux（bot-b）" in words,code=="no_recipient")
                 self.assertEqual("这台电脑已被撤销" in words,code=="revoked")
                 # How many may still be written is only told where one can be written. The commands and the page say the same.
                 status=pair.status()
                 self.assertEqual(("还能写" in status,bool(page["left"])),(bool(view) and not code or name=="unconfirmed",bool(view) and not code),status)
                 for said in (status,pair.inbox(),pair.pending()):
-                    self.assertEqual("对方已被撤销，需要重新配对" in said,code=="no_recipient" and said!="没有未决的留言。")
+                    self.assertEqual("对方已被撤销" in said,code=="no_recipient" and said!="没有未决的留言。")
                     self.assertEqual("这台电脑已被撤销" in said,code=="revoked" and said!="没有未决的留言。")
-                if code!="revoked": self.assertEqual("对方已被撤销，需要重新配对" in pair.started("online"),code=="no_recipient")
+                if code!="revoked": self.assertEqual("对方已被撤销" in pair.started("online"),code=="no_recipient")
                 self.assertEqual(pair.twice(self.end),"" if code else pair.TWICE)
                 for reply in (None,letter["id"]):
                     # A page that was drawn before would still send this.
@@ -558,6 +558,88 @@ class Pairing(Case):
                 self.assertEqual(len(self.end.rows("SELECT * FROM sent")),0 if code else 4)
                 self.assertIn("历史来信",[n["body"] for n in ask(op="view")["notes"]])
                 self.assertIn("历史来信",pair.inbox())
+
+    def side(self,who,out=()):
+        """This machine as one of the two, and what the gateway shows it. `out`: who of them is revoked."""
+        cfg=endpoint.config()
+        link.save(link.folder(cfg["space"])/"pairing",dict(cfg,self=who))
+        self.end=Endpoint(endpoint.config())
+        gone=dict(at=now(),by=PEER,to=dict(unsent=0,unsure=0),**{"from":dict(unsent=0,unsure=0)})
+        other=dict(zip(("bot-a","bot-b"),("bot-b","bot-a")))[who]
+        return dict(self.view(),over=gone["at"] if out else None,endpoints=[dict(endpoint=e,identity=i,sys="macOS" if i=="bot-a" else "Linux",issuer=i=="bot-a",
+            online=i not in out,revoked=gone if i in out else None) for e,i in ((ME,who),(PEER,other))])
+
+    def test_every_place_says_the_same_about_what_is_over_and_what_to_do_next(self):
+        """Who is out, seen from either computer, known before or learned from the refusal itself."""
+        server=pairdesk.build(endpoint.config())
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(**m):
+            r=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/action",json.dumps(m).encode(),{"Authorization":"Bearer "+server.secret,"Content-Type":"application/json"})
+            return json.loads(urllib.request.urlopen(r).read())
+        PAIR,ANEW="下一步  重新配对，不用重装","下一步  "+shown.REINSTALL
+        letter=self.note("历史来信")
+        limit=Error("daily_limit",429)
+        places=0
+        for who,other in (("bot-a","bot-b"),("bot-b","bot-a")):
+            for case,out,want in (("valid",(),None),("offline",(),None),("stale",(),None),("linux",("bot-b",),PAIR),("mac",("bot-a",),ANEW),("both",("bot-a","bot-b"),ANEW)):
+                for known in (True,False):
+                    if not known and (not out or case=="both"): continue
+                    with self.subTest(who=who,case=case,known=known):
+                        me,peer=who in out,other in out
+                        seen=self.side(who,[other] if peer else [])
+                        server.cfg=endpoint.config()
+                        if case=="offline": seen["endpoints"][1]["online"]=False
+                        for table in ("sent","received","facts"): self.end.run("DELETE FROM "+table)
+                        self.end.put("peers",[PEER])
+                        self.gateway(lambda m:dict(notes=[dict(id=x["id"],state="acked") for x in m["notes"]]))
+                        self.end.hear(dict(event="notes",notes=[letter]))
+                        def start(known=known):
+                            """As it stood before the command: everything on record, or nothing heard of it yet."""
+                            self.end.run("DELETE FROM facts WHERE name IN ('view','ended')")
+                            self.end.put("view",dict(seen if known else self.side(who),now=seen["now"],seen=now()-(10*QUIET*1000 if case=="stale" else 0)))
+                            if known and me: self.end.adopt(dict(op="refused"),"revoked")
+                        def answer(m):
+                            if me: return Error("revoked",410)
+                            if m["op"]=="view": return seen
+                            return Error("no_recipient",409) if peer else limit
+                        asked=self.gateway(answer)
+                        said={}
+                        for name,words in (("say",("say","草稿","--yes")),("reply",("say","草稿","--yes","--reply",letter["id"]))):
+                            start()
+                            why,back=self.run_(*words)
+                            self.assertIn("没有发出，也没有保存。原文如下",back)
+                            self.assertIn("草稿",back)
+                            self.assertEqual("再发" in back+why,not want)
+                            said[name]=why
+                        for name,reply in (("page say",None),("page reply",letter["id"])):
+                            start()
+                            found=ask(op="say",body="草稿",reply=reply)
+                            self.assertEqual((found["kept"],bool(found["error"])),(False,True))
+                            if me or known: self.assertEqual(found["lines"][:1],[found["error"]] if want else [])
+                            said[name]=found["error"]
+                        start()
+                        said["status"]=pair.status()
+                        for name,make in (("inbox",pair.inbox),("pending",pair.pending),("page",lambda:"\n".join(ask(op="view")["lines"]))): said[name]=make()
+                        if me: said["start"]=self.run_("start")[0]
+                        else: said["started"]=pair.started("online")
+                        for name,text in said.items():
+                            with self.subTest(place=name):
+                                places+=1
+                                self.assertEqual([x in text for x in (PAIR,ANEW)],[want==PAIR,want==ANEW],text)
+                                self.assertEqual("下一步  " in text,bool(want))
+                                if not want: continue
+                                self.assertEqual("pair install 会停下" in text,want==ANEW)
+                                self.assertIn("两台电脑都已被撤销" if me and peer else "这台电脑已被撤销" if me else "对方已被撤销："+shown.called(other),text)
+                                if want==PAIR:
+                                    self.assertIn("这台 "+("Mac 上执行 ./trail pair approve" if who=="bot-a" else "Linux 上执行 python3 -I -B trail pair join"),text)
+                                    # Who is out cannot ask about the other one.
+                                    self.assertEqual("如果 Mac 也被撤销了" in text,me)
+                        self.assertEqual("还能写" in said["status"],not want)
+                        if known and want: self.assertEqual([m for m in asked if m["op"]=="say"],[])
+                        self.assertEqual(self.end.rows("SELECT * FROM sent"),[])
+        self.assertEqual(places,2*8*9)
 
     def test_the_code_is_typed_as_it_was_written_down_and_a_slip_is_not_sent(self):
         code=issued.code()

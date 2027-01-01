@@ -15,7 +15,7 @@ import sys
 
 from studio import answers,host,link,provision,real
 from studio.endpoint import ACTIVE,Endpoint,config
-from studio.shown import called
+from studio.shown import REINSTALL,called
 from studio.link import HOME,ID,PACKAGE,Error,Link,folder,gen,need,now,proof,read,save,secure
 
 PART="[A-Za-z0-9_-]+"
@@ -371,9 +371,9 @@ def revoke(target,ask,secret):
         target=ask().strip()
     e=next((e for e in view["endpoints"] if e["identity"]==target),None)
     need(e,"endpoint_unavailable")
-    print_("将撤销 "+called(target)+("，也就是本机" if e["endpoint"]==mine else "")+"：\n  网关立即拒绝它收发和查询，不能恢复，以后只能重新配对。\n  和它有关、还没签收的留言，两个方向都停止投递。"
+    print_("将撤销 "+called(target)+("，也就是本机" if e["endpoint"]==mine else "")+"：\n  网关立即拒绝它收发和查询，不能恢复。\n  和它有关、还没签收的留言，两个方向都停止投递。"
            "\n  它已经收到的内容收不回。那台电脑上的程序不一定已经停止，只是连不上了。"+
-           ("\n  这台 Mac 的签发和管理权同时停用。这个服务以后不能再配新电脑，要重新安装服务。" if e["issuer"] else "")+"\n输入 yes 继续，其他输入都会返回。")
+           ("\n  Mac 的签发和管理权同时停用。以后还想用，"+REINSTALL if e["issuer"] else "\n  以后还想用，重新配对就可以，不用重装。")+"\n输入 yes 继续，其他输入都会返回。")
     need(ask().strip()=="yes","not_confirmed")
     try: done=end.api(dict(op="revoke",endpoint=e["endpoint"],code=typed(secret)))
     except Error as x:
@@ -407,5 +407,5 @@ def inspect():
     need(real.usable(rec),"wrong_service")
     state=look(rec)
     provision.trace({"none":"服务已就绪，还没有配对。","opening":"上次的配对没有做完。再执行一次 pair approve 会继续原来那次。",
-        "open":"已配对，一直有效，直到撤销。","over":"上一次配对已经撤销，可以重新配对。"}[state["state"]])
+        "open":"已配对，一直有效，直到撤销。","over":"上一次配对已经撤销，可以重新配对，不用重装。"}[state["state"]])
     return dict(state=state["state"],pairing=state["pairing"])

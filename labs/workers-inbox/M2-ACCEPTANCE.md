@@ -8,7 +8,7 @@
 
 - [ ] 确认[开通方案](LETTERS-PLAN.md)里的写入次数、费用、数据保留、关闭方式和遗留资源。
 - [x] 决定是否打开总开关。所有者 2026-12-31 批准试用，已打开。
-- [ ] 登录前看过 `npx wrangler auth list`，没有占用。授权页上只选了一个账户，只有 `account:read`、`user:read`、`workers_scripts:write` 和 wrangler 自带的 `offline_access`，没有账单。记下屏幕写的是「含自动续期」还是「没有报告」。
+- [ ] 登录前做过[检查](LETTERS.md#登录之前先检查)：没有别的认证来源，也没有占用；或确认是自己以前登录的，直接续用。授权页上只选了一个账户，只有 `account:read`、`user:read`、`workers_scripts:write` 和 wrangler 自带的 `offline_access`，没有账单。记下屏幕写的是「含自动续期」还是「没有报告」。
 - [ ] 装好后执行了 `npx wrangler auth delete swarmtrail`，并到控制台看 Wrangler 授权还在不在。没有把命令的成功当作平台已撤权。
 - [ ] 核对安装时每次写入前都单独问过，共 4 次 `yes`：密钥 1 次，写入 3 次。
 - [ ] 打开后要重新核定版本，复验受影响的场景和一条正常流程。

@@ -6,6 +6,7 @@ sent to a proxy, which is this server, where the attempt is refused and recorded
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 from threading import Lock,Thread
@@ -60,8 +61,11 @@ class Cloud:
 
     def environment(self,home):
         """Everything a wrangler process sees. No login, token or setting of the person running the tests."""
+        # A login that wrangler keeps itself. A token in the environment is refused before the first command.
+        kept=Path(home)/".wrangler/config/default.toml"
+        kept.parent.mkdir(parents=True,exist_ok=True)
+        kept.write_text('oauth_token = "fake-token-for-loopback-only"\nrefresh_token = "fake"\nexpiration_time = "2099-01-01T00:00:00.000Z"\nscopes = [ "account:read" ]\n')
         return dict(PATH=os.environ["PATH"],HOME=str(home),TMPDIR=str(home),LANG="C.UTF-8",
-            CLOUDFLARE_API_TOKEN="fake-token-for-loopback-only",CLOUDFLARE_API_BASE_URL=self.url,
             HTTP_PROXY=self.root,HTTPS_PROXY=self.root,NO_PROXY="127.0.0.1")
 
     # What was asked

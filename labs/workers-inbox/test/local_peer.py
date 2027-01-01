@@ -83,6 +83,12 @@ class Peer(Page):
         if done.returncode: assert text in done.stderr
         return (re.findall(r"（([a-z_]+)）",done.stderr) or ["?"])[-1] if done.returncode else ""
 
+    def on_refused(self,x,reply):
+        """The words of a refused letter, a new one or a good reply."""
+        done=self.command(x,"pair","say","终端的原文","--yes",*(["--reply",self.rows(x,"SELECT id FROM received ORDER BY rowid")[0][0]] if reply else []))
+        assert done.returncode==1 and "终端的原文" in done.stderr
+        return done.stderr
+
     def on_host(self,x,do): return self.do(x,do)
     def on_history(self,x): return self.do(x,"inbox")
 

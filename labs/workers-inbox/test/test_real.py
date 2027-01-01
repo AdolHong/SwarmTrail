@@ -25,7 +25,7 @@ from studio.endpoint import Endpoint
 from test_install import CREATE,DEPLOY,Killed
 
 ENTRY="PATCH /workers/workers/NUMBER"
-BOUND=gateway.bound         # The real one. The cases put a stand-in in its place.
+BOUND,WHOAMI=gateway.bound,gateway.whoami       # The real ones. The cases put a stand-in in their place.
 
 class Switch(unittest.TestCase):
     def test_it_is_on_in_the_repository(self):
@@ -186,15 +186,15 @@ class Real(test_install.Install):
         """Every login that is not taken, with its code and what has to be on the screen."""
         ok=[*real.MAY,*real.ADDED]
         cases={"without "+x:(dict(tokenPermissions=[y for y in ok if y!=x]),"login_rights","缺少 "+x) for x in real.MAY}
-        return dict(cases,empty=(dict(tokenPermissions=[]),"login_unlisted","清单是空的"),none=(dict(tokenPermissions=None),"login_unlisted","API 令牌"),
-            token=(dict(tokenPermissions=None,authType="User API Token"),"login_unlisted","API 令牌"),key=(dict(authType="Global API Key"),"login_unlisted","API 令牌"),
+        return dict(cases,empty=(dict(tokenPermissions=[]),"login_unlisted","清单是空的"),none=(dict(tokenPermissions=None),"login_unlisted","读不到这次登录有哪些权限"),
+            token=(dict(tokenPermissions=None,authType="User API Token"),"login_unlisted","读不到这次登录"),key=(dict(authType="Global API Key"),"login_unlisted","读不到这次登录"),
             text=(dict(tokenPermissions=" ".join(ok)),"login_unlisted","看不懂"),mixed=(dict(tokenPermissions=[*ok,7]),"login_unlisted","看不懂"),
             strange=(dict(tokenPermissions=[*ok,"a b\x1b[2J"]),"login_unlisted","看不懂"),nested=(dict(tokenPermissions=[ok]),"login_unlisted","看不懂"),
             billing=(dict(tokenPermissions=[*ok,"billing:write"]),"login_rights","多出 billing:write（账单写）"),
             pages=(dict(tokenPermissions=[*ok,"pages:write"]),"login_rights","多出 pages:write"),old=(dict(tokenPermissions=[*ok,"k2.read"]),"login_rights","多出 k2.read"),
             both=(dict(tokenPermissions=["account:read","user:read","zone:read","billing:write"]),"login_rights","缺少 workers_scripts:write。多出 billing:write（账单写）、zone:read。"),
-            nobody=(dict(email=None),"login_unnamed","登录的人是谁"),accounts=(dict(accounts=[dict(id=ACCOUNT),dict(id="f"*32)]),"many_accounts","只选要安装的那一个账户"),
-            no_account=(dict(accounts=[]),"many_accounts","只选要安装的那一个账户"))
+            nobody=(dict(email=None),"login_unnamed","登录的人是谁"),accounts=(dict(accounts=[dict(id=ACCOUNT),dict(id="f"*32)]),"many_accounts","不是正好一个"),
+            no_account=(dict(accounts=[]),"many_accounts","不是正好一个"))
 
     def refuses(self,op,change,code,words,env=None):
         """The whole command, as it is typed. Not one question, not one write, and the way to a new login on the screen."""
@@ -210,8 +210,9 @@ class Real(test_install.Install):
         self.assertIn(code,said)
         self.assertIn(words,said)
         if code.startswith("login_") or code=="many_accounts":
-            # What is there already is looked at before a new one is made over it.
-            self.assertLess(said.index(real.LOOK),said.index(real.LOGIN))
+            # One place says when to go on with a login, when to make one and when to stop. Nothing here to paste.
+            self.assertIn("LETTERS.md 第 3 节，从「登录之前先检查」做起",said)
+            self.assertNotRegex(said,"npx|auth (create|delete|activate)")
         self.assertNotIn("\x1b",said)
         self.assertNotIn("owner@",said)
         self.whoami_=None
@@ -277,16 +278,80 @@ class Real(test_install.Install):
         def broken(*a,**kw): raise link.Error("deployment_failed")
         with patch.object(provision,"worker",broken),self.assertRaisesRegex(link.Error,"^not_logged_in$"): BOUND()
 
+    def foreign(self,*ops):
+        """wrangler itself is the stand-in here. Nothing is asked, started or written once something else could say who is logged in."""
+        ran=[]
+        def start(args,*more):
+            ran.append(args)
+            raise link.Error("cloudflare_whoami")
+        self.enterContext(patch.object(gateway,"bound",BOUND))
+        self.enterContext(patch.object(gateway,"whoami",WHOAMI))
+        self.enterContext(patch.object(provision,"run_wrangler",start))
+        for op in ops:
+            self.cloud.requests.clear()
+            with self.subTest(op=op): self.refuses_(op,"not_logged_in")
+            self.assertEqual(len(ran),1)        # Without one of them it is wrangler that is asked.
+            for name in real.FOREIGN:
+                for value in ("secret-value",""):
+                    with self.subTest(op=op,name=name,value=value),patch.dict(os.environ,{name:value}):
+                        said=self.refuses_(op,"login_foreign")
+                        self.assertIn("发现别的认证来源："+name+"。",said)
+                        self.assertNotIn("secret-value",said)
+            with self.subTest(op=op,file=True),patch.object(real,"FILES",("package.json",)): self.assertIn("package.json（程序目录里的文件）",self.refuses_(op,"login_foreign"))
+            self.assertEqual((len(ran),self.cloud.requests),(1,[]))
+            ran.clear()
+
+    def refuses_(self,op,code):
+        with patch.object(sys,"argv",["pair",op]),patch.object(issued,"yes",lambda text:self.fail("asked")),contextlib.redirect_stderr(io.StringIO()) as seen:
+            with self.assertRaises(link.Error) as e: pair.main()
+        said=seen.getvalue()+str(e.exception)
+        self.assertIn("（"+code+"）",said)
+        self.assertIn("LETTERS.md 第 3 节，从「登录之前先检查」做起",said)
+        return said
+
+    def test_no_other_way_to_log_in_is_used_by_the_install_or_the_old_setup(self):
+        self.enterContext(patch.object(provision,"WRANGLER",Path(__file__)))
+        self.foreign("install","setup")
+        self.assertFalse(issued.record().exists())
+
+    def test_the_files_are_only_looked_for_where_the_command_runs(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            at=Path(tmp)/"here"
+            at.mkdir()
+            for name in (".env.production",".dev.vars","../.env"): (at/name).touch()
+            real.alone(at)
+            for name in real.FILES:
+                (at/name).symlink_to("nowhere")
+                with self.assertRaisesRegex(link.Error,"^login_foreign$"): real.alone(at)
+                (at/name).unlink()
+
+    def test_the_check_in_the_guide_looks_for_the_same_and_shows_no_value(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        guide=(provision.PACKAGE/"LETTERS.md").read_text()
+        block,=re.findall(r"```sh\n(found=.*?)```",guide,re.S)
+        self.assertEqual(re.sub(r"\s*\\\n\s*"," ",re.search(r"for x in (CLOUD.*?); do",block,re.S)[1]).split(),list(real.FOREIGN))
+        self.assertIn("for x in "+" ".join(real.FILES)+"; do",block)
+        with TemporaryDirectory() as tmp:
+            at=Path(tmp)
+            (at/"npx").write_text("#!/bin/sh\necho RAN $*\n")
+            (at/"npx").chmod(0o700)
+            def run(**more): return subprocess.run(["sh","-c",block],cwd=at,env=dict(PATH=tmp+":/usr/bin:/bin",**more),capture_output=True,text=True).stdout
+            self.assertIn("RAN wrangler auth list",run())
+            for name in real.FOREIGN:
+                for value in ("secret-value","","a\nb=c"): self.assertEqual(run(**{name:value}).splitlines()[1:],[name])
+            (at/".env").symlink_to("nowhere")
+            self.assertEqual(run().splitlines()[1:],[".env"])
+
     def test_the_list_is_written_once_and_the_guide_asks_for_exactly_that(self):
         self.assertFalse([x for x in (*real.MAY,*real.ADDED) if "billing" in x])
-        self.assertEqual(real.LOGIN,"npx wrangler auth create swarmtrail --scopes "+" ".join(real.MAY)+" && npx wrangler auth activate swarmtrail")
-        self.assertEqual(real.LOOK,"npx wrangler auth list")
         lab=Path(real.__file__).parents[1]
         self.assertEqual([p.name for p in sorted(lab.glob("studio/*.py")) if "workers_scripts:write" in p.read_text()],["real.py"])
         guide=(lab/"LETTERS.md").read_text()
         self.assertEqual(guide.count("--scopes "),1)
-        self.assertIn("\n"+real.LOGIN.replace(" && "," &&\n  ")+"\n",guide)
-        self.assertLess(guide.index("\n"+real.LOOK+"\n"),guide.index("--scopes "))
+        self.assertIn("\n"+"npx wrangler auth create "+real.PROFILE+" --scopes "+" ".join(real.MAY)+" &&\n  npx wrangler auth activate "+real.PROFILE+"\n",guide)
+        self.assertLess(guide.index("npx wrangler auth list"),guide.index("--scopes "))
         rows=re.findall(r"^\| `([a-z_]+:[a-z]+|offline_access)` \|",guide,re.M)
         self.assertEqual(rows,[*real.MAY,*real.ADDED])
         for page in lab.glob("*.md"): self.assertNotIn("npx wrangler login`",page.read_text() if page.name in ("LETTERS.md","LETTERS-MORE.md","LETTERS-PLAN.md","LOCAL-ISSUER.md","CANDIDATE.md","M2-ACCEPTANCE.md") else "")

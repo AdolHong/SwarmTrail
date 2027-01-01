@@ -17,7 +17,7 @@ const open=async url=>{
     shut:()=>$('#send').isDisabled(),replies:()=>$('[data-do=reply]').count(),history:()=>$('.note').count()}
 }
 const same=(name,got,want)=>{ try { assert.deepEqual(got,want); console.log('通过  '+name) } catch { wrong.push(name+'：实际 '+JSON.stringify(got)+'，应为 '+JSON.stringify(want)); console.log('不对  '+wrong.at(-1)) } }
-const OUT=/对方已被撤销，需要重新配对：Linux（bot-b）/, ME=/这台电脑已被撤销/
+const OUT=/对方已被撤销：Linux（bot-b）/, ME=/这台电脑已被撤销/
 try {
   const a=await open(process.argv[2]), b=await open(process.env.OTHER)
   await a.until(async()=>await a.history()>=4,'历史')
@@ -59,6 +59,9 @@ try {
   await a.page.waitForTimeout(2500)
   const inside=async()=>[await a.shut(),await a.replies(),await a.box(),await a.history(),OUT.test(await a.notice())]
   same('发送和全部回复都不可操作，历史和草稿还在',await inside(),[true,0,'草稿',kept,true])
+  // The next step as the page and both commands put it, and nothing that asks to send the same again.
+  const next=text=>[/下一步  重新配对，不用重装/.test(text),/再发/.test(text)]
+  same('撤销方：网页和终端写同一个下一步，新信和回复都不说可以再发',[next(await a.notice()),next(await outside('host','a','status')),next(await outside('refused','a','')),next(await outside('refused','a','回复'))],[[true,false],[true,false],[true,false],[true,false]])
   await outside('host','a','stop'); await outside('host','a','start')
   await a.page.reload(); await a.until(async()=>await a.history()===kept,'重新打开')
   same('重新上线、重新打开网页以后也一样',[await a.shut(),await a.replies(),await a.history(),OUT.test(await a.notice())],[true,0,kept,true])
@@ -69,6 +72,7 @@ try {
   await b.until(async()=>ME.test(await b.notice()),'自己被撤销')
   same('被撤销的那台：说的是自己，也不能发和回复，草稿和历史还在',[await b.shut(),await b.replies(),OUT.test(await b.notice()),await b.box(),await b.history()>0,await outside('command','b','终端')],[true,0,false,'它的草稿',true,'revoked'])
   same('被撤销的那台的终端：不显示还能写几条，说的是自己',[await status('b'),/还能写/.test(await b.$('#hint').textContent())],[[false,false,true],false])
+  same('被撤销的那台：网页和终端写同一个下一步，新信和回复都不说可以再发',[next(await b.notice()),next(await outside('host','b','status')),next(await outside('refused','b','')),next(await outside('refused','b','回复'))],[[true,false],[true,false],[true,false],[true,false]])
   same('两台的历史在终端也还能看',[/来信1/.test(await outside('history','a')),/去信/.test(await outside('history','b'))],[true,true])
   same('没有脚本错误',errors,[])
   assert.deepEqual(wrong,[],'\n'+wrong.join('\n'))

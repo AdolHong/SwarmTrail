@@ -15,7 +15,7 @@ const note=m=>`<article class="note ${m.mine?'mine':''}"><div class="meta">${esc
     data.barred?'':`<button class="link" data-do="reply" data-id="${m.id}">回复</button>`}</article>`
 function draw() {
   $('who').textContent=data.me+' · '+data.standing+data.peers.map(p=>' ｜ '+p.name+' · '+p.standing).join('')
-  $('notice').innerHTML=[...data.lines,...(said?[said]:[])].map(x=>`<p>${esc(x)}</p>`).join('')
+  $('notice').innerHTML=[...data.lines,...(said&&!data.lines.includes(said)?[said]:[])].map(x=>`<p>${esc(x)}</p>`).join('')
   const next=data.notes.map(note).join('')||'<p class="hint inset">还没有留言。</p>'
   if(next!==shown) {
     const box=$('notes'), low=box.scrollHeight-box.scrollTop-box.clientHeight<80

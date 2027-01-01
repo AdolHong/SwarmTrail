@@ -67,7 +67,7 @@ test('an action is drawn as it answers, and a look that began before it cannot b
   assert.deepEqual([x.$('send').disabled,x.$('body').value],[true,'草稿'])
 })
 test('with the other computer out, sending and every reply are shut, also on a page that was open before, and the history stays',async()=>{
-  const theirs=['一','二','三'].map((body,i)=>note({mine:false,id:String(i).repeat(32),body})), out={...view(theirs),barred:true,lines:['对方已被撤销，需要重新配对：Linux（bot-b）。']}
+  const theirs=['一','二','三'].map((body,i)=>note({mine:false,id:String(i).repeat(32),body})), out={...view(theirs),barred:true,lines:['对方已被撤销：Linux（bot-b）。']}
   let now=view(theirs)
   const x=await page(m=>m.op==='say'?{...out,error:'对方已被撤销',kept:false}:now), replies=()=>x.$('notes').innerHTML.split('data-do="reply"').length-1
   assert.deepEqual([x.$('send').disabled,replies()],[false,3])
