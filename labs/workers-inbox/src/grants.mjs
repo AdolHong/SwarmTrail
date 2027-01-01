@@ -68,7 +68,8 @@ export class Grants {
       action TEXT NOT NULL, allow TEXT NOT NULL, PRIMARY KEY(layer,space,subject,object,action)) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS grant_uses (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, space TEXT NOT NULL,
       subject TEXT NOT NULL, object TEXT NOT NULL, action TEXT NOT NULL, resource TEXT NOT NULL, until INTEGER NOT NULL, request TEXT,
-      version INTEGER, status TEXT NOT NULL, why TEXT NOT NULL, let_in INTEGER NOT NULL, at INTEGER, standing TEXT, claim TEXT, turn INTEGER)`,
+      version INTEGER, status TEXT NOT NULL, why TEXT NOT NULL, let_in INTEGER NOT NULL, at INTEGER, standing TEXT, claim TEXT, turn INTEGER,
+      ended INTEGER, reason TEXT, next INTEGER, whose TEXT)`,
     `CREATE INDEX IF NOT EXISTS grant_waiting ON grant_uses(until) WHERE status='waiting'`,
     `CREATE UNIQUE INDEX IF NOT EXISTS grant_turns ON grant_uses(turn) WHERE turn IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS grant_used ON grant_uses(request,status)`,
@@ -101,12 +102,12 @@ export class Grants {
     const before=this.now(), now=Math.max(before,at)
     if(now>before) this.run('INSERT INTO grant_clock VALUES(1,?) ON CONFLICT(id) DO UPDATE SET now=excluded.now',now)
     for(const r of this.all(`SELECT id FROM grant_requests WHERE status IN ${OPEN} AND ends<=?`,now)) this.end(r.id,'expired')
-    this.run("UPDATE grant_uses SET status='expired',why='own_term' WHERE status='waiting' AND until<=?",now)
+    this.run("UPDATE grant_uses SET status='expired',why='own_term',ended=until WHERE status='waiting' AND until<=?",now)
     // A note was let in once and for all. Anything else needs its grant until the moment it is handed over.
     for(const u of this.all(`SELECT u.id,u.resource,r.status,v.resources FROM grant_uses u JOIN grant_requests r ON r.id=u.request
       JOIN grant_versions v ON v.request=r.id AND v.version=r.version WHERE u.status='waiting' AND u.action<>'contact'`))
       if(!['granted','spent'].includes(u.status) || !parse(u.resources).includes(u.resource))
-        this.run("UPDATE grant_uses SET status='stopped',why=? WHERE id=?",u.status,u.id)
+        this.run("UPDATE grant_uses SET status='stopped',why=?,ended=? WHERE id=?",u.status,now,u.id)
   }
 
   // Requests
@@ -238,7 +239,7 @@ export class Grants {
     if(e.who===OWNER) return 'bad_event'
     this.run('INSERT OR IGNORE INTO grant_removed VALUES(?,?)',e.who,this.now())
     for(const r of this.all(`SELECT id FROM grant_requests WHERE status IN ${OPEN} AND (subject=? OR object=?)`,e.who,e.who)) this.end(r.id,'removed')
-    this.run("UPDATE grant_uses SET status='stopped',why='removed' WHERE status='waiting' AND (subject=? OR object=?)",e.who,e.who)
+    this.run("UPDATE grant_uses SET status='stopped',why='removed',ended=? WHERE status='waiting' AND (subject=? OR object=?)",this.now(),e.who,e.who)
     return 'set'
   }
 
@@ -276,7 +277,7 @@ export class Grants {
     if(u.status!=='waiting') return 'closed'
     const r=this.request(u.request)
     // A note goes by what counted when it was let in, a wake by what counts at the moment it is handed over.
-    this.run("UPDATE grant_uses SET status='delivered',version=?,at=?,standing=?,turn=(SELECT coalesce(max(turn),0)+1 FROM grant_uses WHERE turn IS NOT NULL) WHERE id=?",
+    this.run("UPDATE grant_uses SET status='delivered',version=?,at=?,ended=at,standing=?,turn=(SELECT coalesce(max(turn),0)+1 FROM grant_uses WHERE turn IS NOT NULL) WHERE id=?",
       u.action==='contact'?u.version:r.version,this.now(),r.status,u.id)
     return 'delivered'
   }
@@ -296,11 +297,31 @@ export class Grants {
     if(!u) return 'unknown'
     if(e.by!==u.subject) return 'not_yours'
     if(u.status!=='waiting') return 'closed'
-    this.run("UPDATE grant_uses SET status='cancelled',why='cancelled' WHERE id=?",u.id)
+    this.run("UPDATE grant_uses SET status='cancelled',why='cancelled',ended=? WHERE id=?",this.now(),u.id)
     return 'cancelled'
   }
-  /** Together with the letters they belong to. */
-  forget(uses) { for(const n of uses) this.run('DELETE FROM grant_uses WHERE id=?',n) }
+  /** A wake that is not asked for at all, because there is no right to it or a limit is reached. It counts nowhere, and like every
+   * refusal it is never judged again. `reason`, `next` and `whose` are for the one who wrote the letter. */
+  refuse(n,q,until,{reason,next=null,whose}) {
+    const now=this.now()
+    this.run(`INSERT INTO grant_uses(id,space,subject,object,action,resource,until,status,why,let_in,ended,reason,next,whose) VALUES(?,?,?,?,?,?,?,'refused',?,?,?,?,?,?)`,
+      n,...PLACE.map(k=>q[k]),q.resource,until,this.answer(q).allowed?reason:this.answer(q).reason,now,now,reason,next,whose)
+  }
+  /** One end pauses waking. What still waits stops now and for good, and the grants stay. null is everybody. Gives how many. */
+  pause(action,subject,object,whose) {
+    const which="status='waiting' AND action=? AND (? IS NULL OR subject=?) AND (? IS NULL OR object=?)", fit=[action,subject,subject,object,object]
+    const {n}=this.one('SELECT count(*) AS n FROM grant_uses WHERE '+which,...fit)
+    this.run("UPDATE grant_uses SET status='stopped',why='wake_paused',reason='wake_paused',whose=?,ended=? WHERE "+which,whose,this.now(),...fit)
+    return n
+  }
+  /** Ends one wake with its letter, whose own clock may be behind this one. */
+  lapse(n,at) { this.run("UPDATE grant_uses SET status='expired',why='own_term',ended=? WHERE id=? AND status='waiting'",at,n) }
+  /** Together with the letters they belong to. `which` is a subquery in brackets that names them. */
+  forget(which,...args) { this.run('DELETE FROM grant_uses WHERE id IN '+which,...args) }
+  /** The grants for one action that hold now, the oldest first. `spent` also has those with nothing left. */
+  live(space,subject,object,action,spent=false) {
+    return this.all(`SELECT * FROM grant_requests WHERE space=? AND subject=? AND object=? AND action=? AND status IN ${spent?LIVE:"('granted')"} ORDER BY seq`,space,subject,object,action)
+  }
 
   // To be read
   /** What was rejected before for the same two and the same action: with this very content, and with any other. */

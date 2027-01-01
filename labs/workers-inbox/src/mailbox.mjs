@@ -1,6 +1,7 @@
 // The mailbox of one long-lived pairing. LOCAL-ISSUER.md has the contract and the names.
 // Who may do what follows from the endpoints that the pairing was opened with, never from their number.
 import {DurableObject} from 'cloudflare:workers'
+import {Grants,OPERATIONS,OWNER} from './grants.mjs'
 import * as limits from './limits.mjs'
 import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,sameVersion,stamped} from './shared.mjs'
 
@@ -17,6 +18,8 @@ const failure=e=>e instanceof Denied?json({error:e.message,...e.more},e.status):
 const refuse=(status,reason,more)=>{ throw Object.assign(new Denied(status,reason),{more}) }
 const send=(ws,body)=>{ try { ws.send(JSON.stringify(body)); return true } catch { return false } }
 const close=(ws,code,why)=>{ try { ws.close(code,why) } catch {} }
+/** The name of one letter to one receiver, or of its asking to wake, among the uses of the grants. */
+const use=(key,endpoint,what)=>key+':'+endpoint+':'+what
 export const codeOf=(pairing,code)=>digest('swarmtrail-revoke\n'+pairing+'\n'+code)
 
 export class Mailbox extends DurableObject {
@@ -39,14 +42,11 @@ export class Mailbox extends DurableObject {
       CREATE TABLE IF NOT EXISTS deliveries (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, state TEXT NOT NULL, pushed INTEGER,
         at INTEGER, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS waiting ON deliveries(endpoint,seq) WHERE state='waiting';
-      CREATE TABLE IF NOT EXISTS tries (endpoint TEXT NOT NULL, at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS rights (id TEXT PRIMARY KEY, sender TEXT NOT NULL, receiver TEXT NOT NULL, kind TEXT NOT NULL,
-        since INTEGER NOT NULL, ended INTEGER);
-      CREATE UNIQUE INDEX IF NOT EXISTS live ON rights(sender,receiver,kind) WHERE ended IS NULL;
-      CREATE TABLE IF NOT EXISTS requests (seq INTEGER NOT NULL, endpoint TEXT NOT NULL, wants TEXT NOT NULL, state TEXT NOT NULL,
-        right TEXT, until INTEGER NOT NULL, at INTEGER, claim TEXT, reason TEXT, next INTEGER, whose TEXT, PRIMARY KEY(seq,endpoint)) WITHOUT ROWID;
-      CREATE INDEX IF NOT EXISTS asking ON requests(until) WHERE state='waiting';`)
+      CREATE TABLE IF NOT EXISTS tries (endpoint TEXT NOT NULL, at INTEGER NOT NULL);`)
     limits.prepare(this)
+    // On the same storage and inside the same transactions as the letters. GRANTS.md has the rules.
+    this.grants=new Grants({all:(q,...a)=>this.all(q,...a),run:(q,...a)=>this.run(q,...a),whole:f=>this.whole(f)})
+    this.grants.create()
   }
   all(q,...args) { return [...this.ctx.storage.sql.exec(q,...args)] }
   one(q,...args) { return this.all(q,...args)[0]??null }
@@ -62,6 +62,8 @@ export class Mailbox extends DurableObject {
       this.run('INSERT INTO pairing VALUES(?,?,?,?,NULL,NULL,NULL)',p.id,VERSION,p.digest,p.code)
       this.run('INSERT INTO conversations VALUES(?,?)',p.conversation.id,p.conversation.title)
       for(const e of p.endpoints) this.run('INSERT INTO endpoints VALUES(?,?,?,?,?,NULL,NULL,NULL)',e.id,e.identity,e.sys,e.key,+(e.id===p.issuer))
+      // Letters both ways until somebody revokes. Waking needs a yes of its own.
+      this.grants.open(p.id,p.endpoints.map(e=>e.id),[p.conversation.id],Date.now())
       return true
     })
   }
@@ -82,8 +84,11 @@ export class Mailbox extends DurableObject {
   end(rows,state,at) {
     for(const {seq,endpoint} of rows) {
       this.run("UPDATE deliveries SET state=?,at=? WHERE seq=? AND endpoint=? AND state='waiting'",state,at,seq,endpoint)
-      // A signed letter goes on asking. One that ended in any other way asks for nothing any more.
-      if(state!=='acked') this.run("UPDATE requests SET state=?,at=? WHERE seq=? AND endpoint=? AND state='waiting'",state,at,seq,endpoint)
+      // A signed letter goes on asking. One that was taken back asks for nothing any more. Its deadline and a revoked computer end both
+      // in sweep() and revoke().
+      const n=this.one('SELECT op,endpoint FROM notes WHERE seq=?',seq)
+      if(state==='acked') this.grants.take({do:'deliver',at,by:endpoint,use:use(n.op,endpoint,'note')})
+      if(state==='cancelled') for(const what of ['note','wake']) this.grants.take({do:'cancel',at,by:n.endpoint,use:use(n.op,endpoint,what)})
       this.settle(seq,at)
     }
     return [...new Set(rows.map(r=>r.seq))]
@@ -94,7 +99,8 @@ export class Mailbox extends DurableObject {
     if(p.over && now>=p.over+KEEP) {
       // From here on nobody is let in any more, also while the rest of a very long record is still being removed.
       if(!p.purged) {
-        for(const t of ['conversations','endpoints','tries','rights','rules']) this.run('DELETE FROM '+t)
+        for(const t of ['conversations','endpoints','tries','rules']) this.run('DELETE FROM '+t)
+        this.grants.clear()
         this.run('UPDATE pairing SET digest=NULL,code=NULL,purged=1')
       }
       this.drop('ORDER BY seq')
@@ -103,14 +109,20 @@ export class Mailbox extends DurableObject {
     const changed=[]
     for(const {seq,until} of this.all('SELECT seq,until FROM notes WHERE settled IS NULL AND until<=?',now))
       changed.push(...this.end(this.all("SELECT seq,endpoint FROM deliveries WHERE seq=? AND state='waiting'",seq),'expired',until))
-    this.run("UPDATE requests SET state='expired',at=until WHERE state='waiting' AND until<=?",now)
+    this.grants.sweep(now)
+    // A grant never gets time back, a letter goes by the clock as it is. After a clock was set back the two differ.
+    if(this.grants.now()>now) for(const {id} of this.all("SELECT id FROM grant_uses WHERE status='waiting' AND action<>'contact'")) {
+      const n=this.one('SELECT until FROM notes WHERE op=?',id.split(':')[0])
+      if(n.until<=now) this.grants.lapse(id,n.until)
+    }
     this.drop('WHERE settled<=? ORDER BY settled',now-RECORD)
     return changed
   }
   drop(which,...args) {
     const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')'
     limits.forget(this,seqs,...args)
-    for(const t of ['deliveries','requests']) this.run('DELETE FROM '+t+' WHERE seq IN '+seqs,...args)
+    for(const what of ['note','wake']) this.grants.forget(`(SELECT n.op||':'||d.endpoint||':${what}' FROM notes n JOIN deliveries d ON d.seq=n.seq WHERE n.seq IN ${seqs})`,...args)
+    this.run('DELETE FROM deliveries WHERE seq IN '+seqs,...args)
     this.run('DELETE FROM notes WHERE seq IN '+seqs,...args)
   }
   /** Bodies go only after the reason for it is on disk. Stopped in between, the next request or alarm does it. */
@@ -194,7 +206,7 @@ export class Mailbox extends DurableObject {
     return this.whole(()=>{
       const before=this.one('SELECT * FROM notes WHERE op=?',m.key)
       if(before) {
-        check(before.endpoint===me.id && before.digest===mark && before.auto===m.auto && this.wants(before.seq)===wants,409,'key_conflict')
+        check(before.endpoint===me.id && before.digest===mark && before.auto===m.auto && this.wants(before)===wants,409,'key_conflict')
         return this.record(before)
       }
       check(this.one('SELECT 1 FROM conversations WHERE id=?',m.conversation),404,'conversation_unavailable')
@@ -208,18 +220,25 @@ export class Mailbox extends DurableObject {
         reply=n.seq; to=to.filter(id=>id===n.endpoint)
         check(to.length,409,'no_recipient')
       }
+      // First whether it may go at all, then how much. Both before anything is written.
+      const about=(id,action)=>({space:this.space(),subject:me.id,object:id,action,resource:m.conversation}), may=(id,action)=>this.grants.answer(about(id,action)).allowed
+      to=to.filter(id=>may(id,'contact'))
+      if(!to.length) refuse(403,'no_grant',{next:null,whose:'receiver'})
       const room=this.room(me,now)
       if(room.left<1) refuse(429,'daily_limit',{next:room.next})
       // Judged, stored and counted in this one step, without an await in between. See LIMITS.md.
-      const right=Object.fromEntries(wants==='note'?[]:to.map(id=>[id,this.right(me.id,id,wants)?.id]))
-      const said=limits.judge(this,{from:me.id,to,reply,wants,may:to.filter(id=>right[id]),auto:m.auto===null?null:{after:this.signed(m.auto,me)}},now)
+      const said=limits.judge(this,{from:me.id,to,reply,wants,may:wants==='note'?[]:to.filter(id=>may(id,'wake.'+wants)),auto:m.auto===null?null:{after:this.signed(m.auto,me)}},now)
       if(!said.ok) refuse(429,said.reason,{next:said.next,whose:said.whose??'gateway'})
       const seq=this.one(`INSERT INTO notes(id,op,conversation,endpoint,in_reply_to,digest,stored,until,body,auto) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING seq`,
         crypto.randomUUID().replaceAll('-',''),m.key,m.conversation,me.id,m.in_reply_to,mark,now,now+m.ttl*1000,m.body,m.auto).seq
-      for(const id of said.to) this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,id)
+      const until=Math.max(now,this.grants.now())+m.ttl*1000, taken=(id,what,action)=>
+        { if(this.grants.take({do:'use',at:now,by:me.id,use:use(m.key,id,what),ask:about(id,action),until})!=='waiting') throw Error('grants: not let in') }
+      for(const id of said.to) {
+        this.run("INSERT INTO deliveries VALUES(?,?,'waiting',NULL,NULL)",seq,id)
+        taken(id,'note','contact')
+      }
       // Settled here for good. Without the right, or over a limit, the letter is a plain one for that receiver, and the sender is told.
-      for(const w of said.wakes) this.run('INSERT INTO requests VALUES(?,?,?,?,?,?,?,NULL,?,?,?)',seq,w.receiver,wants,w.ok?'waiting':'refused',
-        w.ok?right[w.receiver]:null,now+m.ttl*1000,w.ok?null:now,w.reason??null,w.next??null,w.whose??null)
+      for(const w of said.wakes) if(w.ok) taken(w.receiver,'wake','wake.'+wants); else this.grants.refuse(use(m.key,w.receiver,'wake'),about(w.receiver,'wake.'+wants),until,w)
       limits.enter(this,seq,said,now)
       return this.record(this.one('SELECT * FROM notes WHERE seq=?',seq))
     })
@@ -235,12 +254,7 @@ export class Mailbox extends DurableObject {
       const said=limits.restrict(this,me.id,m,now)
       if(!said.ok) refuse(said.reason==='bad_rule'?400:429,said.reason,{next:said.next})
       let stopped=0
-      for(const kind of said.stop?.kinds??[]) {
-        const {sender,receiver}=said.stop, which="state='waiting' AND wants=? AND (? IS NULL OR endpoint=?) AND (? IS NULL OR seq IN (SELECT seq FROM notes WHERE endpoint=?))"
-        const fit=[kind,receiver,receiver,sender,sender]
-        stopped+=this.one('SELECT count(*) AS n FROM requests WHERE '+which,...fit).n
-        this.run("UPDATE requests SET state='stopped',reason='wake_paused',whose=?,at=? WHERE "+which,m.way==='in'?'receiver':'sender',now,...fit)
-      }
+      for(const kind of said.stop?.kinds??[]) stopped+=this.grants.pause('wake.'+kind,said.stop.sender,said.stop.receiver,m.way==='in'?'receiver':'sender')
       return {now,rule:limits.shown(said.rule),stopped}
     })
   }
@@ -251,12 +265,18 @@ export class Mailbox extends DurableObject {
   }
 
   // Requests to hand a letter to an assistant. See ../connector/PROTOCOL.md.
-  right(sender,receiver,kind) { return this.one('SELECT id,since FROM rights WHERE sender=? AND receiver=? AND kind=? AND ended IS NULL',sender,receiver,kind) }
-  wants(seq) { return this.one('SELECT wants FROM requests WHERE seq=? LIMIT 1',seq)?.wants??'note' }
+  // The records are those of the grants, see GRANTS.md: a right is a grant to wake, a request is one use of it.
+  space() { return this.one('SELECT id FROM pairing').id }
+  right(sender,receiver,kind) { const r=this.grants.live(this.space(),sender,receiver,'wake.'+kind)[0]; return r && {id:r.id,since:r.approved} }
+  wake(n,endpoint) {
+    const u=this.one('SELECT * FROM grant_uses WHERE id=?',use(n.op,endpoint,'wake'))
+    return u && {wants:u.action.slice(5),endpoint,state:u.status==='delivered'?'permitted':u.status,right:u.request,at:u.ended,reason:u.reason,next:u.next,whose:u.whose,claim:u.claim}
+  }
+  wakes(n) { return this.all('SELECT endpoint FROM deliveries WHERE seq=?',n.seq).map(d=>this.wake(n,d.endpoint)).filter(Boolean) }
+  wants(n) { return this.wakes(n)[0]?.wants??'note' }
   /** The sender sees every receiver, a receiver only itself. */
   asked(n,me) {
-    return {key:n.op,id:n.id,wants:this.wants(n.seq),to:this.all('SELECT endpoint,state,right,at,reason,next,whose FROM requests WHERE seq=?',n.seq)
-      .filter(r=>n.endpoint===me.id || r.endpoint===me.id)}
+    return {key:n.op,id:n.id,wants:this.wants(n),to:this.wakes(n).filter(r=>n.endpoint===me.id || r.endpoint===me.id).map(({wants,claim,...r})=>r)}
   }
   async request(me,m,now) {
     check(exact(m,['op','key','conversation','in_reply_to','body','ttl','auto','wants']) && HANDLING.includes(m.wants))
@@ -273,19 +293,26 @@ export class Mailbox extends DurableObject {
   }
   rights(me,m,now) {
     check(exact(m,['op']))
-    return {now,rights:this.all('SELECT id,sender,receiver,kind,since FROM rights WHERE ended IS NULL AND (sender=? OR receiver=?) ORDER BY rowid',me.id,me.id)}
+    return {now,rights:this.all("SELECT * FROM grant_requests WHERE status='granted' AND action<>'contact' AND (subject=? OR object=?) ORDER BY seq",me.id,me.id)
+      .map(r=>({id:r.id,sender:r.subject,receiver:r.object,kind:r.action.slice(5),since:r.approved}))}
   }
-  /** Only ever for letters to the one who says it, and only with the person's code. The same again, after a lost answer, is the same right. */
+  /** Somebody may have revoked this one while its code was being checked. */
+  still(me) { check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked') }
+  /** A guard against a runaway program, like the one for letters. */
+  few(column,me,now) { check(this.one('SELECT count(*) AS n FROM grant_requests WHERE '+column+'=? AND made>?',me.id,now-DAY).n<PER_DAY,429,'daily_limit') }
+  /** Only ever for letters to the one who says it, and only with the person's code. Whatever right there is already stays as it is, also
+      one with an end or a number. The same again, after a lost answer, is the same right. */
   async allow(me,m,now) {
     check(exact(m,['op','sender','kind','code']) && isID(m.sender) && HANDLING.includes(m.kind))
     await this.proven(me,m.code,now)
     return this.whole(()=>{
-      // Somebody may have revoked this one while its code was being checked.
-      check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked')
+      this.still(me)
       check(m.sender!==me.id && this.one('SELECT 1 FROM endpoints WHERE id=? AND revoked IS NULL',m.sender),404,'endpoint_unavailable')
       if(!this.right(m.sender,me.id,m.kind)) {
-        check(this.one('SELECT count(*) AS n FROM rights WHERE receiver=? AND since>?',me.id,now-DAY).n<PER_DAY,429,'daily_limit')
-        this.run('INSERT INTO rights VALUES(?,?,?,?,?,NULL)',crypto.randomUUID().replaceAll('-',''),m.sender,me.id,m.kind,now)
+        this.few('object',me,now)
+        const resources=this.all('SELECT id FROM conversations').map(c=>c.id)
+        const said=this.grants.give(this.grants.fresh(),{space:this.space(),subject:m.sender,object:me.id,action:'wake.'+m.kind,resources,until:null,uses:null},now,me.id)
+        check(said==='granted',409,said)
       }
       return {sender:m.sender,kind:m.kind,...this.right(m.sender,me.id,m.kind),now}
     })
@@ -294,14 +321,11 @@ export class Mailbox extends DurableObject {
   disallow(me,m,now) {
     check(exact(m,['op','sender','kind']) && isID(m.sender) && HANDLING.includes(m.kind))
     return this.whole(()=>{
-      const right=this.right(m.sender,me.id,m.kind)
-      const last=right??this.one('SELECT id FROM rights WHERE sender=? AND receiver=? AND kind=? ORDER BY rowid DESC LIMIT 1',m.sender,me.id,m.kind)
-      if(right) {
-        this.run('UPDATE rights SET ended=? WHERE id=?',now,right.id)
-        this.run("UPDATE requests SET state='stopped',at=? WHERE right=? AND state='waiting'",now,right.id)
-      }
-      const count=state=>this.one('SELECT count(*) AS n FROM requests WHERE right=? AND state=?',last?.id??'',state).n
-      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('permitted')}
+      const space=this.space(), of=[space,m.sender,me.id,'wake.'+m.kind], live=this.grants.live(...of,true)
+      for(const r of live) this.grants.take({do:'revoke',at:now,by:OWNER,via:me.id,request:r.id})
+      const last=live.length?live:this.all('SELECT id FROM grant_requests WHERE space=? AND subject=? AND object=? AND action=? AND approved IS NOT NULL ORDER BY seq DESC LIMIT 1',...of)
+      const count=status=>last.reduce((n,r)=>n+this.one('SELECT count(*) AS n FROM grant_uses WHERE request=? AND status=?',r.id,status).n,0)
+      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('delivered')}
     })
   }
   /** Once and for all. `claim` is a number that the asking program has just made up. Whoever asks later, with whatever number, gets
@@ -309,16 +333,28 @@ export class Mailbox extends DurableObject {
   permit(me,m,now) {
     check(exact(m,['op','id','claim']) && isID(m.id) && isID(m.claim))
     return this.whole(()=>{
-      const n=this.one('SELECT seq FROM notes WHERE id=?',m.id)
-      const r=n && this.one('SELECT * FROM requests WHERE seq=? AND endpoint=?',n.seq,me.id)
+      const n=this.one('SELECT seq,op FROM notes WHERE id=?',m.id)
+      const r=n && this.wake(n,me.id)
       check(r,404,'request_unavailable')
       if(r.state==='waiting') {
         check(this.one("SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'",n.seq,me.id),409,'not_signed')
-        this.run("UPDATE requests SET state='permitted',at=?,claim=? WHERE seq=? AND endpoint=?",now,m.claim,n.seq,me.id)
+        this.grants.hand(use(n.op,me.id,'wake'),me.id,m.claim,now)
       }
-      const {wants,state,right,at,claim}=this.one('SELECT * FROM requests WHERE seq=? AND endpoint=?',n.seq,me.id)
+      const {wants,state,right,at,claim}=this.wake(n,me.id)
       return {id:m.id,wants,state,right,at,claim}
     })
+  }
+
+  // To look at grants, ask for them and decide. GRANTS.md has the contract.
+  async grant_op(me,m,now) {
+    if(m.op==='grant_ask') return this.whole(()=>{ this.few('subject',me,now); return this.grants.operate(this.space(),me.id,m,now) })
+    if(m.op!=='grant_decide') return this.grants.operate(this.space(),me.id,m,now)
+    check(exact(m,['op','id','decision','code']))
+    const {code,...rest}=m, r=this.grants.mine(me.id,m.id), wakes=m.decision==='approve' && r.object===me.id && r.action!=='contact'
+    check(wakes || code===null)
+    // A yes to waking needs the person, in the same way and with the same count as allow(). A no never does.
+    if(wakes) await this.proven(me,code,now)
+    return this.whole(()=>{ this.still(me); return this.grants.operate(this.space(),me.id,rest,now) })
   }
 
   /** New notes of one endpoint, each counted for 24 hours from the moment it was stored. */
@@ -392,8 +428,7 @@ export class Mailbox extends DurableObject {
       const count=rows=>({unsent:rows.filter(r=>r.pushed===null).length,unsure:rows.filter(r=>r.pushed!==null).length})
       this.run('UPDATE endpoints SET revoked=?,by=?,stopped=? WHERE id=?',now,me.id,JSON.stringify({to:count(to),from:count(from)}),e.id)
       const changed=this.end([...to,...from],'stopped',now)
-      this.run("UPDATE requests SET state='stopped',at=? WHERE state='waiting' AND (endpoint=? OR seq IN (SELECT seq FROM notes WHERE endpoint=?))",now,e.id,e.id)
-      this.run('UPDATE rights SET ended=? WHERE ended IS NULL AND (sender=? OR receiver=?)',now,e.id,e.id)
+      this.grants.take({do:'remove',at:now,by:OWNER,who:e.id})
       if(e.issuer) this.run('UPDATE pairing SET issuer_out=?',now)
       // With nobody left to talk to, the pairing is over, and its records have their last 30 days.
       if(this.endpoints().filter(x=>!x.revoked).length<2) this.run('UPDATE pairing SET over=? WHERE over IS NULL',now)
@@ -439,8 +474,8 @@ export class Mailbox extends DurableObject {
         await this.clear()
         if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
         const m=await input(r)
-        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit','limit','limits'].includes(m.op),400,'bad_operation')
-        const result=await this[m.op](me,m,now)
+        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit','limit','limits',...OPERATIONS].includes(m.op),400,'bad_operation')
+        const result=await (OPERATIONS.includes(m.op)?this.grant_op(me,m,now):this[m.op](me,m,now))
         await this.clear()
         await this.schedule()
         if(['say','request','ack'].includes(m.op)) this.pump()

@@ -229,7 +229,7 @@ test('a letter that is taken back stops, is not counted back, and nothing else c
   assert.equal(s.g.step({do:'deliver',at:3002,by:s.b,use:'n1'}),'closed')
   assert.equal(s.g.step({do:'cancel',at:3003,by:s.a,use:'n1'}),'closed')
   assert.equal(s.g.all("SELECT used FROM grant_requests WHERE subject=? AND action='contact'",s.a)[0].used,1)
-  s.g.forget(['n1']); assert.equal(s.g.all('SELECT * FROM grant_uses').length,0)
+  s.g.forget('(SELECT ?)','n1'); assert.equal(s.g.all('SELECT * FROM grant_uses').length,0)
   s.g.clear(); for(const {name} of s.g.all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'grant_%'")) assert.equal(s.g.one('SELECT count(*) AS n FROM '+name).n,0)
 })
 
