@@ -59,7 +59,13 @@ async function gateway(t) {
     r.webSocket.addEventListener('message',e=>events.push(JSON.parse(e.data)))
     r.webSocket.addEventListener('close',e=>closed(e.code))
     r.webSocket.accept()
-    return {events,done,close:()=>r.webSocket.close(1000,'ok')}
+    // Until it has said that it is ready, however slow the computer is, and then a moment for anything that should not come.
+    const ready=async()=>{
+      for(const end=Date.now()+20_000;!events.some(e=>e.event==='ready');await wait(5)) assert.ok(Date.now()<end,'not ready')
+      await wait(50)
+      return events.map(e=>e.event)
+    }
+    return {events,done,ready,close:()=>r.webSocket.close(1000,'ok')}
   }
   return {open,api,stream}
 }
@@ -77,8 +83,7 @@ test('pairing alone grants no room, wake, publish or readable content',async t=>
     const seen=await api(tokens[id],view())
     assert.deepEqual([seen.who,seen.rooms,seen.people,seen.messages,seen.jobs],[id,[],[],[],[]])
     const ws=await stream(tokens[id])
-    await wait(30)
-    assert.deepEqual(ws.events.map(e=>e.event),['ready'])
+    assert.deepEqual(await ws.ready(),['ready'])
     ws.close()
   }
   // A listening room delivers mail only. Neither side can turn it into work or a reply.
@@ -171,8 +176,7 @@ test('closing an entry and opening it again never restores old credentials, gran
   for(const token of old) { await api(token,view(),401);await api(token,post(r,['atlas']),401) }
   await stream(first.tokens.atlas,401)
   const ws=await stream(next.tokens.atlas)
-  await wait(50)
-  assert.deepEqual(ws.events.map(e=>e.event),['ready'])
+  assert.deepEqual(await ws.ready(),['ready'])
   ws.close()
   const fresh=await api(next.tokens.me,view())
   assert.deepEqual([fresh.rooms,fresh.messages,fresh.pending],[[],[],[]])
@@ -195,7 +199,7 @@ test('revoking one device leaves no task behind and the others keep working',asy
   await api(tokens.me,actor('atlas','Atlas','active','revoked'),409)
   await api(tokens.me,post(other,['iris']))
   const ws=await stream(tokens.iris)
-  await wait(50)
+  await ws.ready()
   assert.equal(ws.events.at(-1).jobs.length,1)
   ws.close()
 })
@@ -205,6 +209,7 @@ test('an expired window refuses every credential and delivers nothing further',{
   const {tokens,end}=await open({end:Date.now()+3500})
   const r=await api(tokens.me,room('atlas','research',true))
   const ws=await stream(tokens.atlas)
+  assert.deepEqual(await ws.ready(),['ready'])
   await wait(Math.max(end-Date.now()+100,0))
   for(const token of Object.values(tokens)) await api(token,view(),410)
   await api(tokens.me,post(r,['atlas']),410)
