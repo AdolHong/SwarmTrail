@@ -1,0 +1,270 @@
+"""Who may do what, now. The reference for RULES.md: pure functions over events, in the order the gateway took them.
+
+step(state,event) gives a new state and one word about the event. answer(state,question) gives the one present answer.
+Nothing here reads a clock, a file or a network. `by` is the authenticated party; proving that is not done here.
+"""
+import json
+
+OWNER="owner"
+OBSERVE=("observe.collect","observe.query","observe.subscribe")
+ACTIONS=("contact","read","forward","wake")+OBSERVE       # There is no action that means to execute, and no grant gives it.
+LAYERS=("owner","space","local")
+WANT={"space","subject","object","action","resources","fields","until","uses"}
+ASK={"space","subject","object","action","resource","fields"}
+ALLOW={"resources","fields","until","uses"}
+OPEN=("pending","granted","spent")      # Everything else is final, for good.
+FIELDS={
+    "approvers":{"space","who"},"limit":{"layer","space","subject","object","action","allow"},
+    "lost":{"layer","space","object"},"found":{"layer","space","object"},
+    "apply":{"request","want"},"approve":{"request"},"reject":{"request"},"withdraw":{"request"},"revoke":{"request"},
+    "use":{"use","ask"},"deliver":{"use"},"tick":set()}
+
+
+def start(): return dict(now=0,approvers={},limits={},lost=frozenset(),requests={},numbers={},uses={},history=())
+
+
+# What is asked
+
+def _name(x): return isinstance(x,str) and 0<len(x)<=80 and x==x.strip() and "*" not in x
+def _names(x): return isinstance(x,(list,tuple)) and all(map(_name,x))
+def _count(x): return x is None or type(x) is int and x>0
+
+
+def _bounds(x,action):
+    """Resources are always named one by one. Only observing has fields, and it always has to name them."""
+    return _names(x["resources"]) and len(x["resources"])>0 and _names(x["fields"]) and \
+        bool(x["fields"])==(action in OBSERVE) and _count(x["until"]) and _count(x["uses"])
+
+
+def _place(x): return all(_name(x[k]) for k in ("space","subject","object")) and x["subject"]!=x["object"] and x["action"] in ACTIONS
+
+
+def _well(e):
+    do=e.get("do") if isinstance(e,dict) else None
+    if do not in FIELDS or set(e)!=FIELDS[do]|{"do","at","by"} or type(e["at"]) is not int or e["at"]<0 or not _name(e["by"]): return False
+    if do=="apply": return _name(e["request"]) and isinstance(e["want"],dict) and set(e["want"])==WANT and _place(e["want"]) and _bounds(e["want"],e["want"]["action"])
+    if do=="use":
+        q=e["ask"]
+        return _name(e["use"]) and isinstance(q,dict) and set(q)==ASK and _place(q) and _name(q["resource"]) and _names(q["fields"])
+    if do=="limit":
+        a=e["allow"]
+        return e["layer"] in LAYERS and _place(e) and (a is None or isinstance(a,dict) and set(a)==ALLOW and _bounds(a,e["action"]))
+    if do in ("lost","found"): return e["layer"] in LAYERS and _name(e["space"]) and (_name(e["object"]) if e["layer"]=="local" else e["object"] is None)
+    if do=="approvers": return _name(e["space"]) and _names(e["who"])
+    return all(_name(e[k]) for k in FIELDS[do])
+
+
+def key(want):
+    """The merge key: all of the content, with only the order and repetition inside the two lists taken out."""
+    return json.dumps([want["space"],want["subject"],want["object"],want["action"],sorted(set(want["resources"])),
+                       sorted(set(want["fields"])),want["until"],want["uses"]],ensure_ascii=False,separators=(",",":"))
+
+
+# Limits. Three of them, each can only take away
+
+def _least(*xs): return min((x for x in xs if x is not None),default=None)
+
+
+def _cut(a,b):
+    return dict(resources=frozenset(a["resources"])&frozenset(b["resources"]),fields=frozenset(a["fields"])&frozenset(b["fields"]),
+                until=_least(a["until"],b["until"]),uses=_least(a["uses"],b["uses"]))
+
+
+def _lines(s,x): return [s["limits"].get((layer,x["space"],x["subject"],x["object"],x["action"])) for layer in LAYERS]
+
+
+def _verified(s,x): return not s["lost"]&{("owner",x["space"],None),("space",x["space"],None),("local",x["space"],x["object"])}
+
+
+def _within(s,want):
+    asked=_cut(want,want)
+    return all(line is not None and _cut(asked,line)==asked for line in _lines(s,want))
+
+
+def _trim(s):
+    """Live grants lose what a limit no longer allows, and do not get it back when the limit is widened again."""
+    for n,r in list(s["requests"].items()):
+        if r["status"] not in ("granted","spent"): continue
+        g=r["grant"]
+        for line in _lines(s,r["want"]): g=None if g is None or line is None else _cut(g,line)
+        if g is None or not g["resources"] or r["grant"]["fields"] and not g["fields"]: _end(s,n,"limited")
+        elif g!=r["grant"]: _put(s,n,grant=g,status="spent" if g["uses"] is not None and r["used"]>=g["uses"] else r["status"])
+
+
+# Requests
+
+def _put(s,n,**new): s["requests"]={**s["requests"],n:{**s["requests"][n],**new}}
+def _end(s,n,status): _put(s,n,status=status,grant=None)
+
+
+def _judge(s,space,by): return by==OWNER or by in s["approvers"].get(space,())
+
+
+def _expire(s):
+    for n,r in list(s["requests"].items()):
+        if r["status"] in OPEN:
+            until=_least(r["want"]["until"],(r["grant"] or {}).get("until"))
+            if until is not None and s["now"]>=until: _end(s,n,"expired")
+
+
+def _same(s,k):
+    """The request that a repeat belongs to: waiting, or granted and still exactly what was asked."""
+    for n,r in s["requests"].items():
+        if r["key"]==k and (r["status"]=="pending" or r["status"]=="granted" and r["grant"]==_cut(r["want"],r["want"])): return n
+
+
+def _apply(s,e):
+    want,n,k=e["want"],e["request"],key(e["want"])
+    if e["by"]!=want["subject"]: return "not_yours"
+    if n in s["numbers"]: return "known" if s["requests"][s["numbers"][n]]["key"]==k else "number_used"
+    if want["until"] is not None and s["now"]>=want["until"]: return "too_late"
+    first=_same(s,k)
+    s["numbers"]={**s["numbers"],n:first or n}
+    if first: return "merged"
+    s["requests"]={**s["requests"],n:dict(want=want,key=k,status="pending",grant=None,used=0,by=None)}
+    return "pending"
+
+
+def _find(s,e):
+    n=s["numbers"].get(e["request"])
+    return n,s["requests"].get(n)
+
+
+def _approve(s,e):
+    n,r=_find(s,e)
+    if not r: return "unknown"
+    if not _judge(s,r["want"]["space"],e["by"]) or e["by"]==r["want"]["subject"]: return "not_yours"
+    if r["status"] not in OPEN: return "closed"
+    if r["status"]!="pending": return "already"
+    if not _verified(s,r["want"]): return "unverified"
+    if not _within(s,r["want"]): return "over_limit"
+    _put(s,n,status="granted",grant=_cut(r["want"],r["want"]),by=e["by"])
+    return "granted"
+
+
+def _close(s,e):
+    """One no is enough, before or after any yes. Which of the two words was used makes no difference."""
+    n,r=_find(s,e)
+    if not r: return "unknown"
+    if not _judge(s,r["want"]["space"],e["by"]): return "not_yours"
+    if r["status"] not in OPEN: return "closed"
+    _end(s,n,"rejected" if r["status"]=="pending" else "revoked")
+    return s["requests"][n]["status"]
+
+
+def _withdraw(s,e):
+    n,r=_find(s,e)
+    if not r: return "unknown"
+    if e["by"]!=r["want"]["subject"]: return "not_yours"
+    if r["status"] not in OPEN: return "closed"
+    _end(s,n,"withdrawn")
+    return "withdrawn"
+
+
+# Limits, changed by whom they belong to
+
+def _limit(s,e):
+    mine={"owner":e["by"]==OWNER,"space":_judge(s,e["space"],e["by"]),"local":e["by"]==e["object"]}[e["layer"]]
+    if not mine: return "not_yours"
+    s["limits"]={**s["limits"],(e["layer"],e["space"],e["subject"],e["object"],e["action"]):e["allow"]}
+    _trim(s)
+    return "set"
+
+
+def _approvers(s,e):
+    if e["by"]!=OWNER: return "not_yours"
+    s["approvers"]={**s["approvers"],e["space"]:tuple(e["who"])}
+    return "set"
+
+
+def _lost(s,e):
+    """Found by the gateway itself, so no party can send it."""
+    if e["by"]!="gateway": return "not_yours"
+    x={(e["layer"],e["space"],e["object"])}
+    s["lost"]=s["lost"]|x if e["do"]=="lost" else s["lost"]-x
+    return "set"
+
+
+# Using a grant
+
+def _covers(r,q):
+    g=r["grant"]
+    return all(r["want"][k]==q[k] for k in ("space","subject","object","action")) and q["resource"] in g["resources"] and \
+        set(q["fields"])<=g["fields"] and bool(q["fields"])==bool(g["fields"])
+
+
+def answer(s,q):
+    """The one present answer. One whole grant has to cover the question; two halves are never put together."""
+    if q["action"] not in ACTIONS: return dict(allowed=False,reason="no_such_right",request=None)
+    if not _verified(s,q): return dict(allowed=False,reason="unverified",request=None)
+    found=[(r["grant"]["until"] is None,r["grant"]["until"] or 0,i,n) for i,(n,r) in enumerate(s["requests"].items()) if r["status"]=="granted" and _covers(r,q)]
+    if found: return dict(allowed=True,reason="granted",request=min(found)[3])
+    # No. Say what became of the latest request that asked for this.
+    for n,r in reversed(s["requests"].items()):
+        if _covers(dict(want=r["want"],grant=_cut(r["want"],r["want"])),q):
+            return dict(allowed=False,reason="limited" if r["status"]=="granted" else r["status"],request=n)
+    return dict(allowed=False,reason="never_asked",request=None)
+
+
+def _use(s,e):
+    u,q=e["use"],e["ask"]
+    if e["by"]!=q["subject"]: return "not_yours"
+    if u in s["uses"]: return "known" if s["uses"][u]["ask"]==q else "number_used"
+    a=answer(s,q)
+    # A refusal is written down as well. The same number is never judged a second time.
+    s["uses"]={**s["uses"],u:dict(ask=q,request=a["request"] if a["allowed"] else None,status="waiting" if a["allowed"] else "refused",why=a["reason"])}
+    if not a["allowed"]: return "refused"
+    r=s["requests"][a["request"]]
+    used=r["used"]+1
+    _put(s,a["request"],used=used,status="spent" if r["grant"]["uses"]==used else "granted")
+    return "waiting"
+
+
+def _stop(s):
+    """What was let in but not handed over ends with its grant. A later grant does not bring it back."""
+    for u,x in list(s["uses"].items()):
+        if x["status"]!="waiting": continue
+        r=s["requests"][x["request"]]
+        if r["status"] not in ("granted","spent") or not _covers(r,x["ask"]): s["uses"]={**s["uses"],u:{**x,"status":"stopped","why":r["status"]}}
+
+
+def _deliver(s,e):
+    u=s["uses"].get(e["use"])
+    if not u: return "unknown"
+    if e["by"]!=u["ask"]["object"]: return "not_yours"
+    if u["status"]!="waiting": return "closed"
+    if not _verified(s,u["ask"]): return "unverified"
+    s["uses"]={**s["uses"],e["use"]:{**u,"status":"delivered"}}
+    return "delivered"
+
+
+DO=dict(approvers=_approvers,limit=_limit,lost=_lost,found=_lost,apply=_apply,approve=_approve,reject=_close,revoke=_close,
+        withdraw=_withdraw,use=_use,deliver=_deliver,tick=lambda s,e:"ok")
+
+
+def step(state,event):
+    """A new state; the one given is never changed. An event that is not understood changes nothing but the history."""
+    s=dict(state)
+    if not _well(event): result="bad_event"
+    else:
+        s["now"]=max(s["now"],event["at"])      # A clock that goes back gives nobody more time.
+        _expire(s)
+        _stop(s)
+        result=DO[event["do"]](s,event)
+        _expire(s)
+        _stop(s)
+    s["history"]=s["history"]+(dict(event=event,result=result),)
+    return s,result
+
+
+def replay(events,state=None):
+    state=state or start()
+    for e in events: state,_=step(state,e)
+    return state
+
+
+def current(s):
+    """Everything that is allowed now, one line for each grant that counts."""
+    return [dict({k:r["want"][k] for k in ("space","subject","object","action")},request=n,resources=sorted(r["grant"]["resources"]),
+                 fields=sorted(r["grant"]["fields"]),until=r["grant"]["until"],left=None if r["grant"]["uses"] is None else r["grant"]["uses"]-r["used"])
+            for n,r in s["requests"].items() if r["status"]=="granted" and _verified(s,r["want"])]
