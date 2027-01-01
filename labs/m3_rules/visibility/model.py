@@ -11,6 +11,10 @@ import hashlib
 import json
 
 LIMITS = dict(targets=4, onward=2, replies=8, quota=32, members=8)
+# With forwarded messages marked, two hands are not enough: whoever could still pass a marked message on would know that it
+# had been passed exactly once. See RULES.md.
+LIMITS_MARKED = {**LIMITS, "onward": 3}
+DAY = 24 * 60       # minutes
 
 # The whole text of every refusal. No names, no numbers, nothing filled in.
 TEXT = {
@@ -22,17 +26,17 @@ TEXT = {
     "not_allowed": "你没有这项权限，没有保存。",
     "scope_denied": "不是每个人都获准看到，整条没有发出。",
     "loop": "不能转回给发来的人，也不能重复转给同一个人，整条没有发出。",
-    "onward_limit": "发来的人没有给这么多次转发，整条没有发出。",
+    "onward_limit": "这一条不能转，或者给的转发次数超过上限，整条没有发出。",
     "target_limit": "收件人超过上限，整条没有发出。",
     "reply_limit": "这段往来的回复次数已用完，没有保存。",
-    "quota_limit": "你发给对方的条数已用完，整条没有发出。",
+    "quota_limit": "你在 24 小时内发给对方的条数已用完，整条没有发出。",
     "member_limit": "成员已到上限，没有加入。",
 }
 FIELDS = {
     "approve": ({"what"}, set()), "withdraw": ({"what"}, set()),
     "send": ({"id", "to", "body"}, {"onward", "wake"}),
-    "forward": ({"id", "of"}, {"to", "room", "onward"}),
-    "reply": ({"id", "of", "body"}, {"onward"}),
+    "forward": ({"id", "of"}, {"to", "room", "pass_on"}),
+    "reply": ({"id", "of", "body"}, set()),
     "sign": ({"of"}, set()), "decline": ({"of"}, set()), "trace": ({"of"}, set()),
     "room": ({"id", "members"}, set()), "join": ({"room", "who"}, set()),
     "leave": ({"room"}, set()), "remove": ({"room", "who"}, set()),
@@ -77,16 +81,19 @@ class Leg:
 class Op:
     def __init__(self, seq, by, id, body, onward, room=None, re=None, via=None):
         self.seq, self.by, self.body, self.onward, self.room, self.re, self.via = seq, by, body, onward, room, re, via
-        self.name, self.legs, self.wake = by + ":" + id, {}, {}
+        self.name, self.legs, self.wake, self.pass_on = by + ":" + id, {}, {}, False
 
 
 class Model:
-    def __init__(self, people, approved=(), rooms=False, limits=None):
+    def __init__(self, people, approved=(), rooms=False, limits=None, mark_forwards=False):
         self.people, self.allow_rooms = list(people), rooms
-        self.limits = {**LIMITS, **(limits or {})}
+        # The one switch: does a recipient see that a message was forwarded? Never by whom before, nor how often.
+        self.mark_forwards = mark_forwards
+        self.limits = {**(LIMITS_MARKED if mark_forwards else LIMITS), **(limits or {})}
+        self.now = 0                                      # minutes, only moved by a "wait" step and never shown
         self.seq, self.ops, self.rooms, self.done = 0, [], {}, {}
         self.names = {}                                   # handle -> Op or Leg
-        self.sent = {}                                    # (by, to) or (by, room) -> own messages
+        self.sent = {}                                    # (by, to) or (by, room) -> times of own messages
         self.answers = {p: [] for p in self.people}       # what each person was told, in order
         self.approvals, self.approval_count = {}, 0
         for what in approved:
@@ -108,6 +115,9 @@ class Model:
         by, do = step.get("by"), step.get("do")
         if do in ("approve", "withdraw"):
             self.approve(step["what"]) if do == "approve" else self.approvals.pop(tuple(step["what"]), None)
+            return {"ok": True}
+        if do == "wait":
+            self.now += step["minutes"]
             return {"ok": True}
         need(by in self.people, "bad_request")
         try:
@@ -134,6 +144,8 @@ class Model:
                 need(type(v) is list and all(type(x) is str for x in v) and len(set(v)) == len(v) and (v or k == "wake"), "bad_request")
             elif k == "onward":
                 need(type(v) is int and v >= 0, "bad_request")
+            elif k == "pass_on":
+                need(type(v) is bool, "bad_request")
             else:
                 need(type(v) is str and v, "bad_request")
 
@@ -198,9 +210,13 @@ class Model:
 
     def spend(self, by, targets):
         """Own messages to the same counterpart only. A count shared with others would tell what the others do."""
-        need(all(self.sent.get((by, t), 0) < self.limits["quota"] for t in targets), "quota_limit")
+        need(all(self.recent(by, t) < self.limits["quota"] for t in targets), "quota_limit")
         for t in targets:
-            self.sent[by, t] = self.sent.get((by, t), 0) + 1
+            self.sent.setdefault((by, t), []).append(self.now)
+
+    def recent(self, by, to):
+        """Every message counts for 24 hours from the moment it was stored. Nothing else takes it off, no new approval either."""
+        return sum(at > self.now - DAY for at in self.sent.get((by, to), []))
 
     def waking(self, op, wake):
         # Being in a room, being mentioned or getting a message wakes nobody. This is its own approval.
@@ -241,11 +257,11 @@ class Model:
         need(onward <= self.limits["onward"], "onward_limit")
         return self.into_room(self.new(by, id, body, onward, room=room), wake)
 
-    def do_forward(self, by, id, of, to=None, room=None, onward=0):
+    def do_forward(self, by, id, of, to=None, room=None, pass_on=False):
         need((to is None) != (room is None) and (to is None or by not in to), "bad_request")
         leg = self.leg(by, of)
-        # Every pass leaves fewer passes. That alone ends every circle, and the one who passes knew the number before.
-        need(onward < leg.op.onward, "onward_limit")
+        # The one who passes knew before whether it can be passed on. Nobody is told how often.
+        need(leg.op.onward > 0, "onward_limit")
         if room is not None:
             self.member(by, room)
             targets = ["room " + room]
@@ -254,7 +270,8 @@ class Model:
         need(not (set(targets) & leg.passed) and leg.op.by not in targets and room != (leg.op.room or 0), "loop")
         need(len(leg.passed | set(targets)) <= self.limits["targets"], "target_limit")
         self.passing(by, leg, targets)
-        op = self.new(by, id, leg.op.body, onward, room=room, via=leg)
+        op = self.new(by, id, leg.op.body, self.left(leg, pass_on), room=room, via=leg)
+        op.pass_on = pass_on
         fit = lambda t: self.approved("forward", by, leg.name, t)
         if room is None:
             self.private(op, to, fit)
@@ -265,22 +282,30 @@ class Model:
         leg.passed |= {t for t in targets if room is not None or op.legs[t].delivered}
         return op
 
+    def left(self, leg, pass_on):
+        """Every pass leaves one pass less. That alone ends every circle. If none is left, the wish to let the next one pass
+        it on has no effect. The one who passes is not told, because that would tell how far the message had come."""
+        return leg.op.onward - 1 if pass_on else 0
+
     def passing(self, by, leg, targets):
         """Deliberately empty: whatever is known here beyond the leg itself must not decide."""
 
-    def do_reply(self, by, id, of, body, onward=0):
+    def do_reply(self, by, id, of, body):
+        # An answer cannot be forwarded. If it could, its reader would learn how many passes the question had left.
         leg = self.leg(by, of)
-        # An answer may not go further than the question, or a circle of answers would never end.
-        need(onward <= leg.op.onward, "onward_limit")
         if leg.op.room is not None:
-            return self.into_room(self.new(by, id, body, onward, room=leg.op.room, re=leg))
+            return self.into_room(self.new(by, id, body, 0, room=leg.op.room, re=leg))
         need(self.open(leg), "closed")
-        need(leg.thread["replies"] < self.limits["replies"], "reply_limit")
+        need(self.replies(leg.thread) < self.limits["replies"], "reply_limit")
         leg.thread["replies"] += 1
-        op = self.new(by, id, body, onward, re=leg)
+        op = self.new(by, id, body, 0, re=leg)
         to = self.back(leg)
         op.legs[to] = Leg(op, to, approval=leg.approval, thread=leg.thread)
         return self.keep(op)
+
+    def replies(self, thread):
+        """Never starts again, however long it has been. A new letter is a new thread."""
+        return thread["replies"]
 
     def open(self, leg):
         return self.live(leg.approval)
@@ -361,7 +386,7 @@ class Model:
         return handle(op.name if op.by == who else op.legs[who].name)
 
     def item(self, who, op, n):
-        out = {"n": n, "id": self.seen_as(who, op), "from": op.by, "body": op.body, "onward": op.onward}
+        out = {"n": n, "id": self.seen_as(who, op), "from": op.by, "body": op.body}
         if op.room is not None:
             out["room"] = op.room
         # A reference to something this person does not hold is left out, and the row looks like one that never had any.
@@ -371,7 +396,12 @@ class Model:
             out.update(self.receipt(op))
             if op.via and self.sees(who, op.via.op):
                 out["forward_of"] = handle(op.via.name)
+            # What this person chose, never what came of it further on.
+            out.update({"pass_on": op.pass_on} if op.via else {"onward": op.onward})
         else:
+            out["can_forward"] = op.onward > 0
+            if op.via and self.mark_forwards:
+                out["forwarded"] = True
             out["state"] = op.legs[who].state
         return out
 

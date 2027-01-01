@@ -1,4 +1,5 @@
 """python3 -IB test_visibility.py -v   (standard library only, no network, no files written)"""
+import copy
 import itertools
 import json
 from pathlib import Path
@@ -7,17 +8,22 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import leaks
-from model import LIMITS, TEXT, Model, encoded, handle
+import readable
+from model import LIMITS, LIMITS_MARKED, TEXT, Model, encoded, handle
 
-BOOK = json.loads((Path(__file__).resolve().parent / "cases.json").read_text())
+HERE = Path(__file__).resolve().parent
+BOOK, PREVIEW = [json.loads((HERE / f).read_text()) for f in ("cases.json", "preview-groups.json")]
 
 
 def build(case, model=Model):
-    return model(case["people"], case["approved"], rooms=case.get("rooms", False), limits=case.get("limits"))
+    return model(case["people"], case["approved"], rooms=case in PREVIEW["cases"], limits=case.get("limits"),
+                 mark_forwards=case.get("mark_forwards", False))
 
 
 def line(item):
-    return f"{item['from']}: {item['body']}" + (" ↩" if "re" in item else "")
+    marks = [("re" in item, "回复"), ("forwarded" in item, "转发"), (item.get("can_forward"), "可再转"), ("forward_of" in item, "自己转发的"),
+             (item.get("state") == "unknown", "还没签收"), (item.get("state") == "refused", "已拒收")]
+    return f"{item['from']}: {item['body']}" + "".join(f"（{word}）" for on, word in marks if on)
 
 
 def shortened(answer):
@@ -36,9 +42,12 @@ def shortened(answer):
 def faults(case, model=Model):
     """What of this case does not come out as written. Empty is a pass."""
     out, m = [], build(case, model)
+    # Seeing nothing has to be written down as well. Nobody may be left out.
+    if set(case["see"]) != set(case["people"]):
+        out.append(f"people {sorted(set(case['people']) ^ set(case['see']))} are missing or unknown in 'see'")
     for n, step in enumerate(case["steps"]):
         got = shortened(m.step(step))
-        # A step without a word about its outcome is expected to go through.
+        # A step without "expect" has to go through. Nothing more is checked about its answer.
         want = step.get("expect", {})
         if "error" in got and "error" not in want:
             out.append(f"step {n}: refused {got['error']}")
@@ -51,35 +60,74 @@ def faults(case, model=Model):
         other, instead = build(case, model), twin.get("instead", {})
         for n, step in enumerate(case["steps"]):
             if n not in twin["without"]:
-                other.step(instead.get(str(n), step))
+                new = instead.get(str(n), step)
+                for s in new if isinstance(new, list) else [new]:
+                    other.step(s)
         if encoded(m.view(twin["who"])) != encoded(other.view(twin["who"])):
-            out.append(f"{twin['who']} can tell that steps {twin['without']} happened")
+            out.append(f"{twin['who']} can tell the twin with {sorted(instead)} instead and without {twin['without']}")
     return out
 
 
 class Cases(unittest.TestCase):
+    """What is to be judged now. Without a word about groups."""
     def test_every_case(self):
         for case in BOOK["cases"]:
             with self.subTest(case["id"]):
                 self.assertEqual(faults(case), [])
 
-    def test_the_book_is_sound(self):
-        ids = [c["id"] for c in BOOK["cases"]]
-        self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(BOOK["limits"], LIMITS)
-        for case in BOOK["cases"]:
+    def test_the_books_are_sound(self):
+        every = BOOK["cases"] + PREVIEW["cases"]
+        for key in ("id", "no"):
+            self.assertEqual(len(every), len({c[key] for c in every}))
+        self.assertEqual([c["no"] for c in PREVIEW["cases"]], [18, 19, 20, 21, 22])
+        self.assertEqual((BOOK["for_acceptance"], PREVIEW["for_acceptance"]), (True, False))
+        for book in (BOOK, PREVIEW):
+            self.assertEqual((book["limits"], book["limits_when_marked"]), (LIMITS, LIMITS_MARKED))
+        for case in every:
             self.assertTrue(any("expect" in s for s in case["steps"]), case["id"])
             for twin in case.get("twins", []):
                 # The observer's own steps are never among the hidden ones.
                 self.assertFalse([n for n in twin["without"] if case["steps"][n].get("by") == twin["who"]], case["id"])
+        # Nobody gets a group by way of the cases to be judged, apart from the one that is refused.
+        self.assertEqual([c["no"] for c in BOOK["cases"] if any(s["do"] == "room" for s in c["steps"])], [4])
         # Every reason that can be given is shown at least once.
-        used = {s.get("expect", {}).get("error") for c in BOOK["cases"] for s in c["steps"]}
+        used = {s.get("expect", {}).get("error") for c in every for s in c["steps"]}
         self.assertEqual(set(TEXT) - used, {"member_limit"})
+
+    def test_leaving_anybody_out_fails(self):
+        for case in BOOK["cases"] + PREVIEW["cases"]:
+            for who in case["people"]:
+                less = copy.deepcopy(case)
+                del less["see"][who]
+                self.assertTrue([f for f in faults_of(less, case) if "missing" in f], (case["id"], who))
+
+    def test_the_readable_pages_are_up_to_date(self):
+        for name, text in readable.pages().items():
+            self.assertEqual((HERE / name).read_text(), text, name + ": run readable.py")
 
     def test_every_broken_rule_fails_a_case(self):
         for broken in leaks.ALL:
             with self.subTest(broken.__name__):
-                self.assertTrue([c["id"] for c in BOOK["cases"] if faults(c, broken)])
+                book = PREVIEW if broken in leaks.ONLY_ROOM else BOOK
+                self.assertTrue([c["id"] for c in book["cases"] if faults(c, broken)])
+
+
+class PreviewGroups(unittest.TestCase):
+    """Rules ahead of their time. A pass or a failure here says nothing about what is to be judged now."""
+    def test_every_preview_case(self):
+        for case in PREVIEW["cases"]:
+            with self.subTest(case["id"]):
+                self.assertEqual(faults(case), [])
+
+
+def faults_of(changed, original):
+    """Runs a changed copy under the same conditions as the original."""
+    book = PREVIEW if original in PREVIEW["cases"] else BOOK
+    book["cases"].append(changed)
+    try:
+        return faults(changed)
+    finally:
+        book["cases"].pop()
 
 
 def parties(name, room_of):
@@ -88,9 +136,10 @@ def parties(name, room_of):
     return {op.split(":")[0], to}
 
 
-def purged(who, steps, told):
+def purged(who, steps, told, marked=False):
     """The same history for somebody who was alone with the own counterparts: only steps this person is a party to, and a
-    message whose source is hidden becomes one written by hand. `told` says which steps of the full history went through."""
+    message whose source is hidden becomes one written by hand. Where forwarding is marked, its source becomes a letter from a
+    stranger instead, so that nothing about the real source can be left. `told` says which steps of the full history went through."""
     out = []
     for step, answer in zip(steps, told):
         do, by = step["do"], step.get("by")
@@ -109,7 +158,14 @@ def purged(who, steps, told):
                 out.append(step)
         elif do in ("send", "forward") and who in step["to"] and answer["to"][who].get("why") != "not_available":
             body = step.get("body") or answer["body"]
-            out.append({"by": by, "do": "send", "id": step["id"], "to": [who], "body": body, "onward": step.get("onward", 0)})
+            further = answer.get("left", step.get("onward", 0))
+            if do == "forward" and marked:
+                # One pass, from somebody nobody here knows, with other numbers of passes wherever the reader can do the same.
+                out += [{"by": "z", "do": "send", "id": step["id"], "to": [by], "body": body, "onward": 3 if further else 1},
+                        {"do": "approve", "what": ["forward", by, f"z:{step['id']}>{by}", who]},
+                        {"by": by, "do": "forward", "id": step["id"], "of": f"z:{step['id']}>{by}", "to": [who], "pass_on": further > 0}]
+            else:
+                out.append({"by": by, "do": "send", "id": step["id"], "to": [who], "body": body, "onward": further})
     return out
 
 
@@ -121,9 +177,9 @@ MOVES = [
     {"by": "a", "do": "send", "id": "q", "to": ["b"], "body": "一", "onward": 2},
     {"by": "a", "do": "send", "id": "w", "to": ["b", "c"], "body": "二", "onward": 1},
     {"by": "b", "do": "send", "id": "p", "to": ["c", "a"], "body": "三", "onward": 1},
-    {"by": "b", "do": "forward", "id": "f", "of": "a:q>b", "to": ["c", "d"], "onward": 1},
+    {"by": "b", "do": "forward", "id": "f", "of": "a:q>b", "to": ["c", "d"], "pass_on": True},
     {"by": "b", "do": "forward", "id": "k", "of": "a:w>b", "to": ["c"]},
-    {"by": "c", "do": "forward", "id": "g", "of": "b:f>c", "to": ["a"]},
+    {"by": "c", "do": "forward", "id": "g", "of": "b:f>c", "to": ["a"], "pass_on": True},
     {"by": "c", "do": "forward", "id": "h", "of": "a:w>c", "to": ["d"]},
     {"by": "b", "do": "reply", "id": "r", "of": "a:q>b", "body": "四"},
     {"by": "c", "do": "reply", "id": "r", "of": "b:f>c", "body": "五"},
@@ -138,14 +194,15 @@ GUESSES = ["a:q", "a:q>b", "a:w", "a:w>b", "a:w>c", "b:p", "b:p>c", "b:p>a", "b:
            "c:g", "c:g>a", "c:h>d", "b:r>a", "c:r", "c:r>b", "c:s>a", "a:none"]
 
 
-def play(model, steps):
+def play(model, steps, marked=False):
     """Runs the steps. Everybody signs for everything at once, so that short histories get far."""
     # Two targets at most, so that these short histories do reach the limit.
-    m, told = model(PEOPLE, APPROVED, limits={"targets": 2}), []
+    m, told = model(PEOPLE + ["z"], APPROVED + [["send", "z", p] for p in PEOPLE], limits={"targets": 2},
+                    mark_forwards=marked), []
     for step in steps:
         answer = m.step(step)
         op = m.ops[-1] if m.ops and "by" in step and m.ops[-1].name == step["by"] + ":" + step.get("id", "") else None
-        told.append({**answer, **({"body": op.body} if op else {})})
+        told.append({**answer, **({"body": op.body, "left": op.onward} if op else {})})
         if op:
             for leg in op.legs.values():
                 if leg.delivered: leg.state = "signed"
@@ -156,18 +213,18 @@ def seen(m, who):
     return encoded(dict(m.view(who), asked=[m.step({"by": who, "do": "trace", "of": g}) for g in GUESSES]))
 
 
-def interference(model, longest, stop=False):
+def interference(model, longest, stop=False, marked=False):
     """Compares the full history with the purged one for every order of moves and every person. -> (compared, differences)"""
     compared, found, known = 0, [], {}
     for size in range(1, longest + 1):
         for steps in itertools.permutations(MOVES, size):
-            m, told = play(model, steps)
+            m, told = play(model, steps, marked)
             views = {who: seen(m, who) for who in PEOPLE}
             for who in PEOPLE:
                 # Many histories leave the same rest. It is played once.
-                rest = purged(who, steps, told)
+                rest = purged(who, steps, told, marked)
                 key = who + encoded(rest)
-                if key not in known: known[key] = seen(play(model, rest)[0], who)
+                if key not in known: known[key] = seen(play(model, rest, marked)[0], who)
                 compared += 1
                 if views[who] != known[key]:
                     found.append((who, steps))
@@ -187,6 +244,79 @@ class Private(unittest.TestCase):
         for broken in leaks.INTERFERING:
             with self.subTest(broken.__name__):
                 self.assertTrue(interference(broken, 4, stop=True)[1])
+
+
+class Marked(unittest.TestCase):
+    """The same with the switch on: the mark itself may be seen, and nothing behind it."""
+    def test_nobody_can_tell_what_is_behind_the_mark(self):
+        compared, found = interference(Model, 4, marked=True)
+        print(f"\n    private network, marked: {compared} comparisons", file=sys.stderr)
+        self.assertEqual(found[:1], [])
+
+    def test_every_leak_is_found(self):
+        for broken in leaks.INTERFERING_MARKED:
+            with self.subTest(broken.__name__):
+                self.assertTrue(interference(broken, 4, stop=True, marked=True)[1])
+
+
+def conclusions(model, marked, onward):
+    """Every way one letter can reach c through b: written by b, or passed on before, with every number of passes the author
+    may give and every choice of those between. c tries to pass it on, and so finds out all that can be found out.
+    -> what c, and what b, ended up seeing: the numbers of passes that fit it."""
+    for_c, for_b = {}, {}
+    for hops in range(onward + 1):
+        chain = (["x1", "x2", "x3", "x4"][:hops - 1] if hops else []) + (["a"] if hops else [])
+        chain += ["b", "c"]       # Whoever hands it to b is always a. Only what lies before that differs.
+        for first in range(onward + 1):
+            for choices in itertools.product([False, True], repeat=hops):
+                m = model(["a", "b", "c", "d", "x1", "x2", "x3", "x4"], [["send", x, y] for x, y in zip(chain, chain[1:])] + [["send", "c", "d"]],
+                          limits={"onward": onward}, mark_forwards=marked)
+                m.approved = lambda *what, m=m: what[0] == "forward" or what in m.approvals
+                # Every letter has the same id, or the id would tell the way.
+                m.step({"by": chain[0], "do": "send", "id": "l", "to": [chain[1]], "body": "信", "onward": first})
+                through = True
+                for n, choice in enumerate(choices, 1):
+                    of = f"{chain[n-1]}:l>{chain[n]}"
+                    m.step({"by": chain[n], "do": "sign", "of": of})
+                    got = m.step({"by": chain[n], "do": "forward", "id": "l", "of": of, "to": [chain[n+1]], "pass_on": choice})
+                    through = through and "error" not in got
+                if not through: continue
+                m.step({"by": "c", "do": "sign", "of": "b:l>c"})
+                m.step({"by": "c", "do": "forward", "id": "t", "of": "b:l>c", "to": ["d"], "pass_on": True})
+                m.step({"by": "d", "do": "sign", "of": "c:t>d"})
+                m.step({"by": "d", "do": "reply", "id": "r", "of": "c:t>d", "body": "答"})
+                for_c.setdefault(encoded(m.view("c")), set()).add(hops)
+                if hops:
+                    for_b.setdefault(encoded(m.view("b")), set()).add(hops - 1)
+    return for_c, for_b
+
+
+def gives_away(model, marked, onward):
+    """True if some reader can be sure how often the letter was passed on, or, without the mark, whether it was at all."""
+    for_c, for_b = conclusions(model, marked, onward)
+    if marked:
+        return any(len(fits) < 2 for fits in [*for_c.values(), *for_b.values()] if 0 not in fits)
+    return any(0 not in fits or len(fits) < 2 for fits in [*for_c.values(), *for_b.values()])
+
+
+class Passes(unittest.TestCase):
+    """Can a reader work out from 'can be passed on' where a letter has been?"""
+    def test_not_with_the_limits_in_use(self):
+        self.assertFalse(gives_away(Model, False, LIMITS["onward"]))
+        self.assertFalse(gives_away(Model, True, LIMITS_MARKED["onward"]))
+
+    def test_two_passes_are_too_few_with_the_mark(self):
+        # A marked letter that can still be passed on must then be on its first pass. This is why the limit is three.
+        self.assertTrue(gives_away(Model, True, 2))
+        for_c, _ = conclusions(Model, True, 2)
+        self.assertIn({1}, for_c.values())
+
+    def test_a_number_gives_it_away(self):
+        # The first version showed the number: the highest one proved that nothing was upstream.
+        self.assertTrue(gives_away(leaks.ShowsRemaining, False, LIMITS["onward"]))
+        for broken in leaks.COUNTING:
+            with self.subTest(broken.__name__):
+                self.assertTrue(gives_away(broken, True, LIMITS_MARKED["onward"]))
 
 
 class Rooms(unittest.TestCase):
@@ -230,10 +360,10 @@ class Flow(unittest.TestCase):
             # Nothing of a refused message is left anywhere but in the answer to the one who asked.
             self.assertEqual(len(m.view("t0")["messages"]), limit + 1)
 
-    def circle(self, model, onward, rounds=40):
+    def circle(self, model, onward, marked=False, rounds=40):
         """Three who pass on everything they get to everybody else as often as they are allowed. -> messages sent"""
         ring = ["a", "b", "c"]
-        m = model(ring, [["send", x, y] for x in ring for y in ring if x != y], limits={"onward": onward, "quota": 10**9})
+        m = model(ring, [["send", x, y] for x in ring for y in ring if x != y], limits={"onward": onward, "quota": 10**9}, mark_forwards=marked)
         m.approved = lambda *what: what[0] == "forward" or what in m.approvals
         m.step({"by": "a", "do": "send", "id": "0", "to": ["b"], "body": "转", "onward": onward})
         done, n = 0, 0
@@ -244,15 +374,15 @@ class Flow(unittest.TestCase):
                 for leg in list(op.legs.values()):
                     leg.state = "signed"
                     for to in ring:
-                        for left in range(onward, -1, -1):       # Greedy: ask for the most, then for less.
-                            n += 1
-                            if to != leg.to and "error" not in m.step({"by": leg.to, "do": "forward", "id": str(n), "of": leg.name, "to": [to], "onward": left}): break
+                        n += 1
+                        if to != leg.to: m.step({"by": leg.to, "do": "forward", "id": str(n), "of": leg.name, "to": [to], "pass_on": True})
             if len(m.ops) > 5000: return None
         return None
 
     def test_every_circle_stops(self):
-        sizes = [self.circle(Model, n) for n in range(5)]
-        self.assertEqual(sizes, [1, 2, 3, 4, 5])     # Three people, never back to the sender: one way on each time.
+        for marked in (False, True):
+            sizes = [self.circle(Model, n, marked) for n in range(5)]
+            self.assertEqual(sizes, [1, 2, 3, 4, 5])     # Three people, never back to the sender: one way on each time.
         self.assertIsNone(self.circle(leaks.EndlessForward, 2))
 
     def test_answers_in_any_order_with_one_branch_lost(self):
