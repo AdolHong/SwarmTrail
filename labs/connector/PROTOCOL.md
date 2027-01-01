@@ -1,6 +1,6 @@
 # 触发授权与答复：协议增补
 
-在 M2 的[本地签发协议](../workers-inbox/LOCAL-ISSUER.md)上增加一件事：信可以请求交给对方的助手，由对方网关放行一次。收发限额见[另一页](../workers-inbox/LIMITS.md)。`say` 多了一个必填字段 `auto`，其余原有操作的请求和答复没有改。
+在 M2 的[本地签发协议](../workers-inbox/LOCAL-ISSUER.md)上增加一件事：信可以请求交给对方的助手，由对方网关放行一次。许可见 [GRANTS.md](../workers-inbox/GRANTS.md)，收发限额见 [LIMITS.md](../workers-inbox/LIMITS.md)。`say` 多了一个必填字段 `auto`，其余原有操作的请求和答复没有改。
 
 **版本是 `0.4`。** 两端和网关必须同版，不同就拒绝，不做任何改动。已有的 `0.2` 配对要重新部署并重新配对。`0.3` 没有使用，因为现有测试用它代表「另一个版本」。
 
@@ -14,7 +14,7 @@
 
 处理方式由网关收信时固定，之后不能改。同一编号换一种处理方式再发，得到 `key_conflict`。来信只能选处理方式，不能选会话、助手、上限或权限。
 
-网关收信时就查发信方有没有对应的权限，以及唤醒的限额。没有权限、超出限额或被暂停时，信照常投递，请求记为 `refused`，并在同一个答复里告诉发信方原因。以后再授权、恢复或放宽，都不补。
+网关收信时先查发信方有没有留言许可，没有就不收，答复 403 `no_grant`，带 `next`（`null`）和 `whose`（`receiver`）。再查唤醒有没有对应的权限，以及限额。没有权限、超出限额或被暂停时，信照常投递，请求记为 `refused`，并在同一个答复里告诉发信方原因。以后再授权、恢复或放宽，都不补。
 
 ## 谁写的
 
@@ -39,8 +39,12 @@
 | `request` | 发信方 | `say` 的全部字段，加 `wants` | `note`：和 `say` 的答复相同。`request`：见下一行 |
 | `requests` | 双方 | `keys`，最多 50 个 | 每个编号一项：`key,id,wants,to`，`to` 里是 `endpoint,state,right,at,reason,next,whose`，见[原因](#没有唤醒的原因)。查不到的只有 `key` 和 `state:"unknown"` |
 | `rights` | 双方 | 无 | `now` 和与自己有关的有效权限 `id,sender,receiver,kind,since` |
-| `allow` | 收信方 | `sender,kind,code` | `sender,kind,id,since,now`。已有权限时返回原来那一份 |
-| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted`，后两个是这份权限下停下的和早已放行的封数 |
+| `allow` | 收信方 | `sender,kind,code` | `sender,kind,id,since,now`。已有权限时返回原来那一份，不改它的期限和次数 |
+| `grants` | 双方 | `before`，上一页最后的编号或 `null` | `now,grants,more`，与自己有关的申请和许可，新的在前 |
+| `grant` | 双方 | `id` | 一份的内容、版本、经过、交出几次和依据 |
+| `grant_ask` | 发信方 | `id,object,action,resources,until,uses` | `now,result,grant` |
+| `grant_decide` | 收信方，撤回是发信方 | `id,decision,code`。`decision` 是 `approve`、`reject`、`revoke`、`withdraw`。批准唤醒时 `code` 是撤销码，其他时候必须是 `null` | `now,result,grant` |
+| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted`，后两个是收回的权限下停下的和早已放行的封数 |
 | `permit` | 收信方 | `id,claim` | `id,wants,state,right,at,claim` |
 | `limit` | 双方 | `other,way,action,most` | `now,rule,stopped`。`rule` 是 `other,way,action,most,before,since`，`stopped` 是随暂停停下的封数 |
 | `limits` | 双方 | 无 | `now,general,rules,changes,used`：总限额、自己设的、自己最近 50 次改动、最近 24 小时用了多少 |
@@ -69,7 +73,9 @@
 
 ## 权限
 
-- 按「发信方、收信方、处理方式」各存一份，有编号和起始时间。只有收信方能给和收回，只管发给自己的信。
+- 权限就是 [GRANTS.md](../workers-inbox/GRANTS.md) 里的唤醒许可，只有一套记录。`allow` 给的直到撤销、不限次数。发信方申请、所有者批准的可以带期限和次数，用完或到期就停。
+- 只有收信方能给和收回，只管发给自己的信。同一种处理可以有几份许可，先用先到期的。`disallow` 全部收回。
+- Connector 只看信是不是在本机启用之后收下的，不认某一份许可的编号。所以所有者后来批准的也有效。
 - 收回时，等着放行的请求在同一步里全部停下。信照常投递，也照常能回复。
 - 收回后再给，是新编号。旧信不补。这与审批规则里「唤醒」的做法一致。
 - 给权限必须带**配对时抄下的撤销码**，由网关先核对再写入。核对和试错次数与撤销电脑、更换撤销码共用：每台电脑一小时内错 5 次就锁住，锁住期间对的也不收。码不对时，两边都不改。
@@ -100,7 +106,7 @@
 
 ## 答复发回
 
-- 答复是普通的 `say`，`in_reply_to` 和 `auto` 都是原信。它不带处理方式，所以不会触发对方的助手。
+- 答复是普通的 `say`，`in_reply_to` 和 `auto` 都是原信。它不带处理方式，所以不会触发对方的助手。它也要有发给对方的留言许可，没有就不发、不补，原因写在 `connect status` 里。
 - 编号由配对、本机身份和原信编号算出，每次都一样。网关对一个编号只收一次，所以同一封信最多一条自动答复，本机记录还原后也一样。
 - 发出后没有回音，只用这个编号查询，不再发。查到了记「已发回」，查不到就一直显示「可能已发出」。
 - 只有确定已交出、并且归属对得上的最终答复**恰好一份**，才发回。没有、不止一份、是空的、超过 4000 字或结果不明，都不发，也不截断。

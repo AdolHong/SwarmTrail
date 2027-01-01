@@ -2,6 +2,8 @@
 
 一对之间一天能发多少，一段往来能回几次，什么时候可以唤醒助手，都由网关按自己的记录判断。代码是 [`src/limits.mjs`](src/limits.mjs)，由 [`src/mailbox.mjs`](src/mailbox.mjs) 调用。协议见 [PROTOCOL.md](../connector/PROTOCOL.md)。
 
+**先问许可，再问限额。** 能不能发由 [GRANTS.md](GRANTS.md) 管，没有许可时不会走到这里。
+
 **只限制通信。** 模型花多少钱、用什么工具，由助手那一边管。网关看不到，也不声称能限制。
 
 数值先按这个做，有使用数据再调。除标明「新定」的以外，都来自[多方规则](../m3_rules/visibility/RULES.md#4-什么时候停)。
@@ -85,11 +87,11 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 |---|---|---|
 | `constructor` | 建表之后 | `prepare` |
 | `fetch` | 处理操作之前，**单独一个** `whole` | `steady`。请求后来被拒，这一步也要留下 |
-| `store`（`say` 和 `request` 共用） | 查完同一编号、能否回复和 200 封总数之后，写信之前 | `judge`。不通过就答复 429，带 `next` 和 `whose`，什么都不写 |
+| `store`（`say` 和 `request` 共用） | 查完同一编号、能否回复、留言许可和 200 封总数之后，写信之前 | `judge`。不通过就答复 429，带 `next` 和 `whose`，什么都不写 |
 | 同上，同一个 `whole` | 写完信、投递和请求之后 | `enter` |
 | `drop` | 删信之前 | `forget` |
 | `sweep` | 配对结束 30 天后 | 清空 `rules` |
-| `limit` | 一个 `whole` | `restrict`。暂停时在同一步里停下等着的请求 |
+| `limit` | 一个 `whole` | `restrict`。暂停时在同一步里用 `grants.pause` 停下等着的请求，许可还在 |
 | `limits` | 只读 | `overview` |
 
 - **`judge`、写信、`enter` 在同一个 `whole` 里，中间没有 `await`。** 分开写，同时到达的两封会都拿到最后一个位置。
