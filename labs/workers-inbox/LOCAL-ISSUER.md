@@ -54,6 +54,7 @@
 | `trail pair inbox` | 本机已收到的留言 |
 | `trail pair pending` | 还没有结果的留言，不联网 |
 | `trail pair receipt 编号` | 查一条的结果，不重发 |
+| `trail pair diagnose [编号]` | 只读检查卡在哪里和下一步。给程序用的 `--json` 和退出码见[命令行说明](CLI.md) |
 | `trail pair cancel 编号` | 取消还没签收的 |
 | `trail pair desk` | 在浏览器里收发，只监听本机。能不能写和命令行是同一个结论（`shown.py` 的 `barred`），提交前再核一次 |
 

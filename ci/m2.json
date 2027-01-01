@@ -803,6 +803,24 @@
     ]
    },
    {
+    "file": "test_machine.py",
+    "seconds": 90,
+    "cases": [
+     "Machine.test_every_state_of_a_note_has_its_own_word_code_and_gaps",
+     "Machine.test_the_reply_comes_back_by_the_original_number_and_by_no_other",
+     "Machine.test_what_nobody_knows_is_unknown_without_a_guess_and_looks_the_same",
+     "Machine.test_a_question_without_an_answer_keeps_the_last_fact_and_says_why",
+     "Machine.test_an_interrupted_sending_is_unknown_or_plainly_not_sent",
+     "Machine.test_wrong_arguments_never_repeat_what_was_typed",
+     "Machine.test_the_peer_and_what_stands_in_the_way",
+     "Machine.test_the_diagnosis_for_a_person_and_the_old_words_and_codes",
+     "Machine.test_another_command_in_progress_is_busy_and_an_accident_is_named_without_its_words",
+     "Machine.test_every_refusal_of_the_gateway_is_in_the_table_and_has_words",
+     "Machine.test_the_page_has_the_same_tables",
+     "Machine.test_the_rules_themselves_notice_when_they_are_broken"
+    ]
+   },
+   {
     "file": "test_real.py",
     "seconds": 240,
     "cases": [
@@ -1010,6 +1028,20 @@
      "三次写入都由各自的 yes 发出，打开入口之前从外面连不上。": 1,
      "三次写入、配对、双向收发和撤销连成一场，走的是同一个 https 网址": 1,
      "替身之外的网络请求 0。": 1
+    }
+   },
+   {
+    "file": "local_cli.py",
+    "seconds": 180,
+    "cases": [
+     "another program asks, gets its answer by the original number and leaves no trace by looking"
+    ],
+    "marks": {
+     "找对象、发出、签收、回复、按原号取回走通。": 1,
+     "示例程序走通。": 1,
+     "查询和被拒绝的命令没有产生新写入，重复查询一致。": 1,
+     "网关停止和重启以后，按原号取回同一条回复，没有多写。": 1,
+     "撤销和重新配对以后，旧号仍只能查，结果不变。": 1
     }
    }
   ],

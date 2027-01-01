@@ -17,8 +17,8 @@ from studio.original import when
 from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk")),
-       "desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","pair","page","pairdesk","machine")),
+       "examples/ask.py","desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
 
@@ -55,9 +55,10 @@ def twice(end):
     return "" if Letters(end).barred else TWICE
 
 
-def say(end,text,reply=None,ttl=None,yes=False):
+def say(end,text,reply=None,ttl=None,yes=False,only=None):
     """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
-    asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter."""
+    asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter. `only`: the one computer
+    that may get it. Nothing goes out if anybody else would, or if there is no such computer."""
     try:
         need(text.strip() and len(text)<=LONGEST,"bad_body")
         need(ttl is None or 5<=ttl<=MOST,"bad_ttl")
@@ -73,6 +74,7 @@ def say(end,text,reply=None,ttl=None,yes=False):
         barred=Letters(end).barred
         need(not barred,barred)
         to=[e for e in view["endpoints"] if e["endpoint"]!=view["me"] and not e["revoked"]]
+        need(only is None or [e["identity"] for e in to]==[only],"recipient_unavailable")
         if shown.doubled(text): provision.trace("同样内容的上一条结果不明，可能已经入库。这次会另发一条新的，对方可能收到两条。")
         if not yes:
             provision.trace("收件  "+"、".join(called(e["identity"])+("" if e["online"] else "，离线") for e in to)+
@@ -83,7 +85,7 @@ def say(end,text,reply=None,ttl=None,yes=False):
     except Error as e:
         if getattr(e,"key",None):
             held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+twice(end)+"（"+str(e)+"）",e.status)
-            held.kept=True
+            held.kept,held.key,held.code=True,e.key,str(e)
             raise held from None
         raise
     return dict(key=key,id=end.rows("SELECT id FROM sent WHERE key=?",key)[0]["id"])
@@ -196,8 +198,17 @@ def processing(op):
         raise Error("本机正在处理其他操作，"+action+"。请稍后重试。（already_starting）",exc.status) from None
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self,message):
+        """The usual words may repeat what was typed, a text too. A program that asked for JSON gets the code alone."""
+        if "--json" in sys.argv:
+            from studio import machine
+            raise SystemExit(machine.misused())
+        super().error(message)
+
+
 def run():
-    parser=argparse.ArgumentParser(prog="./trail pair",description="两台电脑配对一次，一直有效，直到撤销其中一台。")
+    parser=Parser(prog="./trail pair",description="两台电脑配对一次，一直有效，直到撤销其中一台。")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("setup",help=argparse.SUPPRESS)
     sub.add_parser("cleanup",help=argparse.SUPPRESS)
@@ -212,26 +223,33 @@ def run():
     sub.add_parser("start",help="上线，在后台收信")
     sub.add_parser("stop",help="下线，配对不变")
     sub.add_parser("autostart",help="登录后自动上线，默认关").add_argument("on",choices=("on","off"))
-    sub.add_parser("status",help="两台电脑、连接和撤销情况")
+    reads=[sub.add_parser("status",help="两台电脑、连接和撤销情况")]
     out=sub.add_parser("revoke",help="撤销一台电脑，要输入撤销码")
     out.add_argument("which",nargs="?",choices=(issued.MAC,issued.OTHER))
     sub.add_parser("recode",help="Mac：用旧撤销码换一个新的")
     sub.add_parser("desk",help="在浏览器里收发")
-    sub.add_parser("inbox",help="查看本机已收到的留言")
-    sub.add_parser("pending",help="查看还没有结果的留言和编号，不联网")
-    sub.add_parser("receipt",help="按编号查本机写的留言，不重发").add_argument("key")
+    reads+=[sub.add_parser("inbox",help="查看本机已收到的留言"),sub.add_parser("pending",help="查看还没有结果的留言和编号，不联网"),
+            sub.add_parser("receipt",help="按编号查本机写的留言，不重发")]
+    reads[-1].add_argument("key")
+    reads.append(sub.add_parser("diagnose",help="只读检查卡在哪里和下一步。给出编号就只看那一条"))
+    reads[-1].add_argument("key",nargs="?")
     sub.add_parser("cancel",help="按编号取消还没签收的留言").add_argument("key")
     note=sub.add_parser("say",help="给对方留言")
     note.add_argument("text")
     note.add_argument("--reply",nargs="?",const="",help="回复收件箱里的一条，填编号开头至少 4 位")
     note.add_argument("--ttl",type=int,help="网关存下后保留的秒数，5 到 2592000，默认 30 天")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
+    note.add_argument("--to",help="只发给这一台，填 pair status 里括号中的名字。对不上就不发")
+    for x in (*reads,note): x.add_argument("--json",action="store_true",help="输出一行 JSON，退出码按 CLI.md 的表")
     args=parser.parse_args()
     if not link.ISOLATED and (args.op=="discard" or args.op in ("install","update","bundle","join","approve","accept","inspect") and not real.OPEN):
         raise Error("discard_closed" if args.op=="discard" else "unbound_write")
     if args.op=="desk":
         from studio.pairdesk import serve
         return serve(config())
+    if args.op=="diagnose" or getattr(args,"json",False):
+        from studio import machine
+        raise SystemExit(machine.main(args))
     with returning(args),processing(args.op):
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
@@ -267,7 +285,7 @@ def run():
         elif args.op=="pending": result=pending()
         elif args.op=="receipt": result=receipt(args.key)
         elif args.op=="cancel": result=cancel(args.key)
-        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes)
+        else: result=say(Endpoint(config()),args.text,args.reply,args.ttl,args.yes,args.to)
     print(result if isinstance(result,str) else encoded(result))
 
 
@@ -362,6 +380,10 @@ ISSUED={
     "revoked":told(LINUX,[],"revoked"),      # Only for a grant that is taken in on Linux. Everywhere else see concluded().
     "reply_unavailable":"不能确定要回复哪一封，没有保存，也没有发出，也没有改成新留言。请先用 pair inbox 核对编号，--reply 后面填编号开头至少 4 位。只能回复这台电脑已经签收、没有待核的来信。",
     "no_recipient":told(MAC,[],"no_recipient"),
+    "recipient_unavailable":"这次配对里没有能收信的这个对象，没有发出，也没有保存。请用 pair status 核对名字。",
+    "confirm_required":"程序调用时要加 --yes，表示收件人和内容已经由调用方核对。没有发出，也没有保存。",
+    "not_original":"这是一条来信、回复或网关消息的编号，不是原号，没有查询。请用发送时返回的 key。",
+    "bad_arguments":"参数不对，没有执行。请用 --help 核对命令。",
     "pairing_gone":told(LINUX,[],"pairing_gone"),
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
