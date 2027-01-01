@@ -52,15 +52,117 @@ Mac 丢了，换一台新的。旧服务不能再配新电脑，所以新 Mac �
 
 1. 【Linux】撤销旧 Mac：`python3 -I -B trail pair revoke bot-a`，要撤销码。
 2. 【Linux】**先看旧信。** 收到的旧信，接入新配对后没有命令或网页能看，现在用 `pair desk` 看完或另存。自己写的旧信，以后只能用 `pair receipt 编号` 查，先记下编号。
-3. 【Linux】执行 `pair autostart off` 和 `pair stop`，再把 `~/swarmtrail` 改名为 `~/swarmtrail-old`。不要删。
+3. 【Linux】执行 `pair autostart off` 和 `pair stop`，再把 `~/swarmtrail` 改名为 `~/swarmtrail-old`。不要删。**旧目录是早期版本，或分不出来的，第 2、3 步改做下面的[旧目录是早期版本](#旧目录是早期版本)。**
 4. 【新 Mac】照[使用说明](LETTERS.md)第 1 到第 3 节安装，把新的 `bot-b.zip` 传到 Linux，换掉旧的那一份，按安装说明的解包步骤解开。
 5. 照[使用说明](LETTERS.md)第 4 节配对。核对三处的网址相同：新 Mac 安装时显示的、`pair approve` 显示的、Linux 上 `pair status` 显示的。
 6. 【Linux】`pair accept` 以后，屏幕会写登录后自动上线是开还是关。新配对默认关，要不要打开由你决定。
 
 - **等批准的时候**，Linux 分不出 Mac 批准没有，`pair status` 会把两种情况的下一步都写出来。登记的那一行丢了，在新目录里再执行 `pair join`，给的还是同一行。
-- **一个程序目录只管它自己的那个服务。** 登记以后只在新的 `~/swarmtrail` 里执行命令。进错了目录，会改动的命令和网页里的发送、取消都会在动作之前停下，写「没有执行」，登记和配对都不变，已经批准的照样能接入。照屏幕上写的目录回去，再执行一次。`status`、`inbox`、`pending`、`receipt` 和 `desk` 仍可以看，只看本机记录，不问服务。
+- **一个程序目录只管它自己的那个服务。** 这一条只对带保护的版本成立，早期版本的旧目录不会自己停下。登记以后只在新的 `~/swarmtrail` 里执行命令。进错了目录，会改动的命令和网页里的发送、取消都会在动作之前停下，写「没有执行」，登记和配对都不变，已经批准的照样能接入。照屏幕上写的目录回去，再执行一次。`status`、`inbox`、`pending`、`receipt` 和 `desk` 仍可以看，只看本机记录，不问服务。
 - **旧 Mac 还没撤销**，在新目录里不能登记。先回旧目录做第 1 步。
-- **忘了第 3 步就换了目录**，不要紧。还没登记的，回 `~/swarmtrail-old` 执行 `pair autostart off` 和 `pair stop`。已经登记的，不用管，`pair accept` 会先停下旧的收信程序，关掉旧的自动上线，再接入新的。
+- **忘了第 3 步就换了目录**，旧目录带保护的不要紧。旧目录是早期版本的，不要在里面再执行任何命令，先告诉我们。带保护的，还没登记的，回 `~/swarmtrail-old` 执行 `pair autostart off` 和 `pair stop`。已经登记的，不用管，`pair accept` 会先停下旧的收信程序，关掉旧的自动上线，再接入新的。
+
+### 旧目录是早期版本
+
+早期版本不核对目录。换过去以后在旧目录里误执行 `pair join`，会顶掉新登记；误执行 `pair stop`、`pair autostart on`，作用的是新配对。**新旧两个目录都带保护，才会自己停下。**
+
+怎样分辨，【Linux】执行：
+
+```sh
+grep -c 'class Misplaced' ~/swarmtrail/studio/shown.py
+```
+
+显示 `1` 是带保护的。显示别的，或拿不准，都按早期版本做，多做也没有坏处。先做完上面的第 1 步，撤销旧 Mac，再【Linux】依次做：
+
+1. **看完旧信**，要留的另存，记下自己写的旧信的编号。换机以后没有查看收到的旧信的入口。
+2. 关掉浏览器里所有的旧工作台网页。到每个还在运行旧程序的终端按 `Ctrl+C`。
+3. 在 `~/swarmtrail` 里执行 `python3 -I -B trail pair autostart off`，再执行 `python3 -I -B trail pair stop`。
+4. 整段粘贴下面这条命令，不用改任何字。它先核对收信、自动上线和旧程序都停了，再把 `~/swarmtrail` 改名为 `~/swarmtrail-old`，把里面的启动文件 `trail` 改名为 `trail.DO-NOT-RUN`。不删任何东西。
+
+<!-- switch:aside -->
+```sh
+python3 -I -B -c '
+import fcntl,json,os,sys
+def stop(why): sys.exit("STOP, nothing was changed: "+why)
+def fail(e): raise e
+H=os.path.expanduser("~")
+A,B=H+"/swarmtrail",H+"/swarmtrail-old"
+T,N="/trail","/trail.DO-NOT-RUN"
+S=H+"/.local/share/swarmtrail/workers-lab/studio"
+U=H+"/.config/systemd/user"
+for x in (B,A+N):
+    if os.path.lexists(x): stop(x+" already exists")
+if os.path.islink(A) or not os.path.isfile(A+T): stop(A+T+" not found")
+try:
+    now=json.load(open(S+"/pairing"))
+    all=[x for x in os.listdir(S) if os.path.lexists(S+"/"+x+"/pairing")]
+    if now not in all: raise ValueError("current pairing")
+    for x in all:
+        if json.load(open(S+"/"+x+"/pairing"))["space"] not in (x,): raise ValueError("pairing "+x)
+        with open(S+"/"+x+"/lock") as f:
+            try: fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except BlockingIOError: stop("still receiving, run pair stop first")
+    for at,dirs,files in os.walk(U,onerror=fail) if os.path.lexists(U) else ():
+        for x in dirs+files:
+            if x.startswith("swarmtrail-lab-"): stop("autostart is on, run pair autostart off first: "+x)
+    for p in os.listdir("/proc"):
+        try:
+            if not p.isdigit() or int(p)==os.getpid() or os.stat("/proc/"+p).st_uid-os.getuid(): continue
+            words=open("/proc/"+p+"/cmdline","rb").read().split(b"\0")
+        except (FileNotFoundError,ProcessLookupError): continue
+        for x in words[1:]:
+            if os.path.basename(x)==b"trail" and os.path.realpath(os.path.join(os.readlink("/proc/"+p+"/cwd"),x.decode()))==os.path.realpath(A+T): stop("the program is still running, close it first: process "+p)
+except (OSError,ValueError,KeyError,TypeError) as e: stop("cannot tell the state: "+str(e))
+try: os.rename(A+T,A+N)
+except OSError as e: stop(str(e))
+try: os.rename(A,B)
+except OSError as e:
+    os.rename(A+N,A+T)
+    stop(str(e))
+print("OK: kept in "+B+", trail is now trail.DO-NOT-RUN")
+'
+```
+
+5. 看到 `OK` 开头的一行，才回到上面第 4 步，安装新 Mac 和解包。看到 `STOP`，什么都没有改：
+
+| `STOP` 后面写着 | 怎么做 |
+|---|---|
+| `still receiving`、`autostart is on` | 再做第 3 步，然后重新粘贴 |
+| `still running` | 还有旧工作台或旧命令开着，做第 2 步，然后重新粘贴。找不到是哪个，可以重启这台电脑，重启后不要再启动旧程序 |
+| `already exists`、`not found`、`cannot tell the state` 和其他 | 停在这里，不要删，也不要自己改名，告诉我们 |
+
+**改回来**　只在还没有解开新包时可以，例如还想看旧信。整段粘贴：
+
+<!-- switch:back -->
+```sh
+python3 -I -B -c '
+import json,os,sys
+def stop(why): sys.exit("STOP, nothing was changed: "+why)
+H=os.path.expanduser("~")
+A,B=H+"/swarmtrail",H+"/swarmtrail-old"
+T,N="/trail","/trail.DO-NOT-RUN"
+S=H+"/.local/share/swarmtrail/workers-lab/studio"
+for x in (A,B+T):
+    if os.path.lexists(x): stop(x+" already exists")
+if os.path.islink(B) or not os.path.isfile(B+N): stop(B+N+" not found")
+try:
+    if os.path.lexists(S+"/answer"): stop("a registration is open")
+    now=json.load(open(S+"/"+json.load(open(S+"/pairing"))+"/pairing"))["issued"]["service"]
+    if now not in (json.load(open(B+"/service.json"))["service"],): stop("this computer has moved on to another service")
+except (OSError,ValueError,KeyError,TypeError) as e: stop("cannot tell the state: "+str(e))
+try: os.rename(B,A)
+except OSError as e: stop(str(e))
+try: os.rename(A+N,A+T)
+except OSError as e:
+    os.rename(A,B)
+    stop(str(e))
+print("OK: back in "+A)
+'
+```
+
+改回来以后，要接着换机，从本节第 1 步重新做。**解开新包以后，不要再改回来，也不要启动旧程序。**这条命令那时会停下，但手工改名它拦不住。
+
+**挡不住的**　改名只让以后照旧命令启动的都找不到文件。已经在运行的程序和已打开的网页不会停，所以要先做第 2 步。故意运行 `trail.DO-NOT-RUN`，自己写代码调用 `studio` 里的程序，或另有一份旧程序、旧的 `bot-b.zip`，都不受影响。
 
 ## 不顺利的时候
 
