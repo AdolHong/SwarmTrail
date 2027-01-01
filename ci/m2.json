@@ -543,6 +543,20 @@
      "noticed: a step whose writes reach the disk one by one",
      "opposite words at the same time have one order, both sides see the same, and a no is never lost"
     ]
+   },
+   {
+    "file": "gateway-grants.test.mjs",
+    "seconds": 120,
+    "cases": [
+     "a new pairing lets letters go both ways and wakes nobody",
+     "only the code lets a wake be approved, counted with every other use of it, and a no needs none",
+     "without a grant no letter and no reply, before any limit is asked, and what was let in still arrives",
+     "a limit that keeps a wake back uses nothing of the grant, and its reason stays",
+     "the number of times and the end of a grant hold for waking, and the letter goes on",
+     "allowing keeps a grant that is there, and withdrawing ends every one of that kind",
+     "a clock set back does not keep a wake waiting beyond its letter",
+     "failure controls: each place where the mailbox asks or tells the grants is missed when it is gone"
+    ]
    }
   ],
   "program": [
@@ -1136,7 +1150,8 @@
      "Grants.test_a_program_is_never_asked_and_gets_what_it_would_decide_about",
      "Grants.test_an_answer_that_is_lost_is_unknown_and_nothing_goes_out_twice",
      "Grants.test_every_refusal_has_its_code_words_and_exit_code",
-     "Grants.test_lists_and_stories_name_computers_and_say_no_more_than_is_known"
+     "Grants.test_lists_and_stories_name_computers_and_say_no_more_than_is_known",
+     "Grants.test_waking_needs_the_code_whatever_else_is_said_and_a_no_never_does"
     ]
    }
   ],
@@ -1336,17 +1351,6 @@
      "签收前后被杀都不丢、不重复。": 1,
      "同时两个只有一个收信，23 条各收到一次。": 1,
      "收信程序在线时不另开连接，撤销后不再收信。": 1
-    }
-   },
-   {
-    "file": "local_grants.py",
-    "seconds": 180,
-    "cases": [
-     "grants through the commands on two computers and a gateway that has them"
-    ],
-    "marks": {
-     "申请、拒绝、再提、批准和答复丢失走通，网关重启后继续。": 1,
-     "撤销联系、依据和撤销整台电脑通过": 1
     }
    }
   ],
@@ -1604,6 +1608,17 @@
     "cases": [
      "two Bots that answer each other stop, people go on, and a new letter of a person wakes again"
     ]
+   },
+   {
+    "file": "connector/local_grants.py",
+    "marks": {
+     "申请、批准、触发、自动答复、次数、期限和撤销走通。": 1,
+     "没有留言许可时的答复、已收下的留言和新留言走通": 1
+    },
+    "seconds": 300,
+    "cases": [
+     "grants from asking to taking back, with a stand-in assistant"
+    ]
    }
   ],
   "connector-kill": [
@@ -1733,8 +1748,6 @@
   "desk_once.mjs": "imported or started by other files",
   "desk_reader.mjs": "imported or started by other files",
   "grants-case.mjs": "imported or started by other files",
-  "grants-local.mjs": "imported or started by other files",
-  "grants-wiring.mjs": "imported or started by other files",
   "issued-local.mjs": "imported or started by other files",
   "issued-service.mjs": "imported or started by other files",
   "letters_case.py": "imported or started by other files",
