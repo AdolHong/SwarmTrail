@@ -22,7 +22,7 @@ REVOKED=("revoked","no_recipient","pairing_gone")
 # What to do afterwards. Written once, and the same whichever command, refusal or page shows it.
 REINSTALL="要重新安装一套服务，重新配对没有用：Mac 被撤销后，原来那套不能再签发，也不能再配新电脑。"
 STUCK="上还留着原来的安装记录，现在执行 pair install 会停下，不会另装一套。请不要自己删记录，先告诉我们。"
-NEW="新的 Mac 可以装，做法见 LETTERS-MORE.md 的「换新 Mac」。"
+NEW="新的 Mac 可以装，做法见新 Mac 的程序目录里 LETTERS-MORE.md 的「换新 Mac」一节。"
 # What is lost to the eye with the next pairing. To be said before it.
 KEEP="换到新配对以前  收到的旧信，换过去以后没有命令或网页能看，请先用 pair desk 看完或另存。自己写的旧信，以后只能用 pair receipt 加编号查，请先记下编号，没有编号的也先另存。"
 AGAIN="重新配对，不用重装：先在%s上执行 python3 -I -B trail pair join，把那一行交给%s；再在%s上执行 ./trail pair approve（要先有登录，见 LETTERS.md 第 3 节），把输出的一行交回；最后在%s上执行 python3 -I -B trail pair accept。"

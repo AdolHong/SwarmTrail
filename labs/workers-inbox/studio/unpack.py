@@ -14,9 +14,12 @@ def need(ok,why):
 
 def unpack(data):
     """All of it or nothing. The folder gets its name when everything is in it, and one that is there is never touched."""
+    # Where the terminal cannot show these words, they come out spelled. It is no reason to fail after everything is done.
+    sys.stdout.reconfigure(errors="backslashreplace")
     home=os.path.expanduser("~")
     to=home+"/swarmtrail"
-    need(not os.path.lexists(to),"~/swarmtrail 已经存在，里面的内容没有动。请看 LETTERS.md 里「换新 Mac」的说明，或联系我们。")
+    need(not os.path.lexists(to),"~/swarmtrail 已经存在，里面的内容没有动。这台电脑可能以前装过，先不要删，也不要改名。"
+         "如果是在换新 Mac，请在 Mac 的程序目录里打开 LETTERS-MORE.md，从「换新 Mac」一节的第 1 步做起。不是，或拿不准，请联系我们。")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as pack, tempfile.TemporaryDirectory(prefix=".swarmtrail-",dir=home) as tmp:
             files=pack.infolist()

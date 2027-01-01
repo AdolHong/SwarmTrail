@@ -170,7 +170,7 @@ def bundle():
     path.unlink(missing_ok=True)
     info=dict(v=2,version=link.VERSION,service=rec["service"],kid=rec["kid"],url=rec["url"],local=rec["local"],self=OTHER)
     made=pair.packed(path,{"service.json":info},provision.release([*pair.FILES,UNPACK])[1],wheel)
-    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上整段粘贴下面这一行，不用改任何字。摘要相符才会解包。看到「已解包」才继续，看到 FAILED 或「停下」就照它说的做，不要往下装。\n\n"+unpacking(made["sha256"])+"\n")
+    provision.trace("把 "+OTHER+".zip 传到 Linux 的主目录，再在 Linux 上整段粘贴下面这一行，不用改任何字。摘要相符才会解包。看到「已解包」才继续，看到别的就停下：\n  STOP: … not found  主目录里没有 "+OTHER+".zip，先把它传过去\n  FAILED, wrong SHA-256  文件传坏了，没有解包，重新传一次\n  「停下」开头的中文  照它说的做\n\n"+unpacking(made["sha256"])+"\n")
     return made
 
 
@@ -179,10 +179,11 @@ UNPACK="studio/unpack.py"
 
 def unpacking(sha256):
     """For the shell of the other computer, which may have nothing but Python. The file is read once. Nothing of it is run or
-    unpacked unless those bytes are the very ones that were made here. One line, in single quotes, without a quote or a ! inside."""
+    unpacked unless those bytes are the very ones that were made here. One line, in single quotes, without a quote or a ! inside, and in
+    ASCII alone: an old shell in another locale spoils the rest when it is pasted. What it says in English is explained on the Mac."""
     return ("python3 -I -B -c 'import hashlib,io,os,sys,zipfile;p=os.path.expanduser(\"~/"+OTHER+".zip\");"
-            "os.path.isfile(p) or sys.exit(\"停下：主目录里没有 "+OTHER+".zip，请先从 Mac 传过来。\");b=open(p,\"rb\").read();"
-            "hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(\""+OTHER+".zip: FAILED，摘要不符，没有解包。请重新传一次。\");"
+            "os.path.isfile(p) or sys.exit(\"STOP: "+OTHER+".zip not found in home directory\");b=open(p,\"rb\").read();"
+            "hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(\""+OTHER+".zip: FAILED, wrong SHA-256, not unpacked\");"
             "exec(zipfile.ZipFile(io.BytesIO(b)).read(\""+UNPACK+"\"));unpack(b)' "+sha256)
 
 

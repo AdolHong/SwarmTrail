@@ -120,7 +120,7 @@ npx wrangler auth create swarmtrail --scopes account:read user:read workers_scri
 | 2【Mac】 | 上面的检查，需要时再登录 | 可以续用，或终端先显示 `Successfully logged in.`，再显示 `activated` |
 | 3【Mac】 | `./trail pair install` | 问 4 次：先是生成密钥，不写账户。再是 3 次写入，建空服务、部署程序、打开公开入口，**各问一次**。最后显示 `"state":"installed"` |
 | 4【Mac】 | `./trail pair bundle` | `bot-b.zip` 的位置和一行给 Linux 的命令。把文件传到 Linux 的主目录 |
-| 5【Linux】 | 整段粘贴那一行，不用改字 | `bot-b.zip: OK，已解包到 ~/swarmtrail`，和下一步的两条命令。这时**还没有配对**。看到 `FAILED` 是传坏了，重新传一次。看到「停下」就照它说的做，见[不顺利的时候](LETTERS-MORE.md#不顺利的时候) |
+| 5【Linux】 | 整段粘贴那一行，不用改字 | `bot-b.zip: OK，已解包到 ~/swarmtrail`，和下一步的两条命令。这时**还没有配对**。看到 `STOP: … not found` 是包没有传到主目录，看到 `FAILED` 是传坏了，重新传一次。看到「停下」就照它说的做，见[不顺利的时候](LETTERS-MORE.md#不顺利的时候) |
 
 - **第一次提问之前**，程序先核对登录的人、账户和权限。前三项缺一项、多出表外的权限、账户不是正好一个、读不到，都停下不写，告诉你差在哪里。每次提示里都有这三样，请核对是你自己的。
 - **输入 `yes` 之后**，程序会再只读核对一次。和刚才展示的不一样，或读不清，就不写，下次重新问你。

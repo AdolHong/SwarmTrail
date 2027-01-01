@@ -18,7 +18,7 @@ from unittest.mock import patch
 import zipfile
 
 from newcomer_case import Case,WHEEL
-from studio import issued,link,pair
+from studio import issued,link,pair,unpack
 
 # What was printed before. It is the measure for what the folder has to look like.
 BEFORE="(cd ~ && echo '%s  bot-b.zip' | sha256sum -c -) && unzip -q ~/bot-b.zip -d ~/swarmtrail && chmod 700 ~/swarmtrail"
@@ -68,7 +68,7 @@ class Unpack(Case):
         done=self.run_(line or self.line,home)
         self.assertEqual((done.returncode,done.stdout),(1,""),done.stderr)
         for x in words: self.assertIn(x,done.stderr)
-        for x in ("OK","Traceback","[y]","删"): self.assertNotIn(x,done.stderr)
+        for x in ("OK","Traceback","[y]"): self.assertNotIn(x,done.stderr)
         self.assertEqual(self.tree(home),before)
 
     def test_without_unzip_the_line_of_before_stops_and_this_one_goes_through(self):
@@ -96,8 +96,8 @@ class Unpack(Case):
                 self.assertEqual(self.tree(old/"swarmtrail"),self.tree(new/"swarmtrail"))
 
     def test_a_missing_or_damaged_file_is_not_unpacked(self):
-        self.stops(self.home(),"停下：主目录里没有 bot-b.zip")
-        for blob in (self.blob[:-1]+bytes([self.blob[-1]^1]),self.blob[:1000],b""): self.stops(self.home(blob),"bot-b.zip: FAILED")
+        self.stops(self.home(),"STOP: bot-b.zip not found in home directory")
+        for blob in (self.blob[:-1]+bytes([self.blob[-1]^1]),self.blob[:1000],b""): self.stops(self.home(blob),"bot-b.zip: FAILED, wrong SHA-256, not unpacked")
 
     def test_nothing_of_a_file_runs_before_its_digest_is_right(self):
         home=self.home(self.packed(("studio/unpack.py","open("+repr(str(self.root/"ran"))+",'w')")))
@@ -116,7 +116,7 @@ class Unpack(Case):
                 if kind=="link":
                     (home/"else").mkdir()
                     to.symlink_to("else")
-                self.stops(home,"停下：没有解包，~/swarmtrail 已经存在","换新 Mac","联系我们")
+                self.stops(home,"停下：没有解包，~/swarmtrail 已经存在","先不要删，也不要改名","Mac 的程序目录里打开 LETTERS-MORE.md","「换新 Mac」","联系我们")
 
     def packed(self,*more):
         """A package with the right digest and something in it that should not be there."""
@@ -147,23 +147,39 @@ class Unpack(Case):
 
     def test_it_is_one_line_that_can_be_pasted(self):
         self.assertEqual(self.line,issued.unpacking(self.sha))
+        self.assertTrue(self.line.isascii() and self.line.isprintable())
+        # Both English words are explained where the line is copied from.
+        for x in ("STOP: … not found  主目录里没有 bot-b.zip","FAILED, wrong SHA-256  文件传坏了"): self.assertIn(x,self.said)
         self.assertEqual((self.line.count("'"),self.line.count("\\"),self.line.count("!"),self.line.count("\t")),(2,0,0,0))
         # A terminal without line editing takes no more than 4096 bytes at once, and 1024 on some.
         self.assertLess(len(self.line.encode()),1024)
         self.assertIn("\n\n"+self.line+"\n",self.said)
         for shell,args in (("bash",["--norc","--noprofile","-i"]),("dash",["-i"]),("zsh",["-f","-i"])):
             if not shutil.which(shell): continue
-            with self.subTest(shell):
-                home=self.home(self.blob)
-                seen=self.typed([shutil.which(shell),*args],home)
-                self.assertIn(DONE.replace("\n","\r\n"),seen)
+            for lang in (dict(LANG="C.UTF-8"),dict(LANG="C",LC_ALL="C"),dict(LANG="POSIX",LC_ALL="POSIX")):
+                with self.subTest(shell,lang=lang):
+                    home=self.home(self.blob)
+                    seen=self.typed([shutil.which(shell),*args],home,lang)
+                    self.assertIn(DONE.replace("\n","\r\n"),seen)
+                    self.assertTrue((home/"swarmtrail/trail").is_file())
+                    # A second time it is there already, and says so in Chinese.
+                    self.assertIn("~/swarmtrail 已经存在",self.typed([shutil.which(shell),*args],home,lang))
+
+    def test_a_terminal_that_cannot_show_chinese_is_no_failure(self):
+        for name in ("ascii","latin-1","gbk"):
+            with self.subTest(name):
+                home,out=self.home(),io.BytesIO()
+                with patch.dict(os.environ,HOME=str(home)),patch.object(sys,"stdout",io.TextIOWrapper(out,name)):
+                    unpack.unpack(self.blob)
+                    sys.stdout.flush()
+                    self.assertIn(b"cd ~/swarmtrail\n  python3 -I -B trail pair join\n",out.getvalue())
                 self.assertTrue((home/"swarmtrail/trail").is_file())
 
-    def typed(self,cmd,home):
+    def typed(self,cmd,home,lang):
         """The same line, typed into an interactive shell on a terminal."""
         pid,fd=pty.fork()
         if not pid:
-            try: os.execve(cmd[0],cmd,dict(PATH=str(self.bare),HOME=str(home),LANG="C.UTF-8",TERM="dumb",PS1="READY> "))
+            try: os.execve(cmd[0],cmd,dict(PATH=str(self.bare),HOME=str(home),TERM="dumb",PS1="READY> ",**lang))
             finally: os._exit(1)
         seen,sent=b"",0
         end=time.monotonic()+40
