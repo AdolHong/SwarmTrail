@@ -3,7 +3,7 @@ import {VERSION} from '../src/shared.mjs'
 import assert from 'node:assert/strict'
 import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -41,13 +41,16 @@ export function issuer() {
   return {pub,kid,make}
 }
 
-export async function service(t) {
+/** `change`: another text of src/mailbox.mjs, for a control that has to fail. */
+export async function service(t,change) {
   const dir=await mkdtemp(join(tmpdir(),'si-')), key=issuer(), aud=uid(), open=[]
   let mf, ahead=0
+  const modules=MODULES.map(m=>({...m}))
+  if(change) { const m=modules.find(m=>m.path==='src/mailbox.mjs'); m.contents=change(await readFile(m.path,'utf8')) }
   const start=async()=>{
     await mf?.dispose()
     mf=new Miniflare(convertV4MiniflareOptions({resourcePersistencePath:dir,cf:false,logRequests:false,workers:[{name:'service',compatibilityDate:'2026-08-01',
-      modules:[{type:'ESModule',path:'src/_levers.mjs',contents:LEVERS},...MODULES],bindings:{LOCAL:'1',ORIGIN,SERVICE:aud,ISSUER:key.pub,KID:key.kid},
+      modules:[{type:'ESModule',path:'src/_levers.mjs',contents:LEVERS},...modules],bindings:{LOCAL:'1',ORIGIN,SERVICE:aud,ISSUER:key.pub,KID:key.kid},
       durableObjects:{MAIL:{className:'IssuedMailbox',useSQLite:true},BOOK:{className:'RoundBook',useSQLite:true}}}]}))
     await mf.ready
     if(ahead) await lever({ahead})
@@ -92,5 +95,5 @@ export async function service(t) {
   }
   const ack=(p,who,...notes)=>ask(p.ends[who],{op:'ack',notes:notes.map(({id,digest})=>({id,digest}))})
   const status=async(p,who,...keys)=>(await ask(p.ends[who],{op:'status',keys})).notes
-  return {ask,pairing,paired,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
+  return {dir,ask,pairing,paired,say,line,ack,status,start,lever,key,aud,now,go:ms=>lever({ahead:ahead+ms})}
 }

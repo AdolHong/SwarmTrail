@@ -63,7 +63,11 @@ export class Mailbox extends DurableObject {
 
   // Time. Everything here goes by this clock alone, and nothing that happens later gives a note more of it.
   settle(seq,now) {
-    if(!this.one("SELECT 1 FROM deliveries WHERE seq=? AND state='waiting'",seq)) this.run('UPDATE notes SET settled=? WHERE seq=? AND settled IS NULL',now,seq)
+    if(this.one("SELECT 1 FROM deliveries WHERE seq=? AND state='waiting'",seq)) return
+    // Zeros of the same length first, while the row still has its size and is written over in place. `settled` makes it longer, which
+    // moves it and leaves the old bytes behind. One transaction with the end of the note: nothing is lost without that.
+    this.run('UPDATE notes SET body=CAST(zeroblob(length(CAST(body AS BLOB))) AS TEXT) WHERE seq=? AND settled IS NULL AND body IS NOT NULL',seq)
+    this.run('UPDATE notes SET settled=? WHERE seq=? AND settled IS NULL',now,seq)
   }
   /** Ends what is still waiting of these notes. What had been handed over before keeps that mark: nobody knows its fate. */
   end(rows,state,at) {
