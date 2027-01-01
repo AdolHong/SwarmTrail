@@ -203,7 +203,7 @@ def inbox(args):
 
 
 def fetch(args):
-    """The one command here that signs. What it took stays taken, whatever ended it."""
+    """Signs what it takes, which no command that only looks does. What it took stays taken, whatever ended it."""
     with provision.exclusive():
         end=Endpoint(config())
         nothing=dict(received=0,signed=0,complete=None,letters=[])
