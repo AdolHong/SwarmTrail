@@ -12,12 +12,15 @@ export const uid=()=>randomBytes(16).toString('hex'), secret=()=>randomBytes(32)
 export const sha=x=>createHash('sha256').update(x).digest('base64url'), b64=x=>Buffer.from(x).toString('base64url')
 export const MODULES=['issued-worker','mailbox','grants','limits','shared'].map(n=>({type:'ESModule',path:'src/'+n+'.mjs'}))
 const LEVERS=`import service,{IssuedMailbox as Real,RoundBook} from './issued-worker.mjs'
-const real=Date.now.bind(Date); let ahead=0, hold=false
+const real=Date.now.bind(Date); let ahead=0, hold=false, written=0
 Date.now=()=>real()+ahead
 export {RoundBook}
 export class IssuedMailbox extends Real {
   clear() { return hold?undefined:super.clear() }
   tick() { return this.alarm() }
+  // Every statement of the mailbox, its limits and its grants goes through these two.
+  all(q,...a) { const c=this.ctx.storage.sql.exec(q,...a), x=[...c]; written+=c.rowsWritten; return x }
+  run(q,...a) { this.all(q,...a) }
   rows(q) { return this.all(q) }
   due() { return this.ctx.storage.getAlarm() }
 }
@@ -34,6 +37,7 @@ export default {async fetch(req,env) {
   const box=m.pairing && env.MAIL.getByName(m.pairing)
   if(m.ahead!==undefined) ahead=m.ahead
   if(m.hold!==undefined) hold=m.hold
+  if(m.written) { const n=written; written=0; return Response.json(n) }
   if(m.tick) await box.tick()
   if(m.open) return Response.json(await box.open(m.open))
   return Response.json(m.book?await env.BOOK.getByName('book').all(m.sql):m.sql?await box.rows(m.sql):m.due?await box.due():null)

@@ -79,8 +79,16 @@ export class Grants {
     `CREATE INDEX IF NOT EXISTS grant_story ON grant_history(request,seq)`,
     `CREATE TABLE IF NOT EXISTS grant_clock (id INTEGER PRIMARY KEY CHECK(id=1), now INTEGER NOT NULL)`]
   create() { for(const q of Grants.tables) this.run(q) }
-  /** For good, together with the pairing it belongs to. */
-  clear() { for(const t of ['requests','numbers','versions','limits','uses','removed','history','clock']) this.run('DELETE FROM grant_'+t) }
+  /** For good, together with the pairing it belongs to, at most so many rows at a time. True once nothing is left. */
+  clear(most=Number.MAX_SAFE_INTEGER) {
+    for(const [t,key] of Object.entries({uses:'seq',history:'seq',versions:'request,version',numbers:'id',requests:'seq',limits:'layer,space,subject,object,action',removed:'who',clock:'id'})) {
+      const part=`(SELECT ${key} FROM grant_${t} LIMIT ?)`, {n}=this.one('SELECT count(*) AS n FROM '+part,most)
+      if(n) this.run(`DELETE FROM grant_${t} WHERE (${key}) IN ${part}`,most)
+      most-=n
+      if(this.one(`SELECT 1 FROM grant_${t} LIMIT 1`)) return false
+    }
+    return true
+  }
   one(q,...args) { return this.all(q,...args)[0]??null }
 
   /** One event, all of it or nothing. Gives the one word that the reference gives. */

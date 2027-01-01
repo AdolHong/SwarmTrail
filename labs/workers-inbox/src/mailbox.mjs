@@ -12,7 +12,10 @@ const QUIET=90_000                // Three missed heartbeats.
 const PER_DAY=200, LONGEST=4000   // Provisional guards against a runaway program, not a quota anybody was promised.
 const TRIES=5, BATCH=20, ASK=50
 const HANDLING=['session','new']   // What a letter can ask for besides being kept. ../connector/PROTOCOL.md has the contract.
-const CHUNK=10_000                // Records removed at a time: two rows each, and a full year is more than a day's writes.
+// Removing counts as writing, and the account has 100,000 rows a day for everything in it. At most one full part every PACE, so four of
+// them stay within 70,000. A letter that asked to wake takes 7 rows: itself, its delivery, three counts and two uses of grants.
+const PACE=6*HOUR, EACH=7
+export const CHUNK=2500, PART=CHUNK*EACH
 
 const failure=e=>e instanceof Denied?json({error:e.message,...e.more},e.status):json({error:'internal_failure'},500)
 const refuse=(status,reason,more)=>{ throw Object.assign(new Denied(status,reason),{more}) }
@@ -28,7 +31,7 @@ export class Mailbox extends DurableObject {
     // Answered by the platform. It wakes nobody and keeps the object asleep between notes.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('pulse','pulse'))
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pairing (id TEXT PRIMARY KEY, version TEXT NOT NULL, digest TEXT,
-        code TEXT, over INTEGER, issuer_out INTEGER, purged INTEGER);
+        code TEXT, over INTEGER, issuer_out INTEGER, purged INTEGER, dropped INTEGER);
       CREATE TABLE IF NOT EXISTS endpoints (id TEXT PRIMARY KEY, identity TEXT NOT NULL, sys TEXT NOT NULL, key TEXT NOT NULL,
         issuer INTEGER NOT NULL, revoked INTEGER, by TEXT, stopped TEXT);
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL);
@@ -59,7 +62,7 @@ export class Mailbox extends DurableObject {
     return this.whole(()=>{
       const cur=this.one('SELECT * FROM pairing')
       if(cur) return cur.id===p.id && cur.digest===p.digest
-      this.run('INSERT INTO pairing VALUES(?,?,?,?,NULL,NULL,NULL)',p.id,VERSION,p.digest,p.code)
+      this.run('INSERT INTO pairing VALUES(?,?,?,?,NULL,NULL,NULL,NULL)',p.id,VERSION,p.digest,p.code)
       this.run('INSERT INTO conversations VALUES(?,?)',p.conversation.id,p.conversation.title)
       for(const e of p.endpoints) this.run('INSERT INTO endpoints VALUES(?,?,?,?,?,NULL,NULL,NULL)',e.id,e.identity,e.sys,e.key,+(e.id===p.issuer))
       // Letters both ways until somebody revokes. Waking needs a yes of its own.
@@ -100,10 +103,9 @@ export class Mailbox extends DurableObject {
       // From here on nobody is let in any more, also while the rest of a very long record is still being removed.
       if(!p.purged) {
         for(const t of ['conversations','endpoints','tries','rules']) this.run('DELETE FROM '+t)
-        this.grants.clear()
         this.run('UPDATE pairing SET digest=NULL,code=NULL,purged=1')
       }
-      this.drop('ORDER BY seq')
+      this.drop(now,'ORDER BY seq')
       return []
     }
     const changed=[]
@@ -115,11 +117,19 @@ export class Mailbox extends DurableObject {
       const n=this.one('SELECT until FROM notes WHERE op=?',id.split(':')[0])
       if(n.until<=now) this.grants.lapse(id,n.until)
     }
-    this.drop('WHERE settled<=? ORDER BY settled',now-RECORD)
+    this.drop(now,'WHERE settled<=? ORDER BY settled',now-RECORD)
     return changed
   }
-  drop(which,...args) {
-    const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')'
+  /** One part of what is over. After a full one nothing more is removed for a while, whoever asks in between. */
+  drop(now,which,...args) {
+    const {dropped,purged}=this.one('SELECT dropped,purged FROM pairing')
+    if(dropped!==null && now>=dropped && now<dropped+PACE) return
+    const seqs='(SELECT seq FROM notes '+which+' LIMIT '+CHUNK+')', {n}=this.one('SELECT count(*) AS n FROM '+seqs,...args)
+    let full=n===CHUNK
+    // The grants of a pairing that is over go after its letters, with the rows that this part has left.
+    if(purged && !full) full=!this.grants.clear((CHUNK-n)*EACH)
+    if(full || dropped!==null) this.run('UPDATE pairing SET dropped=?',full?now:null)
+    if(!n) return
     limits.forget(this,seqs,...args)
     for(const what of ['note','wake']) this.grants.forget(`(SELECT n.op||':'||d.endpoint||':${what}' FROM notes n JOIN deliveries d ON d.seq=n.seq WHERE n.seq IN ${seqs})`,...args)
     this.run('DELETE FROM deliveries WHERE seq IN '+seqs,...args)
@@ -132,12 +142,12 @@ export class Mailbox extends DurableObject {
     this.run('UPDATE notes INDEXED BY left_over SET body=NULL WHERE settled IS NOT NULL AND body IS NOT NULL')
   }
   async schedule() {
-    const p=this.one('SELECT over,purged FROM pairing')
+    const p=this.one('SELECT over,purged,dropped FROM pairing')
     if(!p) return
-    if(p.purged) { if(this.one('SELECT 1 FROM notes LIMIT 1')) await this.ctx.storage.setAlarm(Date.now()+6*HOUR); return }
+    if(p.purged) { if(p.dropped!==null) await this.ctx.storage.setAlarm(Math.max(Date.now(),p.dropped+PACE)); return }
     const due=this.one('SELECT min(until) AS at FROM notes WHERE settled IS NULL').at
     const old=this.one('SELECT min(settled) AS at FROM notes WHERE settled IS NOT NULL').at
-    const at=Math.min(due??Infinity,old===null?Infinity:Math.max(Date.now(),Math.ceil((old+RECORD)/HOUR)*HOUR),p.over?p.over+KEEP:Infinity)
+    const at=Math.min(due??Infinity,old===null?Infinity:Math.max(Date.now(),Math.ceil((old+RECORD)/HOUR)*HOUR,p.dropped===null?0:p.dropped+PACE),p.over?p.over+KEEP:Infinity)
     const next=await this.ctx.storage.getAlarm()
     // An alarm that comes too early finds nothing and sets the right one. Only an earlier need is worth a write.
     if(at<Infinity && (next===null || at<next)) await this.ctx.storage.setAlarm(at)
@@ -299,7 +309,12 @@ export class Mailbox extends DurableObject {
   /** Somebody may have revoked this one while its code was being checked. */
   still(me) { check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked') }
   /** A guard against a runaway program, like the one for letters. */
-  few(column,me,now) { check(this.one('SELECT count(*) AS n FROM grant_requests WHERE '+column+'=? AND made>?',me.id,now-DAY).n<PER_DAY,429,'daily_limit') }
+  few(n) { check(n<PER_DAY,429,'daily_limit') }
+  /** What one end asked for, or gave by itself. Neither takes a place of the other. */
+  made(side,by,me,now) { return this.one(`SELECT count(*) AS n FROM grant_requests r WHERE ${side}=? AND made>? AND
+    EXISTS (SELECT 1 FROM grant_history h WHERE h.request=r.id AND h.what='apply' AND h.by=?)`,me.id,now-DAY,by).n }
+  asks(me,now) { return this.made('subject',me.id,me,now) }
+  gives(me,now) { return this.made("action<>'contact' AND object",OWNER,me,now) }
   /** Only ever for letters to the one who says it, and only with the person's code. Whatever right there is already stays as it is, also
       one with an end or a number. The same again, after a lost answer, is the same right. */
   async allow(me,m,now) {
@@ -309,7 +324,7 @@ export class Mailbox extends DurableObject {
       this.still(me)
       check(m.sender!==me.id && this.one('SELECT 1 FROM endpoints WHERE id=? AND revoked IS NULL',m.sender),404,'endpoint_unavailable')
       if(!this.right(m.sender,me.id,m.kind)) {
-        this.few('object',me,now)
+        this.few(this.gives(me,now))
         const resources=this.all('SELECT id FROM conversations').map(c=>c.id)
         const said=this.grants.give(this.grants.fresh(),{space:this.space(),subject:m.sender,object:me.id,action:'wake.'+m.kind,resources,until:null,uses:null},now,me.id)
         check(said==='granted',409,said)
@@ -347,7 +362,7 @@ export class Mailbox extends DurableObject {
 
   // To look at grants, ask for them and decide. GRANTS.md has the contract.
   async grant_op(me,m,now) {
-    if(m.op==='grant_ask') return this.whole(()=>{ this.few('subject',me,now); return this.grants.operate(this.space(),me.id,m,now) })
+    if(m.op==='grant_ask') return this.whole(()=>{ this.few(this.asks(me,now)); return this.grants.operate(this.space(),me.id,m,now) })
     if(m.op!=='grant_decide') return this.grants.operate(this.space(),me.id,m,now)
     check(exact(m,['op','id','decision','code']))
     const {code,...rest}=m, r=this.grants.mine(me.id,m.id), wakes=m.decision==='approve' && r.object===me.id && r.action!=='contact'

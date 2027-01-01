@@ -2,6 +2,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {DAY,service,sha,uid} from './issued-service.mjs'
+import {readFileSync} from 'node:fs'
+
+// Read, not repeated here: what one part may be, and how often there is one.
+const CHUNK=Number(/CHUNK=(\d+)/.exec(readFileSync(new URL('../src/mailbox.mjs',import.meta.url),'utf8'))[1]), PACE=DAY/4
 
 const state=n=>[n.to[0].state,n.to[0].pushed], view={op:'view'}
 
@@ -211,13 +215,44 @@ test('what a note may be',async t=>{
 
 test('a full year of records is removed in parts, and nobody reads them meanwhile',async t=>{
   const s=await service(t), p=await s.paired(), {id}=p.ends['bot-a'], count=async()=>(await s.lever({pairing:p.id,sql:'SELECT count(*) AS n FROM notes'}))[0].n
-  await s.lever({pairing:p.id,sql:`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<25000) INSERT INTO notes(id,op,conversation,endpoint,digest,stored,until,settled)
+  await s.lever({pairing:p.id,sql:`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<${2*CHUNK+10}) INSERT INTO notes(id,op,conversation,endpoint,digest,stored,until,settled)
     SELECT i,i,'${p.conversation.id}','${id}','x',${s.now()},${s.now()},${s.now()} FROM c`})
   await s.ask(p.ends['bot-a'],{op:'revoke',endpoint:p.ends['bot-b'].id,code:p.code})
   await s.go(31*DAY)
   assert.equal((await s.ask(p.ends['bot-a'],view,410)).error,'pairing_gone')
-  assert.equal(await count(),15000)
-  for(const n of [5000,0]) { await s.lever({pairing:p.id,tick:true}); assert.equal(await count(),n) }
+  assert.equal(await count(),CHUNK+10)
+  // Whoever asks in between, and however often, removes nothing more until it is time.
+  for(let i=0;i<3;i++) { await s.ask(p.ends['bot-a'],view,410); await s.lever({pairing:p.id,tick:true}) }
+  assert.equal(await count(),CHUNK+10)
+  for(const n of [10,0]) { await s.go(PACE); await s.lever({pairing:p.id,tick:true}); assert.equal(await count(),n) }
+})
+
+test('the worst part that can be removed writes no more rows than it may, in a pairing that goes on and in one that is over',async t=>{
+  for(const over of [false,true]) {
+    const s=await service(t), p=await s.paired(), [a,b]=['bot-a','bot-b'].map(x=>p.ends[x].id), sql=q=>s.lever({pairing:p.id,sql:q})
+    const many=`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<${CHUNK+500})`, old=s.now()-400*DAY
+    // Every letter asked to wake, and every one opened an exchange of its own. That is the most that hangs on one.
+    await sql(`${many} INSERT INTO notes(seq,id,op,conversation,endpoint,digest,stored,until,settled) SELECT i,i,i,'${p.conversation.id}','${a}','x',${old},${old},${over?s.now():old} FROM c`)
+    await sql(`${many} INSERT INTO deliveries SELECT i,'${b}','acked',1,1 FROM c`)
+    await sql(`${many} INSERT INTO counted SELECT i,'${b}','${a}',i,'${b}',0,0,0,0,0,${old} FROM c`)
+    await sql(`${many} INSERT INTO exchanges SELECT i,'${b}',0,0 FROM c`)
+    await sql(`${many} INSERT INTO wakes SELECT i,'${b}','${a}','new',${old} FROM c`)
+    for(const what of ['note','wake']) await sql(`${many} INSERT INTO grant_uses(id,space,subject,object,action,resource,until,status,why,let_in) SELECT i||':${b}:${what}','${p.id}','${a}','${b}','contact','x',1,'delivered','granted',1 FROM c`)
+    if(over) {
+      // And many decisions, which go after the letters.
+      await sql(`${many.replace(CHUNK+500,CHUNK*8)} INSERT INTO grant_history(request,at,what,result,by) SELECT 'r'||i,1,'apply','pending','x' FROM c`)
+      await s.ask(p.ends['bot-a'],{op:'revoke',endpoint:b,code:p.code}); await s.go(31*DAY)
+    }
+    const left=async()=>(await sql('SELECT (SELECT count(*) FROM notes)+(SELECT count(*) FROM grant_uses)+(SELECT count(*) FROM counted)+(SELECT count(*) FROM wakes)+(SELECT count(*) FROM exchanges) AS n'))[0].n
+    const parts=[]; await s.lever({written:true})
+    for(let i=0;i<8;i++) { await s.lever({pairing:p.id,tick:true}); await s.ask(p.ends['bot-a'],view,over?410:200); parts.push(await s.lever({written:true})); await s.go(PACE) }
+    t.diagnostic((over?'over':'going on')+': '+parts.join(' '))
+    // A few more rows are the marks of the pairing itself and the clock, never the records.
+    assert.ok(parts[0]>=CHUNK*7 && Math.max(...parts)<=CHUNK*7+20,parts.join(' '))
+    assert.ok(CHUNK*7*4<=70_000)
+    assert.equal(await left(),0)
+    if(over) for(const x of ['uses','history','versions','numbers','requests','limits','removed','clock']) assert.equal((await sql('SELECT count(*) AS n FROM grant_'+x))[0].n,0,x)
+  }
 })
 
 test('a program of another version is refused before anything is read or written, whatever it asks',async t=>{

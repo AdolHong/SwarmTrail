@@ -83,6 +83,14 @@ const cases={
     eq(await allow(s,p,{op:'disallow'}),{sender:p.ends[A].id,kind:'session',stopped:1,permitted:0})
     eq([(await ask(s,p,B,{op:'rights'})).rights,(await request(s,p)).request.to[0].reason],[[],'no_right'])
   },
+  async 'however often the other end asks, this one can still give, and each has a count of its own'(t,m) {
+    const d=await lab(t,m), {s,p}=d
+    for(let i=0;i<200;i++) await d.want({uses:1+i})
+    eq((await ask(s,p,A,{op:'grant_ask',id:uid(),object:p.ends[B].id,action:'wake.new',resources:[p.conversation.id],until:null,uses:null},429)).error,'daily_limit')
+    for(let i=0;i<200;i++) { await allow(s,p); await allow(s,p,{op:'disallow'}) }
+    eq((await allow(s,p,{},429)).error,'daily_limit')
+    await s.go(DAY+1); await allow(s,p)
+  },
   async 'a clock set back does not keep a wake waiting beyond its letter'(t,m) {
     const d=await lab(t,m), {s,p}=d
     await allow(s,p)
@@ -108,7 +116,8 @@ test('failure controls: each place where the mailbox asks or tells the grants is
     [4,["may:wants==='note'?[]:to.filter(id=>may(id,'wake.'+wants))","may:to"]],
     [5,["for(const r of live) this.grants.take","for(const r of live.slice(0,1)) this.grants.take"]],
     [5,["if(!this.right(m.sender,me.id,m.kind)) {","{"]],
-    [6,["if(this.grants.now()>now) for","if(false) for"]]]) {
+    [6,["this.few(this.gives(me,now))","this.few(this.one('SELECT count(*) AS n FROM grant_requests WHERE object=? AND made>?',me.id,now-DAY).n)"]],
+    [7,["if(this.grants.now()>now) for","if(false) for"]]]) {
     try { await cases[names[n]](t,changed(...pairs)); missed.push(pairs[0][0]) } catch(e) { if(e.code!=='ERR_ASSERTION') throw e }
   }
   eq(missed,[])
