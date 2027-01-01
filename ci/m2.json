@@ -801,39 +801,6 @@
      "Wording.test_no_change_of_rights_claims_a_stopped_device",
      "Wording.test_waiting_and_caution_are_the_same_in_both_places"
     ]
-   }
-  ],
-  "states": [
-   {
-    "file": "test_exhaustive.py",
-    "part": "sending",
-    "seconds": 240,
-    "cases": [
-     "Exhaustive.test_cancel",
-     "Exhaustive.test_say"
-    ]
-   },
-   {
-    "file": "test_exhaustive.py",
-    "part": "receiving",
-    "seconds": 240,
-    "cases": [
-     "Exhaustive.test_ack",
-     "Exhaustive.test_notes",
-     "Exhaustive.test_open"
-    ]
-   },
-   {
-    "file": "test_exhaustive.py",
-    "part": "looking",
-    "seconds": 240,
-    "cases": [
-     "Exhaustive.test_recode",
-     "Exhaustive.test_revoke",
-     "Exhaustive.test_settled",
-     "Exhaustive.test_status",
-     "Exhaustive.test_view"
-    ]
    },
    {
     "file": "test_real.py",
@@ -873,6 +840,64 @@
      "Real.test_without_a_whole_record_no_address_is_real",
      "Switch.test_an_address_has_one_spelling",
      "Switch.test_it_is_on_in_the_repository"
+    ]
+   }
+  ],
+  "states-say": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 420,
+    "cases": [
+     "Exhaustive.test_say"
+    ]
+   }
+  ],
+  "states-cancel": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_cancel",
+     "Exhaustive.test_revoke",
+     "Exhaustive.test_recode"
+    ]
+   }
+  ],
+  "states-notes": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_notes",
+     "Exhaustive.test_ack",
+     "Exhaustive.test_open"
+    ]
+   }
+  ],
+  "states-settled": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_settled"
+    ]
+   }
+  ],
+  "states-status": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_status"
+    ]
+   }
+  ],
+  "states-view": [
+   {
+    "file": "test_exhaustive.py",
+    "seconds": 240,
+    "cases": [
+     "Exhaustive.test_view"
     ]
    }
   ],

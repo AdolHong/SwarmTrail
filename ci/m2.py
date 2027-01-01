@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -37,12 +38,27 @@ def require(condition, reason):
 # In the interpreter of one Python file
 
 class Results(unittest.TestResult):
-    def __init__(self, strip):
+    def __init__(self, strip, diary):
         super().__init__()
+        self.diary = diary
         self.strip, self.passed, self.missed, self.broken = strip, [], [], []
 
     def name(self, test):
         return getattr(test, "test_case", test).id().removeprefix(self.strip)
+
+    def tell(self, *what):
+        """Written at once, so that it is still there after a time limit."""
+        with open(self.diary, "a", encoding="utf-8") as out:
+            print(json.dumps(what), file=out)
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.since = time.monotonic()
+        self.tell("start", self.name(test), 0)
+
+    def stopTest(self, test):
+        self.tell("end", self.name(test), time.monotonic() - self.since)
+        super().stopTest(test)
 
     def note(self, test, err):
         frames = [f"{Path(f.filename).name}:{f.lineno}" for f in traceback.extract_tb(err[2])
@@ -74,11 +90,11 @@ class Results(unittest.TestResult):
         self.missed.append(self.name(test))
 
 
-def child(path, wanted, target):
+def child(path, wanted, target, diary):
     """Load one file, run the wanted cases and write down what happened to each."""
     path = Path(path).resolve()
     sys.path.insert(0, str(path.parent))
-    result = Results(path.stem + ".")
+    result = Results(path.stem + ".", diary)
     found = {}
 
     def collect(suite):
@@ -100,20 +116,67 @@ def child(path, wanted, target):
 
 # One file
 
-def start(command, env, seconds, log):
-    """Exit code, or None after the time limit. Nothing of the process group outlives this call."""
-    with open(log, "wb") as out, subprocess.Popen(
-            command, cwd=LAB, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
-            stdout=out, stderr=subprocess.STDOUT) as process:
+def left_behind(group):
+    """Processor time of the members of a process group that nobody has waited for yet. Linux only."""
+    user = system = 0
+    for path in Path("/proc").glob("[0-9]*/stat"):
         try:
-            return process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            return None
-        finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            fields = path.read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if int(fields[2]) == group and path.parent.name != str(group):
+            user, system = user + int(fields[11]), system + int(fields[12])
+    tick = os.sysconf("SC_CLK_TCK")
+    return user / tick, system / tick
+
+
+def start(command, env, seconds, log):
+    """Exit code, or None after the time limit, and the processor time in user and system mode.
+
+    The time includes every child that was waited for. Nothing of the process group outlives this call."""
+    with open(log, "wb") as out:
+        process = subprocess.Popen(command, cwd=LAB, env=env, start_new_session=True,
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    deadline, pid, late, more = time.monotonic() + seconds, 0, False, (0, 0)
+    try:
+        while not pid and not late:
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            late = not pid and time.monotonic() > deadline
+            if not pid and not late:
+                time.sleep(0.02)
+        if late:
+            more = left_behind(process.pid)
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if not pid:
+            _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+    return None if late else process.returncode, usage.ru_utime + more[0], usage.ru_stime + more[1]
+
+
+def from_diary(path):
+    """Seconds of each finished case, and the one that was still running with the time since its start."""
+    times, running = {}, None
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            kind, name, seconds = json.loads(line)
+            if kind == "end":
+                times[name] = seconds
+            running = name if kind == "start" else None
+    return times, running
+
+
+def from_tap_times(text):
+    times, name = {}, None
+    for line in text.splitlines():
+        if match := re.fullmatch(r"\s*(?:ok|not ok) \d+ - (.*?)(?: # (?:SKIP|TODO)\b.*)?", line):
+            name = match[1]
+        elif name and (match := re.fullmatch(r"\s*duration_ms: ([\d.]+)", line)):
+            times[name], name = float(match[1]) / 1000, None
+    return times
 
 
 def from_tap(text):
@@ -136,7 +199,7 @@ def from_tap(text):
 
 
 def examine(unit, base):
-    """Run one entry of a group and return (cases that passed, skipped, seconds, what is wrong)."""
+    """Run one entry of a group and return (cases that passed, skipped, times, what is wrong)."""
     name, cases = unit["file"], unit["cases"]
     work = Path(tempfile.mkdtemp(prefix="r", dir=base))
     (work / "home").mkdir()
@@ -144,21 +207,33 @@ def examine(unit, base):
     env = {"HOME": str(work / "home"), "TMPDIR": str(work / "t"), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "WRANGLER_SEND_METRICS": "false"}
     python = [sys.executable, "-I", "-B"]
-    log, report = work / "log", work / "report"
+    log, report, diary = work / "log", work / "report", work / "diary"
     script = "marks" in unit
     if script:
         command = [*python, f"test/{name}", "--isolated", *unit.get("flags", [])]
     elif name.endswith(".mjs"):
         command = ["node", "--test", "--test-reporter=tap", f"test/{name}"]
     else:
-        command = [*python, str(Path(__file__).resolve()), "--child", f"test/{name}", json.dumps(cases), str(report)]
+        command = [*python, str(Path(__file__).resolve()), "--child", f"test/{name}", json.dumps(cases), str(report),
+                   str(diary)]
     begun = time.monotonic()
-    code = start(command, env, unit["seconds"], log)
+    code, user, system = start(command, env, unit["seconds"], log)
     took = time.monotonic() - begun
     text = log.read_text(encoding="utf-8", errors="replace")
     wrong = []
+    if script:
+        times, running = ({}, cases[0]) if code is None else ({cases[0]: took}, None)
+    else:
+        times, running = (from_tap_times(text), None) if name.endswith(".mjs") else from_diary(diary)
+    names = set(cases)
     if code is None:
         wrong.append(f"timeout after {unit['seconds']} s")
+        if name.endswith(".mjs"):
+            # Node names a case only once it is over. They run in the order of the list.
+            running = next((c for c in cases if c not in times), None)
+        wrong.append("running when stopped: " + (running if running in names else "no listed case"))
+        wrong.append("finished before: " + ("; ".join(f"{c} {t:.1f} s" for c, t in times.items() if c in names)
+                                            or "none"))
     elif code:
         wrong.append(f"exit {code}")
     if script:
@@ -177,7 +252,7 @@ def examine(unit, base):
         try:
             got = json.loads(report.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            got = dict(found=[], passed=[], skipped=[], broken=[])
+            got = dict(found=unit["elsewhere"], passed=[], skipped=[], broken=[])
             wrong.append("no report")
     known = Counter(cases) + Counter(unit["elsewhere"])
     found = Counter(got["found"])
@@ -194,7 +269,8 @@ def examine(unit, base):
     if Counter(got["passed"]) != Counter(cases):
         wrong.append(f"passed {len(got['passed'])} of {len(cases)}")
     shutil.rmtree(work, ignore_errors=True)
-    return got["passed"], got["skipped"], took, wrong
+    slowest = sorted(((t, c) for c, t in times.items() if c in names), reverse=True)[:3]
+    return got["passed"], got["skipped"], (took, user, system, slowest), wrong
 
 
 # The lists
@@ -262,7 +338,9 @@ def prepare(offline):
             "labs/workers-inbox/.local has to be a directory with mode 700")
     if offline:
         require([name for _, name in socket.if_nameindex()] == ["lo"], "a network besides loopback is present")
-    print(f"Python {sys.version.split()[0]}, Node {version}, websockets {used}, "
+    other = subprocess.run(["node", "-p", "process.versions.sqlite"], capture_output=True, text=True).stdout.strip()
+    print(f"Python {sys.version.split()[0]} with SQLite {sqlite3.sqlite_version}, Node {version} with SQLite {other}, "
+          f"websockets {used}, {os.cpu_count()} processors, "
           f"network {'loopback only' if offline else 'not isolated'}", flush=True)
 
 
@@ -294,10 +372,13 @@ def main(options):
                 # Longest first, so that no long file is left alone at the end.
                 order = sorted(units, key=lambda unit: -unit["seconds"])
                 for unit, outcome in zip(order, pool.map(lambda u: examine(u, base), order)):
-                    done, skipped, took, wrong = outcome
+                    done, skipped, (took, user, system, slowest), wrong = outcome
                     label = " ".join([unit["file"], *unit.get("flags", []), *([unit["part"]] if "part" in unit else [])])
                     print(f"{'FAIL' if wrong else 'PASS'} {group} / {label}: ran {len(done)} of {len(unit['cases'])}, "
-                          f"skipped {len(skipped)}, {took:.1f} s", flush=True)
+                          f"skipped {len(skipped)}, {took:.1f} s, processor {user:.1f} s user {system:.1f} s system",
+                          flush=True)
+                    if slowest:
+                        print("  slowest: " + "; ".join(f"{case} {t:.1f} s" for t, case in slowest), flush=True)
                     for line in wrong:
                         print("  " + line, flush=True)
                     if wrong:
