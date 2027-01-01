@@ -64,6 +64,8 @@ if sys.argv[1:]==['pair','install'] and os.environ['SIMULATE']=='1':
         return dict(local=True,url='http://127.0.0.1:'+port)
     issued.cloud_install=install
     issued.permitted=lambda:None
+    from studio import install as first
+    first.chosen=lambda:('0'*32,dict(email='owner@example.invalid',may=['simulated']))
 """
 
 

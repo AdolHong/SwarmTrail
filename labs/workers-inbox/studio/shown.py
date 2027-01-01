@@ -77,7 +77,16 @@ class Letters:
         self.answered={r["in_reply_to"] for r in self.received if r["in_reply_to"] and r["id"] not in self.doubts}
         self.every=self.view["endpoints"] if self.view else []
         self.names={e["endpoint"]:e["identity"] for e in self.every}
-        self.peers=[(called(e["identity"]),"已撤销" if e["revoked"] else observed("在线" if e["online"] else "离线",self.view["seen"])) for e in self.every if e["endpoint"]!=self.view["me"]]
+        self.others=[e for e in self.every if e["endpoint"]!=self.view["me"]]
+        self.peers=[(called(e["identity"]),"已撤销" if e["revoked"] else observed("在线" if e["online"] else "离线",self.view["seen"])) for e in self.others]
+        # The one answer to whether anything can be written from here now: the code of the refusal, or None. The commands, the page
+        # and the submission itself all go by it. A revocation is never taken back, so its age does not matter. Offline, not seen
+        # for long or not confirmed is no revocation.
+        self.barred=self.ended or ("no_recipient" if self.others and all(e["revoked"] for e in self.others) else None)
+
+    def why(self):
+        """In words, when it is not this computer but the other one that is out."""
+        return "对方已被撤销："+"、".join(called(e["identity"]) for e in self.others)+"。不能再给它发送或回复，历史还可以看。要再用，请重新配对。" if self.barred=="no_recipient" else ""
 
     def body(self,ident): return self.text.get(ident) or LOST
 

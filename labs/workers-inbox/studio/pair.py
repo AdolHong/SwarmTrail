@@ -51,25 +51,30 @@ TWICE="仍要发送，可以用原内容再写一条，会是新的编号，对�
 
 
 def say(end,text,reply=None,ttl=None,yes=False):
-    """Whatever does not get stored comes back word for word, see returning()."""
+    """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
+    asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter."""
     try:
         need(text.strip() and len(text)<=LONGEST,"bad_body")
+        need(ttl is None or 5<=ttl<=MOST,"bad_ttl")
         shown=Letters(end)
+        need(not shown.barred,shown.barred)
         original=None
-        if reply:
+        if reply is not None:
             found=[r["id"] for r in shown.received if re.fullmatch("[0-9a-f]{4,32}",reply) and r["id"].startswith(reply)]
+            need(not {*found}&shown.doubts,"reply_unavailable")
             need(len(found)==1,"reply_unavailable")
             original=found[0]
         view=end.look()
+        barred=Letters(end).barred
+        need(not barred,barred)
         to=[e for e in view["endpoints"] if e["endpoint"]!=view["me"] and not e["revoked"]]
-        need(to,"no_recipient")
         if shown.doubled(text): provision.trace("同样内容的上一条结果不明，可能已经入库。这次会另发一条新的，对方可能收到两条。")
         if not yes:
             provision.trace("收件  "+"、".join(called(e["identity"])+("" if e["online"] else "，离线") for e in to)+
                             ("\n回复  "+original[:8]+"  "+" ".join(shown.body(original).split())[:40] if original else "")+"\n内容  "+text+
-                            "\n期限  网关存下后 "+(str(ttl)+" 秒" if ttl else "30 天")+"\n输入 yes 发送，直接回车返回。")
+                            "\n期限  网关存下后 "+("30 天" if ttl is None else str(ttl)+" 秒")+"\n输入 yes 发送，直接回车返回。")
             need(line().strip()=="yes","not_sent")
-        key=end.say(text,original,ttl or MOST)
+        key=end.say(text,original,MOST if ttl is None else ttl)
     except Error as e:
         if getattr(e,"key",None):
             held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+TWICE+"（"+str(e)+"）",e.status)
@@ -207,7 +212,7 @@ def run():
     sub.add_parser("cancel",help="按编号取消还没签收的留言").add_argument("key")
     note=sub.add_parser("say",help="给对方留言")
     note.add_argument("text")
-    note.add_argument("--reply",help="回复收件箱里的一条，填编号开头至少 4 位")
+    note.add_argument("--reply",nargs="?",const="",help="回复收件箱里的一条，填编号开头至少 4 位")
     note.add_argument("--ttl",type=int,help="网关存下后保留的秒数，5 到 2592000，默认 30 天")
     note.add_argument("--yes",action="store_true",help="供脚本使用，跳过发送前的确认")
     args=parser.parse_args()
@@ -274,15 +279,19 @@ BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保�
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
+AGAIN="请在程序目录的 labs/workers-inbox 里重新登录，再重试："+real.LOGIN
 ISSUED={
     "incomplete_receipt":"网关的答复和这次请求或本机记录对不上，无法核实，没有采用，本机记录没有改动。没有重发，请稍后按原编号只读查询。",
     "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",
     "install_stopped":"没有收到 yes，这一步没有执行。见上面的说明。",
-    "install_moved":"你确认之后又核对了一次，云端和刚才展示的不一样，所以没有写。请到控制台核对是谁改动的，再重新执行 pair install，会重新询问。",
+    "install_moved":"你确认之后又核对了一次，云端或登录和刚才展示的不一样，所以没有写。请核对登录，并到控制台核对是谁改动的，再重新执行 pair install，会重新询问。",
     "install_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有写。稍后重新执行 pair install，会重新询问。",
     "update_stopped":"没有收到 yes，没有更新。见上面的说明。",
-    "update_moved":"你确认之后又核对了一次，云端和刚才展示的不一样，所以没有更新。请到控制台核对是谁改动的，再重新执行 pair update，会重新询问。",
+    "update_moved":"你确认之后又核对了一次，云端或登录和刚才展示的不一样，所以没有更新。请核对登录，并到控制台核对是谁改动的，再重新执行 pair update，会重新询问。",
     "update_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有更新。稍后重新执行 pair update，会重新询问。",
+    "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。用 API 令牌登录也会这样，请先去掉 CLOUDFLARE_API_TOKEN 等环境变量。"+AGAIN,
+    "login_rights":"登录的权限和批准的不一样，所以停在这里，没有再写。"+AGAIN,
+    "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，没有再写。"+AGAIN,
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
     "install_refused":"平台明确拒绝了这次写入，没有换别的方式。请先核对本机记录里的错误码，再决定是否重新确认。",
@@ -337,6 +346,8 @@ ISSUED={
     "wrong_key":"密钥与凭证不符，已拒绝。请重新配对。",
     "bad_grant":"凭证内容不符合要求，已拒绝。请重新配对。",
     "revoked":"这台电脑已被撤销，不能再收发，也不能再查云端。本机记录仍可用 pair inbox 和 pair receipt 查看。要继续使用，请重新配对。",
+    "reply_unavailable":"不能确定要回复哪一封，没有保存，也没有发出，也没有改成新留言。请先用 pair inbox 核对编号，--reply 后面填编号开头至少 4 位。只能回复这台电脑已经签收、没有待核的来信。",
+    "no_recipient":"对方已被撤销，留言没有保存，也没有发出。历史还可以看。要再用，请重新配对。",
     "pairing_gone":"这次配对撤销已满 30 天，云端记录已经清理。只能用 pair inbox 和 pair receipt 查看本机记录。",
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
@@ -368,7 +379,7 @@ HINTS={
     "not_started":NO_WINDOW,
     "need_key":"请提供发送时显示的完整操作编号。",
     "npm_ci_needed":"缺少部署工具，安装服务要用它。请在程序目录执行 npm ci，再重试。",
-    "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。请在程序目录执行 npx wrangler login，再重试。",
+    "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。请在程序目录的 labs/workers-inbox 里登录，再重试："+real.LOGIN,
     "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试。",
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
@@ -431,6 +442,7 @@ def main():
         code=str(exc)
         hint=ISSUED.get(code) or HINTS.get(code)
         if code=="unbound_write" and sys.argv[1:2]!=["setup"]: hint=DRILL
+        hint=real.differs(exc)+hint if hint else hint
         if code in ("daily_limit","code_locked") and type(exc.more.get("next")) is int: hint+="　可再试的时间  "+when(exc.more["next"])
         if code=="wrong_code" and type(exc.more.get("left")) is int: hint+="还可以试 "+str(exc.more["left"])+" 次。"
         if not hint and code.startswith("cloudflare_"): hint="Cloudflare 没有完成这一步。核对登录、账户权限和套餐用量，再原样重试。"

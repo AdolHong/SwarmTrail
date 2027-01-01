@@ -67,7 +67,7 @@ class Install(Case):
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.dict("os.environ",{}))
 
-    may=("account:read","workers_scripts:write")
+    may=(*real.MAY,*real.ADDED)
 
     def whoami(self):
         self.asked.append(1)
@@ -592,7 +592,7 @@ class Install(Case):
                 ("deployment",lambda w:w["deployments"].append(dict(id="x")),"discard_refused"),("deployed",lambda w:w.update(deployed_on="x"),"discard_refused"),
                 ("store",store,"discard_refused"),("dependent",lambda w:w["references"]["workers"].append(dict(id="x")),"discard_refused"),
                 ("entry",lambda w:w["subdomain"].update(previews_enabled=True),"install_entry"),("other",lambda w:w.update(created_on="x"),"discard_refused"),
-                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"whoami",lambda:dict(accounts=[]))),"wrong_account")):
+                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"whoami",lambda:dict(self.whoami(),accounts=[]))),"wrong_account")):
             with self.subTest(change=name):
                 self.unfinished()
                 kept=install.path().read_bytes()
@@ -708,8 +708,8 @@ class Install(Case):
 
     def test_every_refusal_is_explained(self):
         text=(link.PACKAGE/"studio/install.py").read_text()
-        codes=set(re.findall('"((?:install|discard)_[a-z_]+)"',text))
-        self.assertGreater(len(codes),15)
+        codes=set(re.findall('"((?:install|discard)_[a-z_]+)"',text))|set(re.findall('"(login_[a-z]+)"',(link.PACKAGE/"studio/real.py").read_text()))
+        self.assertGreater(len(codes),18)
         self.assertLessEqual(codes,set(pair.ISSUED))
 
 

@@ -28,14 +28,14 @@ def stray(event,args):
 sys.addaudithook(stray)
 # Linux has no part of the installer.
 if Path.home()==root/'a':
-    from studio import cloud,gateway,install,setup
+    from studio import cloud,gateway,install,real,setup
     if not os.environ.get('SHUT'): install.STAND_IN=provision.API
     install.address=lambda:'http://127.0.0.1:'+port
     install.PAUSE=.1
     def accounts():
         with (root/'identity').open('a') as f: print('read',file=f)
         return ['"""+ACCOUNT+"""']
-    gateway.whoami=lambda:dict(loggedIn=True,authType='OAuth Token',accounts=[dict(id=x) for x in accounts()],tokenPermissions=['workers_scripts:write'])
+    gateway.whoami=lambda:dict(loggedIn=True,authType='OAuth Token',email='owner@example.invalid',accounts=[dict(id=x) for x in accounts()],tokenPermissions=[*real.MAY,*real.ADDED])
     cloud.credential=lambda:{'Authorization':'Bearer fake-token-for-loopback-only'}
     setup.fetch_wheel=lambda:link.install_wheel(link.PACKAGE/'node_modules/websockets.whl')
     if (root/'newer').exists():

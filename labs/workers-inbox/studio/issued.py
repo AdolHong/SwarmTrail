@@ -96,9 +96,10 @@ def installed(rec):
     if not rec:
         # A journal without its registration belongs to an earlier attempt. It is looked at, not replaced.
         need(not os.path.lexists(link.BASE/"install.json"),"install_left")
-        from studio.install import ask
+        from studio.install import ask,chosen,shows
+        account,who=chosen()
         ask(("仅在本机隔离演练中模拟首装，不创建真实服务。\n" if link.ISOLATED else "准备在你的 Cloudflare 账户里安装一次服务。这一步只在本机生成签发密钥，不写账户。之后向账户写入共 3 次，每次写入前各问一次。\n")+
-            "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n输入 yes 继续，直接回车停在这里。")
+            "签发密钥只保存在这台设备。丢失后不能补造，只能另装新服务。\n  账户  "+account+shows(who)+"\n请核对登录的人和账户是你自己的。输入 yes 继续，直接回车停在这里。")
     from studio.setup import fetch_wheel
     fetch_wheel()
     if not rec:

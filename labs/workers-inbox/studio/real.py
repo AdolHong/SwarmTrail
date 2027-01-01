@@ -15,6 +15,12 @@ API="https://api.cloudflare.com/client/v4"
 NAME="swarmtrail-[0-9a-f]{20}"
 FACTS=("service","name","account","url")
 WRITES=("create","deploy","entry","update")
+# What the login has to be able to do, all of it and nothing else. This is the only list: the program, the words on the
+# screen, the documents and the tests take it from here. wrangler adds the last one by itself and it cannot be left out.
+MAY=("account:read","user:read","workers_scripts:write")
+ADDED=("offline_access",)
+# A login of its own for this directory. The one somebody already has stays as it is.
+LOGIN="npx wrangler auth create swarmtrail --scopes "+" ".join(MAY)+" && npx wrangler auth activate swarmtrail"
 
 
 def place(name,domain): return "https://"+name+"."+domain+".workers.dev"
@@ -62,6 +68,30 @@ def check(**asked):
     known=record()
     need(named(asked["url"]) and named(known["url"])==known["name"] and set(asked)<=set(FACTS) and
          all(known[k]==x for k,x in asked.items()),"wrong_service")
+
+
+def login(who):
+    """Who is logged in and what that login may do, from the answer of `wrangler whoami --json`. Raises unless it is a person
+    whose login is known to have the rights in MAY and no other. A login that does not list them, an API token for one, is
+    not taken: nobody could see what it is able to do."""
+    from studio.link import Error,need
+    may=who.get("tokenPermissions")
+    need(who.get("authType")=="OAuth Token" and isinstance(may,list) and may and
+         all(isinstance(x,str) and re.fullmatch("[a-z0-9_-]{1,40}[:.][a-z]{1,20}|"+"|".join(ADDED),x) for x in may),"login_unlisted")
+    lacks,more=[x for x in MAY if x not in may],sorted({*may}-{*MAY,*ADDED},key=lambda x:(not x.startswith("billing"),x))
+    if lacks or more:
+        e=Error("login_rights")
+        e.more=dict(lacks=lacks,more=more)
+        raise e
+    email=who.get("email")
+    need(isinstance(email,str) and len(email)<=254 and email.isprintable() and re.fullmatch(r"[^\s@]+@[^\s@]+",email),"login_unnamed")
+    return dict(email=email,may=[*MAY,*(x for x in ADDED if x in may)])
+
+
+def differs(e):
+    """What is wrong with the rights, in words. Empty for every other error."""
+    if str(e)!="login_rights": return ""
+    return "".join(word+"、".join(x+("（账单写）" if x=="billing:write" else "") for x in e.more[k])+"。" for k,word in (("lacks","缺少 "),("more","多出 ")) if e.more[k])
 
 
 def usable(rec):

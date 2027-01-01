@@ -8,6 +8,7 @@ import copy
 import http.client
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -90,9 +91,9 @@ class Real(test_install.Install):
         self.assertEqual(self.install(yes=0),0)
         self.do(lambda:install.recheck(rec),yes=0)
         self.sent(CREATE,DEPLOY,ENTRY)
-        # Which account is logged in, and what it may do: twice for the plan, before and after each yes and before the one that
+        # Which account is logged in, and what it may do: twice before the key, twice for the plan, before and after each yes and before the one that
         # did not come, once to go on from the journal, once for the recheck. Never by a finished one that is only shown.
-        self.assertEqual(len(self.asked),2+2+2+1+1+2+1)
+        self.assertEqual(len(self.asked),2+2+2+2+1+1+2+1)
 
     def test_each_yes_covers_one_write(self):
         """The first yes makes the key. Each one after it sends exactly the write that was just shown, and no other."""
@@ -174,8 +175,77 @@ class Real(test_install.Install):
         """The login while the question stands: other permissions, another person, another account, or none at all."""
         def none(): raise link.Error("not_logged_in")
         def who(**change): return lambda:setattr(self,"whoami_",lambda:dict(dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may)),**change))
-        return dict(may=(who(tokenPermissions=["account:read"]),"moved"),person=(who(email="other@example.invalid"),"moved"),
+        return dict(may=(who(tokenPermissions=["account:read"]),"moved"),empty=(who(tokenPermissions=[]),"moved"),unlisted=(who(tokenPermissions=None),"moved"),
+                    billing=(who(tokenPermissions=[*self.may,"billing:write"]),"moved"),added=(who(tokenPermissions=list(real.MAY)),"moved"),nobody=(who(email=None),"moved"),person=(who(email="other@example.invalid"),"moved"),
                     account=(who(accounts=[dict(id="f"*32)]),"moved"),out=(lambda:setattr(self,"whoami_",none),"unread"))
+
+    def logins(self):
+        """Every login that is not taken, with its code and what has to be on the screen."""
+        ok=[*real.MAY,*real.ADDED]
+        cases={"without "+x:(dict(tokenPermissions=[y for y in ok if y!=x]),"login_rights","缺少 "+x) for x in real.MAY}
+        return dict(cases,empty=(dict(tokenPermissions=[]),"login_unlisted","清单是空的"),none=(dict(tokenPermissions=None),"login_unlisted","API 令牌"),
+            token=(dict(tokenPermissions=None,authType="User API Token"),"login_unlisted","API 令牌"),key=(dict(authType="Global API Key"),"login_unlisted","API 令牌"),
+            text=(dict(tokenPermissions=" ".join(ok)),"login_unlisted","看不懂"),mixed=(dict(tokenPermissions=[*ok,7]),"login_unlisted","看不懂"),
+            strange=(dict(tokenPermissions=[*ok,"a b\x1b[2J"]),"login_unlisted","看不懂"),nested=(dict(tokenPermissions=[ok]),"login_unlisted","看不懂"),
+            billing=(dict(tokenPermissions=[*ok,"billing:write"]),"login_rights","多出 billing:write（账单写）"),
+            pages=(dict(tokenPermissions=[*ok,"pages:write"]),"login_rights","多出 pages:write"),old=(dict(tokenPermissions=[*ok,"k2.read"]),"login_rights","多出 k2.read"),
+            both=(dict(tokenPermissions=["account:read","user:read","zone:read","billing:write"]),"login_rights","缺少 workers_scripts:write。多出 billing:write（账单写）、zone:read。"),
+            nobody=(dict(email=None),"login_unnamed","登录的人是谁"),account=(dict(accounts=[dict(id="e"*32),dict(id="f"*32)]),"many_accounts","CLOUDFLARE_ACCOUNT_ID"))
+
+    def refuses(self,op,change,code,words):
+        """The whole command, as it is typed. Not one question, not one write, and the way to a new login on the screen."""
+        plain=dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may))
+        self.whoami_=lambda:{k:v for k,v in dict(plain,**change).items() if v is not None}
+        sent,asked=self.cloud.writes(),[]
+        os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)      # Every command is a process of its own.
+        with patch.object(sys,"argv",["pair",op]),patch.object(issued,"yes",lambda text:asked.append(text)),contextlib.redirect_stderr(io.StringIO()) as seen:
+            with self.assertRaises(link.Error) as e: pair.main()
+        said=seen.getvalue()+str(e.exception)
+        self.assertEqual((asked,self.cloud.writes()),([],sent))
+        self.assertIn(code,said)
+        self.assertIn(words,said)
+        if code.startswith("login_"): self.assertIn(real.LOGIN,said)
+        self.assertNotIn("\x1b",said)
+        self.assertNotIn("owner@",said)
+        self.whoami_=None
+
+    def test_a_login_with_other_rights_is_never_asked_anything(self):
+        self.switchable()
+        for name,x in self.logins().items():
+            with self.subTest(login=name):
+                self.refuses("install",*x)
+                self.sent()
+                self.assertFalse(issued.record().exists() or install.path().exists())
+        # Also in the middle, when the first writes were made with a good one.
+        self.install(yes=2,code="install_stopped")
+        for name,x in self.logins().items():
+            if name=="account": x=(x[0],"wrong_account","账户")
+            with self.subTest(login=name,later=True): self.refuses("install",*x)
+        os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)
+        self.sent(CREATE)
+        self.assertEqual(self.install(),2)
+        self.sent(CREATE,DEPLOY,ENTRY)
+
+    def test_the_list_is_written_once_and_the_guide_asks_for_exactly_that(self):
+        self.assertFalse([x for x in (*real.MAY,*real.ADDED) if "billing" in x])
+        self.assertEqual(real.LOGIN,"npx wrangler auth create swarmtrail --scopes "+" ".join(real.MAY)+" && npx wrangler auth activate swarmtrail")
+        lab=Path(real.__file__).parents[1]
+        self.assertEqual([p.name for p in sorted(lab.glob("studio/*.py")) if "workers_scripts:write" in p.read_text()],["real.py"])
+        guide=(lab/"LETTERS.md").read_text()
+        self.assertEqual(guide.count("--scopes "),1)
+        self.assertIn("\n"+real.LOGIN.replace(" && "," &&\n  ")+"\n",guide)
+        rows=re.findall(r"^\| `([a-z_]+:[a-z]+|offline_access)` \|",guide,re.M)
+        self.assertEqual(rows,[*real.MAY,*real.ADDED])
+        for page in lab.glob("*.md"): self.assertNotIn("npx wrangler login`",page.read_text() if page.name in ("LETTERS.md","LETTERS-MORE.md","LETTERS-PLAN.md","LOCAL-ISSUER.md","CANDIDATE.md","M2-ACCEPTANCE.md") else "")
+
+    def test_the_owner_sees_who_is_logged_in_and_it_stays_on_the_screen(self):
+        self.install()
+        shown=self.seen.getvalue()
+        for x in ("  账户  "+ACCOUNT,"  登录的人  owner@example.invalid","  已有的权限  "+"、".join((*real.MAY,*real.ADDED))):
+            self.assertEqual(shown.count(x),4)      # Once for the key and once for each write.
+        self.assertLess(shown.index("  登录的人  "),shown.index("输入 yes"))
+        self.assertFalse([p for p in self.base.rglob("*") if p.is_file() and b"owner@" in p.read_bytes()])
+        self.assertNotIn("owner@",shown.split("输入 yes")[-1])
 
     def unreadable(self):
         """Each read after the yes fails once, in every way it can."""

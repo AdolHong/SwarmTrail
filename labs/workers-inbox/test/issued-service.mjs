@@ -28,7 +28,7 @@ export default {async fetch(req,env) {
   if(m.ahead!==undefined) ahead=m.ahead
   if(m.hold!==undefined) hold=m.hold
   if(m.tick) await box.tick()
-  return Response.json(m.sql?await box.rows(m.sql):m.due?await box.due():null)
+  return Response.json(m.book?await env.BOOK.getByName('book').all(m.sql):m.sql?await box.rows(m.sql):m.due?await box.due():null)
 }}`
 
 export function issuer() {

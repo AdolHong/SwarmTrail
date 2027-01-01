@@ -12,7 +12,7 @@ async function api(m) {
 const note=m=>`<article class="note ${m.mine?'mine':''}"><div class="meta">${esc(m.who)} · ${esc(m.at)}${m.state?' · <b>'+esc(m.state)+'</b>':''}</div>
   ${m.reply?`<div class="meta">回复「${esc(m.quote.slice(0,60))}」</div>`:''}<p class="plain">${esc(m.body)}</p>
   ${m.mine?`<button class="link" data-do="receipt" data-key="${m.key}">查询</button>${m.open?`<button class="link" data-do="cancel" data-key="${m.key}">取消</button>`:''}`:
-    data.ended?'':`<button class="link" data-do="reply" data-id="${m.id}">回复</button>`}</article>`
+    data.barred?'':`<button class="link" data-do="reply" data-id="${m.id}">回复</button>`}</article>`
 function draw() {
   $('who').textContent=data.me+' · '+data.standing+data.peers.map(p=>' ｜ '+p.name+' · '+p.standing).join('')
   $('notice').innerHTML=[...data.lines,...(said?[said]:[])].map(x=>`<p>${esc(x)}</p>`).join('')
@@ -25,8 +25,8 @@ function draw() {
   const quoted=reply&&data.notes.find(m=>m.id===reply)
   $('quote').hidden=!quoted
   $('quote').innerHTML=quoted?`回复「${esc(quoted.body.slice(0,60))}」 <button type="button" class="link" data-do="unquote">不回复</button>`:''
-  $('send').disabled=busy||data.ended
-  $('hint').textContent=[...$('body').value].length+' / '+data.longest+' 字'+(data.left&&!data.ended?'　'+data.left:'')
+  $('send').disabled=busy||data.barred
+  $('hint').textContent=[...$('body').value].length+' / '+data.longest+' 字'+(data.left&&!data.barred?'　'+data.left:'')
 }
 async function act(m) {
   if(busy) return

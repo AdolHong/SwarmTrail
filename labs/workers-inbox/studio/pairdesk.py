@@ -17,7 +17,7 @@ from studio.original import when
 def state(end):
     """Made after whatever was done. An action answers with this, and the page draws it as it is."""
     shown=Letters(end)
-    return dict(me=called(end.who),standing=shown.standing,ended=bool(shown.ended),lines=shown.lines(),longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
+    return dict(me=called(end.who),standing=shown.standing,barred=bool(shown.barred),lines=[*shown.lines(),*filter(None,[shown.why()])],longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
                 peers=[dict(name=name,standing=text) for name,text in shown.peers],
                 notes=[dict(m,at=when(m["at"])[:16],who=called(m["who"])) for m in shown.all()[-500:]])
 

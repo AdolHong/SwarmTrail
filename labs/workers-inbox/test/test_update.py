@@ -126,6 +126,15 @@ class Update(test_real.Real):
         self.assertEqual(self.update(yes=1),1)
         self.sent(*FIRST,DEPLOY)
 
+    def test_a_login_with_other_rights_is_never_asked_about_an_update(self):
+        self.switchable()
+        for name,x in self.logins().items():
+            if name=="account": x=(x[0],"wrong_account","账户")
+            with self.subTest(login=name): self.refuses("update",*x)
+        self.sent(*FIRST)
+        self.assertEqual(self.update(yes=1),1)
+        self.assertEqual(self.seen.getvalue().count("  登录的人  owner@example.invalid"),1)
+
     # Interruptions
 
     def test_a_lost_answer_is_only_read_and_never_sent_again(self):

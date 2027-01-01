@@ -6,7 +6,7 @@ import vm from 'node:vm'
 
 const script=await readFile(new URL('../desk/pair.js',import.meta.url),'utf8')
 const note=(x={})=>({mine:true,id:'a'.repeat(32),key:'b'.repeat(32),who:'Mac',at:'',state:'',body:'旧的',reply:null,quote:null,open:false,unsure:false,...x})
-const view=(notes=[])=>({me:'Mac（bot-a）',standing:'在线，某时 看到',ended:false,lines:[],longest:4000,left:'24 小时内还能写 200 条，某时 看到',peers:[],notes})
+const view=(notes=[])=>({me:'Mac（bot-a）',standing:'在线，某时 看到',barred:false,lines:[],longest:4000,left:'24 小时内还能写 200 条，某时 看到',peers:[],notes})
 const idle=()=>new Promise(r=>setTimeout(r,20))
 async function page(answer,yes=true) {
   const nodes={}, on={}, sent=[], asked=[]
@@ -54,7 +54,7 @@ test('looking up and cancelling never send a note, and markup stays text',async(
   assert.doesNotMatch(x.$('notes').innerHTML,/<img/)
 })
 test('an action is drawn as it answers, and a look that began before it cannot bring the old state back',async()=>{
-  const key='b'.repeat(32), open=view([note({state:'等待',open:true})]), out={...view([note({state:'等待'})]),standing:'已撤销',ended:true,left:''}
+  const key='b'.repeat(32), open=view([note({state:'等待',open:true})]), out={...view([note({state:'等待'})]),standing:'已撤销',barred:true,left:''}
   let late, after=open
   const x=await page(m=>m.op==='view'?(late??after):(after=out))
   x.write('草稿')
@@ -65,4 +65,19 @@ test('an action is drawn as it answers, and a look that began before it cannot b
   assert.match(x.$('who').textContent,/已撤销/)
   assert.doesNotMatch(x.$('notes').innerHTML,/data-do="cancel"/)
   assert.deepEqual([x.$('send').disabled,x.$('body').value],[true,'草稿'])
+})
+test('with the other computer out, sending and every reply are shut, also on a page that was open before, and the history stays',async()=>{
+  const theirs=['一','二','三'].map((body,i)=>note({mine:false,id:String(i).repeat(32),body})), out={...view(theirs),barred:true,lines:['对方已被撤销：Linux（bot-b）。']}
+  let now=view(theirs)
+  const x=await page(m=>m.op==='say'?{...out,error:'对方已被撤销',kept:false}:now), replies=()=>x.$('notes').innerHTML.split('data-do="reply"').length-1
+  assert.deepEqual([x.$('send').disabled,replies()],[false,3])
+  // Clicked before the page has heard of it. The words stay, and the answer shuts the page.
+  x.write('草稿'); x.submit(); await idle()
+  assert.deepEqual([x.says().length,x.$('body').value,x.$('send').disabled,replies()],[1,'草稿',true,0])
+  assert.match(x.$('notice').innerHTML,/对方已被撤销/)
+  // Or it hears of it by itself.
+  const y=await page(()=>now), left=()=>y.$('notes').innerHTML.split('data-do="reply"').length-1
+  y.write('草稿'); now=out; await y.poll()
+  assert.deepEqual([y.$('send').disabled,left(),y.$('body').value],[true,0,'草稿'])
+  for(const body of ['一','二','三']) assert.ok(y.$('notes').innerHTML.includes(body))
 })

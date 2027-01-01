@@ -1,6 +1,7 @@
 /** The service side of LOCAL-ISSUER.md: what a grant must be, how a pairing opens, and how the computer that signs is put out. */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import {ORIGIN,DAY,b64,issuer,secret,service,sha,uid} from './issued-service.mjs'
 
 const view={op:'view'}
@@ -112,4 +113,30 @@ test('revoking the Mac ends its sending, reading, signing and new codes, also ac
   assert.equal(seen.by,b.id)
   await s.go(31*DAY); await refused()
   assert.equal((await s.ask(b,view,410)).error,'pairing_gone')
+})
+test('what is left after the last clean-up is the list in LOCAL-ISSUER.md, field by field, and no word, number or name of a note',async t=>{
+  const guide=(await readFile(new URL('../LOCAL-ISSUER.md',import.meta.url),'utf8')).split('## 云端留多久')[1].split('\n## ')[0]
+  const listed=name=>guide.split('`'+name+'`，')[1].split('\n\n')[1].split('\n').slice(2).flatMap(row=>[...row.split('|')[1].matchAll(/`([a-z_]+\.[a-z_]+)`/g)].map(x=>x[1])).sort()
+  for(const out of ['bot-a','bot-b']) {
+    const s=await service(t), p=await s.paired(), other=out==='bot-a'?'bot-b':'bot-a'
+    const notes=[await s.say(p,'bot-a','第一封的正文'),await s.say(p,'bot-b','第二封的正文'),await s.say(p,'bot-a','没有签收的正文')]
+    await s.ack(p,'bot-b',(await (await s.line(p,'bot-b')).notes(1))[0])
+    await s.ask(p.ends[other],{op:'revoke',endpoint:p.ends[other].id,code:uid()},403)
+    await s.ask(p.ends[other],{op:'revoke',endpoint:p.ends[out].id,code:p.code})
+    await s.go(31*DAY); await s.lever({pairing:p.id,tick:true})
+    const left={}
+    for(const [name,at] of [['MAIL',{pairing:p.id}],['BOOK',{book:true}]]) {
+      left[name]={}
+      // The platform keeps a table for itself that nobody can read.
+      for(const {name:table} of await s.lever({...at,sql:"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\\_cf%' ESCAPE '\\'"}))
+        for(const row of await s.lever({...at,sql:'SELECT * FROM '+table})) for(const [k,v] of Object.entries(row)) if(v!==null) (left[name][table+'.'+k]??=[]).push(v)
+    }
+    const signer=out==='bot-a'
+    assert.deepEqual(Object.keys(left.MAIL).sort(),listed('MAIL').filter(x=>signer||x!=='pairing.issuer_out'))
+    assert.deepEqual(Object.keys(left.BOOK).sort(),listed('BOOK').filter(x=>signer||x!=='retired.at'))
+    assert.deepEqual([left.MAIL['sqlite_sequence.seq'],left.BOOK['sqlite_sequence.seq'],left.MAIL['pairing.id'],left.BOOK['pairings.id']],[[3],[1],[p.id],[p.id]])
+    assert.deepEqual(left.BOOK['used.key'].sort(),Object.values(p.ends).map(e=>sha(e.k)).sort())
+    const text=JSON.stringify(left)
+    for(const x of ['正文','bot-','Linux','macOS','两台',p.code,p.conversation.id,...notes.flatMap(n=>[n.id,n.key,n.digest]),...Object.values(p.ends).flatMap(e=>[e.id,e.k])]) assert.ok(!text.includes(x),x)
+  }
 })

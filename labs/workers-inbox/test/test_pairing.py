@@ -438,7 +438,7 @@ class Pairing(Case):
                     self.assertTrue(ask(op="view",key=key)[1]["open"])
                     self.gateway(answer)
                     found,note=ask(op=op,key=key)
-                    self.assertEqual((note["state"],note["open"],found["ended"]),(word,False,False))
+                    self.assertEqual((note["state"],note["open"],found["barred"]),(word,False,False))
             # The gateway says at this very question that this computer is out.
             for op in ("receipt","cancel","say"):
                 with self.subTest(op):
@@ -447,10 +447,109 @@ class Pairing(Case):
                         if link.LEAVING.get(): link.LEAVING.get()()
                         raise Error("revoked",410)
                     with patch.object(link.Link,"api",out): found,note=ask(op=op,key=key,body="没发出的",reply=None)
-                    self.assertEqual((found["ended"],found["standing"],note["open"],found["left"]),(True,"已撤销",False,""))
+                    self.assertEqual((found["barred"],found["standing"],note["open"],found["left"]),(True,"已撤销",False,""))
                     self.assertTrue(any("已被撤销" in x for x in found["lines"]))
                     self.assertFalse(found.get("kept"))
                     self.assertNotIn("没有问到网关",found.get("said",""))
+
+    def test_a_reply_without_a_good_number_is_refused_before_the_question_and_never_becomes_a_new_letter(self):
+        """Each way to ask for a reply, in the terminal with and without --yes and at the page's own door."""
+        letters=[self.note("甲",id="abcd1"+"0"*27),self.note("乙",id="abcd2"+"0"*27),self.note("疑",id="eeee"+"0"*28)]
+        self.gateway(lambda m:dict(notes=[dict(id=x["id"],state="acked") for x in m["notes"]]))
+        self.end.hear(dict(event="notes",notes=letters))
+        self.end.run("INSERT INTO doubts(note,at) VALUES(?,?)",letters[2]["id"],now())
+        first=letters[0]["id"]
+        # The words typed, what has to come of them: the refusal, or the letter that is answered.
+        cases=dict(none=([],None,None),good=(["--reply","abcd1"],None,first),whole=(["--reply",first],None,first),empty=(["--reply",""],"reply_unavailable",None),equals=(["--reply="],"reply_unavailable",None),
+            bare=(["--reply"],"reply_unavailable",None),blank=(["--reply"," \t "],"reply_unavailable",None),short=(["--reply","abc"],"reply_unavailable",None),
+            form=(["--reply","ABCD1"],"reply_unavailable",None),spaced=(["--reply"," abcd1"],"reply_unavailable",None),unknown=(["--reply","1234"],"reply_unavailable",None),
+            several=(["--reply","abcd"],"reply_unavailable",None),doubted=(["--reply","eeee"],"reply_unavailable",None),
+            no_time=(["--ttl","0"],"bad_ttl",None),short_time=(["--ttl","4"],"bad_ttl",None),good_time=(["--ttl","5"],None,None))
+        for name,(words,code,parent) in cases.items():
+            for yes in (False,True):
+                with self.subTest(name,yes=yes):
+                    self.end.run("DELETE FROM sent")
+                    asked=self.gateway(lambda m:self.view() if m["op"]=="view" else self.record(m["key"]))
+                    why,seen=self.run_("say","原文",*words,*(["--yes"] if yes else []),stdin="yes\n")
+                    sent,rows=[m for m in asked if m["op"]=="say"],self.end.rows("SELECT in_reply_to,ttl FROM sent")
+                    if code:
+                        self.assertIn("（"+code+"）",str(why))
+                        self.assertNotIn("输入 yes",seen)
+                        self.assertIn("原文",seen)
+                        self.assertEqual((sent,rows),([],[]))
+                        if code=="reply_unavailable": self.assertIn("pair inbox",why)
+                    else:
+                        self.assertIsNone(why)
+                        self.assertEqual(([m["in_reply_to"] for m in sent],rows),([parent],[dict(in_reply_to=parent,ttl=5 if name=="good_time" else endpoint.MOST)]))
+        server=pairdesk.build(endpoint.config())
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(**m):
+            r=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/action",json.dumps(m).encode(),{"Authorization":"Bearer "+server.secret,"Content-Type":"application/json"})
+            try: return json.loads(urllib.request.urlopen(r).read())
+            except urllib.error.HTTPError as e: return dict(error=json.loads(e.read())["error"],kept=False)
+        absent=object()
+        for reply in ("","  ","abcd1","1"*32,letters[2]["id"],0,False,[],{},absent,None,first):
+            with self.subTest(page=reply):
+                self.end.run("DELETE FROM sent")
+                asked=self.gateway(lambda m:self.record(m["key"]))
+                found=ask(op="say",body="原文",**({} if reply is absent else dict(reply=reply)))
+                good=reply in (None,first)
+                self.assertEqual((bool(found.get("error")),[m["in_reply_to"] for m in asked],[r["in_reply_to"] for r in self.end.rows("SELECT in_reply_to FROM sent")]),(not good,*[[reply] if good else []]*2))
+                if not good: self.assertIs(found["kept"],False)
+        # The other words that may be left out are not taken from an empty one either.
+        for words in (("revoke",""),("autostart",""),("say","原文","--ttl","")):
+            with self.subTest(words),self.assertRaises(SystemExit): self.run_(*words)
+        for op in ("receipt","cancel"): self.assertIn("need_key",self.run_(op,"")[0])
+        self.assertIn("bad_body",self.run_("say","")[0])
+
+    def test_whether_anything_can_be_written_is_one_answer_for_the_command_and_the_page(self):
+        """Both ends valid, offline, not seen for long, never confirmed, the other one revoked, this one revoked."""
+        server=pairdesk.build(endpoint.config())
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(**m):
+            r=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/action",json.dumps(m).encode(),{"Authorization":"Bearer "+server.secret,"Content-Type":"application/json"})
+            return json.loads(urllib.request.urlopen(r).read())
+        out=dict(at=now(),by=ME,to=dict(unsent=0,unsure=0),**{"from":dict(unsent=0,unsure=0)})
+        away=self.view()
+        away["endpoints"][1]["online"]=False
+        old=now()-10*QUIET*1000
+        letter=self.note("历史来信")
+        cases=dict(valid=(dict(self.view(),seen=now()),None,None),offline=(dict(away,seen=now()),None,None),stale=(dict(self.view(),seen=old),None,None),
+                   unconfirmed=(None,None,None),peer=(dict(self.view(out),seen=now()),None,"no_recipient"),peer_long_ago=(dict(self.view(out),seen=old),None,"no_recipient"),
+                   me=(dict(self.view(),seen=now()),"revoked","revoked"))
+        for name,(view,ended,code) in cases.items():
+            with self.subTest(name):
+                for table in ("sent","received","facts"): self.end.run("DELETE FROM "+table)
+                self.end.put("peers",[PEER])
+                self.gateway(lambda m:dict(notes=[dict(id=x["id"],state="acked") for x in m["notes"]]))
+                self.end.hear(dict(event="notes",notes=[letter]))
+                if view: self.end.put("view",view)
+                if ended: self.end.adopt(dict(op="refused"),ended)
+                answer={k:v for k,v in (view or self.view()).items() if k!='seen'}
+                asked=self.gateway(lambda m:Error(ended,410) if ended else answer if m["op"]=="view" else self.record(m["key"]))
+                page=ask(op="view")
+                words="".join(page["lines"])
+                self.assertEqual(page.get("barred"),bool(code))
+                self.assertEqual("对方已被撤销：Linux（bot-b）" in words,code=="no_recipient")
+                self.assertEqual("这台电脑已被撤销" in words,code=="revoked")
+                for reply in (None,letter["id"]):
+                    # A page that was drawn before would still send this.
+                    found=ask(op="say",body="草稿",reply=reply)
+                    why,back=self.run_("say","草稿","--yes",*(["--reply",reply] if reply else []))
+                    self.assertEqual((bool(found.get("error")),bool(why)),(bool(code),)*2)
+                    if code:
+                        self.assertIs(found["kept"],False)
+                        self.assertIn("（"+code+"）",why)
+                        self.assertIn("草稿",back)
+                        self.assertIn("对方已被撤销" if code=="no_recipient" else "这台电脑已被撤销",found["error"])
+                self.assertEqual(sum(m["op"]=="say" for m in asked),0 if code else 4)
+                self.assertEqual(len(self.end.rows("SELECT * FROM sent")),0 if code else 4)
+                self.assertIn("历史来信",[n["body"] for n in ask(op="view")["notes"]])
+                self.assertIn("历史来信",pair.inbox())
 
     def test_the_code_is_typed_as_it_was_written_down_and_a_slip_is_not_sent(self):
         code=issued.code()

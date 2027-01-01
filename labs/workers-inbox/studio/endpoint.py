@@ -142,7 +142,11 @@ class Endpoint(Link):
         """Saved here first, then submitted once. A note that provably never left is taken back: the caller still has its text."""
         need(isinstance(body,str) and body.strip() and len(body)<=LONGEST,"bad_body")
         need(type(ttl) is int and 5<=ttl<=MOST,"bad_ttl")
-        if reply:
+        # As it is on record at this moment, whatever the caller was looking at.
+        barred=shown.Letters(self).barred
+        need(not barred,barred)
+        if reply is not None:       # Only None is a new letter. An empty or a wrong number is a reply that cannot be made.
+            need(isinstance(reply,str) and re.fullmatch(ID,reply),"reply_unavailable")
             found=self.rows("SELECT id,state FROM received WHERE id=? AND id NOT IN (SELECT note FROM doubts)",reply)
             need(found,"reply_unavailable")
             if found[0]["state"]!="acked": self.sign([reply])

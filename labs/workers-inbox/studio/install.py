@@ -32,7 +32,8 @@ WAITS,PAUSE=10,3
 # A plain no: this request changed nothing. Any other failure leaves the result open.
 NO={400,401,403,404,409,413,415,422}
 # What was read after the yes is not what was shown. Any other failure of that reading means it could not be read.
-MOVED={"install_mismatch","install_name_taken","install_entry","install_gone","install_binding","install_store","install_changed","update_changed","update_store","wrong_account","no_subdomain"}
+MOVED={"install_mismatch","install_name_taken","install_entry","install_gone","install_binding","install_store","install_changed","update_changed","update_store","wrong_account","no_subdomain",
+       "login_unlisted","login_rights","login_unnamed"}
 LATER={"install_unsettled","install_store","cloudflare_read","cloudflare_answer"}
 FACTS=("account","name","mark","worker","version","tag","created")
 NAMED=dict(create="第 1 次写入（建空服务）",deploy="第 2 次写入（部署程序）",entry="第 3 次写入（打开公开入口）",update="换程序的写入",delete="删除空服务的写入")
@@ -320,20 +321,38 @@ def ask(text):
     except Error as e: raise Error("install_stopped") if str(e)=="not_confirmed" else e
 
 
+def signed(account):
+    """The one check of the login, before every question and again after every yes: the account, the person and the rights."""
+    return real.login(gateway.use(account))
+
+
+def chosen():
+    """The account to install in and who is logged in, before anything at all is asked."""
+    from studio.setup import account
+    permit()
+    found=account()
+    return found,signed(found)
+
+
+def shows(who):
+    """For the person at the screen to compare. The address goes nowhere else: not into a record, an error or a log."""
+    return "\n  登录的人  "+who["email"]+"\n  已有的权限  "+"、".join(who["may"])+"。与批准的清单相符，没有别的"
+
+
 def once(j,look,text,program,write):
     """The only way to a write in the account: read and show, one yes, read again, write once. `write` reads back itself.
 
     Somebody can take minutes to answer. So the same reads are made again after the yes, and everything they return, the login
     and what it may do included, has to be equal to what was shown. Otherwise nothing leaves, and that yes is used up. The
     platform has no conditional write: what changes between the second look and the write is only seen by reading back."""
-    def glance(): return gateway.use(j["account"]),look()
+    def glance(): return signed(j["account"]),look()
     shown=glance()
-    ask(text()+"\n  刚才核对  "+glimpse(SEEN)+"\n输入 yes 以后会再只读核对一次，和上面一样才写，只发这一次。直接回车停在这里。")
+    ask(text()+shows(shown[0])+"\n  刚才核对  "+glimpse(SEEN)+"\n输入 yes 以后会再只读核对一次，和上面一样才写，只发这一次。直接回车停在这里。")
     if not os.path.lexists(path()): keep(j)     # A plan somebody said yes to keeps its name, whatever comes next.
     try: again=glance()
     except (Error,LookupError,TypeError,ValueError,AttributeError) as e:
         code=str(e) if isinstance(e,Error) else "cloudflare_answer"
-        provision.trace("确认之后的核对没有通过（"+code+"）。")
+        provision.trace("确认之后的核对没有通过（"+code+"）。"+real.differs(e))
         raise Error("install_moved" if code in MOVED else "install_unread") from None
     need(again==shown,"install_moved")
     need(digest(j)==program,"install_changed")      # What was shown is what leaves.
@@ -423,12 +442,10 @@ def before(j,kind):
 
 def propose(rec):
     """A new plan. Nothing is asked, written or saved yet."""
-    from studio.setup import account
-    chosen=account()
-    gateway.use(chosen)
+    account,_=chosen()
     name="swarmtrail-"+secrets.token_hex(10)
-    j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=chosen,name=name,
-           mark="swarmtrail-install-"+gen(),url=place(chosen,name),local=link.ISOLATED,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
+    j=dict(v=1,**{k:rec[k] for k in ("service","pub","kid")},account=account,name=name,
+           mark="swarmtrail-install-"+gen(),url=place(account,name),local=link.ISOLATED,worker=None,version=None,tag=None,created=None,stage="approved",log=[])
     j["digest"]=digest(j)
     return j
 
@@ -514,7 +531,7 @@ def run(rec):
         need(all(j[k]==rec[k] for k in ("service","pub","kid")),"install_mismatch")
         need(j["stage"]=="approved" and (latest(j,"delete") or {}).get("state") not in ("open","done"),"discard_unfinished")
         need(j["local"] is link.ISOLATED,"install_changed")
-        gateway.use(j["account"])
+        signed(j["account"])
         need(j["url"]==place(j["account"],j["name"]) and j["digest"]==digest(j),"install_changed")
     for kind,done,write in (("create",created,create),("deploy",deployed,deploy)):
         if kind=="create" and j["worker"] or kind=="deploy" and j["version"] or done(j): continue
@@ -537,7 +554,7 @@ def recheck(rec):
     except (KeyError,TypeError): raise Error("install_damaged") from None
     need(j["public"] is not j["local"],"install_damaged")
     if not j["local"]: real.check(**{k:j[k] for k in real.FACTS})
-    gateway.use(j["account"])
+    signed(j["account"])
     try: facts=verify(j)
     except Error as e: raise Error("install_receipt") if str(e).startswith("install_") else e
     need(all(facts[k]==receipt.get(k) for k in facts),"install_receipt")
@@ -588,9 +605,11 @@ def as_update():
     try: yield
     except Error as e:
         code=str(e)
-        raise Error({"install_unknown":"update_unknown","install_refused":"update_refused","install_not_sent":"update_not_sent","install_store":"update_store",
+        said=Error({"install_unknown":"update_unknown","install_refused":"update_refused","install_not_sent":"update_not_sent","install_store":"update_store",
                      "install_stopped":"update_stopped","install_moved":"update_moved","install_unread":"update_unread",
-                     **dict.fromkeys(("install_mismatch","install_gone","install_binding","install_entry","install_unsettled"),"update_changed")}.get(code,code),e.status) from None
+                     **dict.fromkeys(("install_mismatch","install_gone","install_binding","install_entry","install_unsettled"),"update_changed")}.get(code,code),e.status)
+        said.more=e.more
+        raise said from None
 
 
 def updated(j,rec):
@@ -639,7 +658,7 @@ def replaced(rec):
     need(j and rec.get("receipt") and j["stage"]=="approved" and all(j[k]==rec[k] for k in ("service","pub","kid","url","local")) and
          all(j[k]==rec["receipt"].get(k) for k in ("account","name","mark","worker","created")),"update_changed")
     if not j["local"]: real.check(**{k:j[k] for k in real.FACTS})
-    gateway.use(j["account"])
+    signed(j["account"])
     ahead=(j["version"],j["tag"])!=(rec["receipt"]["version"],rec["receipt"]["tag"])
     if not updated(j,rec) and not ahead:
         def look():
@@ -684,7 +703,7 @@ def sent(j,kind): return any(s["kind"]==kind and s["state"] in ("open","done") f
 
 def empty(j):
     """Everything the platform shows of the service we made and never filled. Anything in it, or missing, stops."""
-    gateway.use(j["account"])
+    signed(j["account"])
     w=find(j)
     need(w,"install_gone" if j["worker"] else "install_unknown")
     j=dict(j,worker=w["id"])
@@ -708,7 +727,7 @@ def discard():
         # the deletion takes effect. For a service that may hold our program no check is good enough. It is never deleted,
         # and this device's own record decides that before anybody is asked, the login included.
         need(not sent(j,"deploy"),"discard_deployed")
-        gateway.use(j["account"])
+        signed(j["account"])
         last=latest(j,"delete")
         def gone():
             # Only after the platform confirmed the deletion. By itself an empty list proves nothing.

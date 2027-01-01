@@ -62,14 +62,12 @@ def accounts(): return [x["id"] for x in whoami()["accounts"]]
 
 
 def use(account):
-    """From here on every read and write is for this account. Returns who is logged in and what the login may do. A login
-    by an API token does not say what it may do, so that is None."""
+    """From here on every read and write is for this account. Returns what wrangler says about the login."""
     who=whoami()
     need(account in [x["id"] for x in who["accounts"]],"wrong_account")
     os.environ["CLOUDFLARE_ACCOUNT_ID"]=account
     cloud.held.clear()
-    may=who.get("tokenPermissions")
-    return dict(kind=who.get("authType"),email=who.get("email"),may=sorted(map(str,may)) if isinstance(may,list) else None)
+    return who
 
 
 def base(rec): return "/accounts/"+rec["account"]
