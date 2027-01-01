@@ -1,88 +1,9 @@
-/** Letters that ask to be handed to an assistant: who may ask, and that each one is let go once, whatever comes in between.
-Every rule is taken out of a copy of the gateway once, and the same check has to notice. ../connector/PROTOCOL.md has the contract. */
+/** Letters that ask to be handed to an assistant: who may ask, who may allow it, and that each one is let go once, whatever comes in
+between. ../connector/PROTOCOL.md has the contract. The orders and the failure controls for them are in requests-*.test.mjs. */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {DAY,MODULES,service,uid} from './issued-service.mjs'
-
-const A='bot-a', B='bot-b'
-const ask=(s,p,who,body,status)=>s.ask(p.ends[who],body,status)
-const request=(s,p,{from=A,wants='session',key=uid(),body='虚构请求',ttl=3600,status=200,reply=null}={})=>
-  ask(s,p,from,{op:'request',key,conversation:p.conversation.id,in_reply_to:reply,body,ttl,wants},status)
-const allow=(s,p,{by=B,sender=A,kind='session',op='allow'}={},status)=>ask(s,p,by,{op,sender:p.ends[sender].id,kind},status)
-const disallow=(s,p,x={},status)=>allow(s,p,{...x,op:'disallow'},status)
-const permit=(s,p,id,claim=uid(),{by=B,status=200}={})=>ask(s,p,by,{op:'permit',id,claim},status)
-const look=async(s,p,key,who=A)=>(await ask(s,p,who,{op:'requests',keys:[key]})).requests[0]
-
-/** The gateway with one line changed. */
-function changed(...pairs) {
-  let text=readFileSync(new URL('../src/mailbox.mjs',import.meta.url),'utf8')
-  for(const [a,b] of pairs) { assert.equal(text.split(a).length,2,a); text=text.replace(a,b) }
-  return MODULES.map(m=>m.path==='src/mailbox.mjs'?{...m,contents:text}:m)
-}
-
-/** What has to come out, from the rules alone. One letter, one right at a time, two programs that ask with their own numbers. */
-function model() {
-  let right=0, rights=0, letter=null, signed=false
-  return {
-    allow() { right||=++rights; return right },
-    disallow() {
-      const was=right; right=0
-      if(letter?.state==='waiting' && letter.right===was) letter.state='stopped'
-    },
-    request() { letter={state:right?'waiting':'refused',right:right||null,claim:null} },
-    sign() { if(letter) signed=true },
-    permit(claim) {
-      if(!letter) return 'request_unavailable'
-      if(letter.state==='waiting') { if(!signed) return 'not_signed'; Object.assign(letter,{state:'permitted',claim}) }
-      return {...letter}
-    },
-    look:()=>letter && letter.state
-  }
-}
-const orders=all=>all.length?all.flatMap((x,i)=>orders(all.toSpliced(i,1)).map(r=>[x,...r])):[[]]
-
-/** Goes through one order and returns the first thing that is not as the model says, or null. */
-async function follow(s,order) {
-  const p=await s.aside(), m=model(), key=uid(), ids=[], claims={one:uid(),two:uid()}
-  let note=null, first=null
-  for(const step of order) {
-    if(step.startsWith('allow')) {
-      const n=m.allow(), r=await allow(s,p)
-      ids[n]??=r.id
-      if(ids[n]!==r.id || ids.indexOf(r.id)!==n) return order+': right at '+step
-    }
-    else if(step==='disallow') { m.disallow(); await disallow(s,p) }
-    else if(step==='request') { m.request(); note=(await request(s,p,{key})).note }
-    else if(step==='sign') { m.sign(); if(note) await s.ack(p,B,note) }
-    else if(step==='restart') await s.start()
-    else {
-      const want=m.permit(claims[step]), got=await permit(s,p,note?.id??uid(),claims[step],{status:typeof want==='string'?(want==='not_signed'?409:404):200})
-      if(typeof want==='string'?got.error!==want:got.state!==want.state || got.claim!==want.claim || got.right!==(ids[want.right]??null)) return order+': '+step+' '+JSON.stringify(got)
-      if(want.state==='permitted') {
-        first??=JSON.stringify(got)
-        if(JSON.stringify(got)!==first) return order+': another answer'
-      }
-    }
-    // Both sides read the same thing at every moment.
-    if(note) for(const who of [A,B]) { const seen=(await look(s,p,key,who)).to[0].state; if(seen!==m.look()) return order+': '+who+' sees '+seen+' after '+step }
-  }
-  return null
-}
-async function all(s,list) {
-  const bad=[]
-  for(let i=0;i<list.length;i+=24) bad.push(...(await Promise.all(list.slice(i,i+24).map(o=>follow(s,o).catch(e=>o+': '+e.message)))).filter(Boolean))
-  return bad
-}
-const SMALL=['allow','request','sign','disallow','one','two']
-
-test('every order of giving, asking, signing, withdrawing and two programs letting it go',async t=>{
-  const s=await service(t), list=orders(SMALL)
-  assert.equal(list.length,720)
-  assert.deepEqual(await all(s,list),[])
-  // Withdrawn and given again: the old letter stays as it was, whatever the order.
-  assert.deepEqual(await all(s,orders(['disallow','allow again','sign','one']).map(o=>['allow','request',...o])),[])
-})
+import {A,B,allow,ask,changed,disallow,follow,look,permit,request} from './requests-case.mjs'
+import {DAY,service,uid} from './issued-service.mjs'
 
 test('the gateway stops hard before and after every step, and nothing is let go twice',async t=>{
   const s=await service(t)
@@ -90,14 +11,48 @@ test('the gateway stops hard before and after every step, and nothing is let go 
     for(let i=1;i<=base.length;i++) assert.equal(await follow(s,base.toSpliced(i,0,'restart')),null)
 })
 
-test('failure controls: each rule gone is noticed by the same orders',async t=>{
-  for(const [name,...pairs] of [
-    ['a withdrawal leaves waiting requests',["this.run(\"UPDATE requests SET state='stopped',at=? WHERE right=? AND state='waiting'\",now,right.id)",'']],
-    ['a second number takes over',["if(r.state==='waiting') {","if(r.state==='waiting' || r.state==='permitted') {"]],
-    ['let go without a signature',["check(this.one(\"SELECT 1 FROM deliveries WHERE seq=? AND endpoint=? AND state='acked'\",n.seq,me.id),409,'not_signed')",'']],
-    ['a missing right is not looked at',["right?'waiting':'refused'","'waiting'"]],
-    ['given twice makes two rights',["if(!this.right(m.sender,me.id,m.kind)) {","this.run('UPDATE rights SET ended=? WHERE ended IS NULL',now); {"]]])
-    await t.test(name,async t=>assert.ok((await all(await service(t,changed(...pairs)),orders(SMALL).filter((_,i)=>i%5===0).concat([['allow','request','allow','sign','disallow','one']]))).length>0))
+test('only the person\'s code gives a right, with the same count of failures as every other use of it',async t=>{
+  const s=await service(t), p=await s.aside(), other=p.code.replace(/^./,c=>c==='0'?'1':'0')
+  const rights=async()=>(await ask(s,p,B,{op:'rights'})).rights
+  const bare={op:'allow',sender:p.ends[A].id,kind:'session'}
+  await ask(s,p,B,bare,400)
+  // Wrong or not even a code: one of five attempts each. Nothing is written, and nothing is said about the sender before the code.
+  for(const [code,left] of [[other,4],['',3],[null,2]]) assert.deepEqual(await allow(s,p,{code},403),{error:'wrong_code',left})
+  assert.deepEqual(await ask(s,p,B,{...bare,sender:uid(),code:other},403),{error:'wrong_code',left:1})
+  assert.deepEqual(await rights(),[])
+  // The right one, and the same again after a lost answer.
+  const one=await allow(s,p)
+  assert.equal((await allow(s,p)).id,one.id)
+  // With a right already there a wrong code is refused too, and takes nothing away. The same count holds for revoking.
+  assert.deepEqual(await ask(s,p,B,{op:'revoke',endpoint:p.ends[A].id,code:other},403),{error:'wrong_code',left:0})
+  const locked=await allow(s,p,{},429)
+  assert.equal(locked.error,'code_locked'); assert.ok(locked.next>s.now())
+  assert.deepEqual((await rights()).map(r=>r.id),[one.id])
+  // Withdrawing needs no code, not even now, and the other computer has a count of its own.
+  await disallow(s,p); assert.deepEqual(await rights(),[])
+  await allow(s,p,{by:A,sender:B})
+  await s.go(3600_000); assert.notEqual((await allow(s,p)).id,one.id)
+})
+
+test('without the rule: a right is given without the code',async t=>{
+  const s=await service(t,changed(["isID(m.sender) && HANDLING.includes(m.kind))\n    await this.proven(me,m.code,now)","isID(m.sender) && HANDLING.includes(m.kind))"])), p=await s.aside()
+  await allow(s,p,{code:uid()})
+  assert.equal((await ask(s,p,B,{op:'rights'})).rights.length,1,'the same wrong code that is refused above gives a right here')
+})
+
+test('a computer revoked while its code is being checked gets no right',async t=>{
+  // The moment between the check and the writing is made long enough to be hit every time.
+  const wait=["await this.proven(me,m.code,now)\n    return this.whole","await this.proven(me,m.code,now); await new Promise(r=>setTimeout(r,400))\n    return this.whole"]
+  const run=async(status,...more)=>{
+    const s=await service(t,changed(wait,...more)), p=await s.aside(['bot-a','bot-b','bot-c'])
+    const late=allow(s,p,{},status)
+    await new Promise(r=>setTimeout(r,100))
+    await ask(s,p,'bot-c',{op:'revoke',endpoint:p.ends[B].id,code:p.code})
+    await late
+    return (await ask(s,p,A,{op:'rights'})).rights.length
+  }
+  assert.equal(await run(410),0)
+  assert.equal(await run(200,["check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked')",'']),1,'without the second look a right is left over')
 })
 
 test('at the same moment: one comes first and everybody reads the same',async t=>{
@@ -199,15 +154,15 @@ test('only the receiving side gives and withdraws, and others learn nothing abou
   assert.deepEqual([state(B),state('bot-c')],['waiting','refused'])
   assert.deepEqual((await look(s,p,note.key,'bot-c')).to.map(x=>x.endpoint),[p.ends['bot-c'].id])
   assert.equal((await permit(s,p,note.id,uid(),{by:A,status:404})).error,'request_unavailable')
-  await allow(s,p,{sender:B},404); await ask(s,p,B,{op:'allow',sender:uid(),kind:'session'},404)
-  for(const bad of [{kind:'note'},{kind:'all'},{sender:'x'},{code:1}]) await ask(s,p,B,{op:'allow',sender:p.ends[A].id,kind:'session',...bad},400)
+  await allow(s,p,{sender:B},404); await ask(s,p,B,{op:'allow',sender:uid(),kind:'session',code:p.code},404)
+  for(const bad of [{kind:'note'},{kind:'all'},{sender:'x'},{extra:1}]) await ask(s,p,B,{op:'allow',sender:p.ends[A].id,kind:'session',code:p.code,...bad},400)
   await ask(s,p,B,{op:'permit',id:note.id},400); await ask(s,p,B,{op:'permit',id:note.id,claim:'x'},400)
 })
 
 test('another version is refused before a request or a right is written, and the records go with the letter',async t=>{
   const s=await service(t), p=await s.aside(), count=async x=>(await s.lever({pairing:p.id,sql:'SELECT count(*) AS n FROM '+x}))[0].n
   for(const version of ['0.2','0.3','']) for(const m of [{op:'request',key:uid(),conversation:p.conversation.id,in_reply_to:null,body:'x',ttl:60,wants:'session'},
-    {op:'allow',sender:p.ends[A].id,kind:'session'},{op:'permit',id:uid(),claim:uid()}])
+    {op:'allow',sender:p.ends[A].id,kind:'session',code:p.code},{op:'permit',id:uid(),claim:uid()}])
     assert.equal((await s.ask(p.ends[B],m,426,{headers:{'X-SwarmTrail-Version':version}})).error,'version_mismatch')
   assert.deepEqual([await count('rights'),await count('requests'),await count('notes')],[0,0,0])
   await allow(s,p); const {note}=await request(s,p); await s.ack(p,B,note); await permit(s,p,note.id)

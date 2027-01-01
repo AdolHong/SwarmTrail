@@ -237,10 +237,13 @@ export class Mailbox extends DurableObject {
     check(exact(m,['op']))
     return {now,rights:this.all('SELECT id,sender,receiver,kind,since FROM rights WHERE ended IS NULL AND (sender=? OR receiver=?) ORDER BY rowid',me.id,me.id)}
   }
-  /** Only ever for letters to the one who says it. The same again, after a lost answer, is the same right. */
-  allow(me,m,now) {
-    check(exact(m,['op','sender','kind']) && isID(m.sender) && HANDLING.includes(m.kind))
+  /** Only ever for letters to the one who says it, and only with the person's code. The same again, after a lost answer, is the same right. */
+  async allow(me,m,now) {
+    check(exact(m,['op','sender','kind','code']) && isID(m.sender) && HANDLING.includes(m.kind))
+    await this.proven(me,m.code,now)
     return this.whole(()=>{
+      // Somebody may have revoked this one while its code was being checked.
+      check(!this.one('SELECT revoked FROM endpoints WHERE id=?',me.id).revoked,410,'revoked')
       check(m.sender!==me.id && this.one('SELECT 1 FROM endpoints WHERE id=? AND revoked IS NULL',m.sender),404,'endpoint_unavailable')
       if(!this.right(m.sender,me.id,m.kind)) {
         check(this.one('SELECT count(*) AS n FROM rights WHERE receiver=? AND since>?',me.id,now-DAY).n<PER_DAY,429,'daily_limit')

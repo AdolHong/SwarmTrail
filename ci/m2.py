@@ -26,8 +26,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / "labs/workers-inbox"
-TESTS = LAB / "test"
+# The folders with tests. A file is named in ci/m2.json by its prefix here and its name.
+FOLDERS = {"": LAB / "test", "connector/": ROOT / "labs/connector/test"}
 WORKFLOW = ROOT / ".github/workflows/m2.yml"
+
+
+def place(name):
+    """Where a file that is named in ci/m2.json lies."""
+    prefix = max((p for p in FOLDERS if name.startswith(p)), key=len)
+    return FOLDERS[prefix] / name.removeprefix(prefix)
 
 
 def require(condition, reason):
@@ -62,7 +69,7 @@ class Results(unittest.TestResult):
 
     def note(self, test, err):
         frames = [f"{Path(f.filename).name}:{f.lineno}" for f in traceback.extract_tb(err[2])
-                  if Path(f.filename).is_relative_to(LAB) and "node_modules" not in f.filename]
+                  if Path(f.filename).is_relative_to(ROOT / "labs") and "node_modules" not in f.filename]
         self.broken.append([self.name(test), err[0].__name__, frames[-4:]])
 
     def addSuccess(self, test):
@@ -130,12 +137,12 @@ def left_behind(group):
     return user / tick, system / tick
 
 
-def start(command, env, seconds, log):
+def start(command, cwd, env, seconds, log):
     """Exit code, or None after the time limit, and the processor time in user and system mode.
 
     The time includes every child that was waited for. Nothing of the process group outlives this call."""
     with open(log, "wb") as out:
-        process = subprocess.Popen(command, cwd=LAB, env=env, start_new_session=True,
+        process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
     deadline, pid, late, more = time.monotonic() + seconds, 0, False, (0, 0)
     try:
@@ -208,16 +215,16 @@ def examine(unit, base):
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "WRANGLER_SEND_METRICS": "false"}
     python = [sys.executable, "-I", "-B"]
     log, report, diary = work / "log", work / "report", work / "diary"
-    script = "marks" in unit
+    script, path = "marks" in unit, place(name)
     if script:
-        command = [*python, f"test/{name}", "--isolated", *unit.get("flags", [])]
+        command = [*python, str(path), "--isolated", *unit.get("flags", [])]
     elif name.endswith(".mjs"):
-        command = ["node", "--test", "--test-reporter=tap", f"test/{name}"]
+        command = ["node", "--test", "--test-reporter=tap", str(path)]
     else:
-        command = [*python, str(Path(__file__).resolve()), "--child", f"test/{name}", json.dumps(cases), str(report),
+        command = [*python, str(Path(__file__).resolve()), "--child", str(path), json.dumps(cases), str(report),
                    str(diary)]
     begun = time.monotonic()
-    code, user, system = start(command, env, unit["seconds"], log)
+    code, user, system = start(command, path.parent.parent, env, unit["seconds"], log)
     took = time.monotonic() - begun
     text = log.read_text(encoding="utf-8", errors="replace")
     wrong = []
@@ -291,13 +298,13 @@ def load():
         return ", ".join(f"{home.get(name, 'not in a group')} / {name}" for name in sorted(names))
 
     not_run = {**plan["not_run"], **plan["helpers"]}
-    there = {p.relative_to(TESTS).as_posix() for p in TESTS.rglob("*")
+    there = {prefix + p.relative_to(folder).as_posix() for prefix, folder in FOLDERS.items() for p in folder.rglob("*")
              if p.is_file() and "__pycache__" not in p.parts}
     known = listed.keys() | not_run.keys()
     require(not known - there, "missing files: " + places(known - there))
     require(not there - known, "files not registered in ci/m2.json: " + " ".join(sorted(there - known)))
     require(not listed.keys() & not_run.keys(), "a file is both run and not run")
-    empty = [name for name in sorted(listed) if not (TESTS / name).read_text(encoding="utf-8").strip()]
+    empty = [name for name in sorted(listed) if not place(name).read_text(encoding="utf-8").strip()]
     require(not empty, "empty files: " + places(empty))
     for name, units in listed.items():
         # A file can be divided. Each part has to know the cases of the others, and those that do not run at all.

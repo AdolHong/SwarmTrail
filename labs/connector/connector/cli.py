@@ -1,9 +1,12 @@
 """The commands of the person who owns this computer."""
 import argparse
+import getpass
 import json
+import re
 import signal
 import sys
 import time
+import warnings
 
 from connector import core,store
 from connector.core import Away,Connector
@@ -41,6 +44,10 @@ ENDED={"timeout":"超过时间上限，已结束它","too_much":"输出太多，
  "too_many_turns":"超过一轮，不采用","not_finished":"没有正常答完","empty":"答复是空的","no_single_start":"启动记录不是恰好一份","no_single_end":"结束记录不是恰好一份",
  "no_single_answer":"答复不是恰好一份","unreadable":"输出看不懂"}
 SAY={
+ "no_terminal":"撤销码只能在终端里输入，而且终端要能隐藏它，没有改动。请在终端里直接执行。","code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
+ "wrong_code":"撤销码不对，没有改动。请核对抄下的内容。","code_locked":"这台电脑一小时内输错太多次，暂时不能再试，没有改动。",
+ "allow_open":"网关中途没有答复，本机的设置没有改。网关那边可能已有权限，也可能刚收回旧的。请再执行一次 enable，不想启用就执行 disable。",
+ "endpoint_unavailable":"对方电脑不在这个配对里，或已被撤销，没有改动。","daily_limit":"今天给权限的次数已到上限，没有改动。","revoked":"这台电脑已被撤销，不能再给权限。",
  "bad_number":"每日封数上限要在 1 到 1000 之间，没有改动。",
  "bad_pairing":"配对编号不对，应为 32 位小写十六进制。","bad_name":"名字只能用小写字母、数字和连字符，最多 32 个。","name_taken":"这个名字已经在用。",
  "already_registered":"这个配对已经注册过。","not_registered":"没有这个 Bot，或它已经移除。","already_running":"这个 Bot 的 Connector 已经在运行。",
@@ -74,10 +81,26 @@ def when(ms): return time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(ms/1000))
 def why(reason): return WHY.get(reason,"助手没有给出可以核对的回音" if (reason or "").startswith("no_word:") else reason or "")
 
 
+def extra(more):
+    return ("还可以试 "+str(more["left"])+" 次。" if type(more.get("left")) is int else "")+("可再试的时间 "+when(more["next"])+"。" if type(more.get("next")) is int else "")
+
+
 def confirm(text):
     """Keeps a mistake out, not an attacker: another program of the same account can answer it too."""
     need(sys.stdin.isatty(),"not_confirmed")
     need(input(text+"\n输入 yes 确认：")=="yes","not_confirmed")
+
+
+def hidden():
+    """The revocation code, from the keyboard and not shown. A terminal that cannot hide it is not used, and no other way in exists."""
+    need(sys.stdin.isatty(),"no_terminal")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        try: text=getpass.getpass("请输入撤销码（不回显，大小写和空格都不影响）：")
+        except (getpass.GetPassWarning,EOFError,OSError): raise Stop("no_terminal") from None
+    text=re.sub(r"[\s-]","",text).lower()
+    need(re.fullmatch("[0-9a-f]{32}",text),"code_format")
+    return text
 
 
 def register(args,make):
@@ -99,7 +122,7 @@ def register(args,make):
     show("已注册 "+args.name+"。默认只收留言，不触发任何助手。收信仍由原来的留言程序负责。")
 
 
-def enable(args,make,assistants,ask):
+def enable(args,make,assistants,ask,code):
     kept=open_bot(args.name)
     box=make(kept.bot()["space"])
     assistant=assistants.get(args.assistant)
@@ -107,7 +130,7 @@ def enable(args,make,assistants,ask):
     if args.kind in core.TRIGGERS and args.kind in box.can and assistant:
         ask("以后，对方请求触发的新来信会自动交给 "+args.assistant+("，只交给会话 "+str(args.target) if args.kind==core.SESSION else
             "，每封开一个新会话，上限 "+str(args.seconds)+" 秒、"+str(args.tokens)+" 个 token")+"。助手的最终答复会自动发回给对方。每日最多交出 "+str(kept.bot()["daily"])+" 封，可用 limit 改。这可能花钱。以前的信不会补。\n"+POINT)
-    core.allow(kept,box,args.kind,assistant,args.target,limits,args.sender)
+    core.allow(kept,box,args.kind,assistant,args.target,limits,args.sender,code)
     show("已允许 "+args.name+" "+KIND[args.kind]+"，只对从现在起网关收下的信有效。")
 
 
@@ -252,7 +275,7 @@ def run(args,make,assistants):
         log("removed")
 
 
-def main(argv=None,make=None,assistants=None,ask=confirm):
+def main(argv=None,make=None,assistants=None,ask=confirm,code=hidden):
     """`assistants` is empty in the program as it is: no real one has been shown to do what core.NEEDED asks."""
     if make is None:
         from connector.m2 import M2Box as make
@@ -285,7 +308,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
     args,before=p.parse_args(argv),len(OPEN)
     try:
         if args.do=="register": register(args,make)
-        elif args.do=="enable": enable(args,make,assistants,ask)
+        elif args.do=="enable": enable(args,make,assistants,ask,code)
         elif args.do=="disable": disable(args,make)
         elif args.do=="limit": limit(args,ask)
         elif args.do=="ask": request(args,make)
@@ -299,7 +322,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
             kept=open_bot(args.name)
             for x in core.pull(kept,make(kept.bot()["space"])): show(json.dumps(dict(id=x["id"],stored=x["stored"],body=x["body"]),ensure_ascii=False))
     except Stop as e:
-        print(SAY.get(str(e),"没有寄出，没有改动。" if str(e).startswith("request_failed:") else "没有完成。")+"（"+str(e)+"）",file=sys.stderr)
+        print(SAY.get(str(e),"没有寄出，没有改动。" if str(e).startswith("request_failed:") else "没有完成。")+extra(getattr(e,"more",{}))+"（"+str(e)+"）",file=sys.stderr)
         return 1
     else: return 0
     finally:

@@ -12,6 +12,7 @@ import sys
 HERE=Path(__file__).resolve()
 sys.path[:0]=[x for x in (str(HERE.parent),str(HERE.parents[1])) if x not in sys.path]
 PEER="peer"
+CODE="c0de"*8
 
 
 def nothing(point): pass
@@ -66,11 +67,18 @@ class Gate:
         said=self.done("permit",dict(state=x["state"],right=x["right"],at=x["at"],claim=x["claim"],now=x["at"]))
         self.hook("answered")
         return said
-    def allow(self,kind,sender):
-        rights=self.online()["rights"]
+    def allow(self,kind,sender,code=CODE):
+        from connector.core import Denied
+        self.hook("allowing")
+        rights,wrong=self.online()["rights"],self.read().get("wrong",0)
+        if wrong>=5: raise Denied("code_locked",dict(next=self.read()["now"]+3600_000))
+        if code!=CODE:
+            self.write(wrong=wrong+1)
+            raise Denied("wrong_code",dict(left=4-wrong))
+        if (key:=kind+"|"+sender) in rights: return self.done("allow",rights[key])
         at=self.tick()
         self.write(rights=dict(rights,**{kind+"|"+sender:dict(id="there-"+str(at),since=at)}))
-        return dict(id="there-"+str(at),since=at)
+        return self.done("allow",dict(id="there-"+str(at),since=at))
     def disallow(self,kind,sender):
         data=self.online()
         right=data["rights"].pop(kind+"|"+sender,None)

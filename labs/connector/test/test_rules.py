@@ -4,15 +4,19 @@ import contextlib
 import inspect
 import io
 import json
+import os
 from pathlib import Path
+import pty
 import re
 import shutil
+import subprocess
+import sys
 import textwrap
 import unittest
 from unittest.mock import patch
 
 from case import Case,ONE,TWO
-from standin import PEER,Assistant,Gate
+from standin import CODE,PEER,Assistant,Gate
 from connector import cli,core,store
 from connector.store import Store,named
 
@@ -206,6 +210,85 @@ class Moments(Case):
         for text in (self.told[-1],self.ok("disable","anna"),(home/"README.md").read_text(),(home/"DESIGN.md").read_text()): self.assertIn(cli.POINT,text)
 
 
+class Code(Case):
+    """The person's revocation code gives a right, and nothing else does."""
+    enable=("enable","anna","session","--assistant","standin","--target","work")
+    def now(self): return self.gate.read()["rights"],self.last_grant()
+    def last_grant(self):
+        kept=named("anna")
+        try: return kept.grant("session",PEER)
+        finally: kept.close()
+
+    def test_a_wrong_code_changes_nothing_on_either_side(self):
+        for before in (False,True):
+            if before: self.both()
+            was=self.now()
+            with patch.object(self,"code",lambda:"0"*32): text=self.no("wrong_code",*self.enable)
+            self.assertIn("还可以试",text)
+            self.assertEqual(self.now(),was)
+        with patch.object(self,"code",lambda:"0"*32):
+            for _ in range(3): self.no("wrong_code",*self.enable)
+        was=self.now()
+        self.assertIn("可再试的时间",self.no("code_locked",*self.enable))       # Even with the right one.
+        self.assertEqual(self.now(),was)
+        self.ok("disable","anna")       # Withdrawing asks for nothing.
+        self.assertEqual(self.now(),({},None))
+
+    def test_it_is_asked_for_last_and_only_where_it_is_needed(self):
+        def never(): self.fail("asked for the code")
+        with patch.object(self,"code",never):
+            self.ok("enable","anna","pull")
+            self.no("target_gone","enable","anna","session","--assistant","standin","--target","gone")
+            self.no("which_sender",*self.enable,"--from","nobody")
+            self.gate.write(away=True); self.no("gateway_away",*self.enable); self.gate.write(away=False)
+            self.ok("disable","anna"); self.ok("remove","anna")
+
+    def test_an_answer_that_got_lost_gives_one_right(self):
+        self.gate.write(lose="allow"); self.both()
+        right,=self.gate.read()["rights"].values()
+        self.assertEqual(self.last_grant()["there"],right["id"])
+        self.gate.letter("A"); self.work()
+        self.assertEqual(self.given(),["A"])
+
+    def test_the_code_is_never_kept_or_shown(self):
+        out=self.ok(*self.enable)+"".join(self.told)+self.ok("status")+self.ok("diagnose","anna")
+        with patch.object(self,"code",lambda:"5ec2e7"+"0"*26): out+=self.no("wrong_code",*self.enable)
+        for x in (CODE,"5ec2e7"):
+            self.assertNotIn(x,out)
+            for f in self.root.rglob("*"):
+                if f.is_file(): self.assertNotIn(x.encode(),f.read_bytes(),f.name)
+
+    def terminal(self,typed,enter="cli.hidden()"):
+        """(what the screen shows, what came out) of a process of its own with a real terminal."""
+        code="import sys;sys.path.insert(0,sys.argv[1]);from connector import cli\ntry: text="+enter+"\nexcept cli.Stop as e: text=str(e)\nopen(sys.argv[2],'w').write(text)"
+        out=self.root/"typed"
+        pid,fd=pty.fork()
+        if not pid: os.execv(sys.executable,[sys.executable,"-I","-B","-c",code,str(Path(core.__file__).parents[1]),str(out)])
+        screen=b""
+        with open(fd,"r+b",buffering=0) as f:
+            try:
+                while "：".encode() not in screen: screen+=f.read(1000)
+                f.write(typed.encode()+b"\n")
+                while part:=f.read(1000): screen+=part
+            except OSError: pass        # The other end is gone.
+        os.waitpid(pid,0)
+        return screen.decode(),out.read_text()
+
+    def test_it_is_typed_at_a_terminal_and_not_shown(self):
+        typed=" ".join(CODE.upper()[i:i+4] for i in range(0,32,4))
+        screen,got=self.terminal(typed)
+        self.assertEqual(got,CODE); self.assertNotIn(typed[:9],screen)
+        self.assertEqual(self.terminal("xyz")[1],"code_format")
+        # Failure control: an ordinary question shows it.
+        self.assertIn(typed[:9],self.terminal(typed,"input('：')")[0])
+
+    def test_without_a_terminal_it_is_not_taken(self):
+        done=subprocess.run([sys.executable,"-I","-B","-c","import sys;sys.path.insert(0,sys.argv[1]);from connector import cli;cli.hidden()",str(Path(core.__file__).parents[1])],
+            input=CODE+"\n",capture_output=True,text=True,start_new_session=True)
+        self.assertIn("no_terminal",done.stderr)
+        with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit): cli.main([*self.enable,"--code",CODE],make=self.gates.__getitem__)
+
+
 class Daily(Case):
     def limit(self,n): self.ok("limit","anna",str(n))
 
@@ -275,7 +358,7 @@ class Ready(Case):
     """The assistant gets ready before the gateway is asked."""
     def test_a_slow_start_does_not_use_up_the_answer(self):
         self.both(); self.gate.letter("A"); at=[0]; order=[]
-        self.helper.version=lambda:(order.append("ready"),at.__setitem__(0,at[0]+10))
+        self.helper.prepare=lambda _:(order.append("ready"),at.__setitem__(0,at[0]+10))
         with patch.object(core,"clock",lambda:at[0]): self.work(box=Between(self.gate,"asking",lambda:order.append("asked")))
         self.assertEqual((order,self.given()),(["ready","asked"],["A"]))
 
@@ -283,14 +366,25 @@ class Ready(Case):
         for error,reason in ((core.Refused("no_program"),"找不到助手程序"),(core.Refused("version_unknown"),"认不出助手程序的版本"),(OSError(),"助手没有准备好")):
             with self.subTest(reason):
                 self.both(); letter=self.gate.letter("L"+str(self.gate.read()["now"]))
-                def version(): raise error
-                self.helper.version=version; before=self.given()
+                def prepare(order): raise error
+                self.helper.prepare=prepare; before=self.given()
                 self.work(2)
                 self.assertEqual((self.state(letter),self.gate.state(letter),self.given()),(None,"waiting",before))
                 self.assertIn(reason,self.ok("status"))
-                del self.helper.version
+                del self.helper.prepare
                 self.work(2)        # Ready again, and the same letter goes, once.
                 self.assertEqual(self.given(),[*before,letter])
+
+    def test_what_lies_in_the_letter_is_final_and_the_gateway_is_not_asked(self):
+        self.both()
+        for code in sorted(core.LASTING):
+            self.gate.letter(code)
+            def prepare(order): raise core.Refused(code)
+            self.helper.prepare=prepare; self.work()
+            self.assertEqual((self.state(code),self.gate.state(code)),(("kept",code),"waiting"))
+        del self.helper.prepare
+        self.work(2)
+        self.assertEqual(self.given(),[])
 
     def test_why_there_is_no_answer_is_shown(self):
         self.both(); self.helper.mode="fail"; self.helper.outcome=lambda key:dict(why="timeout" if key=="A" else "/home/x")
@@ -597,8 +691,9 @@ class Broken(Case):
             ("claim",[('"expired" if over else ',"")],Moments("test_before_it_is_on_the_disk")),
             ("consider",[('if until: return','if False: return')],Daily("test_the_rest_waits_until_a_place_is_free")),
             ("claim",[('"daily_limit" if self.store.spent(said["now"])[1] else ',"")],Daily("test_lowered_while_the_gateway_answers")),
+            ("consider",[('if str(e) in LASTING else self.hold(letter,str(e))','if True else None')],Ready("test_what_is_not_ready_uses_up_nothing")),
             ("claim",[('said["right"],now(),said["now"])','said["right"],now(),None)')],Daily("test_an_unknown_end_counts")),
-            ("consider",[('lambda:None)()','lambda:None)')],Ready("test_what_is_not_ready_uses_up_nothing")),
+            ("consider",[('lambda order:None)(order)','lambda order:None)')],Ready("test_what_is_not_ready_uses_up_nothing")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Session("test_four_kinds_of_evidence_stay_apart")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),
             ("reply",[("if len(texts)==1 else None","if texts else None"),('"several_answers" if texts else ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import warnings
 
-from standin import Assistant,Gate
+from standin import CODE,Assistant,Gate
 from connector import cli,core
 from connector.store import Store,named
 
@@ -42,10 +42,12 @@ class Case(unittest.TestCase):
             self.assertEqual(left,[])
         self.addCleanup(look)
 
+    def code(self): return CODE
+
     def cli(self,*args):
         out,err=io.StringIO(),io.StringIO()
         with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
-            code=cli.main(list(args),make=self.gates.__getitem__,assistants={"standin":self.helper},ask=self.told.append)
+            code=cli.main(list(args),make=self.gates.__getitem__,assistants={"standin":self.helper},ask=self.told.append,code=self.code)
         return code,out.getvalue()+err.getvalue()
 
     def ok(self,*args):

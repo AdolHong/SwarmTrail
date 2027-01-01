@@ -102,7 +102,9 @@ class ClaudeNew:
 
     def record(self,key): return self.folder/(hashlib.sha256(key.encode()).hexdigest()[:32]+".json")
 
-    def give(self,order):
+    def prepare(self,order):
+        """Everything that can be refused before the gateway is asked. give() goes through it again, so it is true at that moment too.
+        Returns (the file, its version, the text)."""
         limits=order.get("limits")
         refuse(order["kind"]==NEW and order["target"] is None,"kind")
         refuse(isinstance(limits,dict) and all(type(limits.get(k)) is int and limits[k]>0 for k in ("seconds","tokens")),"limits")
@@ -112,7 +114,11 @@ class ClaudeNew:
         except UnicodeEncodeError: raise Refused("unreadable_letter") from None
         real,version=self.version()
         refuse(self.proven.get(version)==fingerprint(),"version_not_proven")
-        record=self.record(order["key"])
+        return real,version,text
+
+    def give(self,order):
+        real,version,text=self.prepare(order)
+        limits,record=order["limits"],self.record(order["key"])
         try:
             self.folder.mkdir(mode=0o700,parents=True,exist_ok=True)
             fd=os.open(record,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)

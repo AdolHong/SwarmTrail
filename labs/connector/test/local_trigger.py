@@ -20,10 +20,10 @@ RECORDS=".local/share/swarmtrail"
 
 
 class Trial(local_issued.Trial):
-    def connect(self,x,*args,code=0,**env):
+    def connect(self,x,*args,code=0,typed="",**env):
         lost=self.home[x]/"lost"
         lost.unlink(missing_ok=True)
-        done=subprocess.run([sys.executable,"-X","dev","-I","-B",str(HERE/"with_standin.py"),*args],env=dict(env,PATH="/usr/bin:/bin",HOME=str(self.home[x]),LANG="C.UTF-8"),capture_output=True,text=True,timeout=60)
+        done=subprocess.run([sys.executable,"-X","dev","-I","-B",str(HERE/"with_standin.py"),*args],env=dict(env,PATH="/usr/bin:/bin",HOME=str(self.home[x]),LANG="C.UTF-8"),input=typed,capture_output=True,text=True,timeout=60)
         assert done.returncode==code,(args,done.returncode,done.stdout,done.stderr[-800:])
         assert "ResourceWarning" not in done.stderr,done.stderr[-800:]
         assert lost.exists()==("LOSE" in env),"the fault did not happen"
@@ -40,7 +40,7 @@ class Trial(local_issued.Trial):
     def run(self,**env): return self.connect("b","run","linux","--once",**env)
     def given(self): return [r["body"] for r in self.helper.runs()]
     def replies(self): return self.rows("a","SELECT in_reply_to,body FROM received ORDER BY rowid")
-    def enable(self): self.connect("b","enable","linux","session","--assistant","standin","--target","work")
+    def enable(self,typed=None,**more): return self.connect("b","enable","linux","session","--assistant","standin","--target","work",typed=(typed or self.paper.replace(" ",""))+"\n",**more)
     def again(self):
         self.tell("again\n")
         self.until(lambda:self.online("a") and self.online("b"))
@@ -58,7 +58,10 @@ class Trial(local_issued.Trial):
         # Without the right: an ordinary letter, and the sender is told. Allowed later, it stays one.
         old,said,_=self.ask("没有权限时写的")
         assert "没有请求触发的权限，只按普通留言送给对方" in said,said
-        self.enable(); self.run()
+        # The code the person wrote down when pairing. A wrong one gives nothing, and a lost answer gives the same right once more.
+        assert "还可以试 4 次。（wrong_code）" in self.enable("0"*32,code=1)
+        assert "请求触发的权限" in self.ask("撤销码不对之后")[1]
+        self.enable(LOSE="allow"); self.run()
         assert "没有请求触发的权限" in self.asked(old) and self.given()==[]
 
         # Two questions, answered in reverse. The gateway stops hard before and after it lets them go.
@@ -118,6 +121,8 @@ class Trial(local_issued.Trial):
         self.run()
         assert "没有请求触发的权限" in self.asked(late)
         assert self.given()==["问一","问二","问三","问四","问五","问六"]
+        secret=self.paper.replace(" ","").encode()
+        for home in self.home.values(): assert not [f for f in home.rglob("*") if f.is_file() and secret in f.read_bytes()]
         # A reply from here is an ordinary letter. It asks for nothing on the other side.
         assert "普通留言" in self.asked(self.rows("a","SELECT key FROM received LIMIT 1")[0][0])
 
