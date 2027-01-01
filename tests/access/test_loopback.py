@@ -126,11 +126,19 @@ class Loopback(unittest.TestCase):
         self.assertTrue(line, "child closed without receipt")
         return json.loads(line)
 
-    def ready(self):
-        for _ in range(100):
+    def ready(self, limit=10):
+        # Binding the socket precedes listening, so a first health check can find nobody (exit 7).
+        # Only that answer of a living process is asked again. Everything else fails at once.
+        deadline = time.monotonic() + limit
+        while (left := deadline - time.monotonic()) > 0:
+            self.assertIsNone(self.server.poll(), "M0 exited before it was ready")
             if (self.home / "m0.sock").is_socket():
-                self.execute(*self.m0, "gateway", "status")
-                return
+                status = subprocess.run([*self.m0, "gateway", "status"], cwd=self.root, env=self.env,
+                                        capture_output=True, timeout=left)
+                if status.returncode != 7:
+                    self.assertEqual(status.returncode, 0, status.stderr.decode())
+                    self.assertEqual(json.loads(status.stdout), {"status": "ready"})
+                    return
             time.sleep(0.02)
         self.fail("M0 unavailable")
 
