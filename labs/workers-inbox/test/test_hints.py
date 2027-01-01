@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 LAB=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(LAB))
-from studio import cli,delegate,link,mac,notice,pair,reviewer,runner
+from studio import cli,delegate,grants,link,mac,notice,pair,reviewer,runner
 
 CODE="[a-z][a-z_]*[a-z]"
 NEXT="请|先|再|用 |执行|查看|核对|不用|稍后|可以|可按"
@@ -69,7 +69,7 @@ INSIDE={
 class Hints(unittest.TestCase):
     def test_every_code_of_the_candidate_has_words_or_a_stated_place(self):
         """All programs, all gateways, no module left out. An entry that no longer exists fails too."""
-        lists=[cli.HINTS,pair.HINTS,pair.ISSUED,delegate.HINTS,reviewer.HINTS,runner.HINTS,
+        lists=[cli.HINTS,pair.HINTS,pair.ISSUED,grants.WORDS,delegate.HINTS,reviewer.HINTS,runner.HINTS,
                dict(re.findall(r'"(\w+)":"([^"]*)"',inspect.getsource(mac.hint)))]
         worded=set().union(*lists)
         found={p.stem:refusals(p.stem) for p in (LAB/"studio").glob("*.py")}
