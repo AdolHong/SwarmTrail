@@ -1526,7 +1526,7 @@
      "Once.test_registered_again_is_still_the_same_records",
      "Once.test_repeats_reconnects_and_restarts",
      "Open.test_something_left_open_is_noticed",
-     "Permission.test_a_right_that_is_not_the_one_on_record_here_is_not_used",
+     "Permission.test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too",
      "Permission.test_a_yes_that_arrives_rounds_later_is_not_used",
      "Permission.test_a_yes_that_got_old_is_not_used",
      "Permission.test_allowed_for_one_sender_is_not_allowed_for_another",

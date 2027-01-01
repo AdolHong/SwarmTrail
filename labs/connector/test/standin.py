@@ -77,7 +77,7 @@ class Gate:
             raise Denied("wrong_code",dict(left=4-wrong))
         if (key:=kind+"|"+sender) in rights: return self.done("allow",rights[key])
         at=self.tick()
-        self.write(rights=dict(rights,**{kind+"|"+sender:dict(id="there-"+str(at),since=at)}))
+        self.write(rights=dict(rights,**{kind+"|"+sender:dict(id="there-"+str(at),since=at,kind=kind,sender=sender)}))
         return self.done("allow",dict(id="there-"+str(at),since=at))
     def disallow(self,kind,sender):
         data=self.online()

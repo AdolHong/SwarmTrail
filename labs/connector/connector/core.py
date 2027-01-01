@@ -86,15 +86,11 @@ def allow(store,box,kind,assistant=None,target=None,limits=None,sender=None,code
             senders=box.senders()
             need(sender in senders if sender else len(senders)==1,"which_sender")
             sender=sender or senders[0]
-            before={r["id"] for r in box.rights()}
             secret=code()
             asked=True
+            # A right that is there already stays as the owner gave it, with its end and its number of times. What was asked for under it
+            # before this moment does not pass for new: its letter is older than `since`.
             there=given(box,kind,sender,secret)
-            # A right from before is ended, so that nothing that was asked for under it can pass for new. Not earlier: with a wrong
-            # code everything stays as it was.
-            if there in before:
-                box.disallow(kind,sender)
-                there=given(box,kind,sender,secret)
         since=box.now()
     except Away: raise Stop("allow_open" if asked else "gateway_away") from None
     with store.step():
@@ -209,7 +205,7 @@ class Connector:
         if asked["state"]=="waiting":
             here=self.store.grant(kind,letter["sender"])
             if not here: return self.keep(letter,kind,"off_here")
-            if letter["stored"]<=here["since"] or asked["right"]!=here["there"]: return self.keep(letter,kind,"before_allowed_here")
+            if letter["stored"]<=here["since"]: return self.keep(letter,kind,"before_allowed_here")
             assistant=self.assistants.get(here["assistant"])
             if not (assistant and NEEDED[kind]<=assistant.proves): return self.keep(letter,kind,"no_assistant")
             until=self.store.spent(self.box.now())[1]

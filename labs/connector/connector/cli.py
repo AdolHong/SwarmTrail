@@ -18,7 +18,7 @@ STATE={"kept":"只收下，没有触发","handing":"可能已交出","handed":"�
 POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前在本机撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
 REPLY={"sending":"答复正在发回","sent":"答复已发回","unsure":"答复可能已发出，只查询，不重发","held":"答复没有发回"}
 HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过",
- "reply_limit":"这段往来的 8 次回复已经用完","auto_reply_limit":"这段往来里自动回复的 4 次已经用完，人仍可以回复","letter_paused":"发给对方的信已暂停，恢复后也不补发"}
+ "reply_limit":"这段往来的 8 次回复已经用完","auto_reply_limit":"这段往来里自动回复的 4 次已经用完，人仍可以回复","letter_paused":"发给对方的信已暂停，恢复后也不补发","no_grant":"没有给对方留言的许可，答复没有发回。需要时请用 trail grants ask 申请，以后也不补发"}
 THERE={"refused":"没有请求触发的权限，只按普通留言送给对方","waiting":"等对方电脑放行","permitted":"已放行（对方网关已准许交出，不说明办成）",
        "stopped":"对方撤销了权限，没有放行，留言照常送达","expired":"到期仍未放行","cancelled":"留言已取消"}
 SEEN={"queued":"助手已收下（只说明入队）","answered":"同一次处理里有最终答复","visible":"在指定的会话里看得到","exited":"程序已退出（不说明办成或没办成）"}
@@ -47,7 +47,7 @@ ENDED={"timeout":"超过时间上限，已结束它","too_much":"输出太多，
 SAY={
  "no_terminal":"撤销码只能在终端里输入，而且终端要能隐藏它，没有改动。请在终端里直接执行。","code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
  "wrong_code":"撤销码不对，没有改动。请核对抄下的内容。","code_locked":"这台电脑一小时内输错太多次，暂时不能再试，没有改动。",
- "allow_open":"网关中途没有答复，本机的设置没有改。网关那边可能已有权限，也可能刚收回旧的。请再执行一次 enable，不想启用就执行 disable。",
+ "allow_open":"网关中途没有答复，本机的设置没有改。网关那边可能已有权限。请再执行一次 enable，不想启用就执行 disable。",
  "endpoint_unavailable":"对方电脑不在这个配对里，或已被撤销，没有改动。","daily_limit":"今天给权限的次数已到上限，没有改动。","revoked":"这台电脑已被撤销，不能再给权限。",
  "bad_number":"每日封数上限要在 1 到 1000 之间，没有改动。",
  "bad_pairing":"配对编号不对，应为 32 位小写十六进制。","bad_name":"名字只能用小写字母、数字和连字符，最多 32 个。","name_taken":"这个名字已经在用。",
@@ -260,7 +260,7 @@ def diagnose(args,make,assistants):
         line(True,"网关刚刚有应答")
     except Away: line(False,"网关刚刚没有应答")
     for g in kept.rows("SELECT * FROM grants WHERE there IS NOT NULL"):
-        try: line(any(r["id"]==g["there"] for r in box.rights()),"网关也记着「"+KIND[g["kind"]]+"」的权限")
+        try: line(any((r["kind"],r["sender"])==(g["kind"],g["sender"]) for r in box.rights()),"网关也记着「"+KIND[g["kind"]]+"」的权限")
         except Away: line(False,"没有问到网关是否还记着「"+KIND[g["kind"]]+"」的权限")
     line(bool(assistants),"有可用的助手"+("："+"、".join(sorted(assistants)) if assistants else "。真实助手还没有接入"))
     for grant in kept.rows("SELECT * FROM grants WHERE kind='session'"):

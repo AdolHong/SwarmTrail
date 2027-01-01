@@ -88,15 +88,19 @@ class Permission(Case):
         self.both()
         self.gate.letter("paused"); self.ok("disable","anna"); self.both()
         self.gate.letter("fresh"); self.work(2)
-        for x in ("under-an-older-right","paused"): self.assertEqual(self.state(x),("kept","stopped_there"))
+        for x,why in (("under-an-older-right","before_allowed_here"),("paused","stopped_there")): self.assertEqual(self.state(x),("kept",why))
         self.assertEqual(self.given(),["fresh"])
 
-    def test_a_right_that_is_not_the_one_on_record_here_is_not_used(self):
+    def test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too(self):
+        """The owner gives every right at the gateway with the code, also one with an end. Here only the time of the letter matters."""
+        self.gate.allow("session",PEER); self.gate.letter("old")
+        first=self.gate.read()["rights"]
         self.both()
-        self.gate.disallow("session",PEER); self.gate.allow("session",PEER)
+        self.assertEqual(self.gate.read()["rights"],first)
         self.gate.letter("A"); self.work()
-        self.assertEqual(self.state("A"),("kept","before_allowed_here"))
-        self.assertEqual(self.given(),[])
+        self.gate.disallow("session",PEER); self.gate.allow("session",PEER)
+        self.gate.letter("B"); self.work()
+        self.assertEqual((self.state("old"),self.given()),(("kept","before_allowed_here"),["A","B"]))
 
     def test_an_expired_request_is_kept_also_after_an_outage(self):
         self.both(); self.gate.letter("A",ttl=50)
@@ -680,10 +684,9 @@ class Broken(Case):
     def test_without_one_of_the_rules(self):
         for name,changes,which in (
             ("consider",[('if not here: return','if not here: here=dict(since=0,there=asked["right"],assistant="standin",target="work",limits=None,id="x")\n        if False: return')],None),
-            ("consider",[('or asked["right"]!=here["there"]',"")],Permission("test_a_right_that_is_not_the_one_on_record_here_is_not_used")),
+            ("consider",[('if letter["stored"]<=here["since"]: return','if False: return')],Permission("test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too")),
             ("consider",[("or clock()-began>FRESH","")],Permission("test_a_yes_that_got_old_is_not_used")),
-            ("consider",[('asked["state"]!="waiting" or said["claim"]!=mine[-1] or ',""),('if asked["state"]=="waiting":','if True:'),
-                         ('asked["right"]!=here["there"]','False')],Permission("test_a_yes_that_arrives_rounds_later_is_not_used")),
+            ("consider",[('asked["state"]!="waiting" or said["claim"]!=mine[-1] or ',""),('if asked["state"]=="waiting":','if True:')],Permission("test_a_yes_that_arrives_rounds_later_is_not_used")),
             ("consider",[('said["claim"] not in mine','False'),('asked["state"]!="waiting" or said["claim"]!=mine[-1] or ',""),
                          ('if asked["state"]=="waiting":','if True:')],Once("test_an_old_copy_of_the_records_triggers_nothing")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_withdrawn_here_after_the_gateway_let_it_go")),
