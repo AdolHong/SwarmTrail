@@ -21,15 +21,19 @@ QUESTIONS=[ask(),ask(resource="t2"),ask("wake"),ask("read"),ask("observe.collect
 def apply(n,action="contact",resources=("t1",),fields=(),until=100,uses=None):
     return dict(do="apply",at=1,by="a",request=n,want=dict(**PLACE,action=action,resources=list(resources),fields=list(fields),until=until,uses=uses))
 def on(do,n,by="lin"): return dict(do=do,at=1,by=by,request=n)
-def use(u,q=None): return dict(do="use",at=1,by="a",use=u,ask=q or ask())
+def use(u,q=None,until=150): return dict(do="use",at=1,by="a",use=u,ask=q or ask(),until=until)
 def deliver(u): return dict(do="deliver",at=1,by="b",use=u)
+def remove(who): return dict(do="remove",at=1,by="owner",who=who)
 def tick(at): return dict(do="tick",at=at,by="gateway")
 def check(do,layer="owner",object=None): return dict(do=do,at=1,by="gateway",layer=layer,space="room",object=object)
 
 SETS={
     "opposite":[apply("r1"),apply("r2"),on("approve","r1","owner"),on("approve","r2"),on("reject","r1"),on("withdraw","r2","a"),use("u1")],
     "regrant":[apply("r1"),on("approve","r1"),on("revoke","r1"),apply("r2"),on("approve","r2"),use("u1"),use("u1"),deliver("u1")],
-    "expiry":[apply("r1"),on("approve","r1"),tick(100),apply("r2",until=200),on("approve","r2"),use("u1"),deliver("u1")],
+    "regrant wake":[apply("r1","wake"),on("approve","r1"),on("revoke","r1"),apply("r2","wake"),on("approve","r2"),use("u1",ask("wake")),deliver("u1")],
+    "regrant query":[apply("r1","observe.query",fields=("status",)),on("approve","r1"),on("revoke","r1"),apply("r2","observe.query",fields=("status",)),on("approve","r2"),use("u1",ask("observe.query","t1","status")),deliver("u1")],
+    "removal":[apply("r1"),on("approve","r1"),use("u1"),on("revoke","r1"),remove("b"),deliver("u1"),apply("r2"),on("approve","r2")],
+    "expiry":[apply("r1"),on("approve","r1"),tick(100),tick(150),apply("r2",until=200),on("approve","r2"),use("u1"),deliver("u1")],
     "limits":[apply("r1",resources=("t1","t2")),on("approve","r1"),line("owner","contact",("t1",)),line("owner","contact"),line("local","contact",("t2",)),check("lost"),check("found"),use("u1")],
     "scope":[apply("r1"),apply("r2",resources=("t1","t2")),on("approve","r1"),on("approve","r2"),on("revoke","r1"),use("u1",ask(resource="t2")),use("u2")],
     "counts":[apply("r1",uses=2),on("approve","r1"),apply("r2",uses=2),apply("r3",uses=1),on("approve","r3"),use("u1"),use("u2"),use("u3")],
@@ -40,10 +44,10 @@ SETS={
 
 def second(events):
     """What is allowed after these events, and what became of every use. Written apart from the model."""
-    now,judges,limits,lost,items,letters=0,(),{},set(),[],{}
+    now,judges,limits,lost,items,letters,out=0,(),{},set(),[],{},set()
     place=lambda x:(x["space"],x["subject"],x["object"],x["action"])
     def ends(i): return [b["until"] for b in i["bounds"] if b and b["until"] is not None]
-    def alive(i): return not i["no"] and None not in i["bounds"] and all(now<t for t in ends(i))
+    def alive(i): return not i["no"] and not {i["want"]["subject"],i["want"]["object"]}&out and None not in i["bounds"] and all(now<t for t in ends(i))
     def holds(b,resources,fields): return set(resources)<=set(b["resources"]) and set(fields)<=set(b["fields"])
     def left(i): return all(b["uses"] is None or i["used"]<b["uses"] for b in i["bounds"])
     def fits(i,q): return alive(i) and i["yes"] and place(i["want"])==place(q) and all(holds(b,[q["resource"]],q["fields"]) for b in i["bounds"])
@@ -53,21 +57,26 @@ def second(events):
     def given(q): return [i for i in items if fits(i,q) and left(i)] if sure(q) else []
     def stop():
         for u in letters.values():
-            if u["state"]=="waiting" and not fits(u["item"],u["ask"]): u["state"]="stopped"
+            if u["state"]!="waiting": continue
+            if u["until"]<=now: u["state"]="expired"
+            elif {u["ask"]["subject"],u["ask"]["object"]}&out: u["state"]="stopped"
+            elif u["ask"]["action"]!="contact" and not fits(u["item"],u["ask"]): u["state"]="stopped"
     for e in events:
         now=max(now,e["at"])
         stop()
         do,by=e["do"],e["by"]
+        if by in out: continue
         item=next((i for i in items if e.get("request") in i["numbers"]),None)
         judge=by=="owner" or by in judges
         if do=="approvers": judges=tuple(e["who"])
+        elif do=="remove": out.add(e["who"])
         elif do=="lost": lost.add((e["layer"],e["object"]))
         elif do=="found": lost.discard((e["layer"],e["object"]))
         elif do=="limit":
             limits[e["layer"],place(e)]=e["allow"]
             for i in items:
                 if i["yes"] and place(i["want"])==place(e): i["bounds"].append(e["allow"])
-        elif do=="apply" and not item and (e["want"]["until"] is None or now<e["want"]["until"]):
+        elif do=="apply" and not item and e["want"]["object"] not in out and (e["want"]["until"] is None or now<e["want"]["until"]):
             w=e["want"]
             into=next((i for i in items if same(i["want"],w) and alive(i) and (not i["yes"] or left(i) and all(whole(b,w) for b in i["bounds"]))),None)
             if into: into["numbers"].append(e["request"])
@@ -76,12 +85,12 @@ def second(events):
             own=[limits.get((x,place(item["want"]))) for x in LAYERS]
             if all(whole(b,item["want"]) for b in own): item["yes"]=True
         elif do in ("reject","revoke") and item and judge and alive(item) or do=="withdraw" and item and by==item["want"]["subject"]: item["no"]=True
-        elif do=="use" and e["use"] not in letters:
+        elif do=="use" and e["use"] not in letters and now<e["until"]:
             can=given(e["ask"])
             if can:
                 i=min(can,key=lambda i:min(ends(i),default=float("inf")))
                 i["used"]+=1
-                letters[e["use"]]=dict(state="waiting",item=i,ask=e["ask"])
+                letters[e["use"]]=dict(state="waiting",item=i,ask=e["ask"],until=e["until"])
             else: letters[e["use"]]=dict(state="refused")
         elif do=="deliver" and e["use"] in letters:
             u=letters[e["use"]]
@@ -90,7 +99,7 @@ def second(events):
     return [bool(given(q)) for q in QUESTIONS],{n:u["state"] for n,u in letters.items()}
 
 
-FINAL={"rejected","withdrawn","revoked","expired","limited","delivered","stopped","refused"}
+FINAL={"rejected","withdrawn","revoked","expired","limited","removed","delivered","stopped","refused"}
 
 
 def checks(m,before,event,after,result,raw):
@@ -124,6 +133,12 @@ def checks(m,before,event,after,result,raw):
             if r["status"] in FINAL and after[what][n]["status"]!=r["status"]: yield "an end is an end"
     if any(a and not b for a,b in zip(now,then)) and not (event["do"]=="approve" and result=="granted" or event["do"]=="found"): yield "only a yes gives"
     if result in ("closed","not_yours","unknown","known","already") and any(a!=b for a,b in zip(now,then)) and after["now"]==before["now"]: yield "late means nothing"
+    gone={e["who"] for e in raw if e["do"]=="remove"}
+    for n,u in after["uses"].items():
+        q,ended=u["ask"],after["requests"][u["request"]]["status"] in FINAL if u["request"] else None
+        if q["action"]=="contact" and u["status"]=="stopped" and not gone: yield "a note let in is delivered"
+        if u["status"]=="waiting" and (gone&{q["subject"],q["object"]} or after["now"]>=u["until"] or q["action"]!="contact" and ended): yield "nothing waits beyond its end"
+        if u["status"]=="delivered" and before["uses"][n]["status"]!="delivered" and q["action"]!="contact" and ended: yield "only notes outlive their right"
     right,letters=second(raw)
     if now!=right: yield "allowed differs from the second count"
     if {n:u["status"] for n,u in after["uses"].items()}!=letters: yield "uses differ from the second count"
@@ -150,15 +165,6 @@ def orders(m,events,first=False):
 
 
 class Orders(unittest.TestCase):
-    def test_every_order(self):
-        for name,events in SETS.items():
-            with self.subTest(name):
-                began=time.monotonic()
-                done,steps,wrong=orders(model,events)
-                print(f"  {name}: {done} orders, {steps} steps, {time.monotonic()-began:.0f} s",flush=True)
-                self.assertEqual(wrong,{})
-                self.assertGreaterEqual(done,5040)
-
     def test_every_broken_rule_is_noticed(self):
         for name,(_,_,where) in WRONG.items():
             if not where: continue      # A clock that goes back is a matter of the times written in the events. cases.json has it.
@@ -180,6 +186,20 @@ class Orders(unittest.TestCase):
                 go(s,events)
                 self.assertIn("granted",seen)
                 self.assertTrue(seen&{"closed","over_limit","merged","unverified","not_yours"},seen)
+
+
+def whole(name):
+    def test(self):
+        began=time.monotonic()
+        done,steps,wrong=orders(model,SETS[name])
+        print(f"  {name}: {done} orders, {steps} steps, {time.monotonic()-began:.0f} s",flush=True)
+        self.assertEqual(wrong,{})
+        self.assertGreaterEqual(done,5040)
+    return test
+
+
+# One test for each set, so that they can be shared out between processes: python3 -B test_orders.py -k every_order_of_limits
+for name in SETS: setattr(Orders,"test_every_order_of_"+name.replace(" ","_"),whole(name))
 
 
 if __name__=="__main__": unittest.main()

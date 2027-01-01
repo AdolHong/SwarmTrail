@@ -17,10 +17,10 @@ FIELDS={
     "approvers":{"space","who"},"limit":{"layer","space","subject","object","action","allow"},
     "lost":{"layer","space","object"},"found":{"layer","space","object"},
     "apply":{"request","want"},"approve":{"request"},"reject":{"request"},"withdraw":{"request"},"revoke":{"request"},
-    "use":{"use","ask"},"deliver":{"use"},"tick":set()}
+    "use":{"use","ask","until"},"remove":{"who"},"deliver":{"use"},"tick":set()}
 
 
-def start(): return dict(now=0,approvers={},limits={},lost=frozenset(),requests={},numbers={},uses={},history=())
+def start(): return dict(now=0,approvers={},limits={},lost=frozenset(),removed=frozenset(),requests={},numbers={},uses={},history=())
 
 
 # What is asked
@@ -45,7 +45,7 @@ def _well(e):
     if do=="apply": return _name(e["request"]) and isinstance(e["want"],dict) and set(e["want"])==WANT and _place(e["want"]) and _bounds(e["want"],e["want"]["action"])
     if do=="use":
         q=e["ask"]
-        return _name(e["use"]) and isinstance(q,dict) and set(q)==ASK and _place(q) and _name(q["resource"]) and _names(q["fields"])
+        return _name(e["use"]) and type(e["until"]) is int and e["until"]>0 and isinstance(q,dict) and set(q)==ASK and _place(q) and _name(q["resource"]) and _names(q["fields"])
     if do=="limit":
         a=e["allow"]
         return e["layer"] in LAYERS and _place(e) and (a is None or isinstance(a,dict) and set(a)==ALLOW and _bounds(a,e["action"]))
@@ -117,6 +117,7 @@ def _apply(s,e):
     want,n,k=e["want"],e["request"],key(e["want"])
     if e["by"]!=want["subject"]: return "not_yours"
     if n in s["numbers"]: return "known" if s["requests"][s["numbers"][n]]["key"]==k else "number_used"
+    if want["object"] in s["removed"]: return "removed"
     if want["until"] is not None and s["now"]>=want["until"]: return "too_late"
     first=_same(s,k)
     s["numbers"]={**s["numbers"],n:first or n}
@@ -185,6 +186,16 @@ def _lost(s,e):
     return "set"
 
 
+def _remove(s,e):
+    """A whole computer or identity is out, for good. This stands above the single grants and stops both directions."""
+    if e["by"]!=OWNER: return "not_yours"
+    if e["who"]==OWNER: return "bad_event"
+    s["removed"]=s["removed"]|{e["who"]}
+    for n,r in list(s["requests"].items()):
+        if r["status"] in OPEN and e["who"] in (r["want"]["subject"],r["want"]["object"]): _end(s,n,"removed")
+    return "set"
+
+
 # Using a grant
 
 def _covers(r,q):
@@ -209,10 +220,11 @@ def answer(s,q):
 def _use(s,e):
     u,q=e["use"],e["ask"]
     if e["by"]!=q["subject"]: return "not_yours"
-    if u in s["uses"]: return "known" if s["uses"][u]["ask"]==q else "number_used"
+    if u in s["uses"]: return "known" if s["uses"][u]["ask"]==q and s["uses"][u]["until"]==e["until"] else "number_used"
+    if s["now"]>=e["until"]: return "too_late"
     a=answer(s,q)
     # A refusal is written down as well. The same number is never judged a second time.
-    s["uses"]={**s["uses"],u:dict(ask=q,request=a["request"] if a["allowed"] else None,status="waiting" if a["allowed"] else "refused",why=a["reason"])}
+    s["uses"]={**s["uses"],u:dict(ask=q,until=e["until"],request=a["request"] if a["allowed"] else None,status="waiting" if a["allowed"] else "refused",why=a["reason"])}
     if not a["allowed"]: return "refused"
     r=s["requests"][a["request"]]
     used=r["used"]+1
@@ -221,11 +233,19 @@ def _use(s,e):
 
 
 def _stop(s):
-    """What was let in but not handed over ends with its grant. A later grant does not bring it back."""
+    """What was let in but not handed over. A later grant never brings back what was stopped.
+
+    A note is let in once and for all: only its own term or the removal of a computer ends it. Everything else still has to
+    be covered by its live grant. A wake must be stopped, and of the rest nothing has been given away yet.
+    """
     for u,x in list(s["uses"].items()):
         if x["status"]!="waiting": continue
-        r=s["requests"][x["request"]]
-        if r["status"] not in ("granted","spent") or not _covers(r,x["ask"]): s["uses"]={**s["uses"],u:{**x,"status":"stopped","why":r["status"]}}
+        r,q=s["requests"][x["request"]],x["ask"]
+        if s["now"]>=x["until"]: end,why="expired","own_term"
+        elif s["removed"]&{q["subject"],q["object"]}: end,why="stopped","removed"
+        elif q["action"]!="contact" and (r["status"] not in ("granted","spent") or not _covers(r,q)): end,why="stopped",r["status"]
+        else: continue
+        s["uses"]={**s["uses"],u:{**x,"status":end,"why":why}}
 
 
 def _deliver(s,e):
@@ -239,7 +259,7 @@ def _deliver(s,e):
 
 
 DO=dict(approvers=_approvers,limit=_limit,lost=_lost,found=_lost,apply=_apply,approve=_approve,reject=_close,revoke=_close,
-        withdraw=_withdraw,use=_use,deliver=_deliver,tick=lambda s,e:"ok")
+        withdraw=_withdraw,remove=_remove,use=_use,deliver=_deliver,tick=lambda s,e:"ok")
 
 
 def step(state,event):
@@ -250,7 +270,7 @@ def step(state,event):
         s["now"]=max(s["now"],event["at"])      # A clock that goes back gives nobody more time.
         _expire(s)
         _stop(s)
-        result=DO[event["do"]](s,event)
+        result="not_yours" if event["by"] in s["removed"] else DO[event["do"]](s,event)
         _expire(s)
         _stop(s)
     s["history"]=s["history"]+(dict(event=event,result=result),)

@@ -36,3 +36,12 @@ function setup() {
   console.log('unrelated right changed, work of another member:',before,'->',states())
   assert.deepEqual([before,states()],[['queued'],['cancelled']])
 }
+{ // 3. The whole identity of the sender is revoked while its note is stored and not handed over.
+  const {s,call,room,rev,member}=setup()
+  member('atlas',{publish:true})
+  const {id}=call('atlas',{op:'notice',key:uid(),room,rev:rev(),body:'虚构留言',data:null})
+  call('me',{op:'actor',key:uid(),bot:'atlas',name:'atlas',status:'revoked',previous:'active'})
+  const still=s.pending('iris').messages.some(m=>m.id===id)
+  console.log('revoked identity, note still handed over:',still)
+  assert.equal(still,true)
+}

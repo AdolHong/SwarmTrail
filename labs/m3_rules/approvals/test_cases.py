@@ -25,7 +25,7 @@ def differences(m,case):
 
 class Cases(unittest.TestCase):
     def test_every_case(self):
-        self.assertGreaterEqual(len(BOOK["cases"]),55)
+        self.assertGreaterEqual(len(BOOK["cases"]),72)
         self.assertEqual(len({c["id"] for c in BOOK["cases"]}),len(BOOK["cases"]))
         for case in BOOK["cases"]:
             with self.subTest(case["id"]):
