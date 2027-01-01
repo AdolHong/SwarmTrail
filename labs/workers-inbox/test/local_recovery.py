@@ -1,12 +1,14 @@
 """A lost Mac and a new one: at every step, what each command and the page of the Linux say, whether they ask the service of before,
 and whether they start its receiver. Two services in local workerd, each behind a door that counts who comes. Shipped commands,
 real receivers, made-up letters. The Mac, the login and the end of a power cut are stand-ins, see local_issued.py."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 from threading import Thread
@@ -27,6 +29,12 @@ PAGE="import json,sys;sys.path.insert(0,sys.argv[1]);from studio import pairdesk
 # Words that send a person the wrong way while a new pairing is on its way.
 ASTRAY=("不用做什么","用 pair start","要重新安装一套服务","重新配对，不用重装","再执行一次 pair join","重新执行 pair join","删除旧")
 WAITING=("等 Mac 批准","如果已经批准","pair accept","没有命令或网页能看","编号")
+
+
+def stands(pid):
+    """Whether every thread of it has stopped."""
+    try: return all(t.read_text().rsplit(")",1)[1].split()[0] in "TtZ" for t in Path(f"/proc/{pid}/task").glob("*/stat"))
+    except (FileNotFoundError,ProcessLookupError): return False
 
 
 class Door(Listener):
@@ -89,6 +97,51 @@ class Recovery(Trial):
             except (OSError,ValueError): continue
             self.until(lambda:outside.gone(pid))
 
+    def alive(self):
+        """All receivers of all computers here, by number."""
+        found={}
+        for p in self.root.glob("*/"+STATE+"/*/pid"):
+            try: pid=json.loads(p.read_text()); os.kill(pid,0)
+            except (OSError,ValueError): continue
+            if not outside.gone(pid): found[pid]=str(p.parent)
+        return found
+
+    @contextlib.contextmanager
+    def still(self):
+        """Nobody but the command moves. None of them is stopped while it holds its records, not even for reading: that would keep
+        the command from writing."""
+        held=list(self.alive().items())
+        def hold():
+            for pid,_ in held: os.kill(pid,signal.SIGSTOP)
+            # The signal is only on its way when kill returns. Until every thread stands, one may still take the lock.
+            for pid,_ in held: self.until(lambda:outside.gone(pid) or stands(pid))
+            for _,home in held:
+                try:
+                    with contextlib.closing(sqlite3.connect(home+"/letters.sqlite3",timeout=.2)) as db: db.execute("BEGIN EXCLUSIVE"); db.rollback()
+                except sqlite3.OperationalError: return False
+            return True
+        def go():
+            for pid,_ in held:
+                with contextlib.suppress(ProcessLookupError): os.kill(pid,signal.SIGCONT)
+        for _ in range(50):
+            if hold(): break
+            go(); time.sleep(.1)
+        else: raise AssertionError("never still")
+        try:
+            # What they had sent before is through.
+            while (came:=self.came(),time.sleep(.1))[0]!=self.came(): pass
+            yield
+        finally: go()
+
+    def came(self): return [len(d.came) for d in self.doors]
+
+    def settled(self):
+        """A revoked computer asks one last time, confirms its end and stops by itself. That is not from the command that is
+        counted next, so first its process has to be gone.
+        It goes only after the answer, so nothing of it is under way then."""
+        pid=json.loads((self.at("a")/"pid").read_text())
+        self.until(lambda:outside.gone(pid))
+
     def page(self):
         env=dict(PATH=os.environ["PATH"],HOME=str(self.home["b"]),LANG="C.UTF-8")
         done=subprocess.run([sys.executable,"-I","-B","-c",PAGE,str(self.code["b"])],env=env,capture_output=True,text=True)
@@ -97,18 +150,24 @@ class Recovery(Trial):
     def ask(self,stage,words,want=(),never=(),old=0,starts=False,after=""):
         """One command in one stage. `old`: how many requests may reach the service of before."""
         door=self.doors[0]
-        before,ran=len(door.came),len(self.receivers(str(door.port)))
-        if words==["desk"]: said=self.page()
-        else:
-            done=self.command("b","pair",*words)
-            said=done.stdout+done.stderr
-        if ran or not starts: time.sleep(.3)
-        came,more=len(door.came)-before,len(self.receivers(str(door.port)))>ran
+        ran=len(self.receivers(str(door.port)))
+        # The receivers ask on their own as well. Unless it is about them, they are held still, and what comes is the command.
+        with contextlib.nullcontext() if words[0] in ("start","stop","autostart") else self.still():
+            before=len(door.came)
+            if words==["desk"]: said=self.page()
+            else:
+                done=self.command("b","pair",*words)
+                said=done.stdout+done.stderr
+            if ran or not starts: time.sleep(.3)
+            came=len(door.came)-before
+        more=len(self.receivers(str(door.port)))>ran
         lacks,astray=[w for w in want if w not in said],[w for w in never if w in said]
         ok=not lacks and not astray and came<=old and more==starts
         self.count+=1
         print(f"{'通过' if ok else '不符'} | {stage}{after} | {' '.join(words)} | 访问旧服务 {came} | 启动旧收信 {'是' if more else '否'} | {'缺 '+'、'.join(lacks)+' ' if lacks else ''}{'误导 '+'、'.join(astray) if astray else ''}",flush=True)
-        if not ok: self.wrong.append(stage+" "+" ".join(words))
+        if not ok:
+            print(said[-1500:],flush=True)
+            self.wrong.append(stage+" "+" ".join(words))
         return said
 
     def every(self,stage,want,never,after="",skip=()):
@@ -177,14 +236,15 @@ class Recovery(Trial):
         self.ask("都有效",["start"],("已上线。",),calm,old=9,starts=True)
         # The Mac is lost. The Linux ends the pairing, and the old folder goes aside, as written in LETTERS-MORE.md.
         said=self.out("b","bot-a",self.paper)
+        self.settled()
         for w in ("没有命令或网页能看","编号","原来那台 Mac","新的 Mac"):
             self.count+=1
             if w not in said: self.wrong.append("revoke")
             print(("通过" if w in said else "不符")+" | 撤销 Mac 之后 | revoke | "+w,flush=True)
         for words in (["status"],["inbox"],["pending"],["desk"]): self.ask("旧配对已撤销",words,("没有命令或网页能看","编号","新的 Mac"),("不用做什么",),old=1)
-        # By mistake in the old folder: this can never be approved, and it says so.
-        self.ask("旧配对已撤销，在旧目录误登记",["join"],("这份登记用不上","新的 Mac 可以装"),WAITING[:1])
-        self.ask("旧配对已撤销，在旧目录误登记",["status"],("这份登记用不上","新的 Mac 可以装"),WAITING[:1],old=1)
+        # By mistake in the old folder: this could never be approved, so it stops and leaves no registration.
+        self.ask("旧配对已撤销，在旧目录误登记",["join"],("没有执行","不能再配新电脑","新的 Mac 可以装"),WAITING[:1])
+        self.ask("旧配对已撤销，在旧目录误登记",["status"],("新的 Mac 可以装",),(*WAITING[:1],"这份登记用不上"),old=1)
         self.do("b","autostart","off"); self.do("b","stop")
         old,new=self.home["b"]/"swarmtrail-old",self.code["b"]
         new.rename(old)
@@ -197,7 +257,7 @@ class Recovery(Trial):
         done=self.joined("换新 Mac，登记",(self.name(),"没有命令或网页能看","编号"))
         self.twice("待批准",(*WAITING,self.name()),ASTRAY)
         self.code["b"]=old
-        for words in (["status"],["stop"]): self.ask("待批准，误进旧目录",words,("不是同一","不要在这里执行 pair join"),ASTRAY[:4])
+        for words in (["status"],["stop"],["join"]): self.ask("待批准，误进旧目录",words,("不是同一","原来的登记还有效",str(new)),ASTRAY[:4])
         self.code["b"]=new
         grant=self.approve(done,self.name())
         self.twice("已批准，没接入",(*WAITING,self.name()),ASTRAY)
@@ -208,7 +268,7 @@ class Recovery(Trial):
         self.ask("已接入",["status"],("当前配对",self.name(),"登录后自动上线  关"),(was,))
         self.ask("已接入",["receipt",mine],("我写的旧信","以前的配对"))
         self.code["b"]=old
-        for words in (["status"],["stop"],["autostart","on"],["autostart","off"]): self.ask("已接入，误进旧目录",words,("不是同一",self.name(),"请核对"),("等 Mac 批准",))
+        for words in (["status"],["stop"],["autostart","on"],["autostart","off"],["join"]): self.ask("已接入，误进旧目录",words,("不是同一",self.name(),"请核对",str(new)),("等 Mac 批准",))
         self.code["b"]=new
         self.reboot_linux()
         assert self.do("b","start")=="已上线。"

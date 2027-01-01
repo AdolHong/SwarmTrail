@@ -3,9 +3,11 @@ answer that somebody still has in hand and nothing that was read before an actio
 `pair start` are all made from here, after the action."""
 from contextlib import closing
 import json
+from pathlib import Path
+import shlex
 
 from studio import link
-from studio.link import now,proof
+from studio.link import Error,now,proof
 from studio.original import when
 
 QUIET=90                    # Seconds without an answer to the heartbeat. Then the connection is taken for dead, and what was seen before for old.
@@ -86,76 +88,141 @@ def standing(known,running):
 def site(url,service): return (url or "网址没有记下，请核对")+"（服务 "+str(service)[:8]+"）"
 
 
+# The commands that only look. Whatever is not named here, and so every new one, may change this computer: see Place.check.
+LOOKS=("status","inbox","pending","receipt","inspect","desk","view")
+HALT="没有执行，在动作之前就停下了。登记、配对、收信程序和自动上线都没有改动。"
+
+
+class Misplaced(Error):
+    """This folder is not the place for that command. The text says all of it: where this is, what was left alone and the way back."""
+
+
+def found(path):
+    """Nothing is there, or it cannot be read: two different things."""
+    try: return link.read(path) if path.exists() else None
+    except (link.Error,OSError,ValueError,RecursionError): return {}
+
+
+def packed(folder):
+    """The package in a program folder. Empty without one that can be read."""
+    try: package=json.loads((folder/"service.json").read_text())
+    except (OSError,ValueError,RecursionError): return {}
+    return package if isinstance(package,dict) and isinstance(package.get("service"),str) else {}
+
+
+def way(record,service):
+    """Back to the program of a service: the folder written down when it was used, or one of the two that LETTERS-MORE.md names.
+    Folders get renamed, so it is named only if the package in it is of that service right now."""
+    home,noted=Path.home(),record.get("program")
+    for folder in (*([Path(noted)] if isinstance(noted,str) and noted else []),home/"swarmtrail",home/"swarmtrail-old"):
+        if packed(folder).get("service")==service:
+            return "服务 "+service[:8]+" 的程序目录  "+str(folder)+"（刚核对过，里面就是这个服务的程序）。回去执行  cd "+shlex.quote(str(folder))
+    return "服务 "+str(service)[:8]+" 的程序目录  本机没有可靠的记录。一般是 ~/swarmtrail，请先核对：cd 进去执行 python3 -I -B trail pair status，没有说目录不对才是它。"
+
+
 class Place:
-    """Where this computer stands between two pairings, for which service, and what comes next. From three things on this disk: the
-    package in this program folder, a registration that is still open, and the pairing that counts. Nobody is asked. `letters`: the
-    records of the pairing that is looked at, if there is one.
+    """Where this computer stands between two pairings, for which service, and what comes next. From what is on this disk: the
+    package in this program folder, a registration that is still open, the pairing that counts, and those before it. Nobody is
+    asked. `letters`: the records of the pairing that is looked at, if there is one.
       active      nothing is under way, or nothing is known that speaks against it: then there is nothing to say
       past        what is looked at is not the pairing that counts any more, as in a page that was left open
       elsewhere   this folder belongs to a service of an earlier pairing
       fresh       this folder is for a service that this computer has not registered with
       waiting     registered. Whether the Mac has approved it does not show here
       misplaced   the same, but this folder is for another service
-      unclear     the registration cannot be read"""
+      unclear     a record, or the package in this folder, cannot be read
+    It also decides which commands may change anything from this folder, see check(). Nothing else decides that."""
     def __init__(self,letters=None):
-        from studio import endpoint
-        def found(path):
-            """Nothing is there, or it cannot be read: two different things."""
-            try: return link.read(path) if path.exists() else None
-            except (link.Error,OSError,ValueError,RecursionError): return {}
-        try: package=json.loads((link.PACKAGE/"service.json").read_text())
-        except (OSError,ValueError,RecursionError): package=None
-        if not isinstance(package,dict): package={}
-        mine,cfg=found(endpoint.HOME/"answer"),letters.end.cfg if letters else {}
+        from studio import endpoint,host
+        package,mine,cfg=packed(link.PACKAGE),found(endpoint.HOME/"answer"),letters.end.cfg if letters else {}
         here,now_=package.get("service"),(cfg.get("issued") or {}).get("service")
         over=bool(letters and letters.barred)
+        gone=bool(letters and letters.barred in REVOKED)        # Another version, say, is not the end of a pairing.
+        lost=gone and any(e["revoked"] and e["identity"]==MAC for e in letters.every)
         if mine is not None and not isinstance(mine,dict): mine={}
         # Taken in already, and only the last step of `accept` is missing.
         if mine and letters and mine.get("endpoint")==cfg["endpoint"]: mine=None
-        self.stage,self.lines,aside="active",[],[]
-        self.site=site(cfg.get("url"),now_)
+        broken=mine is not None and not all(isinstance(mine.get(k),str) for k in ("service","key","endpoint"))
+        # The services this computer has left for another one. An `accept` that was cut off leaves a pairing that never counted.
+        before=[found(endpoint.HOME/x/"pairing") for x in endpoint.pairings() if x!=cfg["space"]] if letters else []
+        left={(c.get("issued") or {}).get("service") for c in before if c and not (mine and c.get("endpoint")==mine.get("endpoint"))}-{None,now_}
+        # `may`: the only commands that may change something from here, None for all. `never`: not even then, and why.
+        self.stage,self.lines,self.may,self.never,aside="active",[],None,{},[]
+        self.site,ours=site(cfg.get("url"),now_),site(package.get("url"),here)
+        theirs=mine and not broken and site(mine.get("url") or (package.get("url") if here==mine["service"] else None),mine["service"])
         if letters and endpoint.ACTIVE.exists() and (active:=link.read(endpoint.ACTIVE))!=cfg["space"]:
-            self.stage="past"
             other=endpoint.config(active,old=True)
-            self.lines=["这里显示的是以前的配对  "+self.site+"。现在的配对是  "+site(other.get("url"),(other.get("issued") or {}).get("service"))+"。要看现在的，请关掉这个网页，重新执行 pair desk。"]
-        elif mine is not None and not all(isinstance(mine.get(k),str) for k in ("service","key","endpoint")):
-            self.stage="unclear"
+            to=(other.get("issued") or {}).get("service")
+            self.stage,self.may="past",()
+            self.lines=["这里显示的是以前的配对  "+self.site+"，只能看。现在的配对是  "+site(other.get("url"),to)+"。要看现在的，请关掉这个网页，在现在这个配对的程序目录里重新执行 pair desk。",way(other,to)]
+        elif broken:
+            self.stage,self.may="unclear",()
             self.lines=["本机有一份登记，但读不出来，分不清现在在哪一步。请核对，不要重新登记，也不要删文件，先告诉我们。"]
-        elif mine and now_ and not over and now_ in (here,mine["service"]):
-            mine,aside=None,["本机另有一份没有完成的登记  "+site(mine.get("url"),mine["service"])+"。现在的配对没有变，照常使用。"]
-        elif mine and over and now_==mine["service"] and any(e["revoked"] and e["identity"]==MAC for e in letters.every):
+        elif not here and (mine or now_ and cfg["self"]==LINUX):
+            self.stage,self.may="unclear",()
+            self.lines=["这个程序目录里没有能读出来的 service.json，分不清它是给哪个服务的。"+("本机正在接入  "+theirs+"。" if mine else "")+("本机现在的配对是  "+self.site+"。" if now_ else "")+"请核对目录。",
+                        way(mine,mine["service"]) if mine else way(cfg,now_)]
+        elif here and now_ and here!=now_ and {} in before:
+            self.stage,self.may="unclear",()
+            self.lines=["这个程序目录是给  "+ours+"  的，本机现在的配对是  "+self.site+"。本机有一份以前的配对记录读不出来，分不清这里是新目录还是旧目录。请核对，先告诉我们。",way(cfg,now_)]
+        elif mine and mine["service"] in left:
+            mine,aside=None,["本机有一份给  "+theirs+"  的登记。那是以前的服务，本机后来已经换到别的服务，所以是在旧目录里误登记的，用不上，不要交给 Mac。"]
+        elif mine and lost and now_==mine["service"]:
             mine,aside=None,["本机给  "+self.site+"  登记过，但它的 Mac 已被撤销，这个服务不能再配新电脑，这份登记用不上，不要交给 Mac。"+NEW]
+        elif mine and now_ and not over and now_ in (here,mine["service"]):
+            aside=["本机另有一份没有完成的登记  "+theirs+"。现在的配对没有变，照常使用。"]
+            if now_!=mine["service"]: self.never["join"]="在这里登记会顶掉那份登记，它可能已经批准。要接着接入，请回到登记时的目录。\n"+way(mine,mine["service"])
+            mine=None
         # A registration that leads nowhere hides nothing. What is left decides.
         if self.stage!="active": pass
         elif mine:
             to=mine["service"]
-            self.stage="misplaced" if here and here!=to else "waiting"
             mark=proof(mine["key"])
-            self.lines=["正在接入  "+site(mine.get("url") or (package.get("url") if here==to else None),to)+"，本机指纹 "+mark[:4]+" "+mark[4:8],
+            self.lines=["正在接入  "+theirs+"，本机指纹 "+mark[:4]+" "+mark[4:8],
                 "现在  已登记，等 Mac 批准。批准了本机也不会收到通知，所以这里分不出批准没有。",
                 "下一步  在 Mac 上执行 ./trail pair approve，粘贴登记时输出的那一行，核对网址和指纹与上面相同。如果已经批准，就在登记时的程序目录里执行 python3 -I -B trail pair accept，粘贴 Mac 输出的那一行。"]
-            if self.stage=="misplaced": self.lines.insert(0,"这个程序目录是给  "+site(package.get("url"),here)+"  的，和正在接入的不是同一个服务。请回到登记时的目录，不要在这里执行 pair join，它会作废那次登记。")
+            if here!=to:
+                self.stage,self.may="misplaced",()
+                self.lines[:0]=["这个程序目录是给  "+ours+"  的，和正在接入的不是同一个服务。在这里只能看，会改动的命令都会停下。请回到登记时的目录，原来的登记还有效。",way(mine,to)]
+            else:
+                self.stage="waiting"
+                if letters and here!=now_:
+                    self.may=("join","accept")
+                    self.lines.append("目录没有错，这里就是正在接入的程序目录。接入以前，在这里只能执行 pair join 和 pair accept，别的会改动的命令都会停下，因为它们作用的还是旧配对。")
         elif here and not letters:
             self.stage="fresh"
-            self.lines=["这台电脑还没有配对，也还没有登记。这个程序目录是给  "+site(package.get("url"),here)+"  的。","下一步  核对网址与 Mac 上的相同，然后在这里执行 python3 -I -B trail pair join。"]
-        elif here and now_ and here!=now_:
+            self.lines=["这台电脑还没有配对，也还没有登记。这个程序目录是给  "+ours+"  的。","下一步  核对网址与 Mac 上的相同，然后在这里执行 python3 -I -B trail pair join。"]
+        elif here and here!=now_:
             # Only a folder whose service has a pairing on record here is known to be an old one.
-            if any((c.get("issued") or {}).get("service")==here for c in (found(endpoint.HOME/x/"pairing") or {} for x in endpoint.pairings())):
-                self.stage="elsewhere"
-                self.lines=["这个程序目录是给  "+site(package.get("url"),here)+"  的，本机现在的配对是  "+self.site+"，不是同一个服务。在这里执行的收发、start、stop 和 autostart，作用的都是现在的配对。请核对，回到现在这个配对的程序目录再操作，不要在这里执行 pair join。"]
+            if here in left:
+                self.stage,self.may="elsewhere",()
+                self.lines=["这个程序目录是给  "+ours+"  的，那是以前的服务。本机现在的配对是  "+self.site+"，不是同一个服务。在这里只能看，会改动的命令都会停下。请核对，回到现在这个配对的程序目录再操作。",way(cfg,now_)]
             else:
-                self.stage="fresh"
-                self.lines=["这个程序目录是给  "+site(package.get("url"),here)+"  的，还没有登记。","下一步  要换到这个服务，先看下面的旧信提醒，核对网址与 Mac 上的相同，再在这里执行 python3 -I -B trail pair join。不换，就回到现在这个配对的程序目录。"]
+                self.stage,self.may="fresh",("join",) if gone else ()
+                self.lines=["这个程序目录是给  "+ours+"  的，还没有登记。本机现在的配对还是  "+self.site+"。",
+                    "下一步  要换到这个服务，先看下面的旧信提醒，核对网址与 Mac 上的相同，再在这里执行 python3 -I -B trail pair join。不换，就回到现在这个配对的程序目录。" if gone else
+                    "下一步  现在这个配对在本机记录里还没有撤销，分不清是要换过去，还是进错了目录，所以在这里还不能登记。不换，就回到现在这个配对的程序目录。要换，也先回那里，照 LETTERS-MORE.md 的「换新 Mac」撤销旧 Mac，再回到这里执行 python3 -I -B trail pair join。",
+                    way(cfg,now_)]
+        elif here and lost: self.never["join"]="这个服务的 Mac 已被撤销，不能再配新电脑，在这里登记没有用。"+NEW
         self.moving=self.stage in ("waiting","misplaced","fresh")
-        # The service of before is not asked, and its receiver not started, once it is over or another one is on its way.
-        self.quiet=self.moving and (over or self.stage!="fresh")
+        # The service of before is not asked, and its receiver not started, once it is over or another one is on its way. And where
+        # nothing may be changed, looking does not change the records either.
+        self.quiet=self.may is not None or self.moving
         self.stays=self.moving and (over or not letters)
         if self.moving and letters:
-            self.lines+=["旧配对  "+self.site+"，"+("已经结束" if over else "还没有撤销")+"。"+("这次没有去问它。" if self.quiet else "")+
-                         ("它的收信程序还在运行，接入时会自动停下。" if letters.running else "")]
+            auto=host.service_path(cfg).exists()
+            self.lines+=["旧配对  "+self.site+"，"+("已经结束" if over else "还没有撤销")+"。这次没有去问它。"+
+                         ("它的"+"、".join([*["收信程序还在运行"]*letters.running,*["登录后自动上线还开着"]*auto])+"。不用另外处理，接入时会自动停下并关掉。"+
+                          ("想现在就停，在登记以前回旧目录执行 pair autostart off 和 pair stop。" if self.stage=="fresh" else "") if letters.running or auto else "")]
             if letters.sent or letters.received: self.lines.append(KEEP)
         self.lines+=aside
         self.text="\n".join(self.lines)
+
+    def check(self,op):
+        """Before anything that may change this computer, by a command or the page. Stops unless the program in this folder is the one
+        for the pairing, or the registration, that it would act on."""
+        if op in LOOKS or self.may is None and op not in self.never or self.may and op in self.may: return
+        raise Misplaced("\n".join(filter(None,[HALT,self.never.get(op),self.text]))+"\n（wrong_folder）")
 
 
 class Letters:

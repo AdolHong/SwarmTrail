@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -44,7 +45,7 @@ class Place(Case):
         link.save(link.folder(cfg["space"])/"pairing",dict(cfg,self="bot-b",url=URL[service],issued=dict(service=service,kid="k")))
         self.end=Endpoint(endpoint.config())
         self.over=over is True
-        self.end.put("ended","revoked" if over=="me" else None)
+        self.end.put("ended",dict(me="revoked",old="version_mismatch").get(over))
         self.end.put("view",dict(self.seen(),seen=now()))
 
     def seen(self):
@@ -76,21 +77,91 @@ class Place(Case):
         return found
 
     def test_one_table_of_all_that_can_be_on_this_disk(self):
-        """here: this folder. open: the registration. now: the pairing that counts, and whether it is over."""
-        for here,open_,now_,over,stage in (
-            (ONE,None,ONE,False,"active"),(ONE,None,ONE,True,"active"),(None,None,ONE,False,"active"),
-            (ONE,ONE,ONE,False,"active"),(ONE,ONE,ONE,"me","waiting"),(ONE,ONE,ONE,True,"active"),(ONE,TWO,ONE,False,"active"),(ONE,TWO,ONE,True,"misplaced"),
-            (TWO,TWO,ONE,False,"waiting"),(TWO,TWO,ONE,True,"waiting"),(None,TWO,ONE,True,"waiting"),(TWO,ONE,ONE,True,"fresh"),(TWO,ONE,ONE,False,"fresh"),
-            (TWO,None,ONE,False,"fresh"),(TWO,None,ONE,True,"fresh"),(SIX,TWO,ONE,True,"misplaced")):
+        """here: this folder. open: the registration. now: the pairing that counts, and whether it is over. may: what may be changed."""
+        ALL,OUT=None,()
+        for here,open_,now_,over,stage,may in (
+            (ONE,None,ONE,False,"active",ALL),(ONE,None,ONE,True,"active",ALL),(ONE,None,ONE,"me","active",ALL),(ONE,None,ONE,"old","active",ALL),(None,None,ONE,False,"unclear",OUT),
+            (ONE,ONE,ONE,False,"active",ALL),(ONE,ONE,ONE,"me","waiting",ALL),(ONE,ONE,ONE,True,"active",ALL),(ONE,TWO,ONE,False,"active",ALL),(ONE,TWO,ONE,True,"misplaced",OUT),
+            (TWO,TWO,ONE,False,"waiting",("join","accept")),(TWO,TWO,ONE,True,"waiting",("join","accept")),(None,TWO,ONE,True,"unclear",OUT),
+            (TWO,ONE,ONE,True,"fresh",("join",)),(TWO,ONE,ONE,False,"fresh",OUT),(TWO,ONE,ONE,"me","misplaced",OUT),
+            (TWO,None,ONE,False,"fresh",OUT),(TWO,None,ONE,"old","fresh",OUT),(TWO,None,ONE,True,"fresh",("join",)),(TWO,None,ONE,"me","fresh",("join",)),(SIX,TWO,ONE,True,"misplaced",OUT),(SIX,TWO,ONE,False,"misplaced",OUT)):
             with self.subTest(here=here and here[0],open=open_ and open_[0],over=over):
                 self.pairing(now_,over)
                 self.package(here) if here else (self.folder/"service.json").unlink(missing_ok=True)
                 self.registered(open_) if open_ else issued.answer_file().unlink(missing_ok=True)
                 place=pair.placed()
-                self.assertEqual(place.stage,stage)
+                self.assertEqual((place.stage,place.may),(stage,may),place.text)
+                self.assertEqual(place.never.keys(),{"join"} if (here,now_,stage)==(ONE,ONE,"active") and (over is True or open_==TWO) else set())
                 self.assertEqual(bool(place.lines),stage!="active" or bool(open_))
-                # Only what is over or on its way keeps this computer from asking, and only what is over from going online.
-                self.assertEqual((place.quiet,place.stays),(stage in ("waiting","misplaced") or stage=="fresh" and over,stage!="active" and bool(over)))
+                # Only from where everything may be done is the gateway asked, and not for a pairing that is over.
+                self.assertEqual((place.quiet,place.stays),(may is not ALL or stage=="waiting",stage in ("waiting","misplaced","fresh") and bool(over)))
+
+    def test_every_command_passes_the_one_rule_and_a_new_one_is_stopped_unless_it_is_named(self):
+        """All there are, taken from the parser. Nothing behind the rule is reached: no file changes, nobody is asked."""
+        out=io.StringIO()
+        with patch.object(sys,"argv",["pair","-h"]),contextlib.redirect_stdout(out),self.assertRaises(SystemExit): pair.main()
+        names=set(re.search("{(.*?)}",out.getvalue())[1].split(","))
+        self.assertLessEqual({"join","accept","start","stop","autostart","say","cancel","revoke","recode"},names)
+        self.pairing(ONE,True)
+        self.registered(TWO)
+        words={"autostart":["on"],"say":["草稿","--yes"],"cancel":["a"*32],"receipt":["a"*32]}
+        def disk(): return {p:p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.said("status")
+        before=disk()
+        for name in sorted(names-{"desk"}):
+            with self.subTest(command=name):
+                text=self.said(name,*words.get(name,[]))
+                if name in shown.LOOKS: self.assertNotIn("没有执行",text)
+                elif "（mac_required）" not in text and "（unbound_write）" not in text and "（discard_closed）" not in text: self.assertTrue(text.startswith("没有执行") or name=="say" and "草稿" in text and "没有执行" in text,text)
+                self.assertEqual(disk(),before)
+        self.assertEqual((self.asked,self.begun),([],[]))
+        for op in ("pause","","receipts"):
+            with self.assertRaisesRegex(Error,"wrong_folder"): pair.placed().check(op)
+
+    def test_the_way_back_is_named_only_if_it_is_there_now(self):
+        self.pairing(ONE,True)
+        self.package(SIX)
+        other=self.root/"别处 的目录"
+        other.mkdir()
+        self.registered(TWO,program=str(other))
+        text=self.said("join")
+        self.assertTrue("没有可靠的记录" in text and "一般是 ~/swarmtrail" in text and str(other) not in text,text)
+        (other/"service.json").write_text(json.dumps(dict(service=TWO,url=URL[TWO])))
+        self.assertIn("cd '"+str(other)+"'",self.said("join"))
+        # It was renamed, and another program has its name now.
+        (other/"service.json").write_text(json.dumps(dict(service=SIX,url=URL[SIX])))
+        old=self.root/"swarmtrail-old"
+        old.mkdir()
+        (old/"service.json").write_text(json.dumps(dict(service=TWO,url=URL[TWO])))
+        text=self.said("stop")
+        self.assertTrue("cd "+str(old) in text and str(other) not in text,text)
+        for x in ("删","重新登记"): self.assertNotIn(x,text)
+
+    def test_what_the_version_before_left_behind_blocks_nobody_and_is_not_followed(self):
+        """A registration made by mistake in the folder of an earlier service, after this computer had gone on."""
+        self.make()
+        self.pairing(TWO)
+        self.package(TWO)
+        self.registered(ONE)
+        place=pair.placed()
+        self.assertEqual((place.stage,place.may,place.never),("active",None,{}))
+        self.assertIn("误登记的，用不上",place.text)
+        self.package(ONE)
+        self.assertEqual((self.stage(),pair.placed().may),("elsewhere",()))
+        # The Linux of the new service is out too. It can be paired anew from there, and the stray one does not stand in the way.
+        self.pairing(TWO,"me")
+        self.assertEqual((self.stage(),pair.placed().may),("elsewhere",()))
+        self.package(TWO)
+        pair.placed().check("join")
+
+    def test_an_accept_that_was_cut_off_can_go_on(self):
+        """The pairing was written down, and the power went before it counted."""
+        self.pairing(ONE,True)
+        self.package(TWO)
+        self.registered(TWO)
+        space=gen()
+        link.save(link.folder(space)/"pairing",dict(self.end.cfg,space=space,endpoint=link.read(issued.answer_file())["endpoint"],issued=dict(service=TWO,kid="k")))
+        self.assertEqual((self.stage(),pair.placed().may),("waiting",("join","accept")))
 
     def test_a_registration_that_can_lead_nowhere_or_is_used_up_is_not_called_waiting(self):
         # In the old folder, after the Mac of that service was revoked.
@@ -107,7 +178,7 @@ class Place(Case):
         self.letter()
         self.pairing(ONE,True)
         self.registered(TWO)
-        for here,more in ((TWO,()),(ONE,("不是同一个服务","不要在这里执行 pair join"))):
+        for here,more in ((TWO,()),(ONE,("不是同一个服务","原来的登记还有效"))):
             self.package(here)
             for name,text in self.every().items():
                 with self.subTest(here=here[0],command=name):
@@ -119,15 +190,18 @@ class Place(Case):
         self.assertTrue("没有发出，也没有保存" in text and "草稿" in text and WAIT in text and "要重新安装" not in text,text)
         self.assertEqual(self.asked,[])
 
-    def test_a_pairing_that_is_not_over_goes_on_while_another_one_is_on_its_way(self):
-        """Only a person may say that the one before is finished. What they ask for by name is done, with the word which one it is."""
+    def test_a_pairing_that_is_not_over_goes_on_in_its_own_folder_while_another_one_is_on_its_way(self):
+        """Only a person may say that the one before is finished. From the new folder nothing is done to it."""
         self.registered(TWO)
         self.package(TWO)
         self.assertIn("还没有撤销",self.said("status"))
         self.assertEqual(self.asked,[])
-        self.assertIn(WAIT,self.said("start"))
+        self.assertIn("没有执行",self.said("start"))
+        self.assertEqual(self.begun,[])
+        self.package(ONE)
+        self.assertIn(URL[TWO],self.said("start"))
         self.assertEqual(self.begun,[self.space])
-        self.assertIn(URL[TWO],self.said("say","给谁"))
+        self.assertIn("顶掉那份登记",self.said("join"))
 
     def test_the_first_pairing(self):
         endpoint.ACTIVE.unlink()
@@ -148,8 +222,7 @@ class Place(Case):
         for name,text in self.every().items():
             with self.subTest(command=name):
                 for x in ("不是同一个服务",URL[ONE],URL[TWO],"请核对"): self.assertIn(x,text)
-        # The commands do what they always did, to the pairing that counts.
-        self.assertEqual(self.begun,[self.end.cfg["space"]])
+        self.assertEqual((self.begun,self.asked),([],[]))
         # A page that was left open on the pairing of before.
         lines=pairdesk.state(Endpoint(endpoint.config(before),offline=True))["lines"]
         self.assertTrue("以前的配对" in lines[0] and URL[TWO] in lines[0] and "重新执行 pair desk" in lines[0],lines)

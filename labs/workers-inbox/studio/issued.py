@@ -214,13 +214,11 @@ def join():
     link.wheel()
     secure(link.BASE)
     secure(HOME)
-    place=pair.placed()
     was=read(answer_file()) if answer_file().exists() else None
     again=bool(was) and was["service"]==info["service"]
-    if place.stage=="elsewhere": provision.trace(place.text+"\n")
-    if not again: save(answer_file(),dict(service=info["service"],key=secrets.token_urlsafe(32),endpoint=gen(),url=info["url"]))
+    if not again: save(answer_file(),dict(service=info["service"],key=secrets.token_urlsafe(32),endpoint=gen(),url=info["url"],program=str(PACKAGE)))
     mine=read(answer_file())
-    if was: provision.trace("以前登记过。下面还是同一行，没有换密钥，已经批准的也照样有效。" if again else "原来给另一个服务的登记已经作废，以这一次为准。")
+    if was: provision.trace("以前登记过。下面还是同一行，没有换密钥，已经批准的也照样有效。" if again else "原来那份登记是给服务 "+str(was["service"])[:8]+" 的，已经用不上，以这一次为准。")
     provision.trace(pair.placed().text+"\n")
     provision.trace("本机指纹 "+mark(proof(mine["key"]))+"。把下面一行交给 Mac，请和 Mac 批准时显示的指纹核对。")
     return dict(v=2,service=info["service"],self=info["self"],endpoint=mine["endpoint"],system=system(),proof=proof(mine["key"]))
@@ -239,7 +237,7 @@ def receipt(rec,x):
 
 def prepare(info,pairing,endpoint,conversation,identity,secret,grant):
     """The folder of one pairing on this machine. The caller decides whether it becomes the current one."""
-    cfg=dict(space=pairing,version=link.VERSION,url=info["url"],local=info["local"],self=identity,endpoint=endpoint,conversation=conversation,
+    cfg=dict(space=pairing,version=link.VERSION,url=info["url"],local=info["local"],self=identity,endpoint=endpoint,conversation=conversation,program=str(PACKAGE),
              issued=dict(service=info["service"],kid=info["kid"]))
     home=folder(pairing)
     save(home/"token",secret)

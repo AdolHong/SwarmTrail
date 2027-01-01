@@ -113,8 +113,10 @@ def receipt(key):
     """What became of a note, by its number. From the records here, and from the gateway while it still has one. Never sends."""
     need(re.fullmatch(ID,key),"need_key")
     end,row=find(key)
-    quiet=placed().quiet
-    if not row and quiet and paired(): return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。正在换到新配对，没有去问旧配对的服务。"
+    place=placed()
+    quiet=place.quiet
+    unasked="正在换到新配对，没有去问旧配对的服务。" if place.moving else "这个程序目录不是现在这个配对的，没有去问服务。"
+    if not row and quiet and paired(): return LOST+"，这个编号不是在这台电脑上写的，或本机记录已经不在。"+unasked
     if not row:
         end=Endpoint(config())
         known=end.known(key)
@@ -123,7 +125,7 @@ def receipt(key):
     except Error: current=None
     asked=""
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
-    elif quiet: asked="正在换到新配对，只查了本机记录，没有去问旧配对的服务。"
+    elif quiet: asked="只查了本机记录。"+unasked
     elif not end.get("ended") and row in Letters(end).unsettled():
         try:
             if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+twice(end) if row["tried"] else "。")
@@ -173,7 +175,9 @@ def status():
     cfg=config(old=True)
     end=Endpoint(cfg,offline=True)
     auto="登录后自动上线  "+("开" if host.service_path(cfg).exists() else "关")
-    if place.quiet: return "\n".join([*Letters(end).lines(),"旧配对的收信程序  "+("在运行" if end.running() else "没有运行"),"旧配对的"+auto])
+    if place.quiet:
+        whose="旧配对的" if place.moving else "现在这个配对的"
+        return "\n".join([*Letters(end).lines(),whose+"收信程序  "+("在运行" if end.running() else "没有运行"),whose+auto,*["这次只看了本机记录，没有去问服务。"]*(not place.moving)])
     try:
         if not end.get("ended"): Endpoint(cfg).look()
         old=""
@@ -257,6 +261,7 @@ def run():
         from studio.pairdesk import serve
         return serve(config())
     with returning(args),processing(args.op):
+        placed().check(args.op)
         if args.op in ("setup","cleanup","discard","update"): need(sys.platform=="darwin","mac_required")
         if args.op=="setup":
             from studio.setup import setup
