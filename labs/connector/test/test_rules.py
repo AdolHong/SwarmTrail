@@ -1,8 +1,11 @@
 """What is handed over, what is sent back and what is not. Every rule has a counterpart in Broken, where it is taken away and the
 same check fails."""
+import contextlib
 import inspect
+import io
 import json
 from pathlib import Path
+import re
 import shutil
 import textwrap
 import unittest
@@ -10,7 +13,7 @@ from unittest.mock import patch
 
 from case import Case,ONE,TWO
 from standin import PEER,Assistant,Gate
-from connector import cli,core
+from connector import cli,core,store
 from connector.store import Store,named
 
 NEW=("enable","anna","new","--assistant","standin","--seconds","60","--tokens","900")
@@ -201,6 +204,118 @@ class Moments(Case):
         self.both()
         home=Path(core.__file__).parents[1]
         for text in (self.told[-1],self.ok("disable","anna"),(home/"README.md").read_text(),(home/"DESIGN.md").read_text()): self.assertIn(cli.POINT,text)
+
+
+class Daily(Case):
+    def limit(self,n): self.ok("limit","anna",str(n))
+
+    def test_the_rest_waits_until_a_place_is_free(self):
+        self.both(); self.limit(2)
+        for x in "ABC": self.gate.letter(x,ttl=10*store.DAY)
+        self.work(3)
+        self.assertEqual(self.given(),["A","B"])
+        self.assertEqual((self.state("C"),self.gate.state("C")),(None,"waiting"))        # The gateway was not asked to let it go.
+        text=self.ok("status")
+        self.assertIn("已到每日封数上限",text); self.assertRegex(text,r"最早 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 恢复")
+        # Neither a new start, nor allowing again, nor registering again, nor the clock of this computer makes room.
+        self.ok("disable","anna"); self.both(); self.gate.letter("D",ttl=10*store.DAY)
+        with patch.object(store,"now",lambda:9*10**15),patch.object(core,"now",lambda:9*10**15): self.work(2)
+        with patch.object(store,"now",lambda:0),patch.object(core,"now",lambda:0): self.work(2)
+        self.ok("remove","anna"); self.ok("register","anna","--pairing",ONE); self.both(); self.gate.letter("E",ttl=10*store.DAY); self.work(2)
+        self.assertEqual(self.given(),["A","B"])
+        self.assertIn("每日最多交出  2 封",self.ok("status"))
+        self.gate.tick(store.DAY); self.work(2)
+        self.assertEqual(self.given(),["A","B","E"])
+        self.assertNotIn("还没有交出",self.ok("status"))
+
+    def test_twenty_by_default_and_the_owner_can_change_it(self):
+        self.both()
+        for i in range(21): self.gate.letter("L%02d"%i)
+        self.work(2)
+        self.assertEqual(len(self.given()),20)
+        for n in ("0","-1","1001"): self.no("bad_number","limit","anna",n)
+        self.limit(21); self.assertIn("花更多钱",self.told[-1])
+        self.work()
+        self.assertEqual(len(self.given()),21)
+
+    def test_an_unknown_end_counts(self):
+        self.both(); self.limit(1); self.helper.mode="silent"
+        self.gate.letter("A"); self.gate.letter("B"); self.work(2)
+        self.assertEqual((self.state("A")[0],self.state("B"),self.given()),("unknown",None,["A"]))
+
+    def test_it_counts_before_it_is_handed_over(self):
+        self.both(); self.gate.letter("A")
+        seen=[]
+        def look(point):
+            if point=="giving":
+                kept=named("anna"); seen.append(kept.spent(self.gate.read()["now"])[0]); kept.close()
+        self.work(helper=Assistant(self.root,look))
+        self.assertEqual(seen,[1])
+
+    def test_lowered_while_the_gateway_answers(self):
+        self.both(); self.limit(2); self.gate.letter("A"); self.work(); self.gate.letter("B")
+        self.work(box=Between(self.gate,"answered",lambda:self.limit(1)))
+        self.assertEqual((self.state("B"),self.given()),(("kept","daily_limit"),["A"]))
+
+    def test_each_bot_has_its_own(self):
+        self.ok("register","bert","--pairing",TWO); self.both(); self.both("bert"); self.limit(1)
+        for x in ("A1","A2"): self.gate.letter(x)
+        for x in ("B1","B2"): self.gates[TWO].letter(x)
+        self.work(); self.work(name="bert")
+        self.assertEqual(self.given(),["A1","B1","B2"])
+
+    def test_a_request_that_waits_still_runs_out(self):
+        self.both(); self.limit(1); self.gate.letter("A"); self.gate.letter("B",ttl=500); self.work()
+        self.gate.tick(500); self.work()
+        self.assertEqual(self.state("B"),("kept","expired_there"))
+        self.assertNotIn("还没有交出",self.ok("status"))
+
+
+class Ready(Case):
+    """The assistant gets ready before the gateway is asked."""
+    def test_a_slow_start_does_not_use_up_the_answer(self):
+        self.both(); self.gate.letter("A"); at=[0]; order=[]
+        self.helper.version=lambda:(order.append("ready"),at.__setitem__(0,at[0]+10))
+        with patch.object(core,"clock",lambda:at[0]): self.work(box=Between(self.gate,"asking",lambda:order.append("asked")))
+        self.assertEqual((order,self.given()),(["ready","asked"],["A"]))
+
+    def test_what_is_not_ready_uses_up_nothing(self):
+        for error,reason in ((core.Refused("no_program"),"找不到助手程序"),(core.Refused("version_unknown"),"认不出助手程序的版本"),(OSError(),"助手没有准备好")):
+            with self.subTest(reason):
+                self.both(); letter=self.gate.letter("L"+str(self.gate.read()["now"]))
+                def version(): raise error
+                self.helper.version=version; before=self.given()
+                self.work(2)
+                self.assertEqual((self.state(letter),self.gate.state(letter),self.given()),(None,"waiting",before))
+                self.assertIn(reason,self.ok("status"))
+                del self.helper.version
+                self.work(2)        # Ready again, and the same letter goes, once.
+                self.assertEqual(self.given(),[*before,letter])
+
+    def test_why_there_is_no_answer_is_shown(self):
+        self.both(); self.helper.mode="fail"; self.helper.outcome=lambda key:dict(why="timeout" if key=="A" else "/home/x")
+        for x in "AB": self.gate.letter(x)
+        self.work(); [c.wait() for c in self.helper.children.values()]; self.work()
+        text=self.ok("status")
+        self.assertIn("没有答复的原因：超过时间上限",text); self.assertNotIn("/home/x",text)
+        self.assertEqual(self.mail(),[])
+
+    def test_every_reason_of_the_adapter_has_words(self):
+        home=Path(core.__file__).parents[1]/"assistants"
+        codes=set(re.findall(r'(?m)^ *refuse\(.*,"([a-z_]+)"\)$|Refused\("([a-z_]+)"\)',(home/"claude_new.py").read_text()))
+        codes={a or b for a,b in codes}
+        self.assertLessEqual({"version_not_proven","version_unknown","no_program","too_large","unreadable_letter","limits","kind","no_records","not_started"},codes)
+        for x in codes: self.assertRegex(cli.WHY[x],"请",x)
+        source=(home/"supervise.py").read_text()
+        ends=set(re.findall(r'None,"([a-z_]+)"',source))|set(re.findall(r'return b.*?,"([a-z_]+)"',source))|{"refused","cut","not_finished"}
+        self.assertEqual(ends,set(cli.ENDED))
+
+    def test_the_real_program_cannot_be_chosen_yet(self):
+        """Without the stand-ins of these tests, as the command really is."""
+        for name in ("claude-new","standin"):
+            out=io.StringIO()
+            with contextlib.redirect_stderr(out): self.assertEqual(cli.main(["enable","anna","new","--assistant",name,"--seconds","60","--tokens","900"],make=self.gates.__getitem__),1)
+            self.assertIn("（no_assistant）",out.getvalue())
 
 
 class Open(Case):
@@ -479,7 +594,11 @@ class Broken(Case):
                          ('if asked["state"]=="waiting":','if True:')],Once("test_an_old_copy_of_the_records_triggers_nothing")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_withdrawn_here_after_the_gateway_let_it_go")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_removed_in_between")),
-            ("claim",[('"expired" if over else None',"None")],Moments("test_before_it_is_on_the_disk")),
+            ("claim",[('"expired" if over else ',"")],Moments("test_before_it_is_on_the_disk")),
+            ("consider",[('if until: return','if False: return')],Daily("test_the_rest_waits_until_a_place_is_free")),
+            ("claim",[('"daily_limit" if self.store.spent(said["now"])[1] else ',"")],Daily("test_lowered_while_the_gateway_answers")),
+            ("claim",[('said["right"],now(),said["now"])','said["right"],now(),None)')],Daily("test_an_unknown_end_counts")),
+            ("consider",[('lambda:None)()','lambda:None)')],Ready("test_what_is_not_ready_uses_up_nothing")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Session("test_four_kinds_of_evidence_stay_apart")),
             ("observe",[('x.get("key")!=row["id"] or x.get("target")!=row["target"] or ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),
             ("reply",[("if len(texts)==1 else None","if texts else None"),('"several_answers" if texts else ',"")],Reply("test_without_one_sure_final_answer_nothing_is_sent")),

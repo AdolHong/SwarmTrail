@@ -1,6 +1,6 @@
 """One letter is handed to an assistant at most once. The order that makes it so, see consider():
 
-  look up what the letter asks for  ->  the gateway lets it go, once  ->  look here and write `handing`, in one step on the disk
+  look up what the letter asks for  ->  a place in the day, and the assistant gets ready  ->  the gateway lets it go, once  ->  look here and write `handing`, in one step on the disk
   ->  hand over  ->  write what is known  ->  send the final answer as a reply, once
 
 There are two points of no return, in this order. Over there it is the moment the gateway writes `permitted`. Here it is the moment
@@ -12,9 +12,11 @@ in this file knows a real gateway or a real assistant:
              allow(kind,sender) -> dict(id,since), disallow(kind,sender) -> dict(stopped,permitted)
              answer(letter,text) raises Refused if certainly not sent, Unsure if nobody knows. Times are those of the gateway.
              Everything but the local ones raises Away if there was no answer, and then nothing is decided.
-  assistant  proves, has(target), give(order), observe(order) -> [dict(key,target,kind,source,data)]
+  assistant  version(), if it has one, does whatever takes time before the gateway is asked. outcome(key), if it has one, says in
+             ["why"] why there is no answer. proves, has(target), give(order), observe(order) -> [dict(key,target,kind,source,data)]
              give() raises Refused only if it is certain that nothing was handed over. Anything else it raises means: not known."""
 import json
+import re
 import secrets
 import time
 
@@ -26,7 +28,8 @@ TRIGGERS=(SESSION,NEW)
 # What has to be shown about an assistant, by an experiment and not by its own word, before the owner can choose it at all.
 NEEDED={SESSION:{"same_session","same_reply"},NEW:{"no_files","no_subtasks","no_tools","limits"}}
 FRESH=5                         # Seconds for which a yes from over there is good.
-AGAIN=60                        # Seconds before the same reply is looked up or tried again.
+AGAIN=60                        # Seconds before the same reply or the same held letter is tried again.
+DAILY=1000                      # The most letters a day that the owner can allow.
 LONGEST=4000                    # Characters of one letter. A longer answer is not cut without a word, it is not sent.
 # queued: the assistant took it in. answered: a final answer of the very run. visible: it is there in the session the owner chose.
 # exited: a process ended, which says nothing about whether anything was done. None of them stands for another.
@@ -76,6 +79,12 @@ def allow(store,box,kind,assistant=None,target=None,limits=None,sender=None):
         need(store.bot()["removed"] is None,"not_registered")
         store.db.execute("INSERT OR REPLACE INTO grants VALUES(?,?,?,?,?,?,?,?)",(kind,sender or "",secrets.token_hex(16),since,there,
             assistant.name if kind in TRIGGERS else None,target if kind==SESSION else None,json.dumps(limits) if kind==NEW else None))
+
+
+def daily(store,number):
+    """How many letters a day may be handed over, for the whole Bot. What was handed over before goes on counting."""
+    need(type(number) is int and 1<=number<=DAILY,"bad_number")
+    with store.step(): store.db.execute("UPDATE bot SET daily=?",(number,))
 
 
 def withdraw(store,kind=None):
@@ -136,7 +145,7 @@ class Connector:
         # The numbers under which this very program has asked the gateway to let a letter go. In memory only, and that is the point:
         # a program that was started again, or that reads an old copy of these records, does not have them.
         self.claims={}
-        self.tried={}
+        self.tried,self.waits={},{}
         need(box.identity()==store.bot()["identity"],"identity_changed")
         self.recover()
 
@@ -146,7 +155,7 @@ class Connector:
         """Once through everything. Calling it again, after whatever, changes nothing that was decided."""
         need(self.box.identity()==self.store.bot()["identity"],"identity_changed")
         known={r["id"] for r in self.store.rows("SELECT id FROM letters")}
-        fresh={x["id"]:x for x in self.box.letters() if x["id"] not in known}       # The same batch may name one more than once.
+        fresh={x["id"]:x for x in self.box.letters() if x["id"] not in known and clock()-self.waits.get(x["id"],-AGAIN)>=AGAIN}       # The same batch may name one more than once.
         try:
             if fresh:
                 asked=self.box.asked(list(fresh.values()))
@@ -159,7 +168,16 @@ class Connector:
     def keep(self,letter,kind,reason):
         """Final. Later permission does not reach back to it."""
         self.store.db.execute("INSERT OR IGNORE INTO letters(id,kind,state,reason,at) VALUES(?,?,'kept',?,?)",(letter["id"],kind,reason,now()))
+        self.store.db.execute("DELETE FROM holds WHERE letter=?",(letter["id"],))
         self.report("kept",letter=letter["id"],reason=reason)
+
+    def hold(self,letter,reason,until=None):
+        """Not decided, and the gateway is not asked to let it go. It stays as it is until the reason is gone or the request runs out."""
+        self.waits[letter["id"]]=clock()
+        before=self.store.one("SELECT reason,until FROM holds WHERE letter=?",letter["id"])
+        if before==dict(reason=reason,until=until): return
+        self.store.db.execute("INSERT OR REPLACE INTO holds VALUES(?,?,?)",(letter["id"],reason,until))
+        self.report("held",letter=letter["id"],reason=reason)
 
     def consider(self,letter,asked):
         kind=asked["wants"]
@@ -172,12 +190,20 @@ class Connector:
             if letter["stored"]<=here["since"] or asked["right"]!=here["there"]: return self.keep(letter,kind,"before_allowed_here")
             assistant=self.assistants.get(here["assistant"])
             if not (assistant and NEEDED[kind]<=assistant.proves): return self.keep(letter,kind,"no_assistant")
+            until=self.store.spent(self.box.now())[1]
+            if until: return self.hold(letter,"daily_limit",until)
+            # May take longer than a yes from over there is good for, and may fail. Nothing was asked or handed over yet.
+            try: getattr(assistant,"version",lambda:None)()
+            except Refused as e: return self.hold(letter,str(e))
+            except Exception as e:
+                self.report("not_ready",letter=letter["id"],cause=type(e).__name__)
+                return self.hold(letter,"not_ready")
         began=clock()
         said=self.ask(letter)
         if said["state"]!="permitted": return self.keep(letter,kind,said["state"]+"_there")
         mine=self.claims[letter["id"]]
         # Let go to somebody else before: an earlier run of this program, or another copy of it. It may have handed it over.
-        if said["claim"] not in mine: return self.foreign(letter,kind)
+        if said["claim"] not in mine: return self.foreign(letter,kind,said["at"])
         # An earlier question of this same run got through after all. It certainly handed nothing over, and by now it is too late.
         if asked["state"]!="waiting" or said["claim"]!=mine[-1] or clock()-began>FRESH: return self.keep(letter,kind,"late")
         if not self.claim(letter,kind,here,said,began): return
@@ -194,9 +220,11 @@ class Connector:
         try: return self.box.permit(letter,claim)
         except Away: return self.box.permit(letter,claim)
 
-    def foreign(self,letter,kind):
+    def foreign(self,letter,kind,at):
+        """Counts against the day too: it may have been handed over."""
         with self.store.step():
-            self.store.db.execute("INSERT OR IGNORE INTO letters(id,kind,state,reason,at) VALUES(?,?,'unknown','let_go_before',?)",(letter["id"],kind,now()))
+            self.store.db.execute("INSERT OR IGNORE INTO letters(id,kind,state,reason,at,let_go) VALUES(?,?,'unknown','let_go_before',?,?)",(letter["id"],kind,now(),at))
+            self.store.db.execute("DELETE FROM holds WHERE letter=?",(letter["id"],))
         self.report("unknown",letter=letter["id"],reason="let_go_before")
 
     def claim(self,letter,kind,here,said,began):
@@ -206,13 +234,14 @@ class Connector:
             current=self.store.grant(kind,letter["sender"])
             # The gateway's clock: the moment it let the letter go, and what has passed here since the question.
             over=said["now"]+(clock()-began)*1000>=letter["until"]
-            reason="withdrawn_here" if not (current and current["id"]==here["id"]) else "expired" if over else None
+            reason="withdrawn_here" if not (current and current["id"]==here["id"]) else "expired" if over else "daily_limit" if self.store.spent(said["now"])[1] else None
             if reason:
                 self.keep(letter,kind,reason)
                 return False
             # A second line for the same letter is an error, never a second try.
-            self.store.db.execute("INSERT INTO letters(id,kind,state,assistant,target,grant_here,grant_there,at) VALUES(?,?,'handing',?,?,?,?,?)",
-                (letter["id"],kind,here["assistant"],here["target"],here["id"],said["right"],now()))
+            self.store.db.execute("INSERT INTO letters(id,kind,state,assistant,target,grant_here,grant_there,at,let_go) VALUES(?,?,'handing',?,?,?,?,?,?)",
+                (letter["id"],kind,here["assistant"],here["target"],here["id"],said["right"],now(),said["now"]))
+            self.store.db.execute("DELETE FROM holds WHERE letter=?",(letter["id"],))
         return True
 
     def settle(self,letter,state,reason):
@@ -237,6 +266,14 @@ class Connector:
                     self.report("foreign_evidence",letter=row["id"])
                     continue
                 self.store.proof(row["id"],x["kind"],x["source"],x.get("data"))
+            ended={x.get("kind") for x in seen}
+            if "exited" in ended and "answered" not in ended: self.explain(row["id"],assistant)
+
+    def explain(self,letter,assistant):
+        """Why there is no answer, in the word of the assistant. Only shown, nothing follows from it."""
+        try: why=(getattr(assistant,"outcome",lambda key:None)(letter) or {}).get("why")
+        except Exception: return
+        if isinstance(why,str) and re.fullmatch("[a-z_]{1,40}",why): self.store.db.execute("UPDATE letters SET why=? WHERE id=? AND why IS NULL",(why,letter))
 
     def reply(self):
         """The final answer goes back to the letter it belongs to, and to no other. Only where it is certain that the letter was handed

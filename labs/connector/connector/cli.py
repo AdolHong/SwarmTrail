@@ -23,9 +23,25 @@ WHY={
  "refused_there":"对方写信时没有请求触发的权限","stopped_there":"放行前已在网关撤销","cancelled_there":"对方已取消","expired_there":"请求已过期",
  "expired":"「将要交出」写进磁盘前请求已过期","withdrawn_here":"「将要交出」写进磁盘前已在本机撤销","forgotten":"网关已没有这封信的记录",
  "let_go_before":"网关以前已放行过，本机没有当时的记录",
- "no_assistant":"没有可用的助手","late":"网关放行后耽搁太久，没有交出","target_gone":"指定的会话已失效，没有改投别处","stopped_while_handing":"交出途中程序退出",
+ "no_assistant":"没有可用的助手","late":"网关放行后耽搁太久，没有交出","target_gone":"指定的会话已失效，没有改投别处",
+ "daily_limit":"已到每日封数上限。要更早恢复，可用 limit 调高上限","not_ready":"助手没有准备好。请先单独运行助手程序核对",
+ "version_not_proven":"这个助手程序的版本或参数没有通过实验。请换回验过的版本，或重新做实验",
+ "version_unknown":"认不出助手程序的版本。请核对填写的程序是不是 Claude Code",
+ "no_program":"找不到助手程序，或运行不了。请核对它的完整路径和权限",
+ "too_large":"信太大，或超过你设的用量上限。请对方写短些，或重新 enable 并调高 --tokens",
+ "unreadable_letter":"信里有无法编码的字符，没有交出。请对方改好后重写一封",
+ "limits":"没有有效的时间和用量上限。请重新 enable 并写明 --seconds 和 --tokens",
+ "kind":"这个助手不支持这种处理方式。请用 enable 改选支持它的助手",
+ "no_records":"助手的结果记录写不进磁盘。请核对磁盘空间和目录权限",
+ "not_started":"助手程序没有启动起来。请核对程序能否单独运行","stopped_while_handing":"交出途中程序退出",
 }
+# Why an assistant ended without an answer, in the words of assistants/supervise.py.
+ENDED={"timeout":"超过时间上限，已结束它","too_much":"输出太多，已结束它","refused":"模型拒绝回答","cut":"答复超长，被截断","failed":"接口报错或中断",
+ "not_isolated":"启动时带着工具或扩展，不采用","another_run":"结果不属于这一次，不采用","another_model":"用的不是指定的模型，不采用","tool":"它想使用工具，不采用",
+ "too_many_turns":"超过一轮，不采用","not_finished":"没有正常答完","empty":"答复是空的","no_single_start":"启动记录不是恰好一份","no_single_end":"结束记录不是恰好一份",
+ "no_single_answer":"答复不是恰好一份","unreadable":"输出看不懂"}
 SAY={
+ "bad_number":"每日封数上限要在 1 到 1000 之间，没有改动。",
  "bad_pairing":"配对编号不对，应为 32 位小写十六进制。","bad_name":"名字只能用小写字母、数字和连字符，最多 32 个。","name_taken":"这个名字已经在用。",
  "already_registered":"这个配对已经注册过。","not_registered":"没有这个 Bot，或它已经移除。","already_running":"这个 Bot 的 Connector 已经在运行。",
  "identity_changed":"本机的配对身份和注册时不同，已停下，没有处理任何信。","gateway_away":"连不上网关，没有改动。",
@@ -78,7 +94,8 @@ def register(args,make):
         need(not bot or bot["removed"] is not None,"already_registered")
         # The records of an earlier registration belong to the same identity, or they are not for this Bot.
         need(not bot or bot["identity"]==box.identity(),"identity_changed")
-        kept.db.execute("INSERT OR REPLACE INTO bot VALUES(1,?,?,?,NULL)",(args.name,args.pairing,box.identity()))
+        kept.db.execute("""INSERT INTO bot(one,name,space,identity) VALUES(1,?,?,?)
+            ON CONFLICT(one) DO UPDATE SET name=excluded.name,removed=NULL""",(args.name,args.pairing,box.identity()))
     show("已注册 "+args.name+"。默认只收留言，不触发任何助手。收信仍由原来的留言程序负责。")
 
 
@@ -89,7 +106,7 @@ def enable(args,make,assistants,ask):
     limits=dict(seconds=args.seconds,tokens=args.tokens) if args.kind==core.NEW else None
     if args.kind in core.TRIGGERS and args.kind in box.can and assistant:
         ask("以后，对方请求触发的新来信会自动交给 "+args.assistant+("，只交给会话 "+str(args.target) if args.kind==core.SESSION else
-            "，每封开一个新会话，上限 "+str(args.seconds)+" 秒、"+str(args.tokens)+" 个 token")+"。助手的最终答复会自动发回给对方。这可能花钱。以前的信不会补。\n"+POINT)
+            "，每封开一个新会话，上限 "+str(args.seconds)+" 秒、"+str(args.tokens)+" 个 token")+"。助手的最终答复会自动发回给对方。每日最多交出 "+str(kept.bot()["daily"])+" 封，可用 limit 改。这可能花钱。以前的信不会补。\n"+POINT)
     core.allow(kept,box,args.kind,assistant,args.target,limits,args.sender)
     show("已允许 "+args.name+" "+KIND[args.kind]+"，只对从现在起网关收下的信有效。")
 
@@ -150,6 +167,14 @@ def asked(args,make,key=None):
     except Away: raise Stop("gateway_away") from None
 
 
+def limit(args,ask):
+    kept=open_bot(args.name)
+    need(1<=args.number<=core.DAILY,"bad_number")
+    if args.number>kept.bot()["daily"]: ask("每日最多交出 "+str(args.number)+" 封，原来是 "+str(kept.bot()["daily"])+" 封。这可能花更多钱。")
+    core.daily(kept,args.number)
+    show("已改为每日最多交出 "+str(args.number)+" 封。已经交出的仍然计入。等着的信会在一分钟内再看一次。")
+
+
 def decide(args):
     kept=open_bot(args.name)
     core.tidy(kept)
@@ -169,11 +194,15 @@ def status(args,make):
         show(name+"\n  收信  "+line+"\n  Connector  "+("运行中" if kept.running() else "没有运行，只是不处理，不影响收信"))
         grants=kept.rows("SELECT * FROM grants")
         show("  允许  只收留言"+"".join("、"+KIND[g["kind"]]+"（"+when(g["since"])+" 起"+("，会话 "+g["target"] if g["target"] else "")+"）" for g in grants))
+        show("  每日最多交出  "+str(bot["daily"])+" 封，按网关时间算最近 24 小时，结果不明的也算")
+        for r in kept.rows("SELECT reason,until,count(*) AS n FROM holds GROUP BY reason,until ORDER BY reason,until"):
+            show("  还没有交出："+why(r["reason"])+"。"+("最早 "+when(r["until"])+" 恢复" if r["until"] else "备好后会自动再试")+"，请求过期就不再交出  "+str(r["n"])+" 封")
         for r in kept.rows("SELECT state,reason,count(*) AS n FROM letters GROUP BY state,reason ORDER BY state,reason"):
             show("  "+STATE[r["state"]]+("："+why(r["reason"]) if r["reason"] else "")+"  "+str(r["n"])+" 封")
         for r in kept.rows("SELECT * FROM letters WHERE state IN ('handed','unknown') ORDER BY at DESC LIMIT 10"):
             seen=kept.rows("SELECT kind,source,data FROM evidence WHERE letter=? ORDER BY at",r["id"])
             show("  - "+r["id"]+"  "+STATE[r["state"]]+"".join("；"+SEEN[e["kind"]]+("，退出码 "+e["data"] if e["kind"]=="exited" else "") for e in seen)+
+                 ("。没有答复的原因："+ENDED.get(r["why"],"助手报告 "+r["why"]) if r["why"] and not any(e["kind"]=="answered" for e in seen) else "")+
                  ("。你已决定："+{"done":"当作办过","not-done":"当作没办"}[r["decided"]] if r["decided"] else "。不会自动重试，请你核对后用 decide 决定" if r["state"]=="unknown" else "")+
                  "".join("。"+REPLY[x["state"]]+("："+HELD.get(x["reason"],"网关没有接受（"+x["reason"]+"）") if x["reason"] else "") for x in kept.rows("SELECT * FROM replies WHERE letter=?",r["id"])))
 
@@ -244,6 +273,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
     q=add("ask","写一封信，请求对方交给助手")
     q.add_argument("kind",choices=core.TRIGGERS); q.add_argument("text")
     add("asked","按编号查询请求有没有放行").add_argument("key")
+    add("limit","改每日最多交出的封数，默认 20").add_argument("number",type=int)
     add("status","查看状态",False).add_argument("name",nargs="?")
     add("diagnose","逐项诊断")
     add("remove","移除，保留配对、信件和处理记录")
@@ -257,6 +287,7 @@ def main(argv=None,make=None,assistants=None,ask=confirm):
         if args.do=="register": register(args,make)
         elif args.do=="enable": enable(args,make,assistants,ask)
         elif args.do=="disable": disable(args,make)
+        elif args.do=="limit": limit(args,ask)
         elif args.do=="ask": request(args,make)
         elif args.do=="asked": asked(args,make)
         elif args.do=="status": status(args,make)

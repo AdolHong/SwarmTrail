@@ -10,15 +10,18 @@ import re
 import sqlite3
 import time
 
+DAY=86_400_000
 SPACE=r"[0-9a-f]{32}"
 NAME=r"[a-z0-9][a-z0-9-]{0,31}"
 TABLES="""
 CREATE TABLE IF NOT EXISTS bot (one INTEGER PRIMARY KEY CHECK(one=1), name TEXT NOT NULL, space TEXT NOT NULL, identity TEXT NOT NULL,
-  removed INTEGER);
+  removed INTEGER, daily INTEGER NOT NULL DEFAULT 20);
 CREATE TABLE IF NOT EXISTS grants (kind TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL UNIQUE, since INTEGER NOT NULL, there TEXT,
   assistant TEXT, target TEXT, limits TEXT, PRIMARY KEY(kind,sender));
 CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, assistant TEXT, target TEXT,
-  grant_here TEXT, grant_there TEXT, at INTEGER NOT NULL, decided TEXT);
+  grant_here TEXT, grant_there TEXT, at INTEGER NOT NULL, decided TEXT,
+  let_go INTEGER, why TEXT);
+CREATE TABLE IF NOT EXISTS holds (letter TEXT PRIMARY KEY, reason TEXT NOT NULL, until INTEGER);
 CREATE TABLE IF NOT EXISTS replies (letter TEXT PRIMARY KEY, state TEXT NOT NULL, reason TEXT, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS evidence (letter TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, data TEXT,
   PRIMARY KEY(letter,kind,source));
@@ -73,6 +76,12 @@ class Store:
         """What the owner allows at this moment. A Bot that was removed is allowed nothing, whatever else is on record."""
         found=self.one("SELECT g.* FROM grants g, bot b WHERE g.kind=? AND g.sender=? AND b.removed IS NULL",kind,sender)
         return found and dict(found,limits=json.loads(found["limits"] or "null"))
+
+    def spent(self,now):
+        """(how many letters count against the day, when the next place is free or None). `let_go` is the gateway's clock, as is
+        `now`, so setting the clock of this computer changes nothing, and no line is ever taken away again."""
+        bot,times=self.bot(),[r["let_go"] for r in self.rows("SELECT let_go FROM letters WHERE let_go>? ORDER BY let_go",now-DAY)]
+        return len(times),times[len(times)-bot["daily"]]+DAY if len(times)>=bot["daily"] else None
 
     def proof(self,letter,kind,source,data=None):
         """The first sight of each kind of evidence from each source stays as it was."""

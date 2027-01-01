@@ -254,7 +254,6 @@ class WithConnector(Connected):
         with patch.object(new.ClaudeNew,"proves",frozenset(core.NEEDED["new"])):
             self.claude.name="standin"      # The name case.py registers.
             self.ok("enable","anna","new","--assistant","standin","--seconds","20","--tokens","100000")
-            self.gate.authorise("new")
             self.gate.letter("l1","new")
             self.work(helper=self.claude)
             self.assertEqual(self.state("l1",ONE),("handed",None))
@@ -263,6 +262,24 @@ class WithConnector(Connected):
             self.work(2,helper=self.claude)
         self.assertEqual(len(self.front.seen),1)
         self.assertIn("同一次处理里有最终答复",self.ok("status","anna"))
+        self.assertEqual(self.mail(),[("l1","虚构答复")])
+
+    def test_what_went_wrong_is_shown_and_a_missing_program_uses_up_nothing(self):
+        with patch.object(new.ClaudeNew,"proves",frozenset(core.NEEDED["new"])):
+            self.claude.name="standin"
+            self.ok("enable","anna","new","--assistant","standin","--seconds","20","--tokens","100000")
+            self.gate.letter("l1","new")
+            there,self.claude.program=self.claude.program,"/none/claude"
+            self.work(2,helper=self.claude)
+            self.assertEqual((self.state("l1",ONE),self.gate.state("l1")),(None,"waiting"))
+            self.assertIn("找不到助手程序",self.ok("status","anna"))
+            self.claude.program,self.front.way=there,"refuse"
+            self.work(helper=self.claude)
+            until=time.monotonic()+20
+            while not self.claude.outcome("l1") and time.monotonic()<until: time.sleep(.02)
+            self.work(2,helper=self.claude)
+        self.assertEqual((len(self.front.seen),self.mail()),(1,[]))
+        self.assertIn("没有答复的原因：模型拒绝回答",self.ok("status","anna"))
 
 
 if __name__=="__main__": unittest.main()
