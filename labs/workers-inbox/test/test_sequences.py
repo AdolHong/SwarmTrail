@@ -20,6 +20,7 @@ from studio.shown import Letters
 from studio.link import Error,gen,now
 
 SEQUENCES,SEED=1200,20261231
+TTL=20*86400       # `STORED` is fixed at the start, and no letter may run out because a computer is slow. Below the 30 days a gateway allows.
 LOST=("expired","cancelled","stopped")
 SAID=("签收","回复","过期","取消","撤销","交给")
 
@@ -27,7 +28,7 @@ SAID=("签收","回复","过期","取消","撤销","交给")
 class Honest:
     """What the real one keeps, and what it answers. `lie` changes one answer on its way."""
     def __init__(self): self.notes,self.lie,self.lost,self.signed,self.asked={},None,False,[],[]
-    def add(self,by,body,reply=None,key=None,ttl=600):
+    def add(self,by,body,reply=None,key=None,ttl=TTL):
         n=dict(key=key or gen(),id=gen(),conversation=TALK,endpoint=by,in_reply_to=reply,stored=STORED,until=STORED+ttl*1000,body=body,state="waiting",pushed=False,at=None)
         n["digest"]=digest(n["key"],TALK,reply,body)
         self.notes[n["key"]]=n
@@ -132,9 +133,9 @@ class Stories(Case):
         t.lost=cut and rng.random()<.25
         what=rng.choice(("say","say","write","write","sign","reply","reply","cancel","look","end","answer"))
         open_=[n for n in mine if n["state"]=="waiting"]
-        if what=="say": self.quiet(self.end.say,"留言 "+str(rng.random()),ttl=600)
+        if what=="say": self.quiet(self.end.say,"留言 "+str(rng.random()),ttl=TTL)
         elif what=="write": self.deliver(t.letter(t.add(PEER,"来信 "+str(rng.random()))))
-        elif what=="answer" and got: self.quiet(self.end.say,"我答",rng.choice(got),600)
+        elif what=="answer" and got: self.quiet(self.end.say,"我答",rng.choice(got),TTL)
         elif what=="look" and mine: self.look_up(rng.choice(mine)["key"])
         elif what=="cancel" and open_: self.quiet(self.end.cancel,rng.choice(open_)["key"])
         elif what in ("sign","reply","end") and open_:
@@ -153,7 +154,7 @@ class Stories(Case):
         replies=lambda i:[r["id"] for r in got.values() if r["in_reply_to"]==i]
         answered={r["in_reply_to"]:r["id"] for r in got.values() if r["in_reply_to"]}
         ends={k:r["to"][0]["state"] for k,r in known.items()}
-        letter=lambda **x:(lambda n:dict(n,digest=digest(n["key"],TALK,n["in_reply_to"],n["body"])))(dict(dict(key=gen(),id=gen(),conversation=TALK,endpoint=PEER,in_reply_to=None,stored=STORED,until=STORED+600_000,body="假信"),**x))
+        letter=lambda **x:(lambda n:dict(n,digest=digest(n["key"],TALK,n["in_reply_to"],n["body"])))(dict(dict(key=gen(),id=gen(),conversation=TALK,endpoint=PEER,in_reply_to=None,stored=STORED,until=STORED+TTL*1000,body="假信"),**x))
         def ended(k,s,pushed): return dict(t.record(t.notes[k]),to=[dict(endpoint=PEER,state=s,pushed=pushed,at=t.notes[k]["until"] if s=="expired" else STORED+9)])
         out=[]
         for k,r in known.items():
@@ -255,13 +256,13 @@ class Named(Stories):
     test_random_stories_with_one_contradiction=None
 
     def state(self,key): return self.shown()[key]
-    def ours(self,text="一"): return self.there.notes[self.end.say(text,ttl=600)]
+    def ours(self,text="一"): return self.there.notes[self.end.say(text,ttl=TTL)]
     def unanswered(self):
         self.there.lost=True
-        self.quiet(self.end.say,"丢答",ttl=600)
+        self.quiet(self.end.say,"丢答",ttl=TTL)
         return [n for n in self.there.notes.values() if n["endpoint"]==ME][-1]
     def fake(self,**x):
-        n=dict(dict(key=gen(),id=gen(),conversation=TALK,endpoint=PEER,in_reply_to=None,stored=STORED,until=STORED+600_000,body="假信"),**x)
+        n=dict(dict(key=gen(),id=gen(),conversation=TALK,endpoint=PEER,in_reply_to=None,stored=STORED,until=STORED+TTL*1000,body="假信"),**x)
         return dict(n,digest=digest(n["key"],TALK,n["in_reply_to"],n["body"]))
 
     def test_a_reply_is_here_and_then_its_note_is_said_to_have_ended_unsigned(self):
