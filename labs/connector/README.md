@@ -39,7 +39,7 @@ python3 -I -B connect asked mybot 编号            # 已放行、没有权限�
 
 ## 测试
 
-从仓库根目录执行。第一条只用标准库，约 1 分钟。测试里没关闭的文件或数据库都算失败。
+从仓库根目录执行。第一条只用标准库，1 到 3 分钟，看电脑有多忙。测试里没关闭的文件或数据库都算失败。
 
 ```sh
 python3 -B -m unittest discover -s labs/connector/test
