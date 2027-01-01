@@ -61,10 +61,19 @@ def whoami():
 def accounts(): return [x["id"] for x in whoami()["accounts"]]
 
 
+def bound():
+    """The logins that wrangler has on file for exactly this directory, from the table it prints. Nothing else is opened."""
+    try: table=provision.worker(["auth","list"],quiet=False)
+    except Error: raise Error("not_logged_in") from None
+    return [name for name,at in re.findall(r"(?m)^│ (\S+) +│ (.*?) *│$",table) if str(provision.PACKAGE) in at.split(", ")]
+
+
 def use(account):
     """From here on every read and write is for this account. Returns what wrangler says about the login."""
     who=whoami()
-    need(account in [x["id"] for x in who["accounts"]],"wrong_account")
+    rows=[x["id"] for x in who["accounts"]]
+    need(len(rows)==1,"many_accounts")
+    need(account==rows[0],"wrong_account")
     os.environ["CLOUDFLARE_ACCOUNT_ID"]=account
     cloud.held.clear()
     return who

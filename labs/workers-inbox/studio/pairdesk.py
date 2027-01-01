@@ -10,14 +10,14 @@ from studio import page
 from studio.endpoint import Endpoint,LONGEST
 from studio.shown import Letters,called
 from studio.link import Error,need
-from studio.pair import ISSUED,HINTS,TWICE,cancel,receipt
+from studio.pair import ISSUED,HINTS,cancel,receipt,twice
 from studio.original import when
 
 
 def state(end):
     """Made after whatever was done. An action answers with this, and the page draws it as it is."""
     shown=Letters(end)
-    return dict(me=called(end.who),standing=shown.standing,barred=bool(shown.barred),lines=[*shown.lines(),*filter(None,[shown.why()])],longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
+    return dict(me=called(end.who),standing=shown.standing,barred=bool(shown.barred),lines=shown.lines(),longest=LONGEST,left=shown.room("24 小时内还能写 {left} 条"),
                 peers=[dict(name=name,standing=text) for name,text in shown.peers],
                 notes=[dict(m,at=when(m["at"])[:16],who=called(m["who"])) for m in shown.all()[-500:]])
 
@@ -41,7 +41,7 @@ class Handler(page.Page):
         except Error as e:
             # `kept`: the note is on this machine under its number, so the page may let go of the text. Otherwise it holds on to it.
             key=getattr(e,"key",None)
-            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+TWICE if key else ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
+            text="刚才那条当时没有得到答复，可能已经入库。请以下面记录里的状态为准，程序不会自动重发。"+twice(end) if key else ISSUED.get(str(e)) or HINTS.get(str(e)) or str(e)
             self.output(dict(state(end),error=text,kept=bool(key)),200)
         except (KeyError,TypeError,ValueError,RecursionError): self.output({"error":"invalid_request"},400)
 

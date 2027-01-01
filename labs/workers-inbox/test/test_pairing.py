@@ -534,8 +534,16 @@ class Pairing(Case):
                 page=ask(op="view")
                 words="".join(page["lines"])
                 self.assertEqual(page.get("barred"),bool(code))
-                self.assertEqual("对方已被撤销：Linux（bot-b）" in words,code=="no_recipient")
+                self.assertEqual("对方已被撤销，需要重新配对：Linux（bot-b）" in words,code=="no_recipient")
                 self.assertEqual("这台电脑已被撤销" in words,code=="revoked")
+                # How many may still be written is only told where one can be written. The commands and the page say the same.
+                status=pair.status()
+                self.assertEqual(("还能写" in status,bool(page["left"])),(bool(view) and not code or name=="unconfirmed",bool(view) and not code),status)
+                for said in (status,pair.inbox(),pair.pending()):
+                    self.assertEqual("对方已被撤销，需要重新配对" in said,code=="no_recipient" and said!="没有未决的留言。")
+                    self.assertEqual("这台电脑已被撤销" in said,code=="revoked" and said!="没有未决的留言。")
+                if code!="revoked": self.assertEqual("对方已被撤销，需要重新配对" in pair.started("online"),code=="no_recipient")
+                self.assertEqual(pair.twice(self.end),"" if code else pair.TWICE)
                 for reply in (None,letter["id"]):
                     # A page that was drawn before would still send this.
                     found=ask(op="say",body="草稿",reply=reply)

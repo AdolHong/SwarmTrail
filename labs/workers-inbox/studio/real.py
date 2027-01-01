@@ -16,11 +16,16 @@ NAME="swarmtrail-[0-9a-f]{20}"
 FACTS=("service","name","account","url")
 WRITES=("create","deploy","entry","update")
 # What the login has to be able to do, all of it and nothing else. This is the only list: the program, the words on the
-# screen, the documents and the tests take it from here. wrangler adds the last one by itself and it cannot be left out.
+# screen, the documents and the tests take it from here.
 MAY=("account:read","user:read","workers_scripts:write")
+# wrangler asks for this one by itself, to renew the login. It is no right over the account. The list is what the platform
+# said when it gave or renewed the login, and it need not name this one. So it may be there, and nothing depends on it.
 ADDED=("offline_access",)
-# A login of its own for this directory. The one somebody already has stays as it is.
-LOGIN="npx wrangler auth create swarmtrail --scopes "+" ".join(MAY)+" && npx wrangler auth activate swarmtrail"
+# A login of its own for this directory. The one somebody already has stays as it is. Creating one under a name that is taken
+# replaces what was there without a word, so LOOK comes first.
+PROFILE="swarmtrail"
+LOOK="npx wrangler auth list"
+LOGIN="npx wrangler auth create "+PROFILE+" --scopes "+" ".join(MAY)+" && npx wrangler auth activate "+PROFILE
 
 
 def place(name,domain): return "https://"+name+"."+domain+".workers.dev"
@@ -70,11 +75,20 @@ def check(**asked):
          all(known[k]==x for k,x in asked.items()),"wrong_service")
 
 
+def own(bound):
+    """Before the login is used for anything. `bound` are the names that `wrangler auth list` shows for this very directory.
+    Without ours wrangler takes the login of a directory above, or the everyday one, and says nothing about it."""
+    from studio.link import need
+    need(bound==[PROFILE],"login_elsewhere")
+
+
 def login(who):
     """Who is logged in and what that login may do, from the answer of `wrangler whoami --json`. Raises unless it is a person
-    whose login is known to have the rights in MAY and no other. A login that does not list them, an API token for one, is
-    not taken: nobody could see what it is able to do."""
+    whose login sees one account, and is known to have the rights in MAY and no other but ADDED. A login that does not list
+    them, an API token for one, is not taken: nobody could see what it is able to do."""
     from studio.link import Error,need
+    # More than one, and the target is unclear. Naming one of them in the environment does not take the others away.
+    need(len(who["accounts"])==1,"many_accounts")
     may=who.get("tokenPermissions")
     need(who.get("authType")=="OAuth Token" and isinstance(may,list) and may and
          all(isinstance(x,str) and re.fullmatch("[a-z0-9_-]{1,40}[:.][a-z]{1,20}|"+"|".join(ADDED),x) for x in may),"login_unlisted")
@@ -85,7 +99,7 @@ def login(who):
         raise e
     email=who.get("email")
     need(isinstance(email,str) and len(email)<=254 and email.isprintable() and re.fullmatch(r"[^\s@]+@[^\s@]+",email),"login_unnamed")
-    return dict(email=email,may=[*MAY,*(x for x in ADDED if x in may)])
+    return dict(email=email,may=list(MAY),renews=ADDED[0] in may)
 
 
 def differs(e):

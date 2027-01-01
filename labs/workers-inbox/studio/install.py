@@ -33,7 +33,7 @@ WAITS,PAUSE=10,3
 NO={400,401,403,404,409,413,415,422}
 # What was read after the yes is not what was shown. Any other failure of that reading means it could not be read.
 MOVED={"install_mismatch","install_name_taken","install_entry","install_gone","install_binding","install_store","install_changed","update_changed","update_store","wrong_account","no_subdomain",
-       "login_unlisted","login_rights","login_unnamed"}
+       "login_unlisted","login_rights","login_unnamed","login_elsewhere","many_accounts"}
 LATER={"install_unsettled","install_store","cloudflare_read","cloudflare_answer"}
 FACTS=("account","name","mark","worker","version","tag","created")
 NAMED=dict(create="第 1 次写入（建空服务）",deploy="第 2 次写入（部署程序）",entry="第 3 次写入（打开公开入口）",update="换程序的写入",delete="删除空服务的写入")
@@ -322,7 +322,8 @@ def ask(text):
 
 
 def signed(account):
-    """The one check of the login, before every question and again after every yes: the account, the person and the rights."""
+    """The one check of the login, before every question and again after every yes: whose it is, the account and the rights."""
+    real.own(gateway.bound())
     return real.login(gateway.use(account))
 
 
@@ -330,13 +331,15 @@ def chosen():
     """The account to install in and who is logged in, before anything at all is asked."""
     from studio.setup import account
     permit()
+    real.own(gateway.bound())       # Before the first look at the account, which would already use the login.
     found=account()
     return found,signed(found)
 
 
 def shows(who):
     """For the person at the screen to compare. The address goes nowhere else: not into a record, an error or a log."""
-    return "\n  登录的人  "+who["email"]+"\n  已有的权限  "+"、".join(who["may"])+"。与批准的清单相符，没有别的"
+    return ("\n  登录的人  "+who["email"]+"\n  已有的权限  "+"、".join(who["may"])+"。三项都在，没有别的业务权限\n  自动续期  "+
+            ("含自动续期" if who["renews"] else "没有报告是否能自动续期"))
 
 
 def once(j,look,text,program,write):

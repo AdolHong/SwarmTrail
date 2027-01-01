@@ -86,17 +86,18 @@ class Letters:
 
     def why(self):
         """In words, when it is not this computer but the other one that is out."""
-        return "对方已被撤销："+"、".join(called(e["identity"]) for e in self.others)+"。不能再给它发送或回复，历史还可以看。要再用，请重新配对。" if self.barred=="no_recipient" else ""
+        return "对方已被撤销，需要重新配对："+"、".join(called(e["identity"]) for e in self.others)+"。不能再给它发送或回复，历史还可以看。" if self.barred=="no_recipient" else ""
 
     def body(self,ident): return self.text.get(ident) or LOST
 
     def room(self,text):
-        """How many notes may still be written today, in the words of the caller."""
-        return observed(text.format(**self.view["room"]),self.view["seen"]) if self.view and not self.ended else ""
+        """How many notes may still be written today, in the words of the caller. Nothing when none can be written at all."""
+        return observed(text.format(**self.view["room"]),self.view["seen"]) if self.view and not self.barred else ""
 
     def lines(self):
-        """At a glance: which computer is out, since when, by whom, and what became of the notes under way."""
-        lines=[ENDED.get(self.ended,"网关已不再接受这台电脑（"+self.ended+"）。")] if self.ended else []
+        """At a glance: whether anything can still be written, which computer is out, since when, by whom, and what became of the
+        notes under way."""
+        lines=[ENDED.get(self.ended,"网关已不再接受这台电脑（"+self.ended+"）。")] if self.ended else [*filter(None,[self.why()])]
         def count(x): return "从未交出 "+str(x["unsent"])+" 条，已交出未签收 "+str(x["unsure"])+" 条（结果未知，对方可能已存下）"
         for e in self.every:
             if r:=e["revoked"]: lines.append("已撤销 "+called(e["identity"])+"，"+when(r["at"])+"，由 "+called(self.names[r["by"]])+" 执行。停止投递：发给它的，"+count(r["to"])+"；它发出的，"+count(r["from"])+"。")

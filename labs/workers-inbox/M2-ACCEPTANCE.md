@@ -8,7 +8,8 @@
 
 - [ ] 确认[开通方案](LETTERS-PLAN.md)里的写入次数、费用、数据保留、关闭方式和遗留资源。
 - [x] 决定是否打开总开关。所有者 2026-12-31 批准试用，已打开。
-- [ ] 授权页上只选了一个账户，只有 `account:read`、`user:read`、`workers_scripts:write` 和 wrangler 自带的 `offline_access`，没有账单。装好后已收回登录。
+- [ ] 登录前看过 `npx wrangler auth list`，没有占用。授权页上只选了一个账户，只有 `account:read`、`user:read`、`workers_scripts:write` 和 wrangler 自带的 `offline_access`，没有账单。记下屏幕写的是「含自动续期」还是「没有报告」。
+- [ ] 装好后执行了 `npx wrangler auth delete swarmtrail`，并到控制台看 Wrangler 授权还在不在。没有把命令的成功当作平台已撤权。
 - [ ] 核对安装时每次写入前都单独问过，共 4 次 `yes`：密钥 1 次，写入 3 次。
 - [ ] 打开后要重新核定版本，复验受影响的场景和一条正常流程。
 
@@ -42,7 +43,7 @@
 | 撤销立即生效，重启不恢复，另一台不受影响，重新配对可用 | `local_issued.py` 的撤销和重新配对。`issued.test.mjs`：`revoking the Mac…`。`mailbox.test.mjs`：`…leaves the others alone` | 真机 |
 | **保管 30 天**　较短的期限优先，查询、重连和重启不续期 | `mailbox.test.mjs`：`thirty days count from storing, a shorter wish ends sooner, and nothing renews them` | 真实平台的定时清理 |
 | **清理后还留什么**　消息记录清除，服务运行标记保留到删除服务，两处存储逐字段与[程序规则](LOCAL-ISSUER.md#云端留多久)相同 | `issued.test.mjs`：`what is left after the last clean-up…` | 真实平台 |
-| **登录权限**　多一项、少一项、空的、读不到、换人换账户、确认后变化，新增写入都是 0 | `test_real.py`：`a_login_with_other_rights…`、`a_change_after_the_yes…`。`test_update.py` 同名两条 | 真实授权页、真实清单、收回登录 |
+| **登录权限**　三项齐全就能走完三次写入，有没有报续期都行。缺一项、多出名单以外的、空的、读不到、换人、账户不止一个、目录绑定的不是这份登录、确认后变化，新增写入都是 0 | `test_real.py`：`a_login_with_other_rights…`、`a_change_after_the_yes…`。`the_three_rights_are_enough…`、`naming_one_of_several…`、`another_login_is_not_used…`。`test_update.py` 同名两条。`local_entry.py` 三次写入、配对和收发一场 | 真实授权页、真实清单、收回登录 |
 | **对方已被撤销**　命令行和网页同一个结论，打开着的网页也不能发和回复，提交 0 次，草稿和历史还在 | `local_peer.py` 真实无头浏览器，两台对照。`test_pairing.py`：`whether_anything_can_be_written…` | 真机 |
 | **回复编号**　没写 `--reply` 才是新信，空的、不对的、多条的在询问前拒绝 | `test_pairing.py`：`a_reply_without_a_good_number…`。`local_peer.py` 数两端的收发 | 真机 |
 | 只在有确证时写「过期未送达」，交出过的写「到期仍未收到签收」 | `test_pairing.py`：`the_words_never_call_a_note_undelivered…` | 真机 |

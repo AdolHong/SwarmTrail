@@ -50,6 +50,11 @@ def pasted():
 TWICE="仍要发送，可以用原内容再写一条，会是新的编号，对方可能收到两条。"
 
 
+def twice(end):
+    """Only where it is still possible."""
+    return "" if Letters(end).barred else TWICE
+
+
 def say(end,text,reply=None,ttl=None,yes=False):
     """Whatever does not get stored comes back word for word, see returning(). `reply` and `ttl` are None only when they were not
     asked for. Anything else has to be good, an empty one too, or a reply would go out as a new letter."""
@@ -77,7 +82,7 @@ def say(end,text,reply=None,ttl=None,yes=False):
         key=end.say(text,original,MOST if ttl is None else ttl)
     except Error as e:
         if getattr(e,"key",None):
-            held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+TWICE+"（"+str(e)+"）",e.status)
+            held=Unsure("结果不明，可能已经入库。编号 "+e.key+" 和原文已存在本机。用 pair receipt "+e.key+" 只读查询，程序不会自动重发。"+twice(end)+"（"+str(e)+"）",e.status)
             held.kept=True
             raise held from None
         raise
@@ -101,7 +106,7 @@ def receipt(key):
     if end.cfg["space"]!=current: asked="它属于以前的配对，只查了本机记录。"
     elif not end.get("ended") and row in Letters(end).unsettled():
         try:
-            if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+TWICE if row["tried"] else "。")
+            if Endpoint(end.cfg).ask([key]): asked="网关没有它的记录"+("，先前的提交可能还在途中，不能当作没有发出。"+twice(end) if row["tried"] else "。")
         except Error as e: asked=missed(e)+"以上是本机最后知道的状态。不要重发，稍后再查。（"+str(e)+"）"
     shown=Letters(end)
     # The question itself may have brought the last word.
@@ -268,9 +273,10 @@ STARTED={"online":"已上线。","connecting":"正在连接，还没有确认。
 
 def started(how):
     """What this start has shown. Without a confirmation: what was seen last, and when."""
-    if how!="doubtful": return STARTED[how]
-    line=Endpoint(config(),offline=True).line()
-    return (then("在线",line["at"]) if line else "待确认")+"。"+STARTED[how]
+    end=Endpoint(config(),offline=True)
+    line,why=end.line(),Letters(end).why()
+    said=STARTED[how] if how!="doubtful" else (then("在线",line["at"]) if line else "待确认")+"。"+STARTED[how]
+    return said+("\n"+why if why else "")
 
 
 NO_WINDOW="找不到原活动窗口。请在原管理端核对登记。"
@@ -279,7 +285,8 @@ BLOCKED="本版禁用这条旧流程的新建和发布，不能重发。请保�
 # Codes of the installed service and its pairing.
 KEPT="真实服务不提供删除。本机登记和记录都已保留，请所有者在平台上人工核对，不要换名重装。"
 DRILL="真实首装只在总开关打开时可用，试用阶段只写虚构内容。只在本机演练时，备齐离线组件后运行 npm run rehearse -- --isolated --steps。"
-AGAIN="请在程序目录的 labs/workers-inbox 里重新登录，再重试："+real.LOGIN
+AGAIN=("请在程序目录的 labs/workers-inbox 里重新登录，授权页上只选要安装的那一个账户，再重试。先执行 "+real.LOOK+"：已经有 "+real.PROFILE+" 的，确认是你为这个程序登录的，"
+    "就用 npx wrangler auth delete "+real.PROFILE+" 删掉，不是就停下。再执行："+real.LOGIN)
 ISSUED={
     "incomplete_receipt":"网关的答复和这次请求或本机记录对不上，无法核实，没有采用，本机记录没有改动。没有重发，请稍后按原编号只读查询。",
     "install_unknown":"这次写入的结果还不清楚，没有重发。请保留本机记录，稍后再执行 pair install，它会先按原编号只读核对。",
@@ -291,6 +298,7 @@ ISSUED={
     "update_unread":"你确认之后又核对了一次，没有读清云端的状态，所以没有更新。稍后重新执行 pair update，会重新询问。",
     "login_unlisted":"读不到这次登录有哪些权限，或清单是空的、看不懂，所以停在这里，没有再写。用 API 令牌登录也会这样，请先去掉 CLOUDFLARE_API_TOKEN 等环境变量。"+AGAIN,
     "login_rights":"登录的权限和批准的不一样，所以停在这里，没有再写。"+AGAIN,
+    "login_elsewhere":"这个目录没有绑定单独的登录 "+real.PROFILE+"，再往下会用到你别的登录，所以停在这里，没有用它，也没有再写。"+AGAIN,
     "login_unnamed":"读不到登录的人是谁，不能请你核对，所以停在这里，没有再写。"+AGAIN,
     "install_unsettled":"平台的几处读数还不一致，没有写入。请稍后重试，会先只读核对。",
     "install_not_sent":"没有连上平台，这次写入没有发出。重新执行 pair install，核对后由你再确认一次。",
@@ -347,7 +355,7 @@ ISSUED={
     "bad_grant":"凭证内容不符合要求，已拒绝。请重新配对。",
     "revoked":"这台电脑已被撤销，不能再收发，也不能再查云端。本机记录仍可用 pair inbox 和 pair receipt 查看。要继续使用，请重新配对。",
     "reply_unavailable":"不能确定要回复哪一封，没有保存，也没有发出，也没有改成新留言。请先用 pair inbox 核对编号，--reply 后面填编号开头至少 4 位。只能回复这台电脑已经签收、没有待核的来信。",
-    "no_recipient":"对方已被撤销，留言没有保存，也没有发出。历史还可以看。要再用，请重新配对。",
+    "no_recipient":"对方已被撤销，需要重新配对。留言没有保存，也没有发出。历史还可以看。",
     "pairing_gone":"这次配对撤销已满 30 天，云端记录已经清理。只能用 pair inbox 和 pair receipt 查看本机记录。",
     "stored_version":"服务上的记录是另一个版本的，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。",
     "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
@@ -379,8 +387,8 @@ HINTS={
     "not_started":NO_WINDOW,
     "need_key":"请提供发送时显示的完整操作编号。",
     "npm_ci_needed":"缺少部署工具，安装服务要用它。请在程序目录执行 npm ci，再重试。",
-    "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。请在程序目录的 labs/workers-inbox 里登录，再重试："+real.LOGIN,
-    "many_accounts":"登录名下有多个 Cloudflare 账户。用 CLOUDFLARE_ACCOUNT_ID 指明一个再重试。",
+    "not_logged_in":"没有登录 Cloudflare，或读不到登录状态，没有写入。"+AGAIN,
+    "many_accounts":"这次登录能看到的 Cloudflare 账户不是正好一个，目标不明，所以停在这里，没有再写。用 CLOUDFLARE_ACCOUNT_ID 指明也不行。"+AGAIN,
     "not_confirmed":"没有收到 yes，未做任何改动。",
     "no_workers_dev":"这个账户还没有 workers.dev 地址。在 Cloudflare 控制台打开一次 Workers 页面，再重试 trail pair setup。",
     "project_missing":"缺少原网关登记。"+BLOCKED,

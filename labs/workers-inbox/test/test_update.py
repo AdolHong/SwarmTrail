@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import test_real
+from cloud_api import ACCOUNT
 from studio import endpoint,install,issued,link,pair,provision,real
 from studio.endpoint import Endpoint
 from test_install import CREATE,DEPLOY,Killed
@@ -119,7 +120,7 @@ class Update(test_real.Real):
                 self.assertEqual((code,extra),("update_"+kind,[]))
                 self.told(said)
                 self.assertIn("没有写入云端",said)
-                self.whoami_=None
+                self.whoami_,self.bound=None,[real.PROFILE]
                 self.cloud.services,self.cloud.stores=copy.deepcopy(kept)
                 self.sent(*FIRST)
         self.assertEqual((self.running(),self.registered()["receipt"]["version"]),(self.first,self.first))
@@ -129,8 +130,12 @@ class Update(test_real.Real):
     def test_a_login_with_other_rights_is_never_asked_about_an_update(self):
         self.switchable()
         for name,x in self.logins().items():
-            if name=="account": x=(x[0],"wrong_account","账户")
             with self.subTest(login=name): self.refuses("update",*x)
+        self.refuses("update",dict(accounts=[dict(id=ACCOUNT),dict(id="f"*32)]),"many_accounts","指明也不行",env=ACCOUNT)
+        self.refuses("update",dict(accounts=[dict(id="f"*32)]),"wrong_account","账户")
+        self.bound=["work"]
+        self.refuses("update",{},"login_elsewhere","没有绑定单独的登录")
+        self.bound=[real.PROFILE]
         self.sent(*FIRST)
         self.assertEqual(self.update(yes=1),1)
         self.assertEqual(self.seen.getvalue().count("  登录的人  owner@example.invalid"),1)

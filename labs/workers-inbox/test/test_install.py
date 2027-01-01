@@ -61,13 +61,14 @@ class Install(Case):
         # Asking which account is logged in goes to the platform too. The stand-in would not see it.
         self.asked=[]
         for obj,key,value in ((link,"ISOLATED",True),(install,"STAND_IN",self.cloud.url),(provision,"API",self.cloud.url),
-                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"whoami",self.whoami),
+                (install,"PAUSE",0),(install,"address",lambda:HERE),(gateway,"whoami",self.whoami),(gateway,"bound",lambda:self.bound),
                 (cloud,"credential",lambda:{"Authorization":"Bearer fake-token-for-loopback-only"}),
                 (setup,"fetch_wheel",lambda:None),(issued,"node",lambda *a:dict(pub="a"*43,kid="b"*43)),(issued,"look",lambda rec:self.round)):
             self.enterContext(patch.object(obj,key,value))
         self.enterContext(patch.dict("os.environ",{}))
 
     may=(*real.MAY,*real.ADDED)
+    bound=[real.PROFILE]
 
     def whoami(self):
         self.asked.append(1)
@@ -592,7 +593,7 @@ class Install(Case):
                 ("deployment",lambda w:w["deployments"].append(dict(id="x")),"discard_refused"),("deployed",lambda w:w.update(deployed_on="x"),"discard_refused"),
                 ("store",store,"discard_refused"),("dependent",lambda w:w["references"]["workers"].append(dict(id="x")),"discard_refused"),
                 ("entry",lambda w:w["subdomain"].update(previews_enabled=True),"install_entry"),("other",lambda w:w.update(created_on="x"),"discard_refused"),
-                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"whoami",lambda:dict(self.whoami(),accounts=[]))),"wrong_account")):
+                ("gone",lambda w:cloud.services.clear(),"install_gone"),("account",lambda w:self.enterContext(patch.object(gateway,"whoami",lambda:dict(self.whoami(),accounts=[]))),"many_accounts")):
             with self.subTest(change=name):
                 self.unfinished()
                 kept=install.path().read_bytes()

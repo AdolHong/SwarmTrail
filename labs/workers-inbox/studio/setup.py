@@ -36,11 +36,8 @@ def fetch_wheel():
 
 def account():
     rows=gateway.accounts()
-    chosen=os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-    if chosen:
-        need(chosen in rows,"wrong_account")
-        return chosen
     need(len(rows)==1,"many_accounts")
+    need(os.environ.get("CLOUDFLARE_ACCOUNT_ID") in (None,"",rows[0]),"wrong_account")
     return rows[0]
 
 

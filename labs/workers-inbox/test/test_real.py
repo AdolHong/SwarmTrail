@@ -25,6 +25,7 @@ from studio.endpoint import Endpoint
 from test_install import CREATE,DEPLOY,Killed
 
 ENTRY="PATCH /workers/workers/NUMBER"
+BOUND=gateway.bound         # The real one. The cases put a stand-in in its place.
 
 class Switch(unittest.TestCase):
     def test_it_is_on_in_the_repository(self):
@@ -174,10 +175,12 @@ class Real(test_install.Install):
     def rights(self):
         """The login while the question stands: other permissions, another person, another account, or none at all."""
         def none(): raise link.Error("not_logged_in")
+        def elsewhere(): self.bound=[]
         def who(**change): return lambda:setattr(self,"whoami_",lambda:dict(dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may)),**change))
         return dict(may=(who(tokenPermissions=["account:read"]),"moved"),empty=(who(tokenPermissions=[]),"moved"),unlisted=(who(tokenPermissions=None),"moved"),
                     billing=(who(tokenPermissions=[*self.may,"billing:write"]),"moved"),added=(who(tokenPermissions=list(real.MAY)),"moved"),nobody=(who(email=None),"moved"),person=(who(email="other@example.invalid"),"moved"),
-                    account=(who(accounts=[dict(id="f"*32)]),"moved"),out=(lambda:setattr(self,"whoami_",none),"unread"))
+                    account=(who(accounts=[dict(id="f"*32)]),"moved"),
+                    two=(who(accounts=[dict(id=ACCOUNT),dict(id="f"*32)]),"moved"),elsewhere=(elsewhere,"moved"),out=(lambda:setattr(self,"whoami_",none),"unread"))
 
     def logins(self):
         """Every login that is not taken, with its code and what has to be on the screen."""
@@ -190,21 +193,25 @@ class Real(test_install.Install):
             billing=(dict(tokenPermissions=[*ok,"billing:write"]),"login_rights","多出 billing:write（账单写）"),
             pages=(dict(tokenPermissions=[*ok,"pages:write"]),"login_rights","多出 pages:write"),old=(dict(tokenPermissions=[*ok,"k2.read"]),"login_rights","多出 k2.read"),
             both=(dict(tokenPermissions=["account:read","user:read","zone:read","billing:write"]),"login_rights","缺少 workers_scripts:write。多出 billing:write（账单写）、zone:read。"),
-            nobody=(dict(email=None),"login_unnamed","登录的人是谁"),account=(dict(accounts=[dict(id="e"*32),dict(id="f"*32)]),"many_accounts","CLOUDFLARE_ACCOUNT_ID"))
+            nobody=(dict(email=None),"login_unnamed","登录的人是谁"),accounts=(dict(accounts=[dict(id=ACCOUNT),dict(id="f"*32)]),"many_accounts","只选要安装的那一个账户"),
+            no_account=(dict(accounts=[]),"many_accounts","只选要安装的那一个账户"))
 
-    def refuses(self,op,change,code,words):
+    def refuses(self,op,change,code,words,env=None):
         """The whole command, as it is typed. Not one question, not one write, and the way to a new login on the screen."""
         plain=dict(loggedIn=True,authType="OAuth Token",email="owner@example.invalid",accounts=[dict(id=ACCOUNT)],tokenPermissions=list(self.may))
         self.whoami_=lambda:{k:v for k,v in dict(plain,**change).items() if v is not None}
         sent,asked=self.cloud.writes(),[]
         os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)      # Every command is a process of its own.
+        if env: os.environ["CLOUDFLARE_ACCOUNT_ID"]=env
         with patch.object(sys,"argv",["pair",op]),patch.object(issued,"yes",lambda text:asked.append(text)),contextlib.redirect_stderr(io.StringIO()) as seen:
             with self.assertRaises(link.Error) as e: pair.main()
         said=seen.getvalue()+str(e.exception)
         self.assertEqual((asked,self.cloud.writes()),([],sent))
         self.assertIn(code,said)
         self.assertIn(words,said)
-        if code.startswith("login_"): self.assertIn(real.LOGIN,said)
+        if code.startswith("login_") or code=="many_accounts":
+            # What is there already is looked at before a new one is made over it.
+            self.assertLess(said.index(real.LOOK),said.index(real.LOGIN))
         self.assertNotIn("\x1b",said)
         self.assertNotIn("owner@",said)
         self.whoami_=None
@@ -219,21 +226,67 @@ class Real(test_install.Install):
         # Also in the middle, when the first writes were made with a good one.
         self.install(yes=2,code="install_stopped")
         for name,x in self.logins().items():
-            if name=="account": x=(x[0],"wrong_account","账户")
             with self.subTest(login=name,later=True): self.refuses("install",*x)
+        self.refuses("install",dict(accounts=[dict(id="f"*32)]),"wrong_account","账户")
         os.environ.pop("CLOUDFLARE_ACCOUNT_ID",None)
         self.sent(CREATE)
         self.assertEqual(self.install(),2)
         self.sent(CREATE,DEPLOY,ENTRY)
 
+    def test_the_three_rights_are_enough_and_the_renewal_is_only_told(self):
+        """wrangler passes on what the platform said about the login. It may leave out that the login renews itself."""
+        for may,words,other in ((real.MAY,"没有报告是否能自动续期","含自动续期"),((*real.MAY,*real.ADDED),"含自动续期","没有报告")):
+            with self.subTest(may=may):
+                self.fresh()
+                self.may=may
+                self.assertEqual(self.install(),4)      # One yes for the key and one for each of the three writes.
+                self.sent(CREATE,DEPLOY,ENTRY)
+                shown=self.seen.getvalue()
+                self.assertEqual((shown.count("  自动续期  "+words+"\n"),other in shown,"相符" in shown),(4,False,False))
+                self.assertEqual(shown.count("  已有的权限  "+"、".join(real.MAY)+"。三项都在，没有别的业务权限\n"),4)
+
+    def test_naming_one_of_several_accounts_is_not_enough(self):
+        self.switchable()
+        two=dict(accounts=[dict(id=ACCOUNT),dict(id="f"*32)])
+        self.refuses("install",{},"wrong_account","账户",env="f"*32)
+        self.refuses("install",two,"many_accounts","CLOUDFLARE_ACCOUNT_ID 指明也不行",env=ACCOUNT)
+        self.sent()
+        self.install(yes=2,code="install_stopped")
+        self.refuses("install",two,"many_accounts","CLOUDFLARE_ACCOUNT_ID 指明也不行",env=ACCOUNT)
+        self.sent(CREATE)
+
+    def test_another_login_is_not_used_when_ours_is_not_bound_here(self):
+        """The one of a directory above, the everyday one, or none. It is not even asked who it belongs to."""
+        for bound in ([],["work"],["default"]):
+            with self.subTest(bound=bound):
+                self.bound=bound
+                self.asked.clear()
+                self.do(lambda:self.refuses("install",{},"login_elsewhere","没有绑定单独的登录 "+real.PROFILE))
+                self.assertEqual(self.asked,[])
+                self.sent()
+
+    def test_the_binding_is_read_from_the_table_of_wrangler(self):
+        """As the pinned version prints it. A directory above, one below and one that only begins the same are others."""
+        here=str(provision.PACKAGE)
+        def table(**rows): return "┌──┬──┐\n│ Profile    │ Bound Directories │\n├──┼──┤\n"+"├──┼──┤\n".join("│ "+k.ljust(10)+" │ "+v.ljust(60)+" │\n" for k,v in rows.items())+"└──┴──┘\n"
+        above=str(Path(here).parent)
+        for text,want in ((table(default="-",swarmtrail=here),["swarmtrail"]),(table(default="-",swarmtrail="-"),[]),(table(work=above,swarmtrail=here),["swarmtrail"]),
+                (table(work=above),[]),(table(work=above+", "+here,swarmtrail="-"),["work"]),(table(swarmtrail=here+"/sub, "+here+"2"),[]),
+                ("No profiles found. Run `wrangler login` to get started.\n",[]),("",[])):
+            with self.subTest(text),patch.object(provision,"worker",lambda args,**kw:text if args==["auth","list"] else self.fail(args)): self.assertEqual(BOUND(),want)
+        def broken(*a,**kw): raise link.Error("deployment_failed")
+        with patch.object(provision,"worker",broken),self.assertRaisesRegex(link.Error,"^not_logged_in$"): BOUND()
+
     def test_the_list_is_written_once_and_the_guide_asks_for_exactly_that(self):
         self.assertFalse([x for x in (*real.MAY,*real.ADDED) if "billing" in x])
         self.assertEqual(real.LOGIN,"npx wrangler auth create swarmtrail --scopes "+" ".join(real.MAY)+" && npx wrangler auth activate swarmtrail")
+        self.assertEqual(real.LOOK,"npx wrangler auth list")
         lab=Path(real.__file__).parents[1]
         self.assertEqual([p.name for p in sorted(lab.glob("studio/*.py")) if "workers_scripts:write" in p.read_text()],["real.py"])
         guide=(lab/"LETTERS.md").read_text()
         self.assertEqual(guide.count("--scopes "),1)
         self.assertIn("\n"+real.LOGIN.replace(" && "," &&\n  ")+"\n",guide)
+        self.assertLess(guide.index("\n"+real.LOOK+"\n"),guide.index("--scopes "))
         rows=re.findall(r"^\| `([a-z_]+:[a-z]+|offline_access)` \|",guide,re.M)
         self.assertEqual(rows,[*real.MAY,*real.ADDED])
         for page in lab.glob("*.md"): self.assertNotIn("npx wrangler login`",page.read_text() if page.name in ("LETTERS.md","LETTERS-MORE.md","LETTERS-PLAN.md","LOCAL-ISSUER.md","CANDIDATE.md","M2-ACCEPTANCE.md") else "")
@@ -241,7 +294,7 @@ class Real(test_install.Install):
     def test_the_owner_sees_who_is_logged_in_and_it_stays_on_the_screen(self):
         self.install()
         shown=self.seen.getvalue()
-        for x in ("  账户  "+ACCOUNT,"  登录的人  owner@example.invalid","  已有的权限  "+"、".join((*real.MAY,*real.ADDED))):
+        for x in ("  账户  "+ACCOUNT,"  登录的人  owner@example.invalid","  已有的权限  "+"、".join(real.MAY),"  自动续期  含自动续期"):
             self.assertEqual(shown.count(x),4)      # Once for the key and once for each write.
         self.assertLess(shown.index("  登录的人  "),shown.index("输入 yes"))
         self.assertFalse([p for p in self.base.rglob("*") if p.is_file() and b"owner@" in p.read_bytes()])
@@ -286,7 +339,7 @@ class Real(test_install.Install):
                     self.sent(*every[:number-1])
                     # Put back as it was, the same object is asked about again, once for each write.
                     self.cloud.services,self.cloud.stores=kept["services"],kept["stores"]
-                    self.cloud.subdomain,self.whoami_="someone",None
+                    self.cloud.subdomain,self.whoami_,self.bound="someone",None,[real.PROFILE]
                     self.assertEqual(self.install(yes=0,code="install_stopped"),0)
                     self.sent(*every[:number-1])
                     self.assertEqual(self.install(),4-number)
