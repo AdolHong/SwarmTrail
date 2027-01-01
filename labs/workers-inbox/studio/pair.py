@@ -17,7 +17,7 @@ from studio.original import when
 from studio.shown import DOUBT,LOST,MAC,LINUX,REINSTALL,REVOKED,STUCK,Letters,Place,called,then,told,waiting
 from studio.link import ID,Error,Unsure,need,verdict
 
-FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","limits","pair","page","pairdesk","machine")),
+FILES=["trail","agents/agent.py","studio/__init__.py",*("studio/"+x+".py" for x in ("link","real","route","host","original","provision","answers","shown","endpoint","issued","limits","grants","pair","page","pairdesk","machine")),
        "examples/ask.py","desk/pair.html","desk/pair.js","desk/desk.css","desk/mark.svg"]
 WHEEL="websockets.whl"
 
@@ -472,6 +472,7 @@ ISSUED={
 
 HINTS={
     **link.WORDS,**limits.WORDS,
+    "no_grant":"现在没有给对方留言的许可，可能已被撤销、到期或用完。没有保存，也没有发出，以后也不补发。请先执行 trail grants ask 申请，批准后另写一封。",
     "bad_cause":"--auto 后面要填触发它的来信编号，32 位小写十六进制。没有保存，也没有发出，请核对。",
     "mac_required":"这一步在 Mac 上执行。",
     "reply_unavailable":"不能回复这个编号。请先核对收件箱，只能回复这台电脑已经签收的消息。没有保存，也没有发出。",

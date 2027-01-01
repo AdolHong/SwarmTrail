@@ -31,6 +31,9 @@ def dispatch():
         from studio.limits import main
         sys.argv.pop(1)
         main()
+    elif cmd=="grants":
+        from studio.grants import main
+        raise SystemExit(main(sys.argv[2:]))
     elif cmd=="research":
         from studio.research import main
         sys.argv.pop(1)

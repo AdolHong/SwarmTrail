@@ -12,6 +12,10 @@ from letters_case import Case,LAB,ME,PEER,STORED,TALK
 from studio import grants as real,provision
 from studio.link import Error,gen
 
+class Anywhere:
+    check=staticmethod(lambda op:None)
+
+
 OUTER={"format","version","command","exit_code","state","confirmed","unknown","error","seen_at","next"}
 
 
@@ -30,7 +34,14 @@ class Grants(Case):
     def setUp(self):
         super().setUp()
         for name,value in (("BASE",self.root/".local/share/swarmtrail/workers-lab"),("HOME",self.root/".local/share/swarmtrail/workers-lab/studio")): self.enterContext(patch.object(provision,name,value))
+        self.enterContext(patch.object(self.program.pair,"placed",lambda:Anywhere))
+        self.typed=["ab12"*8]
+        self.enterContext(patch.object(self.program,"hidden",self.type))
         self.known,self.said={},[]
+
+    def type(self):
+        if not self.typed: raise Error("no_terminal")
+        return self.typed[0]
 
     def grant(self,**more):
         g=dict(id=gen(),subject=PEER,object=ME,action="wake.new",status="pending",asked=dict(resources=[TALK],until=None,uses=3),granted=None,used=0,made_at=STORED,approved_at=None,approved_via=None,
@@ -50,9 +61,11 @@ class Grants(Case):
             return decide(m)
         return self.gateway(answer)
 
-    def run_(self,*args,stdin=""):
+    def run_(self,*args,stdin="",tty=True):
         out,err=io.StringIO(),io.StringIO()
-        with patch.object(sys,"stdin",io.StringIO(stdin)),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err): code=self.program.main([*args])
+        keys=io.StringIO(stdin)
+        keys.isatty=lambda:tty
+        with patch.object(sys,"stdin",keys),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err): code=self.program.main([*args])
         return code,out.getvalue(),err.getvalue()
 
     def json(self,*args):
@@ -73,7 +86,7 @@ class Grants(Case):
         self.assertNotIn("grant_decide",[m["op"] for m in asked])
         code,out,err=self.run_("approve",g["id"],stdin="yes\n")
         self.assertEqual((code,out.startswith("已批准。")),(0,True))
-        self.assertEqual([m for m in asked if m["op"]=="grant_decide"],[dict(op="grant_decide",id=g["id"],decision="approve")])
+        self.assertEqual([m for m in asked if m["op"]=="grant_decide"],[dict(op="grant_decide",id=g["id"],decision="approve",code="ab12"*8)])
 
     def test_contact_alone_says_that_nobody_is_woken(self):
         g=self.grant(action="contact")
@@ -85,6 +98,24 @@ class Grants(Case):
             w=self.grant(action=action)
             code,out,err=self.run_("approve",w["id"],"--yes")
             self.assertNotIn("不会叫醒",out+err)
+
+    def test_waking_needs_the_code_whatever_else_is_said_and_a_no_never_does(self):
+        asked=self.gate(lambda m:self.granted(m) if m["decision"]=="approve" else dict(now=STORED,result="rejected",grant=dict(self.known[m["id"]],status="rejected",rejected=True,earlier=None)))
+        wake,contact=self.grant(),self.grant(action="contact")
+        decided=lambda:[(m["decision"],m["code"]) for m in asked if m["op"]=="grant_decide"]
+        self.typed.clear()          # No terminal that can hide it.
+        for more in ((),("--yes",)): self.assertIn("（no_terminal）",self.run_("approve",wake["id"],*more,stdin="yes\n",tty=False)[2])
+        self.assertEqual(self.json("approve",wake["id"],"--yes")["error"],dict(kind="input",code="no_terminal"))
+        self.assertEqual(decided(),[])
+        for what,g in (("reject",wake),("approve",contact)): self.assertEqual(self.json(what,g["id"],"--yes")["exit_code"],0)
+        self.assertEqual(decided(),[("reject",None),("approve",None)])
+        # A wrong one: nothing is done, and how often is left is said.
+        self.typed.append("0"*32)
+        wrong=Error("wrong_code",403); wrong.more=dict(left=4)
+        self.gate(lambda m:wrong)
+        doc=self.json("approve",wake["id"],"--yes")
+        self.assertEqual((doc["exit_code"],doc["error"]),(3,dict(kind="refused",code="wrong_code",left=4)))
+        self.assertIn("还可以试 4 次",doc["next"]); self.assertNotIn("0"*32,json.dumps(doc))
 
     def test_a_program_is_never_asked_and_gets_what_it_would_decide_about(self):
         g=self.grant()
@@ -119,7 +150,7 @@ class Grants(Case):
             self.assertIn("（"+code+"）",self.run_("approve",g["id"],"--yes")[2])
         self.gate()
         self.assertEqual(self.json("show",gen())["exit_code"],5)
-        self.assertEqual([self.json(*x)["exit_code"] for x in (("show","abc"),("nothing",),("ask","--to","bot-z","--action","new","--yes"),("ask","--to","bot-b","--action","new","--uses","0","--yes"),("ask","--to","bot-b","--action","new","--until","bald","--yes"))],[2]*5)
+        self.assertEqual([self.json(*x)["exit_code"] for x in (("show","abc"),("nothing",),("ask","--to","bot-z","--action","new","--yes"),("ask","--to","bot-b","--action","new","--uses","0","--yes"),("ask","--to","bot-b","--action","new","--until","bald","--yes"))],[2,2,5,2,2])
         mine=self.grant(subject=ME,object=PEER)
         self.assertEqual((self.json("approve",mine["id"],"--yes")["error"]["code"],self.json("withdraw",g["id"],"--yes")["error"]["code"]),("not_yours",)*2)
         for code in real.KIND: self.assertIn(real.KIND[code],real.EXIT)
@@ -142,6 +173,7 @@ BROKEN={
     "decides without a yes":('need(sys.stdin.readline(16).strip()=="yes","not_confirmed")\n    said,after','sys.stdin.readline(16)\n    said,after'),
     "says nothing about an earlier rejection":('if g["earlier"]["similar"]:','if 0:'),
     "says nothing about waking":('"只允许送留言，不会叫醒助手。"','""'),
+    "a program gets past the code":('code=hidden() if command=="approve" and before["needs_code"] else None','code=hidden() if command=="approve" and before["needs_code"] and not args.json else None'),
     "a program is not stopped":('if args.json: return document(command,"input",dict(grant=before)','if 0: return document(command,"input",dict(grant=before)'),
     "a lost answer counts as not done":('if getattr(e,"unsent",False) or verdict(e): raise','raise'),
     "a half answer is taken":('need(isinstance(said,dict) and set(said)==set(fields),"incomplete_receipt")','said=dict(dict.fromkeys(fields),**said)'),

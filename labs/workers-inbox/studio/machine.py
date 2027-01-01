@@ -21,7 +21,7 @@ FORMAT,VERSION="swarmtrail-pair",1          # Raise VERSION when a field goes or
 EXIT=dict(input=2,refused=3,unauthorized=3,unreachable=4,unknown=5,revoked=6,setup=7,busy=7,internal=1)
 KIND={code:kind for kind,codes in dict(
     input="need_key not_original bad_arguments one_text bad_body bad_ttl confirm_required reply_unavailable bad_cause bad_rule",
-    refused="daily_limit reply_gone conversation_unavailable key_conflict bad_operation invalid_request too_large note_unavailable already_final endpoint_unavailable issuer_only code_locked wrong_code recipient_limit hands_limit passes_limit reply_limit auto_reply_limit letter_limit auto_letter_limit letter_paused letter_unavailable rule_limit",
+    refused="daily_limit reply_gone conversation_unavailable key_conflict bad_operation invalid_request too_large note_unavailable already_final endpoint_unavailable issuer_only code_locked wrong_code recipient_limit hands_limit passes_limit reply_limit auto_reply_limit letter_limit auto_letter_limit letter_paused letter_unavailable rule_limit no_grant",
     unauthorized="unauthorized bad_grant wrong_service wrong_key wrong_grant not_paired clock_off owner_errands_only",
     unreachable="network disconnected receiver_offline",
     unknown="incomplete_receipt internal_failure unproven in_doubt reply_in_doubt no_record submit_unknown cancel_unknown time_up letters_open not_found old_pairing recipient_unavailable",

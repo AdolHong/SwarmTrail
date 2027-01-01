@@ -1,34 +1,28 @@
 """Who may contact this computer and who may ask to wake it: look, approve, reject, revoke, and what one grant was used for.
 
-GRANTS.md has the rules, and where this is called from. With --json the answer has the outer fields and the exit codes of CLI.md.
+GRANTS.md has the rules. With --json the answer has the outer fields and the exit codes of CLI.md.
 The gateway decides. This only shows what is there, asks the person, and says what came back. Nothing is sent a second time."""
 import argparse
 from datetime import datetime
+import getpass
 import json
-from pathlib import Path
 import re
 import sqlite3
 import sys
+import warnings
 
-if __name__=="__main__": sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from studio import provision,route
+from studio import machine,pair,provision
 from studio.endpoint import Endpoint,config
-from studio.link import ID,Error,Mismatch,gen,need,verdict
+from studio.link import ID,Error,gen,need,verdict
 from studio.original import when
-from studio.shown import called
+from studio.shown import Misplaced,called
 
-# The outer fields and the codes are those of CLI.md. Once studio/machine.py is here too, they come from there.
-FORMAT,VERSION="swarmtrail-pair",1
-EXIT=dict(input=2,refused=3,unauthorized=3,unreachable=4,unknown=5,revoked=6,setup=7,busy=7,internal=1)
-KIND={code:kind for kind,codes in dict(
-    input="bad_arguments bad_id bad_until bad_uses confirm_required recipient_unavailable",
-    refused="not_yours over_limit grant_closed grant_expired number_used removed not_supported bad_event not_confirmed bad_operation invalid_request",
-    unauthorized="unauthorized bad_grant wrong_service wrong_key wrong_grant not_paired clock_off owner_errands_only",
-    unreachable="network",
-    unknown="grant_unavailable decision_unknown ask_unknown incomplete_receipt internal_failure unproven",
-    revoked="revoked no_recipient pairing_gone pairing_over service_retired",
-    setup="not_paired_here record_damaged version_mismatch stored_version not_private wrong_site wrong_window proxy_kind route_damaged",
-    busy="already_starting").items() for code in codes.split()}
+# The outer fields, the exit codes and every refusal that other commands meet too are those of studio/machine.py.
+EXIT=machine.EXIT
+KIND={**machine.KIND,**{code:kind for kind,codes in dict(
+    input="bad_id bad_until bad_uses no_terminal code_format",
+    refused="not_yours over_limit grant_closed grant_expired number_used removed not_supported bad_event not_confirmed",
+    unknown="grant_unavailable decision_unknown ask_unknown").items() for code in codes.split()}}
 LOOK="请用 show 按编号查看，不要重复提交。"
 WORDS={
     "bad_arguments":"参数不对，没有执行。","bad_id":"请给出完整的 32 位编号。",
@@ -45,7 +39,10 @@ WORDS={
     "incomplete_receipt":"网关的答复不完整，没有采用。"+LOOK,"internal_failure":"网关内部出错，没有得到结果。"+LOOK,"unproven":"答复来自网关以外的页面，不能算结果。"+LOOK,
     "network":"连不上网关，没有执行。请检查网络后再试。","already_starting":"本机正在处理其他操作，这次没有执行。请稍后重试。",
     "version_mismatch":"两边程序版本不同，没有继续。请按 LOCAL-ISSUER.md 的「换版本」处理。","internal":"本机程序出错，结果没有查清。"+LOOK,
-    "not_paired_here":"这台电脑还没有配对。","revoked":"这台电脑已被撤销，不能再查，也不能再决定。",
+    "no_terminal":"批准唤醒要在终端里输入撤销码，而且终端要能隐藏它。--yes 和 --json 都不能代替。没有改动，请在终端里直接执行。",
+    "code_format":"撤销码是 32 位数字和字母 a 到 f，没有提交，也不计次数。请核对抄下的内容再试。",
+    "wrong_code":"撤销码不对，没有改动。请核对抄下的内容。","code_locked":"这台电脑一小时内输错太多次，暂时不能再试，没有改动。拒绝和撤销不受影响。",
+    "daily_limit":"今天的申请太多，没有改动。请等恢复后再试。",
 }
 ACTION={"contact":("送普通留言","只允许送留言，不会叫醒助手。"),
         "wake.session":("请求把留言交给你指定的已有会话","会请求已有会话处理。留言本身要有「送普通留言」才送得到。"),
@@ -60,17 +57,33 @@ FIELDS={"id","subject","object","action","status","asked","granted","used","made
 
 
 def explain(e):
-    code="version_mismatch" if isinstance(e,Mismatch) else getattr(e,"code",None) or str(e)
-    if re.fullmatch("http_[0-9]{3}",code): code="unproven"
-    if code not in KIND: code="internal"
-    found=dict(kind=KIND.get(code,"internal"),code=code)
-    if found["kind"]=="unreachable" and route.trouble: found["connection"]=route.trouble
+    if str(e) in KIND and str(e) not in machine.KIND: found=dict(kind=KIND[str(e)],code=str(e))
+    else: found=machine.explain(e)
+    if type(getattr(e,"more",{}).get("left")) is int: found["left"]=e.more["left"]
     return found
 
 
+def words(error):
+    text=WORDS.get(error["code"]) or machine.words(error) or WORDS["internal"]
+    if error.get("left") is not None: text+="还可以试 "+str(error["left"])+" 次。"
+    return text+("　可再试的时间  "+when(error["retry_at"]) if error.get("retry_at") else "")
+
+
+def hidden():
+    """The revocation code, from the keyboard and not shown. A terminal that cannot hide it is not used, and no other way in exists."""
+    need(sys.stdin.isatty(),"no_terminal")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        try: text=getpass.getpass("请输入撤销码（不回显，大小写和空格都不影响）：")
+        except (getpass.GetPassWarning,EOFError,OSError): raise Error("no_terminal") from None
+    text=re.sub(r"[\s-]","",text).lower()
+    need(re.fullmatch("[0-9a-f]{32}",text),"code_format")
+    return text
+
+
 def document(command,state,confirmed,unknown=(),error=None,seen=None,advice=""):
-    return dict(format=FORMAT,version=VERSION,command="grants "+command,exit_code=EXIT[error["kind"]] if error else 0,state=state,confirmed=confirmed,
-                unknown=[*unknown],error=error,seen_at=seen,next=WORDS.get(error["code"],WORDS["internal"]) if error else advice)
+    return dict(format=machine.FORMAT,version=machine.VERSION,command="grants "+command,exit_code=EXIT[error["kind"]] if error else 0,state=state,confirmed=confirmed,
+                unknown=[*unknown],error=error,seen_at=seen,next=words(error) if error else advice)
 
 
 class Desk:
@@ -90,7 +103,7 @@ class Desk:
     def fact(self,g):
         """A grant with names, and with what a person has to know before saying yes."""
         out=dict(g,subject=self.names.get(g["subject"],g["subject"]),object=self.names.get(g["object"],g["object"]))
-        return dict(out,mine_to_decide=g["object"]==self.me,wakes=g["action"]!="contact",left=None if not g["granted"] or g["granted"]["uses"] is None else g["granted"]["uses"]-g["used"])
+        return dict(out,mine_to_decide=g["object"]==self.me,wakes=g["action"]!="contact",needs_code=g["action"]!="contact" and g["object"]==self.me,left=None if not g["granted"] or g["granted"]["uses"] is None else g["granted"]["uses"]-g["used"])
 
     def show(self,number):
         said=self.ask("grant",("now","grant","numbers","versions","history","counts","handed"),id=number)
@@ -153,7 +166,8 @@ def show(args,desk):
 
 def sent(desk,command,op,number,lost,**data):
     """Submitted once. Whatever is not a clear answer is looked up by its number, and never submitted again."""
-    try: said=desk.ask(op,("now","result","grant"),id=number,**data)
+    try:
+        with provision.exclusive(): said=desk.ask(op,("now","result","grant"),id=number,**data)
     except Error as e:
         if getattr(e,"unsent",False) or verdict(e): raise
         why=Error(lost)
@@ -172,9 +186,12 @@ def decide(args,desk):
     if not args.json: provision.trace(told(before))
     if not args.yes:
         if args.json: return document(command,"input",dict(grant=before),error=dict(kind="input",code="confirm_required")),""
+        if before["wakes"] and command=="approve": need(sys.stdin.isatty(),"no_terminal")
         provision.trace("\n输入 yes "+WHAT[command]+"，直接回车返回。")
         need(sys.stdin.readline(16).strip()=="yes","not_confirmed")
-    said,after=sent(desk,command,"grant_decide",args.id,"decision_unknown",decision=command)
+    # Waking needs the person's own code, whatever else was said. The gateway checks it before it writes. A no never needs it.
+    code=hidden() if command=="approve" and before["needs_code"] else None
+    said,after=sent(desk,command,"grant_decide",args.id,"decision_unknown",decision=command,code=code)
     did=said["result"]
     # To say no to what is granted already takes it back, and the other way round. The word is the one of what really happened.
     words={"granted":"已批准。"+ACTION[after["action"]][1],"already":"这份以前已经批准，没有改变。"}.get(did,RESULT[did]+"。") if command=="approve" else \
@@ -209,7 +226,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parsed(argv):
-    p=Parser(prog="grants",description="谁可以给这台电脑留言，谁可以请求叫醒助手。",add_help=True)
+    p=Parser(prog="./trail grants",description="谁可以给这台电脑留言，谁可以请求叫醒助手。",add_help=True)
     sub=p.add_subparsers(dest="op",required=True,parser_class=Parser)
     def add(name,text):
         q=sub.add_parser(name,help=text,description=text)
@@ -233,28 +250,30 @@ def parsed(argv):
 def main(argv=None):
     """Always one answer, and the exit code that goes with it. Without --json a failure ends with 1, or 2 for bad arguments."""
     argv=sys.argv[1:] if argv is None else argv
-    machine,command="--json" in argv,argv[0] if argv and not argv[0].startswith("-") else "arguments"
-    words=""
+    machine_,command="--json" in argv,argv[0] if argv and not argv[0].startswith("-") else "arguments"
+    text=""
     try:
         args=parsed(argv)
         if getattr(args,"id",None) is not None: need(re.fullmatch(ID,args.id),"bad_id")
-        with provision.exclusive(): doc,words=dict(list=list_,show=show,ask=ask).get(args.op,decide)(args,Desk())
+        pair.placed().check("grants")
+        doc,text=dict(list=list_,show=show,ask=ask).get(args.op,decide)(args,Desk())
+    except Misplaced as e:
+        if not machine_: raise
+        doc=document(command,"setup",{},error=dict(kind="setup",code="wrong_folder"))
     except Error as e:
         error=explain(e)
         if getattr(e,"cause",None): error["cause"]=e.cause
         number=getattr(e,"number",None)
         doc=document(command,error["kind"],dict(number=number) if number else {},["decision" if error["code"]=="decision_unknown" else "accepted"] if number else [],error)
-        words="编号  "+number if number else ""
+        text="编号  "+number if number else ""
     except (OSError,ValueError,LookupError,TypeError,RecursionError,sqlite3.Error):
         doc=document(command,"internal",{},error=dict(kind="internal",code="internal"))
-    if machine:
+    if machine_:
         print(json.dumps(doc,separators=(",",":")),flush=True)
         return doc["exit_code"]
     if doc["error"]:
-        print("SwarmTrail · "+doc["next"]+"（"+doc["error"]["code"]+"）"+("\n"+words if words else ""),file=sys.stderr,flush=True)
+        print("SwarmTrail · "+doc["next"]+"（"+doc["error"]["code"]+"）"+("\n"+text if text else ""),file=sys.stderr,flush=True)
         return 2 if doc["error"]["code"]=="bad_arguments" else 1
-    print(words,flush=True)
+    print(text,flush=True)
     return 0
 
-
-if __name__=="__main__": raise SystemExit(main())

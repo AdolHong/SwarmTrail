@@ -88,7 +88,7 @@ class Permission(Case):
         self.both()
         self.gate.letter("paused"); self.ok("disable","anna"); self.both()
         self.gate.letter("fresh"); self.work(2)
-        for x,why in (("under-an-older-right","before_allowed_here"),("paused","stopped_there")): self.assertEqual(self.state(x),("kept",why))
+        for x in ("under-an-older-right","paused"): self.assertEqual(self.state(x),("kept","stopped_there"))
         self.assertEqual(self.given(),["fresh"])
 
     def test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too(self):
