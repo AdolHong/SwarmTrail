@@ -4,7 +4,8 @@ answer that somebody still has in hand and nothing that was read before an actio
 from contextlib import closing
 import json
 
-from studio.link import now
+from studio import link
+from studio.link import now,proof
 from studio.original import when
 
 QUIET=90                    # Seconds without an answer to the heartbeat. Then the connection is taken for dead, and what was seen before for old.
@@ -21,6 +22,9 @@ REVOKED=("revoked","no_recipient","pairing_gone")
 # What to do afterwards. Written once, and the same whichever command, refusal or page shows it.
 REINSTALL="要重新安装一套服务，重新配对没有用：Mac 被撤销后，原来那套不能再签发，也不能再配新电脑。"
 STUCK="上还留着原来的安装记录，现在执行 pair install 会停下，不会另装一套。请不要自己删记录，先告诉我们。"
+NEW="新的 Mac 可以装，做法见 LETTERS-MORE.md 的「换新 Mac」。"
+# What is lost to the eye with the next pairing. To be said before it.
+KEEP="换到新配对以前  收到的旧信，换过去以后没有命令或网页能看，请先用 pair desk 看完或另存。自己写的旧信，以后只能用 pair receipt 加编号查，请先记下编号，没有编号的也先另存。"
 AGAIN="重新配对，不用重装：先在%s上执行 python3 -I -B trail pair join，把那一行交给%s；再在%s上执行 ./trail pair approve（要先有登录，见 LETTERS.md 第 3 节），把输出的一行交回；最后在%s上执行 python3 -I -B trail pair accept。"
 
 
@@ -42,10 +46,10 @@ def told(me,out,code):
     why=("这次配对撤销已满 30 天，云端记录已清理，不能再收发。" if code=="pairing_gone" else
          "两台电脑都已被撤销，不能再收发，也不能再查云端。" if me in out and others else "这台电脑已被撤销，不能再收发，也不能再查云端。" if me in out else
          "对方已被撤销："+"、".join(map(called,others))+"。不能再给它发送或回复。")+"本机的历史还可以看。\n下一步  "
-    if MAC in out: return why+REINSTALL+("这台 Mac " if me==MAC else "这台 Linux 现在不用做什么。Mac ")+STUCK
+    if MAC in out: return why+REINSTALL+("这台 Mac "+STUCK if me==MAC else "原来那台 Mac "+STUCK+NEW+"\n"+KEEP)
     here,there=("这台 Linux "," Mac ") if me==LINUX else (" Linux ","这台 Mac ")
     # A computer that is out cannot ask whether the other one went too.
-    return why+AGAIN%(here,there.rstrip(),there,here)+("" if code=="no_recipient" else "如果 Mac 也被撤销了，就"+REINSTALL)
+    return why+AGAIN%(here,there.rstrip(),there,here)+("" if code=="no_recipient" else "如果 Mac 也被撤销了，就"+REINSTALL)+"\n"+KEEP
 
 
 def observed(text,at):
@@ -79,6 +83,81 @@ def standing(known,running):
     return "online",observed("在线",at)
 
 
+def site(url,service): return (url or "网址没有记下，请核对")+"（服务 "+str(service)[:8]+"）"
+
+
+class Place:
+    """Where this computer stands between two pairings, for which service, and what comes next. From three things on this disk: the
+    package in this program folder, a registration that is still open, and the pairing that counts. Nobody is asked. `letters`: the
+    records of the pairing that is looked at, if there is one.
+      active      nothing is under way, or nothing is known that speaks against it: then there is nothing to say
+      past        what is looked at is not the pairing that counts any more, as in a page that was left open
+      elsewhere   this folder belongs to a service of an earlier pairing
+      fresh       this folder is for a service that this computer has not registered with
+      waiting     registered. Whether the Mac has approved it does not show here
+      misplaced   the same, but this folder is for another service
+      unclear     the registration cannot be read"""
+    def __init__(self,letters=None):
+        from studio import endpoint
+        def found(path):
+            """Nothing is there, or it cannot be read: two different things."""
+            try: return link.read(path) if path.exists() else None
+            except (link.Error,OSError,ValueError,RecursionError): return {}
+        try: package=json.loads((link.PACKAGE/"service.json").read_text())
+        except (OSError,ValueError,RecursionError): package=None
+        if not isinstance(package,dict): package={}
+        mine,cfg=found(endpoint.HOME/"answer"),letters.end.cfg if letters else {}
+        here,now_=package.get("service"),(cfg.get("issued") or {}).get("service")
+        over=bool(letters and letters.barred)
+        if mine is not None and not isinstance(mine,dict): mine={}
+        # Taken in already, and only the last step of `accept` is missing.
+        if mine and letters and mine.get("endpoint")==cfg["endpoint"]: mine=None
+        self.stage,self.lines,aside="active",[],[]
+        self.site=site(cfg.get("url"),now_)
+        if letters and endpoint.ACTIVE.exists() and (active:=link.read(endpoint.ACTIVE))!=cfg["space"]:
+            self.stage="past"
+            other=endpoint.config(active,old=True)
+            self.lines=["这里显示的是以前的配对  "+self.site+"。现在的配对是  "+site(other.get("url"),(other.get("issued") or {}).get("service"))+"。要看现在的，请关掉这个网页，重新执行 pair desk。"]
+        elif mine is not None and not all(isinstance(mine.get(k),str) for k in ("service","key","endpoint")):
+            self.stage="unclear"
+            self.lines=["本机有一份登记，但读不出来，分不清现在在哪一步。请核对，不要重新登记，也不要删文件，先告诉我们。"]
+        elif mine and now_ and not over and now_ in (here,mine["service"]):
+            mine,aside=None,["本机另有一份没有完成的登记  "+site(mine.get("url"),mine["service"])+"。现在的配对没有变，照常使用。"]
+        elif mine and over and now_==mine["service"] and any(e["revoked"] and e["identity"]==MAC for e in letters.every):
+            mine,aside=None,["本机给  "+self.site+"  登记过，但它的 Mac 已被撤销，这个服务不能再配新电脑，这份登记用不上，不要交给 Mac。"+NEW]
+        # A registration that leads nowhere hides nothing. What is left decides.
+        if self.stage!="active": pass
+        elif mine:
+            to=mine["service"]
+            self.stage="misplaced" if here and here!=to else "waiting"
+            mark=proof(mine["key"])
+            self.lines=["正在接入  "+site(mine.get("url") or (package.get("url") if here==to else None),to)+"，本机指纹 "+mark[:4]+" "+mark[4:8],
+                "现在  已登记，等 Mac 批准。批准了本机也不会收到通知，所以这里分不出批准没有。",
+                "下一步  在 Mac 上执行 ./trail pair approve，粘贴登记时输出的那一行，核对网址和指纹与上面相同。如果已经批准，就在登记时的程序目录里执行 python3 -I -B trail pair accept，粘贴 Mac 输出的那一行。"]
+            if self.stage=="misplaced": self.lines.insert(0,"这个程序目录是给  "+site(package.get("url"),here)+"  的，和正在接入的不是同一个服务。请回到登记时的目录，不要在这里执行 pair join，它会作废那次登记。")
+        elif here and not letters:
+            self.stage="fresh"
+            self.lines=["这台电脑还没有配对，也还没有登记。这个程序目录是给  "+site(package.get("url"),here)+"  的。","下一步  核对网址与 Mac 上的相同，然后在这里执行 python3 -I -B trail pair join。"]
+        elif here and now_ and here!=now_:
+            # Only a folder whose service has a pairing on record here is known to be an old one.
+            if any((c.get("issued") or {}).get("service")==here for c in (found(endpoint.HOME/x/"pairing") or {} for x in endpoint.pairings())):
+                self.stage="elsewhere"
+                self.lines=["这个程序目录是给  "+site(package.get("url"),here)+"  的，本机现在的配对是  "+self.site+"，不是同一个服务。在这里执行的收发、start、stop 和 autostart，作用的都是现在的配对。请核对，回到现在这个配对的程序目录再操作，不要在这里执行 pair join。"]
+            else:
+                self.stage="fresh"
+                self.lines=["这个程序目录是给  "+site(package.get("url"),here)+"  的，还没有登记。","下一步  要换到这个服务，先看下面的旧信提醒，核对网址与 Mac 上的相同，再在这里执行 python3 -I -B trail pair join。不换，就回到现在这个配对的程序目录。"]
+        self.moving=self.stage in ("waiting","misplaced","fresh")
+        # The service of before is not asked, and its receiver not started, once it is over or another one is on its way.
+        self.quiet=self.moving and (over or self.stage!="fresh")
+        self.stays=self.moving and (over or not letters)
+        if self.moving and letters:
+            self.lines+=["旧配对  "+self.site+"，"+("已经结束" if over else "还没有撤销")+"。"+("这次没有去问它。" if self.quiet else "")+
+                         ("它的收信程序还在运行，接入时会自动停下。" if letters.running else "")]
+            if letters.sent or letters.received: self.lines.append(KEEP)
+        self.lines+=aside
+        self.text="\n".join(self.lines)
+
+
 class Letters:
     """All that is shown about one pairing, as of the moment this is made. Never kept across an action."""
     def __init__(self,end):
@@ -102,11 +181,18 @@ class Letters:
         # and the submission itself all go by it. A revocation is never taken back, so its age does not matter. Offline, not seen
         # for long or not confirmed is no revocation.
         self.barred=self.ended or ("no_recipient" if self.others and all(e["revoked"] for e in self.others) else None)
+        self.place=Place(self)
 
     def why(self,code=None):
         """The one conclusion in words, or nothing while notes can be written. `code` is a refusal that came just now."""
         code=self.barred or (code if code in REVOKED else None)
+        # Once the next pairing is on its way, the way there is the next step and not the one of the pairing before.
+        if code and (self.place.moving or self.place.stage=="past"): return "这次配对已经结束，不能再收发。\n"+self.place.text
         return told(self.end.who,[e["identity"] for e in self.every if e["revoked"]],code) if code else ""
+
+    def says(self):
+        """Where this computer stands, if there is anything to say, and why nothing can be written."""
+        return [x for x in (self.place.text,"" if self.place.moving or self.place.stage=="past" else self.why()) if x]
 
     def body(self,ident): return self.text.get(ident) or LOST
 
@@ -117,7 +203,7 @@ class Letters:
     def lines(self):
         """At a glance: whether anything can still be written, which computer is out, since when, by whom, and what became of the
         notes under way."""
-        lines=[*filter(None,[self.why()])]
+        lines=self.says()
         def count(x): return "从未交出 "+str(x["unsent"])+" 条，已交出未签收 "+str(x["unsure"])+" 条（结果未知，对方可能已存下）"
         for e in self.every:
             if r:=e["revoked"]: lines.append("已撤销 "+called(e["identity"])+"，"+when(r["at"])+"，由 "+called(self.names[r["by"]])+" 执行。停止投递：发给它的，"+count(r["to"])+"；它发出的，"+count(r["from"])+"。")
