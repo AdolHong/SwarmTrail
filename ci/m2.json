@@ -999,6 +999,18 @@
     "marks": {
      "问到以后：已被撤销": 2
     }
+   },
+   {
+    "file": "local_entry.py",
+    "seconds": 120,
+    "cases": [
+     "the three writes, pairing, letters and revocation over one https address"
+    ],
+    "marks": {
+     "三次写入都由各自的 yes 发出，打开入口之前从外面连不上。": 1,
+     "三次写入、配对、双向收发和撤销连成一场，走的是同一个 https 网址": 1,
+     "替身之外的网络请求 0。": 1
+    }
    }
   ],
   "link": [
@@ -1137,7 +1149,6 @@
   "local_research.py": "needs the installed local model",
   "local_claude.py": "needs the installed Claude Code program",
   "local_conversations.py": "needs installed Claude Code and Codex programs",
-  "local_entry.py": "real installation path with an address on a loopback stand-in; not yet checked on a clean runner",
   "live_concurrency.py": "real devices and a real window",
   "live_notice.py": "real devices and a real window",
   "live_recovery.py": "real devices and a real window",
@@ -1182,6 +1193,9 @@
     ],
     "local_twice.py": [
      "one letter with a lost signature is recorded once"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
     ]
    }
   },
@@ -1234,6 +1248,9 @@
     ],
     "local_issued.py": [
      "two computers from a blank start to the last revocation"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
     ]
    }
   },
@@ -1282,6 +1299,9 @@
     ],
     "local_start.py": [
      "start on a revoked computer that cannot ask"
+    ],
+    "local_entry.py": [
+     "the three writes, pairing, letters and revocation over one https address"
     ]
    }
   },

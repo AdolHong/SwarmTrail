@@ -242,7 +242,7 @@ def examine(unit, base):
         done = not wrong and not short
         got = dict(found=cases, passed=cases if done else [], skipped=[], broken=[])
         if short:
-            wrong.append(f"{len(short)} of {len(unit['marks'])} closing statements missing")
+            wrong.append(f"{len(short)} of {len(unit['marks'])} closing statements missing: " + "; ".join(short))
         places = re.findall(r'File "[^"\n]*/([\w.-]+\.py)", line (\d+)', text)
         if not done and places:
             wrong.append("at " + " ".join(":".join(p) for p in places[-4:]))
