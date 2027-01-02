@@ -169,10 +169,8 @@ class Grants(Case):
         text=self.run_("show",g["id"])[1]
         for x in ("普通留言 0 次，唤醒请求 1 次","唤醒请求只说明已交到对方电脑。助手有没有醒来，这里不知道。","其中可能还会启动的 1 次","唤醒请求交到 Mac（bot-a），依据第 1 版"): self.assertIn(x,text)
 
-
-class LetGo(Grants):
-    """What was let go before a no: two numbers that are never mixed, and nowhere a word that it stopped."""
-    def test_after_a_no_and_whenever_somebody_looks(self):
+    def test_after_a_no_and_whenever_somebody_looks_two_numbers_say_what_was_let_go(self):
+        """Never mixed, and nowhere a word that it stopped."""
         g=self.grant(status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,earlier=None)
         gone=dict(live=1,permitted=3)
         self.gate(lambda m:dict(now=STORED,result="revoked",grant=dict(g,status="revoked"),let_go=gone),let_go=lambda m:{"now":STORED,"valid":30000,"in":gone,"out":dict(live=0,permitted=0)})
@@ -203,7 +201,7 @@ class Broken(unittest.TestCase):
     def test_every_broken_place_is_noticed(self):
         for name,pair in BROKEN.items():
             with self.subTest(name):
-                case=type("Copy",(LetGo,),dict(program=broken(*pair)))
+                case=type("Copy",(Grants,),dict(program=broken(*pair)))
                 result=unittest.TestResult()
                 unittest.defaultTestLoader.loadTestsFromTestCase(case).run(result)
                 self.assertTrue(result.failures+result.errors)

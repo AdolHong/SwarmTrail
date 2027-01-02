@@ -115,8 +115,13 @@ const cases={
     await s.go(25_000); eq((await seen(B))[1],two)
     await s.go(5_000); eq((await seen(B))[1],past)
     eq((await allow(s,p,{op:'disallow'})).live,0)
+    // One grant is used up and not over, another was revoked a moment ago. What that one let go counts as well.
+    const go=async id=>{ await d.decide(B,id,'approve',p.code); const {note}=await request(s,p); await s.ack(p,B,note); await permit(s,p,note.id) }
+    await s.go(700_000); await go(await d.want({uses:1})); await s.go(40_000)
+    const late=await d.want({uses:7}); await go(late); await d.decide(B,late,'revoke')
+    eq(await allow(s,p,{op:'disallow'}),{sender:p.ends[A].id,kind:'session',stopped:0,permitted:4,live:1})
     // With a clock that was set back nobody can tell, so it counts as one that may still start.
-    await s.go(-3600_000); eq((await seen(B))[1],two)
+    await s.go(-3600_000); eq((await seen(B))[1].live,4)
   },
   async 'however often the other end asks, this one can still give, and each has a count of its own'(t,m) {
     const d=await lab(t,m), {s,p}=d
@@ -154,6 +159,7 @@ test('failure controls: each place where the mailbox asks or tells the grants is
     [8,["this.few(this.gives(me,now))","this.few(this.one('SELECT count(*) AS n FROM grant_requests WHERE object=? AND made>?',me.id,now-DAY).n)"]],
     [6,["if(r.state==='waiting') {","if(r.state==='waiting' || r.state==='stopped') {"],["if(u.status!=='waiting') return 'closed'\n    const r","const r",'grants']],
     [6,["for(const k in let_go) let_go[k]+=n[k]",'']],
+    [7,["...this.grants.letGo(now,{subject:m.sender,object:me.id,action:'wake.'+m.kind})","...this.grants.letGo(now,{request:last[0]?.id??''})"]],
     [7,["sum(ended>?)","sum(ended>0*?)",'grants']],
     [9,["if(this.grants.now()>now) for","if(false) for"]]]) {
     try { await cases[names[n]](t,changed(...pairs)); missed.push(pairs[0][0]) } catch(e) { if(e.code!=='ERR_ASSERTION') throw e }

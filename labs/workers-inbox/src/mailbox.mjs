@@ -345,7 +345,9 @@ export class Mailbox extends DurableObject {
       for(const r of live) this.grants.take({do:'revoke',at:now,by:OWNER,via:me.id,request:r.id})
       const last=live.length?live:this.all('SELECT id FROM grant_requests WHERE space=? AND subject=? AND object=? AND action=? AND approved IS NOT NULL ORDER BY seq DESC LIMIT 1',...of)
       const count=status=>last.reduce((n,r)=>n+this.one('SELECT count(*) AS n FROM grant_uses WHERE request=? AND status=?',r.id,status).n,0)
-      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('delivered'),live:last.reduce((n,r)=>n+this.grants.letGo(now,{request:r.id}).live,0)}
+      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),
+        // Under every grant of this kind there ever was: one that ended a moment ago may have let something go too.
+        ...this.grants.letGo(now,{subject:m.sender,object:me.id,action:'wake.'+m.kind})}
     })
   }
   /** Once and for all. `claim` is a number that the asking program has just made up. Whoever asks later, with whatever number, gets

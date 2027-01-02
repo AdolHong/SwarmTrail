@@ -111,7 +111,8 @@ class Trial(local_loop.Trial):
         self.run(MODE="queue")
         gone=self.grants("b","revoke",five,"--yes")["confirmed"]["let_go"]
         assert gone==dict(live=1,permitted=1),gone
-        assert "可能还会启动助手  1 次" in self.connect("b","disable","linux","session")
+        off=self.connect("b","disable","linux","session")
+        assert "可能还会启动助手  1 次" in off,off
         self.helper.finish(letter,"发不回的答复")
         assert self.grants("a","revoke",self.contact("a"),"--yes")["state"]=="revoked"
         self.run()

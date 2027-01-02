@@ -45,7 +45,7 @@
 | `grant_ask` | 发信方 | `id,object,action,resources,until,uses` | `now,result,grant,let_go` |
 | `let_go` | 双方 | 无 | `now,valid,in,out`：有效期的毫秒数，交给本机的和本机请求的各有 `live,permitted` |
 | `grant_decide` | 收信方，撤回是发信方 | `id,decision,code`。`decision` 是 `approve`、`reject`、`revoke`、`withdraw`。批准唤醒时 `code` 是撤销码，其他时候必须是 `null` | `now,result,grant,let_go`。`let_go` 是这一份许可的 `live,permitted` |
-| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted,live`：收回的权限下停下的、早已放行的，以及其中[可能还会启动的](#撤销以后还剩什么) |
+| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted,live`：收回的权限下停下的；这种处理一共放行过的，以及其中[可能还会启动的](#撤销以后还剩什么) |
 | `permit` | 收信方 | `id,claim` | `id,wants,state,right,at,claim` |
 | `limit` | 双方 | `other,way,action,most` | `now,rule,stopped,let_go`。`rule` 是 `other,way,action,most,before,since`，`stopped` 是随暂停停下的封数，`let_go` 是暂停范围内的 `live,permitted` |
 | `limits` | 双方 | 无 | `now,general,rules,changes,used`：总限额、自己设的、自己最近 50 次改动、最近 24 小时用了多少 |

@@ -555,9 +555,11 @@
      "a limit that keeps a wake back uses nothing of the grant, and its reason stays",
      "the number of times and the end of a grant hold for waking, and the letter goes on",
      "allowing keeps a grant that is there, and withdrawing ends every one of that kind",
+     "however it is withdrawn: before letting go nothing is let go any more, afterwards it stays let go and is counted",
+     "what was let go may start for thirty seconds by the clock of the gateway, and the number is asked for at any time",
+     "however often the other end asks, this one can still give, and each has a count of its own",
      "a clock set back does not keep a wake waiting beyond its letter",
-     "failure controls: each place where the mailbox asks or tells the grants is missed when it is gone",
-     "however often the other end asks, this one can still give, and each has a count of its own"
+     "failure controls: each place where the mailbox asks or tells the grants is missed when it is gone"
     ]
    }
   ],
@@ -1153,7 +1155,8 @@
      "Grants.test_an_answer_that_is_lost_is_unknown_and_nothing_goes_out_twice",
      "Grants.test_every_refusal_has_its_code_words_and_exit_code",
      "Grants.test_lists_and_stories_name_computers_and_say_no_more_than_is_known",
-     "Grants.test_waking_needs_the_code_whatever_else_is_said_and_a_no_never_does"
+     "Grants.test_waking_needs_the_code_whatever_else_is_said_and_a_no_never_does",
+     "Grants.test_after_a_no_and_whenever_somebody_looks_two_numbers_say_what_was_let_go"
     ]
    }
   ],
@@ -1534,7 +1537,6 @@
      "Open.test_something_left_open_is_noticed",
      "Permission.test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too",
      "Permission.test_a_yes_that_arrives_rounds_later_is_not_used",
-     "Permission.test_a_yes_that_got_old_is_not_used",
      "Permission.test_allowed_for_one_sender_is_not_allowed_for_another",
      "Permission.test_allowed_for_one_way_is_not_allowed_for_the_other",
      "Permission.test_an_answer_that_got_lost_is_asked_for_again_with_the_same_number",
@@ -1560,7 +1562,14 @@
      "Reply.test_two_questions_answered_in_reverse",
      "Reply.test_without_one_sure_final_answer_nothing_is_sent",
      "Session.test_a_session_that_is_gone_gets_no_replacement",
-     "Session.test_four_kinds_of_evidence_stay_apart"
+     "Session.test_four_kinds_of_evidence_stay_apart",
+     "Valid.test_up_to_the_last_moment_and_not_at_it",
+     "Valid.test_once_too_old_it_is_over_and_the_letter_stays",
+     "Valid.test_neither_sleep_nor_a_changed_clock_makes_it_good_again",
+     "Valid.test_a_program_that_was_started_again_does_not_use_it",
+     "Valid.test_the_clock_is_one_that_goes_on_in_sleep_and_cannot_be_set",
+     "Valid.test_the_same_time_in_the_protocol_and_at_the_gateway",
+     "Broken.test_without_one_of_the_rules_about_time"
     ]
    },
    {
