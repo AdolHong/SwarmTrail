@@ -39,12 +39,10 @@ for i in range(23): end.say('多条 '+str(i),auto=None)        # As a person wou
 
 class Watch:
     """The arguments of every program of this computer, as any other program can read them, looked at again and again."""
-    def __init__(self,text): self.text,self.seen,self.over,self.rounds=text.encode(),False,Event(),0
+    def __init__(self,text): self.text,self.seen,self.over,self.rounds=text,False,Event(),0
     def look(self):
         while not self.over.is_set():
-            for p in Path("/proc").glob("[0-9]*/cmdline"):
-                try: self.seen|=self.text in p.read_bytes()
-                except OSError: pass
+            self.seen|=any(self.text in x for x in outside.everything())
             self.rounds+=1
             time.sleep(.01)
     def __enter__(self):
@@ -60,18 +58,15 @@ class Once(Cli):
     def none(self): assert not any(self.alive(x) for x in "ab"),"a program stayed"
     def alive(self,x):
         """Whether anything still runs under the home of this computer."""
-        home=b"HOME="+str(self.home[x]).encode()+b"\0"
-        for p in Path("/proc").glob("[0-9]*/environ"):
-            try:
-                if home in p.read_bytes()+b"\0": return True
-            except OSError: pass
-        return False
+        return any("HOME="+str(self.home[x])+" " in e for e in outside.everything(environment=True))
 
     def story(self):
         env={x:dict(PATH="/usr/bin:/bin",HOME=str(self.home[x])) for x in "ab"}
         self.install()
         self.unpack()
         self.pair()
+        # What is not seen while it runs would also be missed when it stays.
+        for x in "ab": assert self.alive(x),"a program that runs is not seen, so nothing can be said about one that stays"
         for x in "ab": self.do(x,"stop")
         self.until(lambda:not self.alive("a") and not self.alive("b"))
 

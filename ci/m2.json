@@ -1723,6 +1723,10 @@
    ]
   }
  },
+ "linux_only": {
+  "test_switch.py": "the two commands of LETTERS-MORE.md that put the old folder of the Linux aside. They are marked for the Linux, and ask /proc whether the old program still runs. Nobody is told to paste them on a Mac. That a command in the wrong folder stops on a Mac too is in test_place.py and local_folders.py",
+  "local_switch.py": "the same two commands within a whole change of the Mac. The change itself is in local_recovery.py"
+ },
  "not_run": {
   "local_action.py": "needs an installed browser",
   "local_page.py": "needs an installed browser",

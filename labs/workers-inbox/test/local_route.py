@@ -174,6 +174,9 @@ class Through(unittest.TestCase):
         self.enterContext(patch.object(socket,"create_connection",dial))
         self.enterContext(patch.dict(os.environ,{"SSL_CERT_FILE":str(self.good)}))
         for k in [k for k in os.environ if k.lower().endswith("_proxy")]: del os.environ[k]
+        # Nor the settings of the very Mac that this runs on. What they do has a test of its own below.
+        from urllib import request
+        if sys.platform=="darwin": self.enterContext(patch.object(request,"getproxies_macosx_sysconf",lambda:{}))
         route.reached()
 
     def start(self,running=False,**env):

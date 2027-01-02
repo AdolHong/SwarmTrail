@@ -320,6 +320,8 @@ def load():
         for unit in units:
             others = [c for other in units if other is not unit for c in other["cases"]] if "marks" not in unit else []
             unit["elsewhere"] = others + left_out
+    strange = plan["linux_only"].keys() - listed.keys()
+    require(not strange, "linux_only names files that are in no group: " + " ".join(sorted(strange)))
     for topic, entry in plan["covers"].items():
         require(entry["cases"], f"nothing covers {topic}")
         for name, cases in entry["cases"].items():
@@ -373,6 +375,14 @@ def main(options):
             print(name, sum(len(unit["cases"]) for unit in groups[name]), *(u["file"] for u in groups[name]))
         return
     prepare(options.offline)
+    # What only a Linux is ever told to do is not run elsewhere. It is named each time, and never counted as passed.
+    elsewhere = {} if sys.platform == "linux" else plan["linux_only"]
+    for name in chosen:
+        for unit in groups[name]:
+            if unit["file"] in elsewhere:
+                print(f"NOT RUN on {sys.platform}: {name} / {unit['file']}, {len(unit['cases'])} cases: "
+                      + elsewhere[unit["file"]], flush=True)
+        groups[name] = [unit for unit in groups[name] if unit["file"] not in elsewhere]
     begun, passed, failed, skips, cases = time.monotonic(), {}, [], 0, 0
     with tempfile.TemporaryDirectory(prefix="m2-") as base:
         probe = Path(base) / "probe"

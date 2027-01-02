@@ -31,12 +31,6 @@ ASTRAY=("不用做什么","用 pair start","要重新安装一套服务","重新
 WAITING=("等 Mac 批准","如果已经批准","pair accept","没有命令或网页能看","编号")
 
 
-def stands(pid):
-    """Whether every thread of it has stopped."""
-    try: return all(t.read_text().rsplit(")",1)[1].split()[0] in "Tt" for t in Path(f"/proc/{pid}/task").glob("*/stat"))
-    except (FileNotFoundError,ProcessLookupError): return False
-
-
 class Door(Listener):
     """Passes everything on under the name that the gateway behind it knows, and counts."""
     def __init__(self,to):
@@ -101,9 +95,8 @@ class Recovery(Trial):
         found={}
         for p in self.root.glob("*/"+STATE+"/*/pid"):
             pid=json.loads(p.read_text())
-            try: words=Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            except (FileNotFoundError,ProcessLookupError): continue
-            if b"_online" in words and p.parent.name.encode() in words and not outside.gone(pid): found[pid]=str(p.parent)
+            words=outside.words(pid)
+            if words and "_online" in words and p.parent.name in words and not outside.gone(pid): found[pid]=str(p.parent)
         return found
 
     @contextlib.contextmanager
@@ -122,7 +115,7 @@ class Recovery(Trial):
         def hold():
             send(signal.SIGSTOP)
             # The signal is only on its way when kill returns. Until every thread stands, one may still take the lock.
-            self.until(lambda:all(outside.gone(pid) or stands(pid) for pid,_ in held))
+            self.until(lambda:all(outside.gone(pid) or outside.stands(pid) for pid,_ in held))
             all_there("在停住之前")
             for _,home in held:
                 try:

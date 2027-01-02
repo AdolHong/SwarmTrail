@@ -57,6 +57,33 @@ def gone(pid):
     return tool("ps","-o","stat=","-p",str(pid),what="进程是否退出",ok=(0,1)).strip().startswith("Z")
 
 
+def words(pid):
+    """What this process was started with, or None if there is none. Without /proc the blanks inside one word cannot be told from
+    those between two, so callers look only for words that have none."""
+    if sys.platform=="linux":
+        try: return [os.fsdecode(x) for x in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")]
+        except (FileNotFoundError,ProcessLookupError): return None
+    return tool("ps","-ww","-o","command=","-p",str(pid),what="进程的启动命令",ok=(0,1)).split() or None
+
+
+def stands(pid):
+    """Whether it was stopped and every thread of it has come to a stand. Elsewhere than on Linux the system stops a process as a whole."""
+    if sys.platform=="linux":
+        try: return all(t.read_text().rsplit(")",1)[1].split()[0] in "Tt" for t in Path(f"/proc/{pid}/task").glob("*/stat"))
+        except (FileNotFoundError,ProcessLookupError): return False
+    return tool("ps","-o","stat=","-p",str(pid),what="进程是否停住",ok=(0,1)).strip().startswith("T")
+
+
+def everything(environment=False):
+    """The start of every process that may be looked at: its arguments, or with them the environment of those of this user."""
+    if sys.platform=="linux":
+        for p in Path("/proc").glob("[0-9]*/"+("environ" if environment else "cmdline")):
+            try: yield os.fsdecode(p.read_bytes()).replace("\0"," ")+" "
+            except OSError: pass
+        return
+    for line in tool("ps","-A","-ww",*(["-E"] if environment else []),"-o","command=",what="其他进程的启动命令").splitlines(): yield line+" "
+
+
 def until_gone(who,timeout=20):
     """`who` is our own child, whose handle knows best, or the number of a process that a command started."""
     if isinstance(who,subprocess.Popen):

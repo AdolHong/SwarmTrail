@@ -33,7 +33,8 @@ class EmptyHome(unittest.TestCase):
     def test_each_first_command_explains_itself_without_a_traceback(self):
         for args in (["join"],["start"],["status"],["stop"],["revoke"],["recode"],
                      ["inbox"],["say","你好"],["setup"]):
-            result=run(LAB,self.home,"pair",*args)
+            # On a Mac this one would go on and ask the real Cloudflare who is logged in. Without node it cannot.
+            with patch.dict(os.environ,{"PATH":"/usr/bin:/bin"} if args==["setup"] else {}): result=run(LAB,self.home,"pair",*args)
             self.assertEqual(result.returncode,1,args)
             self.assertNotIn("Traceback",result.stderr,args)
             self.assertRegex(result.stderr,r"SwarmTrail · .*[\u4e00-\u9fff].*（[a-z_]+）",args)

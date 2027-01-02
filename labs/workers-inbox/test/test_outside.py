@@ -145,7 +145,6 @@ class Outside(unittest.TestCase):
             self.assertIsNone(other.poll())
             self.assertIn("没有运行锁",said[-1])
 
-    @unittest.skipUnless(sys.platform=="linux","reads /proc")
     def test_the_kernel_notation_is_read(self):
         for raw,want in (("0100007F","127.0.0.1"),("00000000",None),("0"*32,None),("0000000000000000FFFF00000100007F","127.0.0.1"),
                          ("0"*24+"01000000","::1"),("010200C0","192.0.2.1")): self.assertEqual(outside.address(raw),want)

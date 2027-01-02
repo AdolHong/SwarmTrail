@@ -46,6 +46,7 @@ class Source(unittest.TestCase):
         if "git clone" in block: subprocess.run(["rm","-rf",str(self.folder.parent/("SwarmTrail-"+(commit or self.commit)))],check=True)
         chained=run("{ "+block+"} && echo NEXT").stdout
         good="核对通过" in pasted
+        if os.environ.get("M2_SHOW"): print("PASTED",repr(pasted)[:1500],flush=True)
         self.assertEqual("请停下，不要继续安装" in pasted,not good)
         self.assertEqual("RESULT 0" in pasted,good)
         self.assertEqual("NEXT" in chained,good)

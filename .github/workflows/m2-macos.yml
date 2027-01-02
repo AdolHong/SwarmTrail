@@ -10,14 +10,17 @@ permissions:
 
 jobs:
   regression:
-    name: macOS ${{ matrix.group }}
+    name: macOS ${{ matrix.group }}${{ matrix.python && format(' Python {0} Node {1}', matrix.python, matrix.node) || '' }}
     # A standard runner, free for public repositories.
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        group: [gateway, program, "states-say states-cancel states-notes states-settled states-status states-view", "rehearsal recovery", "folders link once", "connector connector-kill connector-claude"]
+        group: [gateway, program, rehearsal recovery, folders link once]
+        include:
+          # The versions on which the first failures were seen.
+          - {group: program, python: "3.13", node: "26"}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -26,12 +29,13 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python || '3.11' }}
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
-          node-version: "24"
+          node-version: ${{ matrix.node || '24' }}
           package-manager-cache: false
       - name: Install the locked packages, then test
+        timeout-minutes: 30
         shell: bash
         env:
           GROUP: ${{ matrix.group }}

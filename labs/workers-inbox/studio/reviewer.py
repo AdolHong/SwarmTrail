@@ -156,7 +156,10 @@ class Plan:
         # The program looks for a used session number under the folder it runs in. Tie both to the claim.
         named=self.place.with_name("swarmtrail-review-"+attempt)
         need(not named.exists(),"review_place")
+        # macOS gives a folder another name only while it may be written to. Nobody else gets into it in between.
+        self.place.chmod(0o700)
         self.place=self.place.rename(named)
+        self.place.chmod(0o500)
         self.child=subprocess.Popen(host.python_cmd("_review"),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,cwd="/",env=host.env(),start_new_session=True)
         cmd=[self.allow["claude"],"-p",*FLAGS,*TURNS,"--session-id",session,"--system-prompt",SYSTEM]
