@@ -20,7 +20,9 @@ from studio import link,notice,pair,runner
 
 
 def run(code,home,*args,stdin=""):
-    return subprocess.run([sys.executable,"-I","-B",str(code/"trail"),*args],input=stdin,text=True,
+    if os.environ.get("M2_SHOW"): args=["-c","import faulthandler,runpy,sys;faulthandler.dump_traceback_later(12,exit=True);sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')",str(code/"trail"),*args]
+    else: args=[str(code/"trail"),*args]
+    return subprocess.run([sys.executable,"-I","-B",*args],input=stdin,text=True,
         capture_output=True,timeout=20,env={"PATH":os.environ["PATH"],"HOME":str(home),"LANG":"C.UTF-8"})
 
 

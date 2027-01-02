@@ -29,7 +29,9 @@ class Unverifiable(AssertionError): pass
 def tool(*args,what,ok=(0,)):
     """One of the system's own tools. Whatever keeps it from answering is named."""
     lacks="无法核实"+what+"：缺少运行 "+args[0]+" 查看本机其他进程的权限"
-    try: done=subprocess.run(args,text=True,capture_output=True,timeout=20,errors="replace")
+    # A Mac shows other letters than ASCII only under a locale that has them.
+    env=dict(os.environ,LC_ALL="en_US.UTF-8") if sys.platform=="darwin" else None
+    try: done=subprocess.run(args,text=True,encoding="utf-8",capture_output=True,timeout=20,errors="replace",env=env)
     except OSError as e: raise Unverifiable(lacks+"（"+errno.errorcode.get(e.errno,"?")+"）") from e
     except subprocess.TimeoutExpired as e: raise Unverifiable(lacks+"，或它没有在 20 秒内答复") from e
     if done.returncode not in ok or re.search("not permitted|denied",done.stderr,re.I): raise Unverifiable(lacks+"（退出码 "+str(done.returncode)+"）")

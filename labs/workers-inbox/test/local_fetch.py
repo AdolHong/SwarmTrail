@@ -38,12 +38,14 @@ for i in range(23): end.say('多条 '+str(i),auto=None)        # As a person wou
 
 
 class Watch:
-    """The arguments of every program of this computer, as any other program can read them, looked at again and again."""
-    def __init__(self,text): self.text,self.seen,self.over,self.rounds=text,False,Event(),0
+    """The arguments of every program of this computer, as any other program can read them, looked at again and again. `there`: the
+    command itself was among them, known by a word of its own. Without that nothing was proven."""
+    def __init__(self,text,sign): self.text,self.sign,self.seen,self.there,self.over=text,sign,False,False,Event()
     def look(self):
         while not self.over.is_set():
-            self.seen|=any(self.text in x for x in outside.everything())
-            self.rounds+=1
+            for x in outside.everything():
+                self.seen|=self.text in x
+                self.there|=self.sign in x and "pair" in x
             time.sleep(.01)
     def __enter__(self):
         self.thread=Thread(target=self.look)
@@ -72,8 +74,9 @@ class Once(Cli):
 
         self.step("两台","都不开收信程序，只用 say、fetch、receipt 一问一答")
         text="虚构问题只从标准输入来"
-        with Watch(text) as watch: key=self.ask("a","say","--yes","--stdin","--to","bot-b",stdin=text)["confirmed"]["key"]
-        assert watch.rounds>3 and not watch.seen,"the text was among the arguments"
+        with Watch(text,"--stdin") as watch: key=self.ask("a","say","--yes","--stdin","--to","bot-b",stdin=text)["confirmed"]["key"]
+        assert watch.there,"the command was not seen, so nothing is known about its arguments"
+        assert not watch.seen,"the text was among the arguments"
         got=self.ask("b","fetch")["confirmed"]
         letter,=got["letters"]
         assert (got["received"],got["signed"],got["complete"],letter["body"])==(1,1,True,text)
@@ -84,7 +87,7 @@ class Once(Cli):
         assert (whole["state"],[r["body"] for r in whole["confirmed"]["replies"]])==("replied",["虚构回答"])
         self.none()
         # The same watch sees a text that is written in the command.
-        with Watch("写在命令里") as watch: self.ask("b","say","--yes","--","写在命令里")
+        with Watch("写在命令里","say") as watch: self.ask("b","say","--yes","--","写在命令里")
         assert watch.seen,"the watch sees nothing"
         assert self.ask("a","fetch")["confirmed"]["letters"][0]["body"]=="写在命令里"
         print("两端都不开收信程序，一问一答走通，正文不在进程参数里。",flush=True)

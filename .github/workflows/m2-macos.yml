@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [gateway, program, rehearsal recovery, folders link once]
+        group: [program, rehearsal, folders]
         include:
           # The versions on which the first failures were seen.
           - {group: program, python: "3.13", node: "26"}

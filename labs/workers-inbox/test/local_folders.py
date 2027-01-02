@@ -57,9 +57,11 @@ class Folders(Recovery):
 
     def untouched(self,stage,where,words,stops,want=(),space=""):
         """`stops`: it has to say so. Otherwise it only looks."""
+        t0=time.monotonic()
         with self.still():
+            t1=time.monotonic()
             disk,ran,came=self.disk(),self.alive(),self.came()
-            done=self.type(words,space)
+            done=self.type(words,space); t2=time.monotonic()
             said,code=done.stdout+done.stderr,int(stops)
             # These have exit codes of their own, see CLI.md. A program reads the same words in one field of its line.
             if words[0]=="fetch": code=7
@@ -77,6 +79,7 @@ class Folders(Recovery):
         lacks=[w for w in (*(["没有执行","（wrong_folder）"] if stops else []),*want) if w not in said]
         if "Traceback" in said or words[0]!="page" and done.returncode!=code: lacks.append("退出码 "+str(done.returncode))
         self.count+=1
+        if os.environ.get('M2_SHOW'): print('TIME still %.1f command %.1f rest %.1f'%(t1-t0,t2-t1,time.monotonic()-t2),flush=True)
         bad=changed or ended or begun or any(asked) or lacks
         print(f"{'不符' if bad else '通过'} | {stage} | {where} | {' '.join(words)} | {'应停下' if stops else '只看'} | 改动文件 {'、'.join(changed) or '无'} | 停掉收信 {ended} | 新起收信 {begun} | 各服务请求 {asked} | {'缺 '+'、'.join(lacks) if lacks else ''}",flush=True)
         if bad:

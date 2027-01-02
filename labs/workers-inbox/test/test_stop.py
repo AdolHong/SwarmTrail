@@ -84,7 +84,7 @@ class ExitRace(unittest.TestCase):
             child=start.return_value.__enter__.return_value
             child.communicate.side_effect=subprocess.TimeoutExpired("simulation",1)
             child.poll.return_value=0
-            gate=unittest.mock.Mock(url="isolated")
+            gate=unittest.mock.Mock(url="http://127.0.0.1:1")       # Whatever proxy this computer has, it is not for this.
             with self.assertRaisesRegex(Error,"deployment_timeout"):
                 provision.run_wrangler(["deploy"],None,True,gate)
             gate.close.assert_called_once()

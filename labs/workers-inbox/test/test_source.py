@@ -1,12 +1,21 @@
 """The commands that tell a person whether they have the right source, taken from LOCAL-ISSUER.md and run as they stand there."""
 import os
 from pathlib import Path
+import pty
 import re
+import select
+import shutil
+import signal
 import subprocess
 import tempfile
+import termios
+import time
 import unittest
 
 LAB=Path(__file__).resolve().parents[1]
+# The shells people have at a terminal: bash, on a Mac an old one, and zsh, which is the usual one there.
+SHELLS=[[shutil.which("bash"),"--norc","--noprofile","--noediting","-i"]]+([[shutil.which("zsh"),"-f","-i","+o","zle"]] if shutil.which("zsh") else [])
+MARKS=("核对通过：内容与定版一致。没有证明它来自哪个提交","核对没有通过，请停下，不要继续安装","RESULT 0","RESULT 1")
 BLOCKS=re.findall(r"```sh\n(.*?)```",(LAB/"LOCAL-ISSUER.md").read_text(),re.S)
 WITH_GIT,=[b for b in BLOCKS if "git clone" in b and "$TREE" in b]
 WITHOUT,=[b for b in BLOCKS if "hashlib" in b]
@@ -36,17 +45,46 @@ class Source(unittest.TestCase):
         subprocess.run(["tar","xf","s.tar"],cwd=self.root,check=True)
         self.folder=self.root/("SwarmTrail-"+self.commit)
 
+    def pasted(self,shell,text,env,after):
+        """The lines that come out of an interactive shell at a terminal. Nothing that is typed is shown again, so all of them are answers."""
+        pid,fd=pty.fork()
+        if not pid:
+            try:
+                way=termios.tcgetattr(0); way[3]&=~termios.ECHO; termios.tcsetattr(0,termios.TCSANOW,way)
+                os.chdir(self.root); os.execve(shell[0],shell,dict(env,TERM="dumb",PS1="READY> ",PS2="",PROMPT="READY> ",PROMPT2="",LANG="C.UTF-8"))
+            finally: os._exit(1)
+        out,sent,end=b"",False,time.monotonic()+60
+        try:
+            while time.monotonic()<end and select.select([fd],[],[],max(0,end-time.monotonic()))[0]:
+                try: part=os.read(fd,65536)
+                except OSError: break
+                if not part: break
+                out+=part
+                if not sent and b"READY> " in out:
+                    sent=True
+                    for line in (text+"exit").split("\n"): os.write(fd,line.encode()+b"\n"); time.sleep(.003)
+        finally:
+            os.close(fd)
+            try: os.kill(pid,signal.SIGKILL)
+            except ProcessLookupError: pass
+            os.waitpid(pid,0)
+        after()
+        self.assertLess(time.monotonic(),end,out.decode(errors="replace")[-600:])
+        return out.decode(errors="replace").replace("READY> ","").replace("\r","").split("\n")
+
     def check(self,block,commit=None,tree=None):
         """What the person sees, whether the commands report success, and whether the installation that is pasted right after them runs."""
         env=dict(PATH=os.environ["PATH"],HOME=str(self.root),COMMIT=commit or self.commit,TREE=tree or self.tree,GIT_CONFIG_GLOBAL="/dev/null")
         def run(text): return subprocess.run(["bash","-c",text],cwd=self.root,env=env,capture_output=True,text=True)
         # `npm` is a function of that shell, so the real one is never started, whatever this folder allows.
         # Interactive shells go on after a command that failed, so the installation has to refuse by itself.
-        pasted=subprocess.run(["bash","--norc","-i"],input="npm() { echo INSTALLED in $PWD; }\n"+block+"echo RESULT $?\n"+INSTALL,cwd=self.root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True).stdout
-        if "git clone" in block: subprocess.run(["rm","-rf",str(self.folder.parent/("SwarmTrail-"+(commit or self.commit)))],check=True)
+        text="npm() { echo INSTALLED in $PWD; }\n"+block+"echo RESULT $?\n"+INSTALL
+        seen=[self.pasted(shell,text,env,lambda:"git clone" in block and subprocess.run(["rm","-rf",str(self.folder.parent/("SwarmTrail-"+(commit or self.commit)))],check=True)) for shell in SHELLS]
+        pasted=seen[0]
+        for other in seen[1:]: self.assertEqual([x for x in other if x in MARKS or x[:9]=="INSTALLED"],[x for x in pasted if x in MARKS or x[:9]=="INSTALLED"])
+        pasted="\n".join(pasted)
         chained=run("{ "+block+"} && echo NEXT").stdout
-        good="核对通过" in pasted
-        if os.environ.get("M2_SHOW"): print("PASTED",repr(pasted)[:1500],flush=True)
+        good=any(x.startswith("核对通过") for x in pasted.split("\n"))
         self.assertEqual("请停下，不要继续安装" in pasted,not good)
         self.assertEqual("RESULT 0" in pasted,good)
         self.assertEqual("NEXT" in chained,good)
