@@ -2,7 +2,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
-import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {memory,load} from './grants-case.mjs'
@@ -35,12 +36,10 @@ export class Box extends DurableObject {
 export default {fetch:(req,env)=>env.BOX.getByName('box').fetch(req)}`
 
 /** The workerd that this very process has started, and no other. */
-async function child() {
-  for(const pid of (await readdir('/proc')).filter(x=>/^[0-9]+$/.test(x))) {
-    try {
-      const stat=await readFile('/proc/'+pid+'/stat','utf8'), fields=stat.slice(stat.lastIndexOf(')')+2).split(' ')
-      if(Number(fields[1])===process.pid && stat.includes('(workerd)') && fields[0]!=='Z') return Number(pid)
-    } catch {}
+function child() {
+  for(const line of execFileSync('ps',['-A','-o','pid=,ppid=,stat=,comm='],{encoding:'utf8'}).split('\n')) {
+    const [,pid,parent,state,name]=/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)??[]
+    if(Number(parent)===process.pid && name.split('/').at(-1)==='workerd' && !state.startsWith('Z')) return Number(pid)
   }
 }
 async function lab(t) {
@@ -61,7 +60,7 @@ async function lab(t) {
       const over=ask(m).then(x=>x,()=>null)
       const first=await Promise.race([over,new Promise(r=>setTimeout(r,400,'stuck'))])
       if(first!=='stuck') { assert.equal(first?.finished,true,JSON.stringify(first)); return false }
-      process.kill(await child(),'SIGKILL')
+      process.kill(child(),'SIGKILL')
       assert.equal(await over,null)
       await mf.dispose().catch(()=>{})
       await start()

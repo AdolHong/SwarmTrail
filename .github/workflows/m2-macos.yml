@@ -1,0 +1,60 @@
+name: M2 letters on macOS
+
+"on":
+  push:
+    branches: [dev/m3-macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: macOS ${{ matrix.group }}
+    # A standard runner, free for public repositories.
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [gateway, program, "states-say states-cancel states-notes states-settled states-status states-view", "rehearsal recovery", "folders link once", "connector connector-kill connector-claude"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # local_switch.py runs an early version out of the history.
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install the locked packages, then test
+        shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/m2.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          export HOME="$scratch" TMPDIR="$scratch" PIP_CONFIG_FILE=/dev/null
+          export npm_config_cache="$scratch/npm" npm_config_update_notifier=false
+          cd labs/workers-inbox
+          npm ci --ignore-scripts --no-fund --no-audit
+          python -I -m pip --isolated download --no-cache-dir --disable-pip-version-check \
+            --index-url https://pypi.org/simple --no-deps --only-binary=:all: --require-hashes \
+            --platform any --implementation py --abi none -r agents/requirements.txt -d "$scratch/wheel"
+          cp "$scratch"/wheel/websockets-*-py3-none-any.whl node_modules/websockets.whl
+          python -I -m venv "$scratch/venv"
+          "$scratch/venv/bin/python" -I -m pip --isolated install --no-cache-dir --disable-pip-version-check \
+            --no-index --find-links "$scratch/wheel" --require-hashes -r agents/requirements.txt
+          cd ../..
+
+          # There are no network namespaces here, so the network is not cut. The tests themselves guard against other addresses.
+          # shellcheck disable=SC2086
+          env -i PATH="$scratch/venv/bin:$PATH" HOME="$HOME" TMPDIR=/tmp LANG=C.UTF-8 WRANGLER_SEND_METRICS=false M2_SHOW=1 \
+            "$scratch/venv/bin/python" -I ci/m2.py --jobs 2 $GROUP

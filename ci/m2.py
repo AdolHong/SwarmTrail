@@ -68,6 +68,8 @@ class Results(unittest.TestResult):
         super().stopTest(test)
 
     def note(self, test, err):
+        if os.environ.get("M2_SHOW"):
+            traceback.print_exception(*err)
         frames = [f"{Path(f.filename).name}:{f.lineno}" for f in traceback.extract_tb(err[2])
                   if Path(f.filename).is_relative_to(ROOT / "labs") and "node_modules" not in f.filename]
         self.broken.append([self.name(test), err[0].__name__, frames[-4:]])
@@ -213,6 +215,8 @@ def examine(unit, base):
     (work / "t").mkdir()
     env = {"HOME": str(work / "home"), "TMPDIR": str(work / "t"), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "WRANGLER_SEND_METRICS": "false"}
+    if "M2_SHOW" in os.environ:
+        env["M2_SHOW"] = "1"
     python = [sys.executable, "-I", "-B"]
     log, report, diary = work / "log", work / "report", work / "diary"
     script, path = "marks" in unit, place(name)
@@ -275,6 +279,10 @@ def examine(unit, base):
         wrong.append(f"{extra.total()} cases are not listed in ci/m2.json")
     if Counter(got["passed"]) != Counter(cases):
         wrong.append(f"passed {len(got['passed'])} of {len(cases)}")
+    if wrong and "M2_SHOW" in os.environ:
+        bad = [] if not name.endswith(".mjs") else [m.start() for m in re.finditer(r"(?m)^\s*not ok", text)]
+        shown = "\n".join(text[i:i + 1800] for i in bad[:12]) if bad else text[-9000:]
+        print(f"##### {name}\n{shown}\n##### end", flush=True)
     shutil.rmtree(work, ignore_errors=True)
     slowest = sorted(((t, c) for c, t in times.items() if c in names), reverse=True)[:3]
     return got["passed"], got["skipped"], (took, user, system, slowest), wrong
