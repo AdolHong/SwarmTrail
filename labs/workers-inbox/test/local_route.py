@@ -156,6 +156,9 @@ class Through(unittest.TestCase):
         cls.room=cls.owner.create("A–B",[("atlas","listen"),("iris","listen")])["room"]
 
     def setUp(self):
+        # The gateway keeps one line for each member, and hears only a little later that the one before this test was cut. Until then it
+        # refuses another with already_connected. The program tries again by itself, these tests call it once.
+        self.until(lambda:not next(p for p in self.owner.snapshot()["people"] if p["id"]=="atlas")["online"])
         self.front=Front(self.good,self.port)
         self.proxy=Proxy(self.front)
         self.addCleanup(self.front.close)

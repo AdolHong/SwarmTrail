@@ -1,10 +1,13 @@
 """Which refusals are final, and what an interrupted task may claim. Offline, fictional data only."""
+from collections import Counter
 from http.server import BaseHTTPRequestHandler,HTTPServer
+from itertools import groupby
 import json
 from pathlib import Path
 import sys
 import tempfile
 from threading import Thread
+import time
 import unittest
 from unittest.mock import patch
 
@@ -107,15 +110,30 @@ class Refusals(unittest.TestCase):
                     self.assertEqual(len({m["attempt"] for m in sent}),1)
 
     def test_gateway_refusal_is_still_final_and_keeps_the_local_result(self):
-        self.fault={"finish":(409,{"error":"unavailable"})}
-        r=self.device()
-        r.process(self.job)
-        r.process(self.job)
-        r.recover()
-        phase,starts,result=r.db.execute("SELECT phase,started,result FROM attempts").fetchone()
-        self.assertEqual((phase,starts,self.starts),("stopped",1,1))
-        self.assertEqual(json.loads(result)["result"]["body"],"ok")
-        self.assertEqual([m["op"] for m in self.edge.seen],["claim","start","finish","door"])
+        """A yes to the start that took too long is not used: the very same question goes out again, on a slow computer as well as here
+        on purpose. So it may be there more than once, but nothing else, and the action still happens once."""
+        for slow in (0,.3):
+            with self.subTest(slow=slow):
+                self.job["id"],self.starts,self.edge.seen[:]=gen(),0,[]
+                self.fault={"finish":(409,{"error":"unavailable"})}
+                late=[slow]
+                def reply(m):
+                    if m["op"]=="start" and late: time.sleep(late.pop())
+                    return self.reply(m)
+                self.edge.reply=reply
+                r=self.device()
+                r.process(self.job)
+                r.process(self.job)
+                r.recover()
+                phase,starts,result=r.db.execute("SELECT phase,started,result FROM attempts WHERE id=?",(self.job["id"],)).fetchone()
+                self.assertEqual((phase,starts,self.starts),("stopped",1,1))
+                self.assertEqual(json.loads(result)["result"]["body"],"ok")
+                self.assertEqual([op for op,_ in groupby(m["op"] for m in self.edge.seen)],["claim","start","finish","door"])
+                count=Counter(json.dumps(m,sort_keys=True) for m in self.edge.seen)
+                self.assertEqual(len(count),4)
+                self.assertEqual([n for m,n in count.items() if json.loads(m)["op"]!="start"],[1,1,1])
+                if slow: self.assertGreaterEqual(max(count.values()),2)
+                r.db.close()
 
     def test_a_gateway_of_another_version_settles_nothing_and_starts_nothing(self):
         """Refused by it, or answered as if nothing were wrong: the device stops at once and its journal stays as it was."""
