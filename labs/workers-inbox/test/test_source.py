@@ -14,7 +14,7 @@ import unittest
 
 LAB=Path(__file__).resolve().parents[1]
 # The shells people have at a terminal: bash, on a Mac an old one, and zsh, which is the usual one there.
-SHELLS=[[shutil.which("bash"),"--norc","--noprofile","--noediting","-i"]]+([[shutil.which("zsh"),"-f","-i","+o","zle"]] if shutil.which("zsh") else [])
+SHELLS=[[shutil.which("bash"),"--norc","--noprofile","--noediting","-i"]]+([[shutil.which("zsh"),"-f","-i","+o","zle","+o","promptsp","+o","promptcr"]] if shutil.which("zsh") else [])
 MARKS=("核对通过：内容与定版一致。没有证明它来自哪个提交","核对没有通过，请停下，不要继续安装","RESULT 0","RESULT 1")
 BLOCKS=re.findall(r"```sh\n(.*?)```",(LAB/"LOCAL-ISSUER.md").read_text(),re.S)
 WITH_GIT,=[b for b in BLOCKS if "git clone" in b and "$TREE" in b]

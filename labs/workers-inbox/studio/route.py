@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import socketserver
 import ssl
 import stat
 import subprocess
@@ -102,6 +103,14 @@ class Route:
 
 
 LOCAL=Route(None,"none")
+
+
+class Near:
+    """Put before a server of http.server that only this computer uses. That one asks for the name of its address when it starts, for
+    nothing that is used here, and on a Mac where nobody answers it stands still for half a minute."""
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address[:2]
 
 
 def detect(host):

@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from studio import route
 from studio.link import Error
 
 DROP={"host","connection","content-length","transfer-encoding","accept-encoding","keep-alive","expect"}
@@ -43,7 +44,7 @@ class Gate:
             def log_message(self,*a): pass
             def handle_any(self): gate.serve(self,secret)
             do_GET=do_POST=do_PUT=do_PATCH=do_DELETE=do_HEAD=handle_any
-        class Server(ThreadingHTTPServer):
+        class Server(route.Near,ThreadingHTTPServer):
             daemon_threads=True
             def handle_error(self,*a): pass
         self.http=Server(("127.0.0.1",0),Handler)

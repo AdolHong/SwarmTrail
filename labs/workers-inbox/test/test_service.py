@@ -112,5 +112,18 @@ class ServiceFiles(unittest.TestCase):
             spawn.assert_not_called()
 
 
+class Local(unittest.TestCase):
+    def test_the_servers_of_this_computer_start_without_asking_for_a_name(self):
+        """On a Mac without an answer that question takes half a minute, and so did every page."""
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        import socket
+        from studio import gate,page,route
+        with patch.object(socket,"getfqdn",side_effect=AssertionError("asked for a name")):
+            with gate.Gate("http://127.0.0.1:1"): pass
+            self.assertTrue(issubclass(page.Desk,route.Near) and page.Desk.server_bind is route.Near.server_bind)
+            # The same server without that rule asks.
+            with self.assertRaisesRegex(AssertionError,"asked for a name"): ThreadingHTTPServer(("127.0.0.1",0),BaseHTTPRequestHandler)
+
+
 if __name__=="__main__":
     unittest.main()

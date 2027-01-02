@@ -10,17 +10,25 @@ permissions:
 
 jobs:
   regression:
-    name: macOS ${{ matrix.group }}${{ matrix.python && format(' Python {0} Node {1}', matrix.python, matrix.node) || '' }}
+    name: macOS ${{ matrix.group }}${{ matrix.python && format(' Python {0} Node {1}', matrix.python, matrix.node) || '' }}${{ matrix.open && ' (open, not a pass)' || '' }}
     # A standard runner, free for public repositories.
     runs-on: macos-15
+    continue-on-error: ${{ matrix.open || false }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        group: [program, rehearsal, folders]
         include:
-          # The versions on which the first failures were seen.
+          - {group: gateway}
+          - {group: program}
+          # The newer versions on which the first failures were seen.
           - {group: program, python: "3.13", node: "26"}
+          - {group: rehearsal recovery}
+          - {group: folders link once}
+          - {group: states-say states-cancel states-notes states-settled states-status states-view}
+          - {group: connector connector-kill}
+          # Handing letters to an assistant is switched off. What fails here has to be settled before that changes, and is no pass.
+          - {group: connector-claude, open: true}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

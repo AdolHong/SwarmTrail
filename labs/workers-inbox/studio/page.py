@@ -4,6 +4,7 @@ import hmac
 import sys
 
 from agents.agent import encoded
+from studio import route
 from studio.link import PACKAGE
 
 
@@ -56,7 +57,7 @@ class Page(BaseHTTPRequestHandler):
         self.output((PACKAGE/"desk"/name).read_bytes(),200,kind)
 
 
-class Desk(ThreadingHTTPServer):
+class Desk(route.Near,ThreadingHTTPServer):
     daemon_threads=False
     block_on_close=True
     # The default of 5 waiting connections lets the system reset a burst of tabs before this program sees them.
