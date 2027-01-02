@@ -68,5 +68,5 @@ jobs:
 
           # There are no network namespaces here, so the network is not cut. The tests themselves guard against other addresses.
           # shellcheck disable=SC2086
-          env -i PATH="$scratch/venv/bin:$PATH" HOME="$HOME" TMPDIR=/tmp LANG=C.UTF-8 WRANGLER_SEND_METRICS=false M2_SHOW=1 \
+          env -i PATH="$scratch/venv/bin:$PATH" HOME="$HOME" TMPDIR=/tmp LANG=C.UTF-8 WRANGLER_SEND_METRICS=false \
             "$scratch/venv/bin/python" -I ci/m2.py --jobs 2 $GROUP
