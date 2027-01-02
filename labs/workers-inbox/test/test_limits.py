@@ -129,7 +129,7 @@ class Limits(Case):
             with patch.object(link.Link,"api",side_effect=[self.view(),bad]): self.assertIn("incomplete_receipt",self.run_())
 
     def test_tightening_pausing_and_taking_back_say_what_they_do_not_reach(self):
-        self.tell(lambda m:dict(now=now(),rule=dict({k:m[k] for k in ("other","way","action","most")},before=None,since=now()),stopped=2 if m["most"]==0 else 0))
+        self.tell(lambda m:dict(now=now(),rule=dict({k:m[k] for k in ("other","way","action","most")},before=None,since=now()),stopped=2 if m["most"]==0 else 0,let_go=dict(live=1,permitted=4)))
         text=self.run_("pause","wake","--who","bot-b")
         self.assertEqual(self.asked[-1],dict(op="limit",other=PEER,way="in",action="wake",most=0))
         for x in ("已生效","等着唤醒的 2 封已停下，以后也不补","收不回"): self.assertIn(x,text)

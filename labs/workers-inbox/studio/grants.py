@@ -11,7 +11,7 @@ import sqlite3
 import sys
 import warnings
 
-from studio import machine,pair,provision
+from studio import limits,machine,pair,provision
 from studio.endpoint import Endpoint,config
 from studio.link import ID,Error,gen,need,verdict
 from studio.original import when
@@ -139,7 +139,7 @@ def story(found):
     lines+=["  "+when(h["at"])+"  "+("所有者" if h["by"]=="owner" else "网关" if h["by"]=="gateway" else called(h["by"]))+"  "+WHAT.get(h["what"],h["what"])+"："+RESULT.get(h["result"],h["result"])+("，在 "+called(h["via"])+" 上" if h["via"] and h["by"]=="owner" else "") for h in found["history"]]
     if len(found["numbers"])>1: lines.append("并入这一份的编号  "+"、".join(found["numbers"][1:]))
     if len(found["versions"])>1: lines+=["版本"]+["  第 "+str(v["version"])+" 版  "+when(v["at"])+"  "+scope(v)+"，"+term(v) for v in found["versions"]]
-    lines+=["交出","  普通留言 "+str(c["notes"])+" 次，唤醒请求 "+str(c["wakes"])+" 次。还在等 "+str(c["waiting"])+"，已停止 "+str(c["stopped"])+"，过期 "+str(c["expired"])+"，已取消 "+str(c["cancelled"])+"。"]
+    lines+=["交出","  普通留言 "+str(c["notes"])+" 次，唤醒请求 "+str(c["wakes"])+" 次，其中可能还会启动的 "+str(c["live"])+" 次。还在等 "+str(c["waiting"])+"，已停止 "+str(c["stopped"])+"，过期 "+str(c["expired"])+"，已取消 "+str(c["cancelled"])+"。"]
     if c["wakes"]: lines.append("  唤醒请求只说明已交到对方电脑。助手有没有醒来，这里不知道。")
     lines+=["  "+when(h["at"])+"  "+("留言" if h["kind"]=="note" else "唤醒请求")+"交到 "+called(h["to"])+"，依据第 "+str(h["version"])+" 版，"+when(h["approved_at"])+" 批准" for h in found["handed"]]
     return "\n".join(lines)
@@ -164,10 +164,21 @@ def show(args,desk):
     return document("show",found["grant"]["status"],{k:v for k,v in found.items() if k!="now"},seen=found["now"],advice="有效的用 revoke 编号 撤销。" if found["grant"]["status"]=="granted" and found["grant"]["mine_to_decide"] else ""),story(found)
 
 
+def live(args,desk):
+    """What was let go, in both directions. `valid` is how long after that it may still start."""
+    said=desk.ask("let_go",("now","valid","in","out"))
+    for k in ("in","out"): limits.counted(said[k])
+    need(type(said["valid"]) is int,"incomplete_receipt")
+    return document("live","listed",{"valid_ms":said["valid"],"in":said["in"],"out":said["out"]},["started","running"] if said["in"]["permitted"]+said["out"]["permitted"] else [],seen=said["now"],
+        advice="等 30 秒再看一次，可能还会启动的会归零。" if said["in"]["live"]+said["out"]["live"] else ""),"交给这台电脑的\n"+limits.going(said["in"])+"\n由这台电脑请求的\n"+limits.going(said["out"])
+
+
 def sent(desk,command,op,number,lost,**data):
     """Submitted once. Whatever is not a clear answer is looked up by its number, and never submitted again."""
     try:
-        with provision.exclusive(): said=desk.ask(op,("now","result","grant"),id=number,**data)
+        with provision.exclusive(): 
+            said=desk.ask(op,("now","result","grant","let_go"),id=number,**data)
+            limits.counted(said["let_go"])
     except Error as e:
         if getattr(e,"unsent",False) or verdict(e): raise
         why=Error(lost)
@@ -196,7 +207,11 @@ def decide(args,desk):
     # To say no to what is granted already takes it back, and the other way round. The word is the one of what really happened.
     words={"granted":"已批准。"+ACTION[after["action"]][1],"already":"这份以前已经批准，没有改变。"}.get(did,RESULT[did]+"。") if command=="approve" else \
         STATUS[did]+"。"+("已受理的留言照常送达，新的会被拒绝。" if after["action"]=="contact" and after["approved_at"] else "还没交出的唤醒请求已停止，留言不受影响。" if after["approved_at"] else "")
-    return document(command,after["status"],dict(result=did,grant=after),seen=said["now"],advice="用 show "+args.id+" 看经过。"),words
+    facts=dict(result=did,grant=after)
+    if command!="approve" and after["wakes"]:
+        facts["let_go"]=said["let_go"]
+        words+="\n"+limits.going(said["let_go"])
+    return document(command,after["status"],facts,seen=said["now"],advice="用 show "+args.id+" 看经过。"),words
 
 
 def ask(args,desk):
@@ -234,6 +249,7 @@ def parsed(argv):
         return q
     add("list","看有哪些申请和许可").add_argument("--all",action="store_true",help="连同已经结束的")
     add("show","看一份的经过、版本和交出的依据").add_argument("id")
+    add("live","看已放行、可能还会启动或仍在运行的唤醒请求")
     for name,text in (("approve","批准"),("reject","拒绝。已经批准的会收回"),("revoke","撤销"),("withdraw","撤回自己的申请，或放弃自己的许可")):
         q=add(name,text)
         q.add_argument("id")
@@ -256,7 +272,7 @@ def main(argv=None):
         args=parsed(argv)
         if getattr(args,"id",None) is not None: need(re.fullmatch(ID,args.id),"bad_id")
         pair.placed().check("grants")
-        doc,text=dict(list=list_,show=show,ask=ask).get(args.op,decide)(args,Desk())
+        doc,text=dict(list=list_,show=show,ask=ask,live=live).get(args.op,decide)(args,Desk())
     except Misplaced as e:
         if not machine_: raise
         doc=document(command,"setup",{},error=dict(kind="setup",code="wrong_folder"))

@@ -58,7 +58,7 @@ class Grants(Case):
             if m["op"]=="grants": return dict(now=STORED,grants=list(self.known.values()),more=False)
             if m["op"]=="grant":
                 if m["id"] not in self.known: return Error("grant_unavailable",404)
-                return dict(now=STORED,grant=self.known[m["id"]],numbers=[m["id"]],versions=[],history=[dict(at=STORED,what="apply",result="pending",by=PEER,via=PEER)],counts=dict(notes=0,wakes=0,waiting=0,stopped=0,expired=0,cancelled=0),handed=[])
+                return dict(now=STORED,grant=self.known[m["id"]],numbers=[m["id"]],versions=[],history=[dict(at=STORED,what="apply",result="pending",by=PEER,via=PEER)],counts=dict(notes=0,wakes=0,live=0,waiting=0,stopped=0,expired=0,cancelled=0),handed=[])
             return decide(m)
         return self.gateway(answer)
 
@@ -75,7 +75,7 @@ class Grants(Case):
         self.assertEqual((out.count("\n"),err,doc["exit_code"],set(doc)),(1,"",code,OUTER))
         return doc
 
-    def granted(self,m): return dict(now=STORED,result="granted",grant=dict(self.known[m["id"]],status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,approved_via=ME,earlier=None))
+    def granted(self,m): return dict(now=STORED,result="granted",grant=dict(self.known[m["id"]],status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,approved_via=ME,earlier=None),let_go=dict(live=0,permitted=0))
 
     def test_everything_is_shown_before_the_yes_and_without_it_nothing_is_decided(self):
         before=gen()
@@ -101,7 +101,7 @@ class Grants(Case):
             self.assertNotIn("不会叫醒",out+err)
 
     def test_waking_needs_the_code_whatever_else_is_said_and_a_no_never_does(self):
-        asked=self.gate(lambda m:self.granted(m) if m["decision"]=="approve" else dict(now=STORED,result="rejected",grant=dict(self.known[m["id"]],status="rejected",rejected=True,earlier=None)))
+        asked=self.gate(lambda m:self.granted(m) if m["decision"]=="approve" else dict(now=STORED,result="rejected",grant=dict(self.known[m["id"]],status="rejected",rejected=True,earlier=None),let_go=dict(live=0,permitted=0)))
         wake,contact=self.grant(),self.grant(action="contact")
         decided=lambda:[(m["decision"],m["code"]) for m in asked if m["op"]=="grant_decide"]
         self.typed.clear()          # No terminal that can hide it.
@@ -139,13 +139,13 @@ class Grants(Case):
         self.assertEqual((doc["exit_code"],doc["error"]["code"],doc["confirmed"]["number"],len(sent)),(5,"ask_unknown",sent[0]["id"],1))
         self.assertEqual(sum(m["op"]=="grant_decide" for m in asked),1)
         # A half answer is no answer either.
-        self.gate(lambda m:dict(now=STORED,result="granted"))
+        self.gate(lambda m:{k:v for k,v in self.granted(m).items() if k!="now"})
         self.assertEqual(self.json("approve",g["id"],"--yes")["error"]["code"],"decision_unknown")
 
     def test_every_refusal_has_its_code_words_and_exit_code(self):
         g=self.grant()
         for result,code in (("closed","grant_closed"),("over_limit","over_limit"),("not_supported","not_supported")):
-            self.gate(lambda m:dict(now=STORED,result=result,grant=None))
+            self.gate(lambda m:dict(now=STORED,result=result,grant=None,let_go=dict(live=0,permitted=0)))
             doc=self.json("approve",g["id"],"--yes")
             self.assertEqual((doc["exit_code"],doc["error"]["code"]),(3,code))
             self.assertIn("（"+code+"）",self.run_("approve",g["id"],"--yes")[2])
@@ -164,13 +164,29 @@ class Grants(Case):
         g=self.grant(action="wake.session",status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=None),approved_at=STORED,approved_via=ME,used=1,earlier=None)
         self.grant(status="rejected",rejected=True,earlier=None,closed_at=STORED)
         handed=[dict(use="x",kind="wake",action="wake.session",to=ME,let_in=STORED,at=STORED,request=g["id"],version=1,resources=[TALK],until=None,approved_by="owner",approved_at=STORED,right="granted")]
-        self.gate(grant=lambda m:dict(now=STORED,grant=g,numbers=[g["id"]],versions=[],history=[],counts=dict(notes=0,wakes=1,waiting=0,stopped=0,expired=0,cancelled=0),handed=handed))
+        self.gate(grant=lambda m:dict(now=STORED,grant=g,numbers=[g["id"]],versions=[],history=[],counts=dict(notes=0,wakes=1,live=1,waiting=0,stopped=0,expired=0,cancelled=0),handed=handed))
         self.assertEqual([len(self.json("list",*x)["confirmed"]["grants"]) for x in ((),("--all",))],[1,2])
         text=self.run_("show",g["id"])[1]
-        for x in ("普通留言 0 次，唤醒请求 1 次","唤醒请求只说明已交到对方电脑。助手有没有醒来，这里不知道。","唤醒请求交到 Mac（bot-a），依据第 1 版"): self.assertIn(x,text)
+        for x in ("普通留言 0 次，唤醒请求 1 次","唤醒请求只说明已交到对方电脑。助手有没有醒来，这里不知道。","其中可能还会启动的 1 次","唤醒请求交到 Mac（bot-a），依据第 1 版"): self.assertIn(x,text)
+
+
+class LetGo(Grants):
+    """What was let go before a no: two numbers that are never mixed, and nowhere a word that it stopped."""
+    def test_after_a_no_and_whenever_somebody_looks(self):
+        g=self.grant(status="granted",granted=dict(version=1,resources=[TALK],until=None,uses=3),approved_at=STORED,earlier=None)
+        gone=dict(live=1,permitted=3)
+        self.gate(lambda m:dict(now=STORED,result="revoked",grant=dict(g,status="revoked"),let_go=gone),let_go=lambda m:{"now":STORED,"valid":30000,"in":gone,"out":dict(live=0,permitted=0)})
+        self.assertEqual(self.json("revoke",g["id"],"--yes")["confirmed"]["let_go"],gone)
+        doc=self.json("live")
+        self.assertEqual((doc["confirmed"],doc["unknown"]),({"valid_ms":30000,"in":gone,"out":dict(live=0,permitted=0)},["started","running"]))
+        for text in (self.run_("revoke",g["id"],"--yes")[1],self.run_("live")[1]):
+            for x in ("可能还会启动助手  1 次","不会再启动，但先前启动的可能还在运行  2 次","不知道助手有没有启动"): self.assertIn(x,text)
+        self.gate(let_go=lambda m:{"now":STORED,"valid":30000,"in":dict(live=4,permitted=3),"out":gone})
+        self.assertEqual(self.json("live")["error"]["code"],"incomplete_receipt")
 
 
 BROKEN={
+    "a no hides what was let go":('facts["let_go"]=said["let_go"]\n','pass\n'),
     "decides without a yes":('need(sys.stdin.readline(16).strip()=="yes","not_confirmed")\n    # Waking','sys.stdin.readline(16)\n    # Waking'),
     "says nothing about an earlier rejection":('if g["earlier"]["similar"]:','if 0:'),
     "says nothing about waking":('"只允许送留言，不会叫醒助手。"','""'),
@@ -187,7 +203,7 @@ class Broken(unittest.TestCase):
     def test_every_broken_place_is_noticed(self):
         for name,pair in BROKEN.items():
             with self.subTest(name):
-                case=type("Copy",(Grants,),dict(program=broken(*pair)))
+                case=type("Copy",(LetGo,),dict(program=broken(*pair)))
                 result=unittest.TestResult()
                 unittest.defaultTestLoader.loadTestsFromTestCase(case).run(result)
                 self.assertTrue(result.failures+result.errors)

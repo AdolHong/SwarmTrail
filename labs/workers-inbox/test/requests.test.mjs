@@ -107,7 +107,7 @@ test('what was asked for cannot be changed, and an old number is only looked up'
 test('a withdrawal stops requests only: the letters arrive, and replies still go',async t=>{
   const s=await service(t), p=await s.aside(); await allow(s,p)
   const {note}=await request(s,p)
-  assert.deepEqual(await disallow(s,p),{sender:p.ends[A].id,kind:'session',stopped:1,permitted:0})
+  assert.deepEqual(await disallow(s,p),{sender:p.ends[A].id,kind:'session',stopped:1,permitted:0,live:0})
   assert.deepEqual((await disallow(s,p)).stopped,1)        // The same again after a lost answer.
   const b=await s.line(p,B), [got]=await b.notes(1)
   assert.equal(got.id,note.id)

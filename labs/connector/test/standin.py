@@ -86,7 +86,11 @@ class Gate:
         for x in found:
             if x["state"]=="waiting": x.update(state="stopped",at=data["now"])
         self.write(rights=data["rights"],letters=data["letters"])
-        return dict(stopped=sum(x["state"]=="stopped" for x in found),permitted=sum(x["state"]=="permitted" for x in found))
+        return dict(stopped=sum(x["state"]=="stopped" for x in found),permitted=sum(x["state"]=="permitted" for x in found),live=sum(x["state"]=="permitted" and x["at"]+30000>data["now"] for x in found))
+    def let_go(self):
+        data=self.online()
+        found=[x for x in data["letters"] if x["state"]=="permitted"]
+        return dict(permitted=len(found),live=sum(x["at"]+30000>data["now"] for x in found))
     def sent(self): return [json.loads(x) for x in self.mail.read_text().splitlines()] if self.mail.exists() else []
     def answer(self,letter,text):
         """One number per letter, like the real one: what is there already is not written twice."""

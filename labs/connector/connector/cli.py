@@ -15,7 +15,7 @@ from connector.store import Store,Stop,need
 KIND={"note":"只收留言","pull":"主动查收","session":"交给指定的已有会话","new":"请求启动新会话"}
 STATE={"kept":"只收下，没有触发","handing":"可能已交出","handed":"已交出","refused":"没有交出","unknown":"结果不明"}
 # The same sentence in README.md and DESIGN.md. A test compares them.
-POINT="不可撤回的时点是本机把「将要交出」写进磁盘的那一刻：在这之前在本机撤销，不会交出；在这之后撤销，收不回，显示为「可能已交出」。"
+POINT="撤销以网关放行那一刻为准：撤销在先，就不再放行；放行在先，收不回。已放行的只能用一次，30 秒内有效，过期就不会再启动助手。在本机撤销还会多拦一步：「将要交出」写进磁盘以前都不会交出，写进以后显示为「可能已交出」。"
 REPLY={"sending":"答复正在发回","sent":"答复已发回","unsure":"答复可能已发出，只查询，不重发","held":"答复没有发回"}
 HELD={"several_answers":"收到不止一份最终答复，无法确定是哪一份","no_text":"最终答复是空的","too_long":"最终答复超过 4000 字","answered_before":"这封信以前已经回过",
  "reply_limit":"这段往来的 8 次回复已经用完","auto_reply_limit":"这段往来里自动回复的 4 次已经用完，人仍可以回复","letter_paused":"发给对方的信已暂停，恢复后也不补发","no_grant":"没有给对方留言的许可，答复没有发回。需要时请用 trail grants ask 申请，以后也不补发"}
@@ -27,7 +27,7 @@ WHY={
  "refused_there":"对方写信时没有请求触发的权限，或唤醒已到上限、已暂停","stopped_there":"放行前已在网关撤销或暂停","cancelled_there":"对方已取消","expired_there":"请求已过期",
  "expired":"「将要交出」写进磁盘前请求已过期","withdrawn_here":"「将要交出」写进磁盘前已在本机撤销","forgotten":"网关已没有这封信的记录",
  "let_go_before":"网关以前已放行过，本机没有当时的记录",
- "no_assistant":"没有可用的助手","late":"网关放行后耽搁太久，没有交出","target_gone":"指定的会话已失效，没有改投别处",
+ "no_assistant":"没有可用的助手","late":"网关早先放行过，答复来得太迟，没有交出","permit_expired":"网关的放行已过有效期，没有交出，也不会再申请放行。信仍可阅读和回复，需要时请对方另写一封","target_gone":"指定的会话已失效，没有改投别处",
  "daily_limit":"已到每日封数上限。要更早恢复，可用 limit 调高上限","not_ready":"助手没有准备好。请先单独运行助手程序核对",
  "version_not_proven":"这个助手程序的版本或参数没有通过实验。请换回验过的版本，或重新做实验",
  "version_unknown":"认不出助手程序的版本。请核对填写的程序是不是 Claude Code",
@@ -147,7 +147,7 @@ def over_there(kept,make,kind=None):
     """Here it counts already. Over there it has to be heard, and if not, that is said."""
     try: said=core.withdraw_there(make(kept.bot()["space"]),kind)
     except (Away,Stop): return show("网关没有答复，那边的权限可能还在。本机已经停用，不会再交出。联网后请再执行一次 disable，让对方也看到。")
-    show("网关也已收回。没放行就停下的 "+str(said["stopped"])+" 封，此前已放行的 "+str(said["permitted"])+" 封。")
+    show("网关也已收回。没放行就停下的 "+str(said["stopped"])+" 封。\n"+limits().going({k:said[k] for k in ("live","permitted")}))
 
 
 def disable(args,make):
@@ -231,6 +231,8 @@ def status(args,make):
         grants=kept.rows("SELECT * FROM grants")
         show("  允许  只收留言"+"".join("、"+KIND[g["kind"]]+"（"+when(g["since"])+" 起"+("，会话 "+g["target"] if g["target"] else "")+"）" for g in grants))
         show("  每日最多交出  "+str(bot["daily"])+" 封，按网关时间算最近 24 小时，结果不明的也算")
+        try: show("  "+limits().going(make(bot["space"]).let_go()).replace("\n","\n  "))
+        except (Away,Stop): show("  已放行的唤醒请求  这次没有问到网关，数量未知")
         for r in kept.rows("SELECT reason,until,count(*) AS n FROM holds GROUP BY reason,until ORDER BY reason,until"):
             show("  还没有交出："+why(r["reason"])+"。"+("最早 "+when(r["until"])+" 恢复" if r["until"] else "备好后会自动再试")+"，请求过期就不再交出  "+str(r["n"])+" 封")
         for r in kept.rows("SELECT state,reason,count(*) AS n FROM letters GROUP BY state,reason ORDER BY state,reason"):

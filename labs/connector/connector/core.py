@@ -9,15 +9,17 @@ in this file knows a real gateway or a real assistant:
 
   box        letters() -> dict(id,key,sender,stored,until,body), local. identity(), now(), senders(), can
              asked(letters) -> {id: dict(wants,state,right)}, permit(letter,claim) -> dict(state,right,at,claim,now)
-             rights() -> [dict(id)], allow(kind,sender,code) -> dict(id,since), disallow(kind,sender) -> dict(stopped,permitted)
+             rights() -> [dict(id)], allow(kind,sender,code) -> dict(id,since), disallow(kind,sender) -> dict(stopped,permitted,live)
              answer(letter,text) raises Refused if certainly not sent, Unsure if nobody knows. Times are those of the gateway.
              Everything but the local ones raises Away if there was no answer, and then nothing is decided.
   assistant  prepare(order), if it has one, does whatever takes time or can be refused before the gateway is asked. outcome(key), if it has one, says in
              ["why"] why there is no answer. proves, has(target), give(order), observe(order) -> [dict(key,target,kind,source,data)]
              give() raises Refused only if it is certain that nothing was handed over. Anything else it raises means: not known."""
 import json
+import math
 import re
 import secrets
+import sys
 import time
 
 from connector.store import Stop,need,now
@@ -27,7 +29,11 @@ KINDS=(PULL,SESSION,NEW)        # What the owner can allow. Keeping a letter nee
 TRIGGERS=(SESSION,NEW)
 # What has to be shown about an assistant, by an experiment and not by its own word, before the owner can choose it at all.
 NEEDED={SESSION:{"same_session","same_reply"},NEW:{"no_files","no_subtasks","no_tools","limits"}}
-FRESH=5                         # Seconds for which a yes from over there is good.
+# PROTOCOL.md fixes for how long a yes of the gateway is good. It is counted here, from before the question went out, so it ends here
+# no later than over there. This program hands over only in the first part. The rest is for what an assistant still does before its
+# program really starts, which nobody here can look into: with claude_new.py a second look at the version, of up to ten seconds.
+VALID=30
+HAND=15
 AGAIN=60                        # Seconds before the same reply or the same held letter is tried again.
 DAILY=1000                      # The most letters a day that the owner can allow.
 LONGEST=4000                    # Characters of one letter. A longer answer is not cut without a word, it is not sent.
@@ -57,9 +63,29 @@ class Unsure(Exception):
     """A reply that may have arrived or not."""
 
 
+def steady():
+    """Seconds that go on while the machine sleeps and that nobody can set, or None where no such clock is known. macOS: CLOCK_MONOTONIC
+    is made from the time of day there, CLOCK_MONOTONIC_RAW is mach_continuous_time()."""
+    name="CLOCK_BOOTTIME" if sys.platform=="linux" else "CLOCK_MONOTONIC_RAW" if sys.platform=="darwin" else None
+    try: return time.clock_gettime(getattr(time,name)) if name else None
+    except (AttributeError,OSError): return None
+
+
 def clock():
-    """Seconds that go on while the machine sleeps."""
-    return time.clock_gettime(getattr(time,"CLOCK_BOOTTIME",time.CLOCK_MONOTONIC))
+    """Only for how often something is tried. Where steady() is not known the time of day will do."""
+    found=steady()
+    return time.time() if found is None else found
+
+
+class Yes:
+    """How old a yes of the gateway is at most. Made before the question goes out. Whatever cannot be told makes it too old."""
+    def __init__(self): self.began=steady(),time.time()
+    def age(self):
+        now,(before,day)=steady(),self.began
+        if now is None or before is None or now<before: return math.inf
+        # The time of day can only make it older: a machine that was frozen as a whole may come back with its steady clock unmoved.
+        return max(now-before,time.time()-day)
+    def good(self): return self.age()<HAND
 
 
 def given(box,kind,sender,code):
@@ -115,7 +141,7 @@ def withdraw(store,kind=None):
 def withdraw_there(box,kind=None):
     """The same over there, for every sender, whatever is on record here: these records may be an old copy."""
     found=[box.disallow(k,s) for k in TRIGGERS if k in box.can and kind in (None,k) for s in box.senders()]
-    return {k:sum(x[k] for x in found) for k in ("stopped","permitted")}
+    return {k:sum(x[k] for x in found) for k in ("stopped","permitted","live")}
 
 
 def remove(store):
@@ -217,15 +243,17 @@ class Connector:
             except Exception as e:
                 self.report("not_ready",letter=letter["id"],cause=type(e).__name__)
                 return self.hold(letter,"not_ready")
-        began=clock()
+        yes=Yes()
         said=self.ask(letter)
         if said["state"]!="permitted": return self.keep(letter,kind,said["state"]+"_there")
         mine=self.claims[letter["id"]]
         # Let go to somebody else before: an earlier run of this program, or another copy of it. It may have handed it over.
         if said["claim"] not in mine: return self.foreign(letter,kind,said["at"])
         # An earlier question of this same run got through after all. It certainly handed nothing over, and by now it is too late.
-        if asked["state"]!="waiting" or said["claim"]!=mine[-1] or clock()-began>FRESH: return self.keep(letter,kind,"late")
-        if not self.claim(letter,kind,here,said,began): return
+        if asked["state"]!="waiting" or said["claim"]!=mine[-1]: return self.keep(letter,kind,"late")
+        if not self.claim(letter,kind,here,said,yes): return
+        # Once more, with nothing but the handing over after it. Writing to the disk may have taken long, or the machine slept.
+        if not yes.good(): return self.settle(letter["id"],"refused","permit_expired")
         try: assistant.give(order)
         except Refused as e: return self.settle(letter["id"],"refused",str(e))
         except Exception as e: return self.settle(letter["id"],"unknown","no_word:"+type(e).__name__)
@@ -245,14 +273,14 @@ class Connector:
             self.store.db.execute("DELETE FROM holds WHERE letter=?",(letter["id"],))
         self.report("unknown",letter=letter["id"],reason="let_go_before")
 
-    def claim(self,letter,kind,here,said,began):
+    def claim(self,letter,kind,here,said,yes):
         """The point of no return on this computer. What was withdrawn or has run out before this is on the disk is not handed over.
         From then on it is said that it may have been."""
         with self.store.step():
             current=self.store.grant(kind,letter["sender"])
             # The gateway's clock: the moment it let the letter go, and what has passed here since the question.
-            over=said["now"]+(clock()-began)*1000>=letter["until"]
-            reason="withdrawn_here" if not (current and current["id"]==here["id"]) else "expired" if over else "daily_limit" if self.store.spent(said["now"])[1] else None
+            over=said["now"]+yes.age()*1000>=letter["until"]
+            reason="withdrawn_here" if not (current and current["id"]==here["id"]) else "permit_expired" if not yes.good() else "expired" if over else "daily_limit" if self.store.spent(said["now"])[1] else None
             if reason:
                 self.keep(letter,kind,reason)
                 return False

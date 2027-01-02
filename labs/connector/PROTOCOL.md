@@ -42,11 +42,12 @@
 | `allow` | 收信方 | `sender,kind,code` | `sender,kind,id,since,now`。已有权限时返回原来那一份，不改它的期限和次数 |
 | `grants` | 双方 | `before`，上一页最后的编号或 `null` | `now,grants,more`，与自己有关的申请和许可，新的在前 |
 | `grant` | 双方 | `id` | 一份的内容、版本、经过、交出几次和依据 |
-| `grant_ask` | 发信方 | `id,object,action,resources,until,uses` | `now,result,grant` |
-| `grant_decide` | 收信方，撤回是发信方 | `id,decision,code`。`decision` 是 `approve`、`reject`、`revoke`、`withdraw`。批准唤醒时 `code` 是撤销码，其他时候必须是 `null` | `now,result,grant` |
-| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted`，后两个是收回的权限下停下的和早已放行的封数 |
+| `grant_ask` | 发信方 | `id,object,action,resources,until,uses` | `now,result,grant,let_go` |
+| `let_go` | 双方 | 无 | `now,valid,in,out`：有效期的毫秒数，交给本机的和本机请求的各有 `live,permitted` |
+| `grant_decide` | 收信方，撤回是发信方 | `id,decision,code`。`decision` 是 `approve`、`reject`、`revoke`、`withdraw`。批准唤醒时 `code` 是撤销码，其他时候必须是 `null` | `now,result,grant,let_go`。`let_go` 是这一份许可的 `live,permitted` |
+| `disallow` | 收信方 | `sender,kind` | `sender,kind,stopped,permitted,live`：收回的权限下停下的、早已放行的，以及其中[可能还会启动的](#撤销以后还剩什么) |
 | `permit` | 收信方 | `id,claim` | `id,wants,state,right,at,claim` |
-| `limit` | 双方 | `other,way,action,most` | `now,rule,stopped`。`rule` 是 `other,way,action,most,before,since`，`stopped` 是随暂停停下的封数 |
+| `limit` | 双方 | `other,way,action,most` | `now,rule,stopped,let_go`。`rule` 是 `other,way,action,most,before,since`，`stopped` 是随暂停停下的封数，`let_go` 是暂停范围内的 `live,permitted` |
 | `limits` | 双方 | 无 | `now,general,rules,changes,used`：总限额、自己设的、自己最近 50 次改动、最近 24 小时用了多少 |
 
 请求的状态只往前走一步，之后不再变：
@@ -93,16 +94,48 @@
 - 所以本机记录被还原成旧备份后，不会再触发：旧备份里没有这个编号。
 - 领取和撤销同时到达时，网关逐个处理，只有一个先后。先撤销，领取得到 `stopped`。先领取，撤销的答复把它计入 `permitted`。双方再查，看到的都一样。
 
+## 有效期
+
+**放行后 30 秒内有效，过了就不能再交给助手。** 这个数由协议固定，不在答复里。
+
+- 网关从写下 `permitted` 算起，只用它来说「可能还会启动」的有几封。
+- 收信电脑**从发出 `permit` 之前开始计时**，不比较两台电脑的钟，所以只会比网关早失效。
+- 收信电脑只在前 15 秒内交出。后 15 秒留给交给助手以后、程序真正启动以前的准备：接 Claude Code 的程序可能再核对一次版本，最长 10 秒。
+- 核对两次：在「将要交出」落盘的同一步里一次，紧挨着交给助手之前一次。刚好到 15 秒就算过期。
+- 过期就不交出、不重试、不再申请放行，原因写「网关的放行已过有效期」。信照常可读、可回复。
+- 为什么是 30 秒：本机实测从发问到交出不到 0.1 秒，替身和回环，不含真实网络。一次请求最多等 12 秒，所以一次慢答复仍来得及；第一次超时再问才得到的，通常只剩很少时间。再长，撤销以后要等的时间就更长。
+
+计时用的钟：
+
+| 系统 | 用什么 | 依据 |
+|---|---|---|
+| Linux | `CLOCK_BOOTTIME`，休眠时也走，改系统时间不影响 | [Python 文档](https://docs.python.org/3/library/time.html#time.CLOCK_BOOTTIME) |
+| macOS | `CLOCK_MONOTONIC_RAW`，就是 `mach_continuous_time`。不用 `CLOCK_MONOTONIC`：它睡眠时也走，但在 macOS 上是用系统时间算出来的 | Apple 的 [手册](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.3)和[源码](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c) |
+| 其他 | 没有可靠的，一律当作过期，不交出 | |
+
+同时看系统时间，两个里取更久的。整台虚拟机被冻结时，前一个钟可能没走，系统时间校准后能看出来。系统时间被调回不会延长，被调快会提早失效。
+
 ## 两个时点，按这个先后
 
 ```
 网关写下 permitted  →  本机把「将要交出」写进磁盘  →  交给助手  →  写下结果  →  发回答复
 ```
 
-1. **网关时点**：写下 `permitted`。之后在网关收回，这一封也算已放行。
-2. **本机时点**：「将要交出」落盘。落盘的同一步里，重看本机授权和期限。
+1. **网关时点**：写下 `permitted`。**撤销以它为准，这是线性化点**：收回许可、移除 Bot、暂停唤醒、撤销任何一台电脑，只要先于它，这一封就不会放行；晚于它，就收不回。
+2. **本机时点**：「将要交出」落盘。落盘的同一步里，重看本机授权、信的期限和放行的有效期。在本机停用，早于这一步的也拦得住。
 
 在两个时点之间停机，信没有交出，但重启后的程序无法证明这一点，所以显示「结果不明」，不重试。这是「最多一次」的代价。
+
+## 撤销以后还剩什么
+
+网关不知道助手有没有启动，所以撤销的结果里把已放行的分成两个数，平时用 `let_go` 也能查：
+
+| 数 | 意思 |
+|---|---|
+| `live` | 放行不到 30 秒，**可能还会启动**，也可能已经启动 |
+| `permitted` 减 `live` | 不会再启动。**以前启动的可能还在运行**，不能说已经停止 |
+
+这两个数按网关的钟算。网关的钟被调回过去时，说不清的算进 `live`。
 
 ## 答复发回
 
@@ -114,6 +147,7 @@
 
 ## 做不到的
 
-- 连同内存一起还原的整机快照，会带回旧的 `claim`。这种情况防不住。
+- 连同内存一起还原的整机快照，会带回旧的 `claim`，计时也一起回到当时。系统时间校准以后会当作过期，在那以前防不住。
+- 最后一次核对和程序真正启动之间，仍有极小的空档。进程恰好在这里被挂起，或电脑恰好在这里睡眠，醒来后仍会启动，可能超过 30 秒。这时 `live` 已经不算它。要消除它，得由启动程序的那一步自己核对。
 - 「最多一次」说的是交给助手这一步。助手收下后自己做了几次，网关和 Connector 都看不到。
 - 网关一年后删除已结案的信的记录。此后这封信不能再放行。

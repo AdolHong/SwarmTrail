@@ -397,9 +397,14 @@ def revoke(target,ask,secret):
     except Error as x:
         if x.outside or str(x)=="network": raise Error("revoke_unknown") from None
         raise
+    gone=done.pop("let_go",None) if isinstance(done,dict) else None
     try: end.adopt(dict(op="revoke",endpoint=e["endpoint"]),done)
     except Error: raise Error("revoke_unknown") from None
     if done["issuer"] and not bundled(): retired(service(ready=False))
+    # That it is out is certain. How much had been let go before is only told if the gateway said so in the agreed form.
+    from studio import limits
+    try: print_("撤销前"+"\n撤销前".join(way+limits.going(limits.counted(gone[k])) for k,way in (("in","交给这台电脑："),("out","由这台电脑请求的："))))
+    except (Error,TypeError,KeyError): print_("撤销前已放行了多少唤醒请求，网关没有说清。可能有助手还会启动或仍在运行。")
     return end
 
 

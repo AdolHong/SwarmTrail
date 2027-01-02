@@ -81,6 +81,11 @@ class Trial(local_loop.Trial):
             self.until(lambda:len(self.replies())==n)
         found=self.grants("b","show",two)["confirmed"]
         assert (self.given(),found["grant"]["status"],found["counts"]["wakes"],[h["version"] for h in found["handed"]])==(["第一次","第二次"],"spent",2,[1,1])
+        # Let go just now, so they may still start as far as the gateway knows. A minute later none of them does.
+        seen=self.grants("b","live")["confirmed"]
+        assert (seen["valid_ms"],seen["in"]["permitted"],seen["out"])==(30000,2,dict(live=0,permitted=0)) and seen["in"]["live"]>=1,seen
+        self.again(60_000)
+        assert self.grants("b","live")["confirmed"]["in"]==self.grants("a","live")["confirmed"]["out"]==dict(live=0,permitted=2)
         self.refused("次数用完")
 
         self.step("两台","期限到了就停")
@@ -103,7 +108,11 @@ class Trial(local_loop.Trial):
         self.step("Mac","收回对方给我留言的许可：自动答复发不回，收信方看得到原因")
         five=self.want(); self.yes(five)
         _,_,letter=self.ask("答复要发回时没有许可")
-        self.run(MODE="queue"); self.helper.finish(letter,"发不回的答复")
+        self.run(MODE="queue")
+        gone=self.grants("b","revoke",five,"--yes")["confirmed"]["let_go"]
+        assert gone==dict(live=1,permitted=1),gone
+        assert "可能还会启动助手  1 次" in self.connect("b","disable","linux","session")
+        self.helper.finish(letter,"发不回的答复")
         assert self.grants("a","revoke",self.contact("a"),"--yes")["state"]=="revoked"
         self.run()
         assert "没有给对方留言的许可" in self.connect("b","status","linux")

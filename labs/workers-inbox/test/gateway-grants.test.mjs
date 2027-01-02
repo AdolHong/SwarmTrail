@@ -80,8 +80,43 @@ const cases={
     eq((await ask(s,p,B,{op:'rights'})).rights.map(r=>r.id),[one])
     await d.decide(B,await d.want({uses:3}),'approve',p.code)
     await request(s,p)
-    eq(await allow(s,p,{op:'disallow'}),{sender:p.ends[A].id,kind:'session',stopped:1,permitted:0})
+    eq(await allow(s,p,{op:'disallow'}),{sender:p.ends[A].id,kind:'session',stopped:1,permitted:0,live:0})
     eq([(await ask(s,p,B,{op:'rights'})).rights,(await request(s,p)).request.to[0].reason],[[],'no_right'])
+  },
+  async 'however it is withdrawn: before letting go nothing is let go any more, afterwards it stays let go and is counted'(t,m) {
+    const none={live:0,permitted:0}
+    // Each way gives the two numbers in its own answer.
+    const ways={
+      'the grant':async(d,id)=>(await d.decide(B,id,'revoke')).let_go,
+      'a late rejection':async(d,id)=>(await d.decide(B,id,'reject')).let_go,
+      'given up by the sender':async(d,id)=>(await d.decide(A,id,'withdraw')).let_go,
+      'the Connector, disabled or removed':async d=>(({live,permitted})=>({live,permitted}))(await allow(d.s,d.p,{op:'disallow'})),
+      'a pause by the receiver':async d=>(await ask(d.s,d.p,B,{op:'limit',other:null,way:'in',action:'wake',most:0})).let_go,
+      'a pause by the sender':async d=>(await ask(d.s,d.p,A,{op:'limit',other:d.p.ends[B].id,way:'out',action:'session',most:0})).let_go,
+      'the computer that receives':async d=>(await ask(d.s,d.p,A,{op:'revoke',endpoint:d.p.ends[B].id,code:d.p.code})).let_go.in,
+      'the computer that sends':async d=>(await ask(d.s,d.p,B,{op:'revoke',endpoint:d.p.ends[A].id,code:d.p.code})).let_go.out}
+    for(const [name,way] of Object.entries(ways)) for(const late of [false,true]) {
+      const d=await lab(t,m), {s,p}=d, id=await d.want(), claim=uid()
+      await d.decide(B,id,'approve',p.code)
+      const {note}=await request(s,p); await s.ack(p,B,note)
+      const first=late && await permit(s,p,note.id,claim)
+      eq(await way(d,id),late?{live:1,permitted:1}:none,name)
+      if(name==='the computer that receives') { eq((await look(s,p,note.key)).to[0].state,late?'permitted':'stopped',name); continue }
+      const after=await permit(s,p,note.id)
+      if(late) eq(after,first,name); else eq([after.state,after.claim],['stopped',null],name)
+    }
+  },
+  async 'what was let go may start for thirty seconds by the clock of the gateway, and the number is asked for at any time'(t,m) {
+    const d=await lab(t,m), {s,p}=d, seen=async who=>(({valid,in:i,out:o})=>[valid,i,o])(await ask(s,p,who,{op:'let_go'}))
+    await allow(s,p)
+    for(let i=0;i<2;i++) { const {note}=await request(s,p); await s.ack(p,B,note); await permit(s,p,note.id) }
+    const two={live:2,permitted:2}, past={live:0,permitted:2}, none={live:0,permitted:0}
+    eq([await seen(B),await seen(A)],[[30000,two,none],[30000,none,two]])
+    await s.go(25_000); eq((await seen(B))[1],two)
+    await s.go(5_000); eq((await seen(B))[1],past)
+    eq((await allow(s,p,{op:'disallow'})).live,0)
+    // With a clock that was set back nobody can tell, so it counts as one that may still start.
+    await s.go(-3600_000); eq((await seen(B))[1],two)
   },
   async 'however often the other end asks, this one can still give, and each has a count of its own'(t,m) {
     const d=await lab(t,m), {s,p}=d
@@ -116,8 +151,11 @@ test('failure controls: each place where the mailbox asks or tells the grants is
     [4,["may:wants==='note'?[]:to.filter(id=>may(id,'wake.'+wants))","may:to"]],
     [5,["for(const r of live) this.grants.take","for(const r of live.slice(0,1)) this.grants.take"]],
     [5,["if(!this.right(m.sender,me.id,m.kind)) {","{"]],
-    [6,["this.few(this.gives(me,now))","this.few(this.one('SELECT count(*) AS n FROM grant_requests WHERE object=? AND made>?',me.id,now-DAY).n)"]],
-    [7,["if(this.grants.now()>now) for","if(false) for"]]]) {
+    [8,["this.few(this.gives(me,now))","this.few(this.one('SELECT count(*) AS n FROM grant_requests WHERE object=? AND made>?',me.id,now-DAY).n)"]],
+    [6,["if(r.state==='waiting') {","if(r.state==='waiting' || r.state==='stopped') {"],["if(u.status!=='waiting') return 'closed'\n    const r","const r",'grants']],
+    [6,["for(const k in let_go) let_go[k]+=n[k]",'']],
+    [7,["sum(ended>?)","sum(ended>0*?)",'grants']],
+    [9,["if(this.grants.now()>now) for","if(false) for"]]]) {
     try { await cases[names[n]](t,changed(...pairs)); missed.push(pairs[0][0]) } catch(e) { if(e.code!=='ERR_ASSERTION') throw e }
   }
   eq(missed,[])

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +21,7 @@ from standin import CODE,PEER,Assistant,Gate
 from connector import cli,core,store
 from connector.store import Store,named
 
+STEADY=core.steady         # The real one. Tests put theirs in its place.
 NEW=("enable","anna","new","--assistant","standin","--seconds","60","--tokens","900")
 
 
@@ -163,12 +165,84 @@ class Permission(Case):
         self.assertEqual(self.state("A"),("kept","late"))
         self.assertEqual(self.given(),[])
 
-    def test_a_yes_that_got_old_is_not_used(self):
-        self.both(); self.gate.letter("A")
-        at=[0]
-        with patch.object(core,"clock",lambda:at[0]): self.work(2,box=Between(self.gate,"answered",lambda:at.__setitem__(0,at[0]+6)))
-        self.assertEqual(self.state("A"),("kept","late"))
-        self.assertEqual(self.given(),[])
+
+class Valid(Case):
+    """A yes of the gateway is good for a short time, by clocks that the test moves. `steady` goes on in sleep, `day` is what people set."""
+    def setUp(self):
+        super().setUp()
+        self.steady,self.day,self.asked=100.0,1e9,0
+        self.enterContext(patch.object(core,"steady",lambda:self.steady))
+        self.enterContext(patch.object(core,"time",SimpleNamespace(time=lambda:self.day)))
+        self.both()
+
+    def one(self,point,steady=0,day=None,times=2):
+        """Time passes at one point on the way of one letter. Returns how it ended and whether it was given."""
+        letter=self.gate.letter("L"+str(self.gate.read()["now"]),ttl=10**6)
+        def act():
+            self.steady=None if steady is None else self.steady+steady
+            self.day+=(steady or 0) if day is None else day
+        def count(): self.asked+=1
+        if point=="written":
+            real=core.Connector.claim
+            def claim(c,*a):
+                done=real(c,*a); act()
+                return done
+            with patch.object(core.Connector,"claim",claim): self.work(times)
+        else:
+            box=Between(self.gate,point,act)
+            there=box.hook
+            box.hook=lambda p:(count() if p=="asking" else None,there(p))
+            self.work(times,box=box)
+        return self.state(letter),letter in self.given()
+
+    def test_up_to_the_last_moment_and_not_at_it(self):
+        gone=(("kept","permit_expired"),False)
+        self.assertEqual(self.one("answered",core.HAND-.01),(("handed",None),True))
+        self.assertEqual(self.one("answered",core.HAND),gone)
+        # Counted from before the question: a slow way there and an answer that is late are in it.
+        self.assertEqual(self.one("asking",core.HAND),gone)
+        self.assertEqual(self.one("permitted",core.HAND),gone)
+        # Written down in time, and too late for the handing over.
+        self.assertEqual(self.one("written",core.HAND-.01),(("handed",None),True))
+        self.assertEqual(self.one("written",core.HAND),(("refused","permit_expired"),False))
+
+    def test_once_too_old_it_is_over_and_the_letter_stays(self):
+        self.assertEqual(self.one("answered",core.HAND,times=4)[1],False)
+        self.assertEqual(self.asked,1)
+        letter,=self.gate.letters()
+        self.assertEqual((self.gate.state(letter["id"]),self.given()),("permitted",[]))
+        for x in ("已过有效期","不会再申请放行","仍可阅读和回复"): self.assertIn(x,self.ok("status","anna"))
+
+    def test_neither_sleep_nor_a_changed_clock_makes_it_good_again(self):
+        gone=(("kept","permit_expired"),False)
+        self.assertEqual(self.one("answered",3600,0),gone)          # Asleep, and the time of day was set back by as much.
+        self.assertEqual(self.one("answered",core.HAND,-86400),gone)
+        self.assertEqual(self.one("answered",0,core.HAND),gone)     # Frozen as a whole: only the time of day has moved.
+        self.assertEqual(self.one("answered",-1,0),gone)            # No steady clock does that.
+        self.assertEqual(self.one("answered",1,-86400),(("handed",None),True))
+        self.assertEqual(self.one("answered",None),gone)
+        self.steady=None
+        self.assertEqual(self.one("answered",None),gone)            # A system on which none is known hands over nothing.
+
+    def test_a_program_that_was_started_again_does_not_use_it(self):
+        self.gate.letter("A",ttl=10**6)
+        def stop(): raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt): self.work(box=Between(self.gate,"answered",stop))
+        self.work(2)
+        self.assertEqual((self.state("A"),self.given()),(("unknown","let_go_before"),[]))
+
+    def test_the_clock_is_one_that_goes_on_in_sleep_and_cannot_be_set(self):
+        ids=dict(CLOCK_BOOTTIME=7,CLOCK_MONOTONIC=1,CLOCK_MONOTONIC_RAW=4)
+        for system,want in (("linux",7),("darwin",4),("freebsd14",None)):
+            with patch.object(core,"sys",SimpleNamespace(platform=system)),patch.object(core,"time",SimpleNamespace(clock_gettime=lambda x:x,**ids)): self.assertEqual(STEADY(),want)
+        with patch.object(core,"sys",SimpleNamespace(platform="linux")),patch.object(core,"time",SimpleNamespace()): self.assertIsNone(STEADY())
+
+    def test_the_same_time_in_the_protocol_and_at_the_gateway(self):
+        home=Path(core.__file__).parents[1]
+        self.assertIn("VALID="+format(core.VALID*1000,"_")+"\n",(home.parent/"workers-inbox/src/grants.mjs").read_text())
+        self.assertIn("放行后 "+str(core.VALID)+" 秒内有效",(home/"PROTOCOL.md").read_text())
+        # claude_new.py may look at the version once more, for up to ten seconds, before its program starts.
+        self.assertLess(core.HAND+10,core.VALID)
 
 
 class Moments(Case):
@@ -187,7 +261,7 @@ class Moments(Case):
                 act()
                 # What a person reads at this very moment.
                 seen.append("可能已交出  1 封" in self.ok("status","anna"))
-        with patch.object(core,"clock",lambda:self.at[0]):
+        with patch.object(core,"steady",lambda:self.at[0]):
             if before: self.work(box=Between(self.gate,"answered",act))
             else: self.work(helper=Assistant(self.root,after))
         self.assertEqual(seen,[] if before else [True])
@@ -685,9 +759,11 @@ class Broken(Case):
         for name,changes,which in (
             ("consider",[('if not here: return','if not here: here=dict(since=0,there=asked["right"],assistant="standin",target="work",limits=None,id="x")\n        if False: return')],None),
             ("consider",[('if letter["stored"]<=here["since"]: return','if False: return')],Permission("test_enabling_keeps_the_right_that_is_there_and_a_later_one_counts_too")),
-            ("consider",[("or clock()-began>FRESH","")],Permission("test_a_yes_that_got_old_is_not_used")),
-            ("consider",[('asked["state"]!="waiting" or said["claim"]!=mine[-1] or ',""),('if asked["state"]=="waiting":','if True:')],Permission("test_a_yes_that_arrives_rounds_later_is_not_used")),
-            ("consider",[('said["claim"] not in mine','False'),('asked["state"]!="waiting" or said["claim"]!=mine[-1] or ',""),
+            ("claim",[('"permit_expired" if not yes.good() else ',"")],Valid("test_up_to_the_last_moment_and_not_at_it")),
+            ("consider",[('if not yes.good(): return','if False: return')],Valid("test_up_to_the_last_moment_and_not_at_it")),
+            ("consider",[("        yes=Yes()\n        said=self.ask(letter)".replace("        ","    "),"    said=self.ask(letter)\n    yes=Yes()")],Valid("test_up_to_the_last_moment_and_not_at_it")),
+            ("consider",[('asked["state"]!="waiting" or said["claim"]!=mine[-1]',"False"),('if asked["state"]=="waiting":','if True:')],Permission("test_a_yes_that_arrives_rounds_later_is_not_used")),
+            ("consider",[('said["claim"] not in mine','False'),('asked["state"]!="waiting" or said["claim"]!=mine[-1]',"False"),
                          ('if asked["state"]=="waiting":','if True:')],Once("test_an_old_copy_of_the_records_triggers_nothing")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_withdrawn_here_after_the_gateway_let_it_go")),
             ("claim",[('"withdrawn_here" if not (current and current["id"]==here["id"]) else ',"")],Permission("test_removed_in_between")),
@@ -703,9 +779,22 @@ class Broken(Case):
             ("reply",[("WHERE l.state='handed'","WHERE 1")],Reply("test_an_unknown_end_sends_nothing_even_with_an_answer")),
             ("reply",[("AND (r.state IS NULL OR r.state IN ('sending','unsure'))",""),('self.box.answer(row["id"],text)','resend(self.box,row["id"],text)')],
                 Reply("test_the_final_answer_goes_back_once_and_never_as_a_request"))):
-            with self.subTest(name+" "+changes[0][0]):
+            with self.subTest(name+" "+changes[0][0].strip()):
                 if which: self.fails(which,**self.rewritten(name,*changes))
                 else: self.fails(Default("test_a_new_bot_only_keeps_letters"),**self.rewritten(name,*changes))
+
+    def test_without_one_of_the_rules_about_time(self):
+        source=inspect.getsource(core.Yes)
+        for old,new in (("max(now-before,time.time()-day)","now-before"),("max(now-before,time.time()-day)","time.time()-day"),("now<before","False"),
+                        ("now is None or before is None or now<before: return math.inf","now is None or before is None: return 0"),("<HAND","<=HAND")):
+            self.assertEqual(source.count(old),1,old)
+            space={"steady":lambda:core.steady(),"time":SimpleNamespace(time=lambda:core.time.time()),"math":core.math,"HAND":core.HAND}
+            exec(source.replace(old,new),space)
+            which="test_up_to_the_last_moment_and_not_at_it" if "HAND" in old else "test_neither_sleep_nor_a_changed_clock_makes_it_good_again"
+            with self.subTest(new):
+                found=unittest.TestResult()
+                with patch.object(core,"Yes",space["Yes"]): Valid(which).run(found)
+                self.assertEqual(found.errors,[]); self.assertTrue(found.failures,"nothing noticed that the rule is gone")
 
 
 if __name__=="__main__": unittest.main()

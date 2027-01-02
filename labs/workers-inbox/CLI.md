@@ -180,7 +180,7 @@ python3 -I -B examples/ask.py --again 原号
 
 ## 没有许可
 
-`no_grant`，退出码 3：现在没有给对方留言的许可，可能已被撤销、到期或用完。没有保存，也没有发出，以后也不补发。查看、申请和批准用 `./trail grants`，同样支持 `--json`，见 [GRANTS.md](GRANTS.md#命令)。
+`no_grant`，退出码 3：现在没有给对方留言的许可，可能已被撤销、到期或用完。没有保存，也没有发出，以后也不补发。查看、申请和批准用 `./trail grants`，同样支持 `--json`，见 [GRANTS.md](GRANTS.md#命令)。撤销以后还有几次唤醒可能启动，用 `./trail grants live --json` 查。
 
 ## 诊断
 

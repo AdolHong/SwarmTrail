@@ -61,6 +61,18 @@ def exact(x,*names): sure(isinstance(x,dict) and set(x)==set(names))
 def number(x): return isinstance(x,str) and bool(re.fullmatch(ID,x))
 
 
+def counted(x):
+    exact(x,"live","permitted")
+    sure(all(type(n) is int for n in x.values()) and 0<=x["live"]<=x["permitted"])
+    return x
+
+
+def going(x):
+    """What was let go before something was withdrawn. The gateway does not know what became of it, so nothing here says that it stopped."""
+    if not x["permitted"]: return "没有已放行的唤醒请求。"
+    return "已放行的唤醒请求 "+str(x["permitted"])+" 次，收不回：\n  可能还会启动助手  "+str(x["live"])+" 次（放行不到 30 秒）\n  不会再启动，但先前启动的可能还在运行  "+str(x["permitted"]-x["live"])+" 次\n网关不知道助手有没有启动，也不能让它停下。"
+
+
 def checked(r):
     exact(r,"other","way","action","most","before","since")
     sure((r["other"] is None or number(r["other"])) and r["way"] in WAY and r["action"] in ACTION and type(r["since"]) is int and
@@ -109,11 +121,12 @@ def change(end,view,args,names):
     need(args.who in (None,*others),"endpoint_unavailable")
     most=0 if args.do=="pause" else None if args.do=="resume" else args.most
     said=end.api(dict(op="limit",other=others.get(args.who),way=args.way,action=args.action,most=most))
-    exact(said,"now","rule","stopped")
+    exact(said,"now","rule","stopped","let_go")
+    counted(said["let_go"])
     r=checked(said["rule"])
     sure((r["other"],r["way"],r["action"],r["most"])==(others.get(args.who),args.way,args.action,most) and type(said["stopped"]) is int)
     return "\n".join(filter(None,["已生效："+rule(r,names)+"，"+when(r["since"])+" 起。别人不受影响。",
-        "等着唤醒的 "+str(said["stopped"])+" 封已停下，以后也不补。已经放行的收不回。" if most==0 and args.action!="letter" else "",
+        "等着唤醒的 "+str(said["stopped"])+" 封已停下，以后也不补。\n"+going(said["let_go"]) if most==0 and args.action!="letter" else "",
         "新信和回复都不收。" if most==0 and args.action=="letter" else "已经拒绝或停下的不会补，要再发请另写。" if most is None else "只管以后的，已经受理的不停。" if most else "",
         "其他收紧仍然有效，用 ./trail limits 查看。" if most is None else ""]))
 

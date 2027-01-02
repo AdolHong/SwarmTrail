@@ -84,6 +84,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 ./trail grants approve 编号    # 先显示全部内容，输入 yes。批准唤醒还要输入撤销码
 ./trail grants reject 编号
 ./trail grants revoke 编号
+./trail grants live            # 已放行、可能还会启动或仍在运行的唤醒请求
 ./trail grants withdraw 编号   # 撤回自己的申请，或放弃自己的许可
 ./trail grants ask --to bot-b --action session --until 2027-02-01T18:00 --uses 5
 ```
@@ -91,6 +92,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 - 批准前显示：谁、对谁、做什么、范围、期限、次数，以及以前有没有拒绝过相同或相近的。
 - 只授权留言时写明「只允许送留言，不会叫醒助手」。
 - 助手要能被触发，收件的电脑还要执行 `connect enable`。已经批准的许可会原样保留。
+- **撤销以网关放行那一刻为准。** 先撤销就不再放行；已放行的收不回，只能用一次，30 秒内有效。拒绝、撤销、撤回的结果里写明已放行几次：可能还会启动的，和不会再启动、但可能还在运行的，分开写。
 - 唤醒交出只说「请求已交到对方电脑」，不说助手醒了。
 - 每个决定只提交一次。没有得到答复时说「可能已经生效」，用 `show` 查，不重发。
 
@@ -100,6 +102,7 @@ Linux 把 `./trail` 换成 `python3 -I -B trail`。
 
 - 改变授权的命令要加 `--yes`。没加就返回 2，代号 `confirm_required`，要确认的内容已在 `confirmed` 里，可以先给人看。
 - **批准唤醒时，`--yes` 和 `--json` 都不能代替撤销码。** 没有能隐藏输入的终端就拒绝，代号 `no_terminal`。`confirmed.grant.needs_code` 说明要不要码。
+- 撤销唤醒许可的结果里有 `confirmed.let_go`：`live` 是可能还会启动的次数，`permitted` 是放行过的总次数。`live` 命令的 `confirmed` 是 `valid_ms`、`in`（交给本机的）和 `out`（本机请求的）。含义见 [PROTOCOL.md](../connector/PROTOCOL.md#撤销以后还剩什么)。
 - `state` 是这份许可的状态。`confirmed.result` 是这一次的结果。
 
 | 退出码 | 代号 |

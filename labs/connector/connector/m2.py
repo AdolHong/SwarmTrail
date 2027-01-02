@@ -109,9 +109,14 @@ class M2Box:
         return said
 
     def disallow(self,kind,sender):
-        said=self.call("disallow","sender","kind","stopped","permitted",sender=sender,kind=kind)
-        sure(said["sender"]==sender and said["kind"]==kind and all(type(said[k]) is int and said[k]>=0 for k in ("stopped","permitted")))
+        said=self.call("disallow","sender","kind","stopped","permitted","live",sender=sender,kind=kind)
+        sure(said["sender"]==sender and said["kind"]==kind and all(type(said[k]) is int and said[k]>=0 for k in ("stopped","permitted","live")) and said["live"]<=said["permitted"])
         return said
+
+    def let_go(self):
+        """What was let go for this computer: {live, permitted}. See PROTOCOL.md."""
+        try: return limits.counted(self.call("let_go","now","valid","in","out")["in"])
+        except link.Error: raise Away from None
 
     def ask(self,kind,text,reply=None,ttl=None,auto="unknown"):
         """Sends one letter that asks for more than being kept. Returns its key, or raises what Endpoint.say raises. `auto` as there."""

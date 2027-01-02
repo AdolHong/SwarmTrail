@@ -1,7 +1,7 @@
 // The mailbox of one long-lived pairing. LOCAL-ISSUER.md has the contract and the names.
 // Who may do what follows from the endpoints that the pairing was opened with, never from their number.
 import {DurableObject} from 'cloudflare:workers'
-import {Grants,OPERATIONS,OWNER} from './grants.mjs'
+import {Grants,OPERATIONS,OWNER,VALID} from './grants.mjs'
 import * as limits from './limits.mjs'
 import {Denied,VERSION,bearer,check,digest,equal,exact,input,isID,isObject,isSecret,json,sameVersion,stamped} from './shared.mjs'
 
@@ -264,8 +264,13 @@ export class Mailbox extends DurableObject {
       const said=limits.restrict(this,me.id,m,now)
       if(!said.ok) refuse(said.reason==='bad_rule'?400:429,said.reason,{next:said.next})
       let stopped=0
-      for(const kind of said.stop?.kinds??[]) stopped+=this.grants.pause('wake.'+kind,said.stop.sender,said.stop.receiver,m.way==='in'?'receiver':'sender')
-      return {now,rule:limits.shown(said.rule),stopped}
+      const let_go={live:0,permitted:0}
+      for(const kind of said.stop?.kinds??[]) {
+        const {sender,receiver}=said.stop, action='wake.'+kind, n=this.grants.letGo(now,{subject:sender,object:receiver,action})
+        stopped+=this.grants.pause(action,sender,receiver,m.way==='in'?'receiver':'sender')
+        for(const k in let_go) let_go[k]+=n[k]
+      }
+      return {now,rule:limits.shown(said.rule),stopped,let_go}
     })
   }
   limits(me,m,now) {
@@ -340,7 +345,7 @@ export class Mailbox extends DurableObject {
       for(const r of live) this.grants.take({do:'revoke',at:now,by:OWNER,via:me.id,request:r.id})
       const last=live.length?live:this.all('SELECT id FROM grant_requests WHERE space=? AND subject=? AND object=? AND action=? AND approved IS NOT NULL ORDER BY seq DESC LIMIT 1',...of)
       const count=status=>last.reduce((n,r)=>n+this.one('SELECT count(*) AS n FROM grant_uses WHERE request=? AND status=?',r.id,status).n,0)
-      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('delivered')}
+      return {sender:m.sender,kind:m.kind,stopped:count('stopped'),permitted:count('delivered'),live:last.reduce((n,r)=>n+this.grants.letGo(now,{request:r.id}).live,0)}
     })
   }
   /** Once and for all. `claim` is a number that the asking program has just made up. Whoever asks later, with whatever number, gets
@@ -358,6 +363,12 @@ export class Mailbox extends DurableObject {
       const {wants,state,right,at,claim}=this.wake(n,me.id)
       return {id:m.id,wants,state,right,at,claim}
     })
+  }
+
+  /** What may still start after it was let go, and what was let go before that, for both directions of this end. */
+  let_go(me,m,now) {
+    check(exact(m,['op']))
+    return {now,valid:VALID,in:this.grants.letGo(now,{object:me.id}),out:this.grants.letGo(now,{subject:me.id})}
   }
 
   // To look at grants, ask for them and decide. GRANTS.md has the contract.
@@ -452,7 +463,8 @@ export class Mailbox extends DurableObject {
     for(const ws of this.ctx.getWebSockets()) if(ws.deserializeAttachment().endpoint===gone.id) close(ws,4003,'revoked')
     this.tell(changed)
     this.others(gone.id,{event:'change'})
-    return {endpoint:gone.id,identity:gone.identity,sys:gone.sys,issuer:!!gone.issuer,at:gone.revoked,by:gone.by,...JSON.parse(gone.stopped)}
+    return {endpoint:gone.id,identity:gone.identity,sys:gone.sys,issuer:!!gone.issuer,at:gone.revoked,by:gone.by,...JSON.parse(gone.stopped),
+      let_go:{in:this.grants.letGo(now,{object:gone.id}),out:this.grants.letGo(now,{subject:gone.id})}}
   }
   async recode(me,m,now) {
     check(exact(m,['op','code','next']) && isSecret(m.next))
@@ -489,7 +501,7 @@ export class Mailbox extends DurableObject {
         await this.clear()
         if(new URL(r.url).pathname==='/stream') return this.connect(me,now)
         const m=await input(r)
-        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit','limit','limits',...OPERATIONS].includes(m.op),400,'bad_operation')
+        check(isObject(m) && ['say','ack','status','cancel','view','revoke','recode','request','requests','rights','allow','disallow','permit','limit','limits','let_go',...OPERATIONS].includes(m.op),400,'bad_operation')
         const result=await (OPERATIONS.includes(m.op)?this.grant_op(me,m,now):this[m.op](me,m,now))
         await this.clear()
         await this.schedule()

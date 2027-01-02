@@ -5,6 +5,9 @@
 import {check,exact,isID,isObject} from './shared.mjs'
 
 export const OWNER='owner'
+// How long a wake that was let go may still be handed to an assistant. Fixed by ../connector/PROTOCOL.md, and the Connector keeps to it
+// on its own clock. Here it only says what may still start.
+export const VALID=30_000
 // Two rights to wake, each asked for and granted alone: hand a letter to a session that is there, or ask for a new one.
 export const ACTIONS=['contact','wake.session','wake.new']
 // In the rules, but not built. Whoever asks for one of these is told so, and nothing is ever allowed by it.
@@ -72,6 +75,7 @@ export class Grants {
       ended INTEGER, reason TEXT, next INTEGER, whose TEXT)`,
     `CREATE INDEX IF NOT EXISTS grant_waiting ON grant_uses(until) WHERE status='waiting'`,
     `CREATE UNIQUE INDEX IF NOT EXISTS grant_turns ON grant_uses(turn) WHERE turn IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS grant_woken ON grant_uses(ended) WHERE status='delivered' AND action<>'contact'`,
     `CREATE INDEX IF NOT EXISTS grant_used ON grant_uses(request,status)`,
     `CREATE TABLE IF NOT EXISTS grant_removed (who TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS grant_history (seq INTEGER PRIMARY KEY, request TEXT NOT NULL, at INTEGER NOT NULL,
@@ -322,6 +326,12 @@ export class Grants {
     this.run("UPDATE grant_uses SET status='stopped',why='wake_paused',reason='wake_paused',whose=?,ended=? WHERE "+which,whose,this.now(),...fit)
     return n
   }
+  /** Wakes that were let go. `live`: no longer ago than VALID, so they may still start. Of the others none starts any more, but what
+   * started before may still run. Nobody here knows either. null is everybody, every action or every grant. */
+  letGo(now,{subject=null,object=null,action=null,request=null}={}) {
+    return this.one(`SELECT coalesce(sum(ended>?),0) AS live,count(*) AS permitted FROM grant_uses WHERE status='delivered' AND action<>'contact'
+      AND (? IS NULL OR subject=?) AND (? IS NULL OR object=?) AND (? IS NULL OR action=?) AND (? IS NULL OR request=?)`,now-VALID,subject,subject,object,object,action,action,request,request)
+  }
   /** Ends one wake with its letter, whose own clock may be behind this one. */
   lapse(n,at) { this.run("UPDATE grant_uses SET status='expired',why='own_term',ended=? WHERE id=? AND status='waiting'",at,n) }
   /** Together with the letters they belong to. `which` is a subquery in brackets that names them. */
@@ -389,23 +399,23 @@ export class Grants {
           versions:this.all('SELECT version FROM grant_versions WHERE request=? ORDER BY version',r.id).map(x=>this.content(r.id,x.version)),
           history:this.all('SELECT at,what,result,by,via FROM grant_history WHERE request=? ORDER BY seq',r.id),
           counts:{notes:handed.filter(h=>h.kind==='note').length,wakes:handed.filter(h=>h.kind==='wake').length,waiting:counts.waiting??0,
-            stopped:counts.stopped??0,expired:counts.expired??0,cancelled:counts.cancelled??0},handed:handed.slice(-PAGE)}
+            live:this.letGo(now,{request:r.id}).live,stopped:counts.stopped??0,expired:counts.expired??0,cancelled:counts.cancelled??0},handed:handed.slice(-PAGE)}
       }
       if(m.op==='grant_ask') {
         check(exact(m,['op','id','object','action','resources','until','uses']) && isID(m.id))
         const {op,id,...want}=m, result=this.take({do:'apply',at:now,by:me,via:me,request:id,want:{...want,space,subject:me}})
-        return this.answered(result,id)
+        return this.answered(result,id,now)
       }
       check(m.op==='grant_decide' && exact(m,['op','id','decision']) && ['approve','reject','revoke','withdraw'].includes(m.decision))
       const r=this.mine(me,m.id)
       // Nobody lets himself in, also not on the computer of the same owner: the yes comes from the side that receives.
       check(m.decision==='withdraw'?r.subject===me:r.object===me,403,'not_yours')
-      return this.answered(this.take({do:m.decision,at:now,by:m.decision==='withdraw'?me:OWNER,via:me,request:m.id}),m.id)
+      return this.answered(this.take({do:m.decision,at:now,by:m.decision==='withdraw'?me:OWNER,via:me,request:m.id}),m.id,now)
     })
   }
-  answered(result,id) {
+  answered(result,id,now) {
     const r=this.request(id)
-    return {now:this.now(),result,grant:r && !['number_used','bad_event','not_supported'].includes(result)?this.shown(r):null}
+    return {now:this.now(),result,grant:r && !['number_used','bad_event','not_supported'].includes(result)?this.shown(r):null,let_go:this.letGo(now,{request:r?.id??''})}
   }
 }
 export const OPERATIONS=['grants','grant','grant_ask','grant_decide']
